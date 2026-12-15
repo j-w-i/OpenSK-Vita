@@ -19,3 +19,4 @@ captures/
 .DS_Store
 __pycache__/
 .vita_ip
+dist/

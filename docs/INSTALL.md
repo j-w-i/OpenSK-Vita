@@ -1,0 +1,143 @@
+# Installing OpenSK-Vita
+
+OpenSK-Vita is a game engine for the PlayStation Vita that plays The Elder Scrolls V: Skyrim from the data of your own
+copy of the game. This package holds the engine (`OpenSKVita.vpk`) and the tools that convert your copy of Skyrim into
+the files the Vita loads. **It contains no game data.** The converted files are made from your copy of the game: they
+are for your own use and must never be shared.
+
+> [!NOTE]
+> This is an independent project, not affiliated with or endorsed by Bethesda or Sony. It is work in progress: it
+> can't be played from start to end yet. See "What works" below.
+
+## What you need
+
+| | |
+|---|---|
+| A PS Vita | that runs homebrew (HENkaku, h-encore or Enso) with [VitaShell](https://github.com/TheOfficialFloW/VitaShell) |
+| Memory card | about **5 GB free** (4 GB without the extra voices) |
+| A Mac | macOS 12 or newer, Apple silicon or Intel, about **15 GB free** while converting (about 6 GB after) |
+| Skyrim | the **2011** game (Legendary Edition data), installed with Steam. Skyrim Special Edition does **not** work |
+| ffmpeg | for Skyrim's music and voices: `brew install ffmpeg` ([Homebrew](https://brew.sh)) |
+| Python 3 | comes with the Xcode command line tools: `xcode-select --install` |
+| A USB cable | to copy the files to the Vita |
+
+Only the Mac converts. Windows and Linux are not supported yet.
+
+## Install
+
+1. Unzip `OpenSK-Vita-<version>-macos.zip`.
+2. Start the installer: double-click **Install OpenSK-Vita.command**. If macOS refuses ("unidentified developer"),
+   right-click it, choose **Open**, then **Open** again. Or, in Terminal, in that folder: `sh opensk-install`.
+3. The installer's first screen shows what is ready (✔) and what is missing (✘), and suggests the next step.
+
+   ```
+    OpenSK-Vita installer                                              0.1.0 (abc1234)
+    Status
+    ✔ Skyrim data   /Users/you/Library/Application Support/Steam/steamapps/common/Skyrim/Data
+    ✔ ffmpeg        /opt/homebrew/bin/ffmpeg
+    ✔ Converters    /Users/you/Downloads/OpenSK-Vita-0.1.0/bin
+    ✘ Converted     not converted yet (/Users/you/OpenSK-Vita-install)
+    ✔ Game (VPK)    /Users/you/Downloads/OpenSK-Vita-0.1.0/OpenSKVita.vpk
+    ✘ Vita          not connected: VitaShell, press SELECT, choose ux0: (USB cable)
+
+    Next: convert the game (4).
+   ```
+
+4. **Convert the game** (menu 4). The installer finds Skyrim in Steam's folder; if it is somewhere else, choose
+   it with menu 2 (you can drag the folder from Finder into the window). Converting reads your Skyrim files and
+   never changes them. Everything the game needs takes about 5–10 minutes on an Apple silicon Mac. The last stage,
+   the walled cities' precomputed visibility, is optional and takes about 1–2 hours more (Settings: City visibility;
+   the game runs without it, a little slower in the cities). Press `q` to stop; choosing Convert again continues
+   where it stopped. Once the last stage has started you can stop and copy to the Vita, and let it finish another
+   time.
+5. **Connect the Vita**: open VitaShell, press **SELECT**, choose **ux0:** and plug the USB cable into the Mac. The
+   Vita's memory card shows up in Finder.
+6. **Copy to the Vita** (menu 5). The VPK goes to `ux0:OpenSKVita.vpk`, the converted files (about 4.5 GB) to
+   `ux0:data/opensk/`. Files that are already there and the same are skipped. Every copied file is read back from
+   the card and compared, so a bad copy is found before you start the game.
+7. In VitaShell press **CIRCLE** to leave USB mode. Go to `ux0:`, select `OpenSKVita.vpk`, press **CROSS** and
+   install it. Afterwards you can delete the `.vpk`; it is only the installer package.
+8. Close VitaShell (hold the PS button, close it: an app suspended in the background slows the game down) and start
+   **OpenSK Vita** from the LiveArea.
+
+## Updating
+
+Unzip the new release and start its installer. It remembers your settings (`~/.opensk/installer.json`).
+
+- **Convert** again and choose "Convert everything again": a new release may convert things differently. Finished
+  stages are only skipped while their files are complete.
+- **Copy to the Vita**: only files that changed are copied. If the game is already installed, the installer offers to
+  replace its `eboot.bin` directly, so you don't need to install the VPK again.
+- **Remove test and old files** (menu 7) afterwards: it finds data files an older release made that the new one no
+  longer does (the game would still load them).
+
+Your saves (`ux0:data/opensk/saves/`) are never touched.
+
+## Without the menu
+
+Every step also runs as a command (`sh opensk-install --help`):
+
+```sh
+sh opensk-install status                     # what is ready and what is missing
+sh opensk-install convert --data "/path/to/Skyrim/Data" [--no-pvs] [--no-extra-voices]
+sh opensk-install copy [--vita "/Volumes/PS Vita"] [--update-eboot]
+sh opensk-install verify                     # read everything back from the Vita and compare
+sh opensk-install clean                      # remove test switch files and old data files from the Vita (asks first)
+```
+
+The conversion itself is `scripts/convert_all.sh` (`--help` lists its options and stages); its logs are in
+`<output folder>/logs/`.
+
+## If something goes wrong
+
+| Problem | What to do |
+|---|---|
+| "no Skyrim.esm here" | Choose Skyrim's **Data** folder: the one with `Skyrim.esm` and the `Skyrim - *.bsa` files. |
+| "this is Skyrim Special Edition" | OpenSK-Vita reads the 2011 game's files only. |
+| "ffmpeg not found" | `brew install ffmpeg`, then press `r` in the installer. |
+| A conversion stage failed | The message names its log (`<output folder>/logs/<stage>.log`). Convert again to retry from that stage. |
+| No Vita found | VitaShell must be in USB mode (SELECT, ux0:). The card appears in Finder. If it has another name, type its path when asked. |
+| "not enough space on the Vita" | Free space on the memory card, or turn off Extra voices (Settings) and convert again. |
+| A file "did not copy correctly" | Reconnect the cable and copy again; only the bad files are copied. Don't start the game before the check passes. |
+| The game says "app init failed" | The converted files are not where the game looks. Run "Check the copy on the Vita" (menu 6). The game reads `ux0:data/opensk/`, or the folder named in `ux0:data/opensk/data_root.txt`. |
+| The game starts in a test or benchmark mode | Run "Remove test and old files from the Vita" (menu 7). |
+| The game stops on a black screen | Close every other app (hold PS) and start it again. If it repeats, the log is `ux0:data/opensk/log.txt`. |
+
+## What works
+
+Work in progress. The whole map, the cities and the interiors load as you walk; scripts, dialogue and the opening
+quests run; the menus are being switched to Skyrim's own interface files (title, journal, inventory, containers,
+magic, shops, favorites, waiting and conversations are done). Swords and spells work; bows and staffs don't yet. Most places hold 60 fps on a Vita; Whiterun's streets and some crowded interiors still dip.
+
+## Feedback
+
+This is a beta: tests don't cover the whole game, so you will find problems. Please report them as a
+[GitHub issue](https://github.com/j-w-i/OpenSK-Vita/issues) with:
+
+- what happened and what you expected, and where in the game (the place, the quest, what you were doing);
+- `ux0:data/opensk/log.txt` from the Vita (copy it over USB with VitaShell);
+- your Vita model, and the release version (the installer's title line, or `VERSION` in its folder).
+
+Never attach converted game files (`.osk`, `.oswf`, `.oswz`): they are made from Skyrim's data.
+
+## Controls
+
+| Button | Does |
+|---|---|
+| Left / right stick | Move / look |
+| CROSS | Use, talk, open |
+| SQUARE | Draw or put away weapons; hold to shout |
+| TRIANGLE | Jump |
+| CIRCLE (hold) | Sprint |
+| L / R | Left hand or block / right hand |
+| D-pad up / down / left | Favorites / sneak / first or third person |
+| SELECT | Skills, magic, items and map; hold for the inventory |
+| SELECT + TRIANGLE | Wait |
+| START | Journal, saving and settings |
+| L + START / R + START | Quick save / quick load |
+
+The full list is in `CONTROLS.md`.
+
+## Third-party code
+
+[meshoptimizer](https://github.com/zeux/meshoptimizer) (MIT, `licenses/meshoptimizer.md`) is built into the converters.

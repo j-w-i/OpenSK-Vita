@@ -70,18 +70,26 @@ cmake --build --preset vita
 
 ## Convert the game
 
+**Just want to play?** Download a release and follow [docs/INSTALL.md](docs/INSTALL.md): the installer converts your
+copy of Skyrim and copies everything to the Vita over USB.
+
+From a checkout, the same installer runs from source (it builds the converters first):
+
 ```sh
-scripts/build_data.sh        # the Riverwood and Whiterun area, into ~/OpenSK-Vita-data
-scripts/build_data_full.sh   # the whole world, into ~/OpenSK-Vita-data-full (needs the first one)
+python3 scripts/opensk_install.py            # menus: convert, copy to the Vita, check the card
+scripts/convert_all.sh --data "<Skyrim>/Data" # everything, into ~/OpenSK-Vita-install (--help lists the options)
 ```
 
-Newer pieces still have their own converters in `tools/oskc` and aren't in those scripts yet; for example, the menus come
-from `osk-hud swf` and `osk-uirec`.
+`convert_all.sh` makes every file the game loads, in stages it can resume; `--list` shows them and `--redo NAME`
+makes one again. `scripts/make_release.sh` builds the VPK and the macOS release zip.
+
+The older `scripts/build_data.sh` (Riverwood and Whiterun, into `~/OpenSK-Vita-data`) and `scripts/build_data_full.sh`
+(the whole world, into `~/OpenSK-Vita-data-full`) still work for development.
 
 ## Run
 
-Install the VPK and copy the converted `.osk` and `.oswf` files to `ux0:data/opensk/`. To keep them somewhere else, put
-that path in `ux0:data/opensk/data_root.txt`.
+Install the VPK and copy the converted `.osk`, `.oswf` and `.oswz` files to `ux0:data/opensk/` (the installer does
+both). To keep them somewhere else, put that path in `ux0:data/opensk/data_root.txt`.
 
 - **In the emulator:** `scripts/vita3k_run.sh --vpk build/vita/engine/app/OpenSKVita.vpk`
 - **On a real Vita:** unattended speed tests over Wi-Fi are in [docs/VITA_AUTOMATION.md](docs/VITA_AUTOMATION.md)

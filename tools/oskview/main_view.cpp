@@ -15,6 +15,8 @@
 //            [--vs-legacy]   (T-V3: pre-T-V3 litnm vertex maths, renormalised tangent frame; default = current shaders)
 //            [--mesh-overlay meshes_lodblk.osk] [--lodblk-off]   (T-D1: extra mesh pak after meshes.osk, e.g. the LOD
 //            blocks with v1.5 levels; with --mesh-lod-px they use their levels unless --lodblk-off)
+//            [--pak P]...   (any mesh or texture pak mounted after textures.osk, in the runtime's mount order, the last
+//            one wins: e.g. actors_static.osk + actors_static_tex.osk, whose copies the game uses over meshes/textures)
 //            [--no-tree-lod] [--no-watr]   (v1.4 landscape data: tree LOD billboards, WATR water parameters)
 //            [--no-tree-fade]   (T-GLITCH3: foliage near-camera opacity fade off, A/B)
 //            [--grass [--grass-spacing U] [--grass-radius U]]   (v1.4 OSKG procedural grass, reference expansion)
@@ -1427,6 +1429,7 @@ int main(int argc, char **argv) {
     std::string data = "/Users/jwalr/OpenSK-Vita-data", out = "view.png", weather = "SkyrimClearFF";
     std::string atsolid_out, atsolid_in;
     std::vector<std::string> mesh_overlays; // T-D1 --mesh-overlay (repeatable, the last one wins)
+    std::vector<std::string> late_pak_paths; // --pak: mounted after textures.osk (repeatable, the last one wins)
     Camera cam{};
     cam.w = 960; cam.h = 544;
     float yaw_deg = 0, pitch_deg = -10, fov_deg = 65.f;
@@ -1468,6 +1471,7 @@ int main(int argc, char **argv) {
         else if (a == "--no-lod") vw.opt.lod = false;
         else if (a == "--mesh-lod-px") vw.opt.mesh_lod_px = (float)atof(next());
         else if (a == "--mesh-overlay") mesh_overlays.push_back(next());  // T-D1: extra mesh pak mounted after meshes.osk
+        else if (a == "--pak") late_pak_paths.push_back(next());          // extra pak mounted after textures.osk
         else if (a == "--lodblk-off") vw.opt.lodblk_lod = false; // T-D1
         else if (a == "--vs-legacy") vw.opt.vs_legacy = true;
         else if (a == "--no-tree-fade") vw.opt.tree_near_fade = false;
@@ -1513,13 +1517,19 @@ int main(int argc, char **argv) {
         overlays.push_back(std::make_unique<PakView>());
         if (!overlays.back()->open(o)) overlays.pop_back();
     }
-    std::printf("paks: world=%d meshes=%d textures=%d overlays=%zu\n", hw, hm, ht, overlays.size());
+    std::vector<std::unique_ptr<PakView>> late_paks;
+    for (const std::string &o : late_pak_paths) {
+        late_paks.push_back(std::make_unique<PakView>());
+        if (!late_paks.back()->open(o)) late_paks.pop_back();
+    }
+    std::printf("paks: world=%d meshes=%d textures=%d overlays=%zu late=%zu\n", hw, hm, ht, overlays.size(), late_paks.size());
     if (hw) vw.paks.paks.push_back(&world);
     if (worlds[0].open(data + "/world_whiterun.osk")) vw.paks.paks.push_back(&worlds[0]);  // slice data set: the city
     if (worlds[1].open(data + "/worlds.osk")) vw.paks.paks.push_back(&worlds[1]);          // whole game: child worlds
     if (hm) vw.paks.paks.push_back(&meshes);
     for (auto &o : overlays) vw.paks.paks.push_back(o.get());
     if (ht) vw.paks.paks.push_back(&textures);
+    for (auto &o : late_paks) vw.paks.paks.push_back(o.get());
     if (!hw) { std::fprintf(stderr, "no world pak\n"); return 1; }
     PakView snow_pak;
     if (snow && snow_pak.open(data + "/snow.osk")) {
@@ -1547,6 +1557,7 @@ int main(int argc, char **argv) {
         for (u32 i = 0; i < h->entry_count; i++) {
             // the runtime (resource.c at_solid_patch) ignores an entry whose mounted mesh entry differs: so does this
             const OskPakEntry *me = nullptr;
+            for (size_t o = late_paks.size(); !me && o-- > 0;) me = late_paks[o]->find(e[i].mesh_key);
             for (size_t o = overlays.size(); !me && o-- > 0;) me = overlays[o]->find(e[i].mesh_key);
             if (!me && hm) me = meshes.find(e[i].mesh_key);
             if (!me || me->offset != e[i].src_offset || me->size != e[i].src_size) { stale++; continue; }
@@ -1560,6 +1571,7 @@ int main(int argc, char **argv) {
         std::vector<PakView *> mp;
         if (hm) mp.push_back(&meshes);
         for (auto &o : overlays) mp.push_back(o.get());
+        for (auto &o : late_paks) mp.push_back(o.get());
         return atsolid_scan(vw, mp, atsolid_out);
     }
 
