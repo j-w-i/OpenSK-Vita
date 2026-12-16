@@ -68,6 +68,12 @@ if(WIN32 AND NOT VITA)
     message(FATAL_ERROR "windres failed on compat/win32/utf8_manifest.rc")
   endif()
   string(APPEND CMAKE_EXE_LINKER_FLAGS " \"${OSK_BINMODE_O}\" \"${OSK_MANIFEST_O}\"")
+  # Link the MinGW runtime and zlib statically, so a natively built .exe runs without the
+  # toolchain's DLLs (the cross toolchain file already does this).
+  if(MINGW)
+    string(APPEND CMAKE_EXE_LINKER_FLAGS " -static -static-libgcc -static-libstdc++")
+    set(ZLIB_USE_STATIC_LIBS ON) # FindZLIB would otherwise pick libz.dll.a
+  endif()
 endif()
 # Build id recorded in benchmark summaries and the GPU matrix (P0). Generated on every build (cmake/build_id.cmake):
 # a configure-time id went stale between re-configures and mislabelled HARDWARE run 3.
