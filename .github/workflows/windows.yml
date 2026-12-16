@@ -34,7 +34,10 @@ jobs:
       - name: Build (converters, osk-view, tests)
         run: cmake --preset host && cmake --build --preset host
       - name: Host tests
-        run: ctest --preset host -j 4 --timeout 600
+        # some tests write to /tmp, which a Windows program reads as \tmp on the current drive
+        run: |
+          mkdir -p "$(cygpath -u "$(cygpath -w "$PWD" | cut -c1-2)")/tmp"
+          ctest --preset host -j 4 --timeout 600
       - name: Converters start
         run: |
           set -e

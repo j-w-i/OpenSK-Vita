@@ -390,7 +390,7 @@ static void test_tool(const char *tool) {
         w.add(mkey(0), OSK_ASSET_MESH, mesh.data(), mesh.size());
         CHECK(w.finish());
     }
-    CHECK_EQ(std::system((std::string("'") + tool + "' --out '" + out + "' '" + in + "' > /dev/null").c_str()), 0);
+    CHECK_EQ(test_run({tool, "--out", out, in}, true), 0);
     OskPak *pak = osk_pak_mount(out.c_str());
     const OskPakEntry *e = pak ? osk_pak_find(pak, osk_actorlod_key(mkey(0))) : nullptr;
     CHECK(e != nullptr);

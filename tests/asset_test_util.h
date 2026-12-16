@@ -5,7 +5,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
+#include <system_error>
 #include <vector>
 #include <unistd.h>
 
@@ -31,6 +33,31 @@ static int g_failures = 0;
             g_failures++;                                                                           \
         }                                                                                           \
     } while (0)
+
+// Runs a program (args[0]) and returns the shell's result: 0 when it exited with 0. Each argument is quoted for the
+// system's shell (POSIX sh or cmd.exe); quiet sends its output to the null device.
+static inline int test_run(const std::vector<std::string> &args, bool quiet = false) {
+    std::string cmd;
+#ifdef _WIN32
+    for (const auto &a : args) cmd += (cmd.empty() ? "\"" : " \"") + a + "\"";
+    if (quiet) cmd += " >NUL 2>&1";
+    cmd = "\"" + cmd + "\"";  // cmd /c removes the outer pair
+#else
+    for (const auto &a : args) cmd += (cmd.empty() ? "'" : " '") + a + "'";
+    if (quiet) cmd += " >/dev/null 2>&1";
+#endif
+    return std::system(cmd.c_str());
+}
+
+static inline void test_mkdirs(const std::string &dir) {
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+}
+
+static inline void test_rmtree(const std::string &dir) {
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+}
 
 static inline std::string test_tmp_path(const char *name) {
     const char *t = std::getenv("TMPDIR");

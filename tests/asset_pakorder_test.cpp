@@ -39,8 +39,7 @@ int main(int argc, char **argv) {
     if (argc < 2) { std::fprintf(stderr, "usage: test_asset_pakorder OSK_PAKORDER\n"); return 2; }
     std::string tool = argv[1];
     std::string dir = test_tmp_path("pakorder/");
-    std::string mk = "mkdir -p '" + dir + "'";
-    CHECK(std::system(mk.c_str()) == 0);
+    test_mkdirs(dir);
     const u32 world = 0x3c;
     const int G = 4;
     /* world pak: index + 16 cells + terrain, written in REVERSE row order (worst case for the runtime) */
@@ -103,8 +102,7 @@ int main(int argc, char **argv) {
     write("collision.osk", cols, OSK_ASSET_COLLISION);
 
     std::string order = dir + "order.txt";
-    std::string cmd = "'" + tool + "' order --data '" + dir + "' --out '" + order + "' 2>/dev/null";
-    CHECK(std::system(cmd.c_str()) == 0);
+    CHECK(test_run({tool, "order", "--data", dir, "--out", order}, true) == 0);
     std::vector<u64> keys;
     {
         FILE *f = std::fopen(order.c_str(), "r");
@@ -135,14 +133,11 @@ int main(int argc, char **argv) {
 
     for (const char *n : {"world_tamriel.osk", "meshes.osk", "textures.osk", "collision.osk"}) {
         std::string in = dir + n, out = dir + std::string(n) + ".r2";
-        cmd = "'" + tool + "' apply '" + in + "' '" + order + "' '" + out + "' 2>/dev/null";
-        CHECK(std::system(cmd.c_str()) == 0);
-        cmd = "'" + tool + "' verify '" + in + "' '" + out + "' >/dev/null 2>&1";
-        CHECK(std::system(cmd.c_str()) == 0);
+        CHECK(test_run({tool, "apply", in, order, out}, true) == 0);
+        CHECK(test_run({tool, "verify", in, out}, true) == 0);
     }
     /* verify must catch a difference */
-    cmd = "'" + tool + "' verify '" + dir + "meshes.osk' '" + dir + "textures.osk.r2' >/dev/null 2>&1";
-    CHECK(std::system(cmd.c_str()) != 0);
+    CHECK(test_run({tool, "verify", dir + "meshes.osk", dir + "textures.osk.r2"}, true) != 0);
 
     /* engine view: mount the re-laid-out meshes, every key resolves to identical bytes; the first-use order is the
      * file order (a cell's meshes are file-adjacent) */
@@ -168,8 +163,7 @@ int main(int argc, char **argv) {
         CHECK_EQ(adjacent, pairs);
         osk_pak_unmount_all();
     }
-    cmd = "rm -rf '" + dir + "'";
-    (void)std::system(cmd.c_str());
+    test_rmtree(dir);
     if (g_failures) { std::fprintf(stderr, "%d failures\n", g_failures); return 1; }
     std::printf("asset_pakorder_test OK\n");
     return 0;

@@ -9,6 +9,9 @@
 #include <stdio.h>
 #include <sys/time.h>
 #include <time.h>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 struct OskThread {
     atomic_int in_use;
@@ -74,12 +77,37 @@ int osk_thread_join(OskThread *t)
     return result;
 }
 
+#ifdef _WIN32
+/* winpthreads' nanosleep rounds down to whole milliseconds, so a 100 us sleep became Sleep(0) and
+ * polling loops that count iterations ran out early. A high-resolution waitable timer keeps the
+ * requested length (Windows 10 1803+); older systems fall back to whole milliseconds, rounded up. */
+void osk_thread_sleep_us(u32 us)
+{
+    static __thread HANDLE timer;
+    static __thread int tried;
+    if (!tried) {
+        tried = 1;
+        timer = CreateWaitableTimerExW(NULL, NULL, 0x00000002 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */,
+                                       TIMER_ALL_ACCESS);
+    }
+    if (timer) {
+        LARGE_INTEGER due;
+        due.QuadPart = -(LONGLONG)us * 10; /* relative, 100 ns units */
+        if (SetWaitableTimer(timer, &due, 0, NULL, NULL, FALSE)) {
+            WaitForSingleObject(timer, INFINITE);
+            return;
+        }
+    }
+    Sleep(us ? (us + 999u) / 1000u : 0);
+}
+#else
 void osk_thread_sleep_us(u32 us)
 {
     struct timespec ts = { (time_t)(us / 1000000u), (long)(us % 1000000u) * 1000 };
     while (nanosleep(&ts, &ts) != 0 && errno == EINTR) {
     }
 }
+#endif
 
 void osk_thread_yield(void) { sched_yield(); }
 void osk_thread_describe(const OskThread *t, char *out, u32 cap) { (void)t; if (cap) out[0] = 0; }

@@ -17,11 +17,12 @@
 
 #undef rename
 
-/* Linked into every host program (an object library): the standard streams in binary mode like every file (binmode.o),
+/* Linked into every host program (an object library): files and the standard streams in binary mode,
  * so text the tools print or redirect is byte for byte what they print on macOS (LF, never CRLF), and UTF-8 on the
  * console. */
 __attribute__((constructor)) static void osk_win32_init(void)
 {
+    _set_fmode(_O_BINARY); /* files opened without "b" or O_BINARY: binary (binmode.o does not reach every CRT) */
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
     _setmode(_fileno(stderr), _O_BINARY);
