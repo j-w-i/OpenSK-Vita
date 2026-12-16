@@ -4,6 +4,7 @@
 #include "anim/anim.h"
 #include "anim_test.h"
 
+#include <algorithm>
 #include <cstring>
 #include <functional>
 #include <string>

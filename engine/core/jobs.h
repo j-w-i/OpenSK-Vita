@@ -20,7 +20,12 @@ typedef void (*OskJobFn)(void *arg);
 
 /* Zero-initialise before first use. Reusable after osk_jobs_wait returns. */
 typedef struct OskJobCounter {
+#if defined(__cplusplus) && !defined(__clang__) && __cplusplus <= 202002L
+    /* g++ before C++23 has no C atomics: same size and alignment (host tests that include this from C++) */
+    alignas(int) volatile int pending;
+#else
     atomic_int pending;
+#endif
 } OskJobCounter;
 
 /* `workers` is clamped to OSK_JOBS_MAX_WORKERS; 0 = everything runs on the waiting thread.

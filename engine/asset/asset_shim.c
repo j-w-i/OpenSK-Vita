@@ -30,12 +30,20 @@ static atomic_uint_fast64_t g_alloc_count;
 void *oskshim_alloc(size_t size) {
     atomic_fetch_add(&g_alloc_count, 1);
     size = OSK_ALIGN_UP(size ? size : 1, (size_t)64);
+#ifdef _WIN32
+    void *p = _aligned_malloc(size, 64);
+#else
     void *p = aligned_alloc(64, size);
+#endif
     if (p) memset(p, 0, size);
     return p;
 }
 
+#ifdef _WIN32
+void oskshim_free(void *p) { _aligned_free(p); }
+#else
 void oskshim_free(void *p) { free(p); }
+#endif
 
 u64 oskshim_alloc_count(void) { return (u64)atomic_load(&g_alloc_count); }
 

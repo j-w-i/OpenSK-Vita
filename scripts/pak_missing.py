@@ -3,7 +3,7 @@
 
     scripts/pak_missing.py LIST PAK...
 
-Used by scripts/convert_all.sh so an overlay texture pak only carries textures the game does not have yet. Missing paks
+Used by scripts/convert_all.py so an overlay texture pak only carries textures the game does not have yet. Missing paks
 are skipped. Reads only.
 """
 import os

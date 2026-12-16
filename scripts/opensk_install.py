@@ -8,15 +8,14 @@
   python3 scripts/opensk_install.py verify     read every copied file back from the Vita and compare it
   python3 scripts/opensk_install.py clean      remove test / benchmark switch files from the Vita (asks first)
 
-Options for the commands: --data DIR (Skyrim's Data folder), --out DIR (converted files), --vita /Volumes/NAME,
---no-extra-voices, --yes (do not ask). Settings are kept in ~/.opensk/installer.json.
+Options for the commands: --data DIR (Skyrim's Data folder), --out DIR (converted files), --vita /Volumes/NAME (Windows:
+--vita E:), --no-extra-voices, --yes (do not ask). Settings are kept in ~/.opensk/installer.json.
 
-Only the Python standard library is used. The converted files are made from your own copy of the game: they are for
-your own use and must never be shared.
+Runs on macOS, Windows and Linux. Only the Python standard library is used (on Windows the menu also needs the
+windows-curses package, which the Windows release carries). The converted files are made from your own copy of the
+game: they are for your own use and must never be shared.
 """
 import argparse
-import curses
-import fcntl
 import json
 import os
 import re
@@ -28,17 +27,35 @@ import threading
 import time
 from collections import deque
 
+try:
+    import curses
+except ImportError:  # Windows without windows-curses: the plain commands still work
+    curses = None
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import convert_all  # noqa: E402  (scripts/convert_all.py: Steam and ffmpeg lookup shared with the conversion)
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WINDOWS = os.name == "nt"
+EXE = convert_all.EXE
+HOST = "PC" if WINDOWS else ("Mac" if sys.platform == "darwin" else "computer")
+FILE_MANAGER = "File Explorer" if WINDOWS else ("Finder" if sys.platform == "darwin" else "the file manager")
+FFMPEG_HOW = ("winget install Gyan.FFmpeg" if WINDOWS else
+              "brew install ffmpeg" if sys.platform == "darwin" else "install ffmpeg with your package manager")
+OK_MARK, BAD_MARK = ("√", "×") if WINDOWS else ("✔", "✘")  # the Windows console fonts have these
 CONF_PATH = os.path.expanduser("~/.opensk/installer.json")
 TITLE_ID = "OSKV00001"
 VITA_DIR = "ux0:data/opensk/"
-STEAM = os.path.expanduser("~/Library/Application Support/Steam")
 NEEDED_GAME_FILES = ["Skyrim.esm", "Update.esm", "Skyrim - Meshes.bsa", "Skyrim - Textures.bsa", "Skyrim - Animations.bsa",
                      "Skyrim - Interface.bsa", "Skyrim - Misc.bsa", "Skyrim - Sounds.bsa", "Skyrim - Voices.bsa", "Update.bsa"]
 PAK_EXT = (".osk", ".oswf", ".oswz")
 # files the game keeps in its folder that are not test switches
 KEEP_ON_VITA = {"log.txt", "data_root.txt"}
-F_NOCACHE = getattr(fcntl, "F_NOCACHE", 48)
+F_NOCACHE = getattr(fcntl, "F_NOCACHE", 48) if sys.platform == "darwin" else None
 CHUNK = 4 << 20
 
 
@@ -66,11 +83,16 @@ def save_conf(c):
 
 
 def clean_path(p):
-    """A path typed or dragged into the terminal: quotes, backslash escapes, ~."""
+    """A path typed or dragged into the terminal: quotes, backslash escapes (not on Windows: there they separate
+    folders), ~. "E:" alone is the root of that drive."""
     p = p.strip()
     if len(p) >= 2 and p[0] == p[-1] and p[0] in "'\"":
         p = p[1:-1]
-    p = re.sub(r"\\(.)", r"\1", p)
+    if WINDOWS:
+        if re.match(r"^[A-Za-z]:$", p):
+            p += "\\"
+    else:
+        p = re.sub(r"\\(.)", r"\1", p)
     return os.path.abspath(os.path.expanduser(p)) if p else ""
 
 
@@ -110,19 +132,8 @@ def release_version():
 
 
 def skyrim_candidates():
-    libs = [STEAM]
-    try:
-        with open(os.path.join(STEAM, "steamapps", "libraryfolders.vdf")) as f:
-            libs += re.findall(r'"path"\s+"([^"]+)"', f.read())
-    except OSError:
-        pass
-    seen, out = set(), []
-    for lib in libs:
-        p = os.path.join(lib, "steamapps", "common", "Skyrim", "Data")
-        if p not in seen and os.path.isfile(os.path.join(p, "Skyrim.esm")):
-            seen.add(p)
-            out.append(p)
-    return out
+    """Skyrim Data folders in the Steam libraries (on Windows found through the registry)"""
+    return [p for p in convert_all.skyrim_data_candidates() if os.path.isfile(os.path.join(p, "Skyrim.esm"))]
 
 
 def check_skyrim(path):
@@ -144,17 +155,31 @@ def check_skyrim(path):
 
 
 def find_ffmpeg():
-    for c in (os.path.join(ROOT, "bin", "ffmpeg"), shutil.which("ffmpeg"), "/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"):
-        if c and os.access(c, os.X_OK):
-            return c
-    return ""
+    return convert_all.find_ffmpeg()
+
+
+def winget():
+    """winget (Windows 10 1809+ and 11) when it is there, for installing ffmpeg from the menu"""
+    return shutil.which("winget") if WINDOWS else None
+
+
+def install_ffmpeg_winget():
+    """(ok, output)"""
+    try:
+        p = subprocess.run([winget(), "install", "--exact", "--id", "Gyan.FFmpeg", "--accept-source-agreements",
+                            "--accept-package-agreements"], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace", timeout=1800)
+        text = (p.stdout + p.stderr).strip()
+        return bool(find_ffmpeg()), text
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, str(e)
 
 
 def converters_ready():
-    if os.path.isfile(os.path.join(ROOT, "bin", "osk-mesh")):
+    if os.path.isfile(os.path.join(ROOT, "bin", "osk-mesh" + EXE)):
         return True, os.path.join(ROOT, "bin")
     b = os.path.join(ROOT, "build", "host", "tools", "oskc")
-    if os.path.isfile(os.path.join(b, "osk-mesh")):
+    if os.path.isfile(os.path.join(b, "osk-mesh" + EXE)):
         return True, b
     if os.path.isfile(os.path.join(ROOT, "CMakePresets.json")):
         return True, "built on first use (cmake --preset host)"
@@ -199,8 +224,40 @@ def optional_pending(out):
     return [] if os.path.isfile(os.path.join(out, ".stages", "pvs.done")) else ["pvs"]
 
 
+def looks_like_ux0(v):
+    return os.path.isdir(os.path.join(v, "data")) and (os.path.isdir(os.path.join(v, "app"))
+                                                       or os.path.exists(os.path.join(v, "id.dat"))
+                                                       or os.path.isdir(os.path.join(v, "license")))
+
+
+def windows_drives():
+    """Drive roots worth looking at for a Vita: removable and fixed disks other than the system drive (no network,
+    CD or empty card-reader drives, which can stall or ask for a disk)."""
+    import ctypes
+    k32 = ctypes.windll.kernel32
+    k32.SetErrorMode(0x0001 | 0x8000)  # SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX: no "insert a disk" boxes
+    mask = k32.GetLogicalDrives()
+    system = os.environ.get("SystemDrive", "C:").upper()
+    out = []
+    for i in range(26):
+        if not mask & (1 << i):
+            continue
+        root = chr(65 + i) + ":\\"
+        if root[:2].upper() == system:
+            continue
+        if k32.GetDriveTypeW(ctypes.c_wchar_p(root)) in (2, 3):  # DRIVE_REMOVABLE, DRIVE_FIXED
+            out.append(root)
+    return out
+
+
 def find_vitas():
-    """Mounted volumes that look like a Vita's ux0 (VitaShell: SELECT -> USB, 'ux0:')."""
+    """Mounted volumes that look like a Vita's ux0 (VitaShell: SELECT -> USB, 'ux0:'): /Volumes/NAME on macOS, a drive
+    letter on Windows."""
+    if WINDOWS:
+        try:
+            return [v for v in windows_drives() if looks_like_ux0(v)]
+        except (OSError, AttributeError):
+            return []
     roots = ["/Volumes"]
     user = os.environ.get("USER", "")
     roots += [f"/media/{user}", f"/run/media/{user}"]
@@ -212,9 +269,7 @@ def find_vitas():
             continue
         for n in names:
             v = os.path.join(r, n)
-            if os.path.isdir(os.path.join(v, "data")) and (os.path.isdir(os.path.join(v, "app"))
-                                                            or os.path.exists(os.path.join(v, "id.dat"))
-                                                            or os.path.isdir(os.path.join(v, "license"))):
+            if looks_like_ux0(v):
                 out.append(v)
     return out
 
@@ -256,9 +311,79 @@ def same_file(a, b, size):
         return False
 
 
+class UncachedReaderWin:
+    """Windows: a file read with FILE_FLAG_NO_BUFFERING, past the system's file cache (sector-aligned reads into a
+    page-aligned buffer)."""
+
+    def __init__(self, path):
+        import ctypes
+        from ctypes import wintypes
+        self.ct, self.k32 = ctypes, ctypes.WinDLL("kernel32", use_last_error=True)
+        self.k32.CreateFileW.restype = wintypes.HANDLE
+        self.k32.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                                         wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+        self.k32.ReadFile.argtypes = [wintypes.HANDLE, wintypes.LPVOID, wintypes.DWORD,
+                                      ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID]
+        self.k32.SetFilePointerEx.argtypes = [wintypes.HANDLE, ctypes.c_longlong, wintypes.LPVOID, wintypes.DWORD]
+        self.k32.VirtualAlloc.restype = wintypes.LPVOID
+        self.k32.VirtualAlloc.argtypes = [wintypes.LPVOID, ctypes.c_size_t, wintypes.DWORD, wintypes.DWORD]
+        self.k32.VirtualFree.argtypes = [wintypes.LPVOID, ctypes.c_size_t, wintypes.DWORD]
+        self.k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        # GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING, FILE_FLAG_NO_BUFFERING | SEQUENTIAL_SCAN
+        h = self.k32.CreateFileW(os.path.abspath(path), 0x80000000, 0x3, None, 3, 0x20000000 | 0x08000000, None)
+        if h is None or h == wintypes.HANDLE(-1).value:
+            raise OSError(ctypes.get_last_error(), ctypes.FormatError(ctypes.get_last_error()), path)
+        self.h = h
+        self.buf = self.k32.VirtualAlloc(None, CHUNK, 0x3000, 0x04)  # MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE
+
+    def read(self, off):
+        """CHUNK bytes from off (a multiple of CHUNK), fewer at the end"""
+        ct = self.ct
+        if not self.k32.SetFilePointerEx(self.h, off, None, 0):
+            raise OSError(ct.get_last_error(), ct.FormatError(ct.get_last_error()))
+        got = ct.c_ulong(0)
+        if not self.k32.ReadFile(self.h, self.buf, CHUNK, ct.byref(got), None):
+            raise OSError(ct.get_last_error(), ct.FormatError(ct.get_last_error()))
+        return ct.string_at(self.buf, got.value)
+
+    def close(self):
+        self.k32.CloseHandle(self.h)
+        self.k32.VirtualFree(self.buf, 0, 0x8000)  # MEM_RELEASE
+
+
+def compare_uncached_win(card, src):
+    try:
+        a = UncachedReaderWin(card)
+    except OSError as e:
+        return f"cannot open: {e.strerror}"
+    try:
+        with open(src, "rb") as b:
+            size, want = os.path.getsize(card), os.fstat(b.fileno()).st_size
+            if size != want:
+                return f"size {size}, should be {want}"
+            off = 0
+            while off < size:
+                try:
+                    x = a.read(off)
+                except OSError as e:
+                    return f"read error near byte {off}: {e.strerror}"
+                y = b.read(CHUNK)
+                if x != y:
+                    return f"differs near byte {off}"
+                if not x:
+                    return "file ended early"
+                off += len(x)
+            return ""
+    finally:
+        a.close()
+
+
 def compare_uncached(card, src):
-    """'' when equal, else what is wrong. The card side is read past the Mac's file cache (F_NOCACHE): right after a copy
-    a plain compare would be answered from memory (scripts/verify_vita_card.py)."""
+    """'' when equal, else what is wrong. The card side is read past the computer's file cache (macOS F_NOCACHE,
+    Windows FILE_FLAG_NO_BUFFERING, Linux: the cached pages dropped first): right after a copy a plain compare would be
+    answered from memory (scripts/verify_vita_card.py)."""
+    if WINDOWS:
+        return compare_uncached_win(card, src)
     try:
         a = os.open(card, os.O_RDONLY)
     except OSError as e:
@@ -267,7 +392,10 @@ def compare_uncached(card, src):
     try:
         for fd in (a, b):
             try:
-                fcntl.fcntl(fd, F_NOCACHE, 1)
+                if F_NOCACHE is not None:
+                    fcntl.fcntl(fd, F_NOCACHE, 1)
+                elif hasattr(os, "posix_fadvise"):
+                    os.posix_fadvise(fd, 0, 0, os.POSIX_FADV_DONTNEED)
             except OSError:
                 pass
         size, want = os.fstat(a).st_size, os.fstat(b).st_size
@@ -338,8 +466,21 @@ def convert_options(conf):
     return o
 
 
+def convert_cmd(*args):
+    # -X utf8: also where the environment is ignored (Windows' embeddable Python)
+    return [sys.executable, "-X", "utf8", os.path.join(ROOT, "scripts", "convert_all.py"), *args]
+
+
+def child_env():
+    """the conversion speaks UTF-8 on every system (Windows paths with letters outside the code page)"""
+    env = dict(os.environ)
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    return env
+
+
 class ConvertJob:
-    """scripts/convert_all.sh in its own process group; its @@ lines become the state the menu draws."""
+    """scripts/convert_all.py in its own process group; its @@ lines become the state the menu draws."""
 
     def __init__(self, conf, redo=""):
         self.conf = conf
@@ -351,12 +492,12 @@ class ConvertJob:
         self.fail_log = ""
         self.t0 = time.time()
         self.stage_t0 = time.time()
-        cmd = ["bash", os.path.join(ROOT, "scripts", "convert_all.sh"), "--data", conf["data"], "--out", conf["out"]]
+        cmd = convert_cmd("--data", conf["data"], "--out", conf["out"])
         cmd += convert_options(conf)
         if redo:
             cmd += ["--redo", redo]
         try:
-            listing = subprocess.check_output(["bash", os.path.join(ROOT, "scripts", "convert_all.sh"), "--list"], text=True)
+            listing = subprocess.check_output(convert_cmd("--list"), text=True, encoding="utf-8", env=child_env())
             for line in listing.splitlines():
                 name, _, text = line.partition(" ")
                 if name == "pvs" and not conf.get("pvs", True):
@@ -364,8 +505,9 @@ class ConvertJob:
                 self.stages.append([name, text.strip(), "wait"])
         except (OSError, subprocess.CalledProcessError):
             pass
+        group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS else {"start_new_session": True})
         self.proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1,
-                                     start_new_session=True)
+                                     encoding="utf-8", errors="replace", env=child_env(), **group)
         threading.Thread(target=self._read, daemon=True).start()
 
     def _stage(self, name):
@@ -378,7 +520,7 @@ class ConvertJob:
 
     def _read(self):
         for line in self.proc.stdout:
-            line = line.rstrip("\n")
+            line = line.rstrip("\r\n")
             if line.startswith("@@ "):
                 p = line.split(" ", 5)
                 kind = p[1] if len(p) > 1 else ""
@@ -404,7 +546,10 @@ class ConvertJob:
     def cancel(self):
         if self.proc.poll() is None:
             try:
-                os.killpg(self.proc.pid, signal.SIGTERM)
+                if WINDOWS:  # the conversion and the converter it runs
+                    subprocess.run(["taskkill", "/PID", str(self.proc.pid), "/T", "/F"], capture_output=True)
+                else:
+                    os.killpg(self.proc.pid, signal.SIGTERM)
             except OSError:
                 pass
             self.result = "cancelled"
@@ -505,7 +650,8 @@ class CopyJob:
                 self._say(f"the game reads its data from {self.dest_name} (data_root.txt)")
             self.state = "verifying"
             self.done_bytes, self.total_bytes = 0, sum(sz for (s, _, _), sz in zip(todo, sizes) if s)
-            subprocess.run(["sync"], check=False)
+            if not WINDOWS:  # every file was flushed to the card (fsync) as it was copied
+                subprocess.run(["sync"], check=False)
             bad = []
             for src, dst, label in self.copied:
                 if src is None:
@@ -533,7 +679,7 @@ class CopyJob:
 
 
 class VerifyJob:
-    """Reads every converted file back from the card and compares it with the Mac's copy."""
+    """Reads every converted file back from the card and compares it with the computer's copy."""
 
     def __init__(self, conf, vol, files):
         self.conf, self.vol, self.files = conf, vol, files
@@ -587,7 +733,7 @@ def status(conf):
     ok, msg = check_skyrim(conf["data"])
     rows.append(("Skyrim data", ok, msg))
     ff = find_ffmpeg()
-    rows.append(("ffmpeg", bool(ff), ff or "not found: brew install ffmpeg (needed for music and voices)"))
+    rows.append(("ffmpeg", bool(ff), ff or f"not found: {FFMPEG_HOW} (needed for music and voices)"))
     ok, msg = converters_ready()
     rows.append(("Converters", ok, msg))
     files, problem = manifest_state(conf["out"])
@@ -599,7 +745,8 @@ def status(conf):
     else:
         rows.append(("Converted", False, f"{problem} ({conf['out']})"))
     vpk = find_vpk()
-    rows.append(("Game (VPK)", bool(vpk), vpk or "missing: build it with cmake --build --preset vita"))
+    rows.append(("Game (VPK)", bool(vpk), vpk or "missing: OpenSKVita.vpk is not next to this installer "
+                                                "(from a checkout: cmake --build --preset vita)"))
     vitas = find_vitas()
     if conf.get("vita") in vitas:
         vitas.remove(conf["vita"])
@@ -616,18 +763,19 @@ def status(conf):
 
 
 # ------------------------------------------------------------------------------------------------------------ the text interface
-INSTALL_HELP = """\
+INSTALL_HELP = f"""\
 What you need
   - A PS Vita that runs homebrew (HENkaku / h-encore / Enso) with VitaShell.
-  - Skyrim (2011) on this Mac (Steam). Special Edition does not work.
-  - ffmpeg (brew install ffmpeg) for music and voices.
-  - About 15 GB free on the Mac while converting, about 6 GB free on the Vita's memory card.
+  - Skyrim (2011) on this {HOST} (Steam). Special Edition does not work.
+  - ffmpeg ({FFMPEG_HOW}) for music and voices.
+  - About 15 GB free on the {HOST} while converting, about 6 GB free on the Vita's memory card.
 
 Steps
   1. Convert the game (menu 4). It reads your Skyrim files and never changes them. Everything the game needs takes
      about 5-10 minutes; the optional last stage (city visibility, faster walled cities) takes about 1-2 hours more.
      You can stop any time (q) and continue later; once that last stage has started you can already copy.
-  2. On the Vita open VitaShell, press SELECT and choose "ux0:" to connect it over USB. Plug the cable into the Mac.
+  2. On the Vita open VitaShell, press SELECT and choose "ux0:" to connect it over USB. Plug the cable into the
+     {HOST}{" (the Vita shows up as a drive, for example E:)" if WINDOWS else ""}.
   3. Copy to the Vita (menu 5). The VPK goes to ux0:OpenSKVita.vpk, the converted files to ux0:data/opensk/.
      Each copied file is read back from the card and checked.
   4. In VitaShell press CIRCLE to leave USB mode. Find ux0:OpenSKVita.vpk, press CROSS and install it.
@@ -739,7 +887,7 @@ class UI:
                 return default
 
     def ask(self, title, prompt, initial=""):
-        """One line of text (paste or drag a folder from Finder). Esc cancels -> None."""
+        """One line of text (paste or drag a folder from the file manager). Esc cancels -> None."""
         buf = list(initial)
         pos = len(buf)
         curses.curs_set(1)
@@ -835,7 +983,7 @@ class UI:
                 continue
             y = 3
             for label, ok, text in rows:
-                self.put(y, 3, "✔" if ok else "✘", self.G if ok else self.R)
+                self.put(y, 3, OK_MARK if ok else BAD_MARK, self.G if ok else self.R)
                 self.put(y, 5, f"{label:<12}", self.B)
                 self.put(y, 18, text, 0 if ok else self.Y)
                 y += 1
@@ -876,7 +1024,9 @@ class UI:
         if not st["Skyrim data"]:
             return "choose your Skyrim Data folder (2)."
         if not st["ffmpeg"]:
-            return "install ffmpeg (Terminal: brew install ffmpeg), then press r."
+            if winget():
+                return "install ffmpeg: choose Convert (4) and it offers to install it."
+            return f"install ffmpeg ({'Terminal: ' if sys.platform == 'darwin' else ''}{FFMPEG_HOW}), then press r."
         if not st["Converted"]:
             return "convert the game (4)."
         if not st["Game (VPK)"]:
@@ -910,8 +1060,8 @@ class UI:
         p = self.choose("Skyrim Data folder", items, "OpenSK-Vita reads Skyrim (2011) from its Data folder, the one with "
                         "Skyrim.esm and the 'Skyrim - *.bsa' archives. Nothing in it is changed.")
         if p == "__ask":
-            p = self.ask("Skyrim Data folder", "Type the path of Skyrim's Data folder, or drag the folder from Finder "
-                         "into this window.", self.conf["data"])
+            p = self.ask("Skyrim Data folder", "Type the path of Skyrim's Data folder, or drag the folder from "
+                         f"{FILE_MANAGER} into this window.", self.conf["data"])
             p = clean_path(p) if p else None
         if not p:
             return
@@ -931,7 +1081,8 @@ class UI:
             return
         p = clean_path(p)
         data = self.conf["data"]
-        if data and os.path.abspath(p).startswith(os.path.abspath(data)):
+        if data and os.path.normcase(os.path.abspath(p) + os.sep).startswith(
+                os.path.normcase(os.path.abspath(data).rstrip(os.sep) + os.sep)):
             self.message("Converted files", "That is inside the Skyrim Data folder; choose another folder.", self.Y)
             return
         self.conf["out"] = p
@@ -958,9 +1109,23 @@ class UI:
         if not ok:
             self.message("Convert", "Choose the Skyrim Data folder first (menu 2).\n\n" + msg, self.Y)
             return
+        if not find_ffmpeg() and winget():
+            if not self.confirm("ffmpeg", "ffmpeg is needed for Skyrim's music and voices. Install it now with winget "
+                                "(Windows' package manager: winget install Gyan.FFmpeg, about 100 MB)?", default=True):
+                return
+            self.frame("Installing ffmpeg")
+            self.put(4, 3, "winget install Gyan.FFmpeg … (this can take a few minutes)")
+            self.scr.refresh()
+            ok, text = install_ffmpeg_winget()
+            if not ok:
+                self.message("ffmpeg", "ffmpeg could not be installed:\n\n" + "\n".join(text.splitlines()[-12:]) +
+                             "\n\nInstall it yourself (https://www.gyan.dev/ffmpeg/builds/) and press r.", self.Y)
+                return
         if not find_ffmpeg():
-            self.message("Convert", "ffmpeg is needed for Skyrim's music and voices.\n\nIn Terminal: brew install ffmpeg\n"
-                         "(Homebrew: https://brew.sh)", self.Y)
+            how = ("In Terminal: brew install ffmpeg\n(Homebrew: https://brew.sh)" if sys.platform == "darwin" else
+                   "Windows: winget install Gyan.FFmpeg, or https://www.gyan.dev/ffmpeg/builds/" if WINDOWS else
+                   "Install ffmpeg with your package manager")
+            self.message("Convert", "ffmpeg is needed for Skyrim's music and voices.\n\n" + how, self.Y)
             return
         redo = ""
         files, _ = manifest_state(self.conf["out"])
@@ -989,8 +1154,8 @@ class UI:
             cur = next((i for i, s in enumerate(stages) if s[2] in ("run", "fail")), len(stages) - 1)
             first = max(0, min(cur - rows // 2, len(stages) - rows))
             for i, (name, text, st) in enumerate(stages[first:first + rows]):
-                mark, attr = {"done": ("✔", self.G), "skip": ("✔", self.G), "run": ("›", self.C | self.B),
-                              "fail": ("✘", self.R), "wait": ("·", curses.A_DIM)}[st]
+                mark, attr = {"done": (OK_MARK, self.G), "skip": (OK_MARK, self.G), "run": ("›", self.C | self.B),
+                              "fail": (BAD_MARK, self.R), "wait": ("·", curses.A_DIM)}[st]
                 extra = f"  {hms(time.time() - job.stage_t0)}" if st == "run" else (" (already done)" if st == "skip" else "")
                 self.put(5 + i, 3, mark, attr)
                 self.put(5 + i, 5, f"{text}{extra}", attr if st != "wait" else curses.A_DIM)
@@ -1035,9 +1200,10 @@ class UI:
         vitas = find_vitas()
         if not vitas:
             self.message("Vita", "No Vita found.\n\nOn the Vita: open VitaShell, press SELECT and choose \"ux0:\". Then "
-                         "connect it to the Mac with the USB cable. It shows up in Finder like a memory stick.\n\n"
-                         "If another volume is the Vita, type its path in the next step.", self.Y)
-            p = self.ask("Vita", "Path of the Vita's mounted ux0 (for example /Volumes/PS Vita), or Esc:")
+                         f"connect it to the {HOST} with the USB cable. It shows up in {FILE_MANAGER} like a memory "
+                         "stick.\n\nIf another drive is the Vita, type its path in the next step.", self.Y)
+            example = "E:" if WINDOWS else "/Volumes/PS Vita"
+            p = self.ask("Vita", f"Path of the Vita's mounted ux0 (for example {example}), or Esc:")
             if not p:
                 return None
             p = clean_path(p)
@@ -1133,7 +1299,8 @@ class UI:
                          f"(for example {missing[0]}). Copy to the Vita first (menu 5).", self.Y)
             return
         if not self.confirm("Check the copy", f"Read all {len(files)} files ({human(sum(files.values()))}) back from "
-                            f"{name} on the Vita and compare them with the Mac's? Over USB this takes several minutes.",
+                            f"{name} on the Vita and compare them with this {HOST}'s? Over USB this takes several "
+                            "minutes.",
                             default=True):
             return
         job = VerifyJob(self.conf, v, files)
@@ -1180,11 +1347,11 @@ def cli_convert(conf, args):
     ok, msg = check_skyrim(conf["data"])
     if not ok:
         sys.exit(f"Skyrim Data folder: {msg} (use --data)")
-    cmd = ["bash", os.path.join(ROOT, "scripts", "convert_all.sh"), "--data", conf["data"], "--out", conf["out"]]
+    cmd = convert_cmd("--data", conf["data"], "--out", conf["out"])
     cmd += convert_options(conf)
     if args.redo:
         cmd += ["--redo", args.redo]
-    sys.exit(subprocess.call(cmd))
+    sys.exit(subprocess.call(cmd, env=child_env()))
 
 
 def cli_vita(conf, args):
@@ -1192,7 +1359,8 @@ def cli_vita(conf, args):
         return clean_path(args.vita)
     v = find_vitas()
     if not v:
-        sys.exit("no Vita found: VitaShell, SELECT, ux0:, USB cable (or --vita /Volumes/NAME)")
+        sys.exit("no Vita found: VitaShell, SELECT, ux0:, USB cable (or --vita " +
+                 ("E:)" if WINDOWS else "/Volumes/NAME)"))
     return v[0]
 
 
@@ -1276,6 +1444,11 @@ def main():
     if sys.platform == "darwin" and os.path.isdir(os.path.join(ROOT, "bin")):
         subprocess.run(["xattr", "-dr", "com.apple.quarantine", ROOT], stderr=subprocess.DEVNULL, check=False)
     if args.command == "menu":
+        if curses is None:
+            print_status(conf)
+            print("\n(the menu needs the curses module: on Windows pip install windows-curses; or use: "
+                  "status | convert | copy | verify | clean)")
+            return
         if not sys.stdin.isatty() or not sys.stdout.isatty():
             print_status(conf)
             print("\n(run in a terminal for the menu, or use: status | convert | copy | verify | clean)")

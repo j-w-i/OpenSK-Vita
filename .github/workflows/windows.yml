@@ -1,0 +1,65 @@
+# Windows: the converters and host tests built natively with MinGW-w64 (MSYS2 UCRT64, the same toolchain the release
+# cross-compiles with), and the installer run with python.org's Python as the Windows release ships it. No game data.
+name: windows
+
+on:
+  push:
+    branches: [main, windows-support]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-zlib
+            mingw-w64-ucrt-x86_64-python
+      - name: Build (converters, osk-view, tests)
+        run: cmake --preset host && cmake --build --preset host
+      - name: Host tests
+        run: ctest --preset host -j 4 --timeout 600
+      - name: Converters start
+        run: |
+          set -e
+          for t in build/host/tools/oskc/osk-*.exe build/host/tools/osk-view.exe; do
+            objdump -p "$t" | grep -qE "DLL Name: (libstdc|libgcc|libwinpthread|zlib1)" && { echo "$t needs a MinGW DLL"; exit 1; }
+          done
+          ./build/host/tools/oskc/osk-bsa.exe 2>&1 | grep -qi usage
+
+  installer:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - name: windows-curses (the release carries it)
+        run: python -m pip install windows-curses==2.4.2
+      - name: Installer copy and read-back (subst drive, FILE_FLAG_NO_BUFFERING)
+        run: python -X utf8 tests/installer_copy_test.py -v
+      - name: Conversion script and installer start
+        run: |
+          python -X utf8 scripts/convert_all.py --list; if ($LASTEXITCODE -ne 0) { exit 1 }
+          # no Skyrim here: it must stop with its message and "@@ END fail"
+          $o = python -X utf8 scripts/convert_all.py --data "$env:RUNNER_TEMP\nothing" --out "$env:RUNNER_TEMP\out" 2>&1
+          if ($LASTEXITCODE -ne 1 -or -not ($o -match "no Skyrim.esm")) { $o; exit 1 }
+          python -X utf8 scripts/opensk_install.py status; if ($LASTEXITCODE -ne 0) { exit 1 }
+          python -X utf8 -c "import curses, sys; sys.path.insert(0, 'scripts'); import opensk_install"; if ($LASTEXITCODE -ne 0) { exit 1 }

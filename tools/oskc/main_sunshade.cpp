@@ -611,7 +611,7 @@ int main(int argc, char **argv) {
         for (size_t i = 0; i < worlds.size(); i++) {
             const auto to = std::filesystem::path(land_out) / std::filesystem::path(worlds[i]).filename();
             std::error_code ec;
-            if (std::filesystem::exists(to) || !std::filesystem::copy_file(worlds[i], to, ec)) { std::fprintf(stderr, "error: cannot write %s\n", to.c_str()); return 1; }
+            if (std::filesystem::exists(to) || !std::filesystem::copy_file(worlds[i], to, ec)) { std::fprintf(stderr, "error: cannot write %s\n", to.string().c_str()); return 1; }
             f[i].open(to, std::ios::in | std::ios::out | std::ios::binary);
         }
         u32 n = 0;

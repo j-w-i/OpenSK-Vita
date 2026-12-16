@@ -27,10 +27,21 @@ struct MockGpu {
     std::vector<u32> created_textures_first_mip;
 
     static MockGpu *self(void *u) { return (MockGpu *)u; }
+    static void mock_free(void *p) {
+#ifdef _WIN32
+        _aligned_free(p);
+#else
+        std::free(p);
+#endif
+    }
     void *alloc(u32 type, u32 size, void **cookie) {
         alloc_calls++;
         if (used_bytes + size > limit_bytes) return nullptr;
+#ifdef _WIN32
+        u8 *m = (u8 *)_aligned_malloc(OSK_ALIGN_UP(size, 16u), 16);
+#else
         u8 *m = (u8 *)std::aligned_alloc(16, OSK_ALIGN_UP(size, 16u));
+#endif
         std::memset(m, 0xCD, size);
         used_bytes += size;
         *cookie = m;
@@ -42,7 +53,7 @@ struct MockGpu {
         auto it = allocs.find(cookie);
         if (it == allocs.end()) { errors++; return; }
         used_bytes -= it->second.size;
-        std::free(it->second.mem);
+        mock_free(it->second.mem);
         allocs.erase(it);
     }
     bool take(u32 type, void *cookie, MockAlloc &out) {
@@ -57,7 +68,7 @@ struct MockGpu {
         auto it = live[type].find(h);
         if (it == live[type].end()) { errors++; return; }
         used_bytes -= it->second.size;
-        std::free(it->second.mem);
+        mock_free(it->second.mem);
         live[type].erase(it);
         destroyed[type].push_back(h);
         mesh_tex.erase(h);
@@ -117,8 +128,8 @@ struct MockGpu {
         api.terrain_destroy = [](void *u, OskGpuMesh t) { self(u)->destroy(OSK_RES_TERRAIN, t); };
     }
     ~MockGpu() {
-        for (auto &a : allocs) std::free(a.second.mem);
-        for (auto &l : live) for (auto &a : l) std::free(a.second.mem);
+        for (auto &a : allocs) mock_free(a.second.mem);
+        for (auto &l : live) for (auto &a : l) mock_free(a.second.mem);
     }
     OskResGpuExt ext() {
         OskResGpuExt e{};

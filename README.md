@@ -72,7 +72,7 @@ cmake --build --preset vita
 ## Convert the game
 
 The converter detects English or German game text automatically. If both are installed, it uses English; run
-`scripts/convert_all.sh --lang German` to select German. Changing languages rebuilds previously completed stages.
+`scripts/convert_all.py --lang German` to select German. Changing languages rebuilds previously completed stages.
 `Skyrim - VoicesExtra.bsa` is optional when it is absent from your installation.
 
 **Just want to play?** Download a release and follow [docs/INSTALL.md](docs/INSTALL.md): the installer converts your
@@ -82,11 +82,14 @@ From a checkout, the same installer runs from source (it builds the converters f
 
 ```sh
 python3 scripts/opensk_install.py            # menus: convert, copy to the Vita, check the card
-scripts/convert_all.sh --data "<Skyrim>/Data" # everything, into ~/OpenSK-Vita-install (--help lists the options)
+python3 scripts/convert_all.py --data "<Skyrim>/Data" # everything, into ~/OpenSK-Vita-install (--help lists the options)
 ```
 
-`convert_all.sh` makes every file the game loads, in stages it can resume; `--list` shows them and `--redo NAME`
-makes one again. `scripts/make_release.sh` builds the VPK and the macOS release zip.
+`convert_all.py` (macOS, Windows, Linux; `convert_all.sh` still works and calls it) makes every file the game loads,
+in stages it can resume; `--list` shows them and `--redo NAME` makes one again. `scripts/make_release.sh` builds the
+VPK and the macOS and Windows release zips; the Windows converters are cross-compiled with MinGW-w64
+(`brew install mingw-w64`, toolchain file `cmake/mingw-w64-x86_64.cmake`), or built on Windows in MSYS2 UCRT64 with
+`cmake --preset host` (`.github/workflows/windows.yml` does that on every push).
 
 The older `scripts/build_data.sh` (Riverwood and Whiterun, into `~/OpenSK-Vita-data`) and `scripts/build_data_full.sh`
 (the whole world, into `~/OpenSK-Vita-data-full`) still work for development.

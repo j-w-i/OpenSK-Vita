@@ -6,4 +6,7 @@ if(Python3_Interpreter_FOUND)
   set_tests_properties(infra_bench_compare PROPERTIES TIMEOUT 60)
   add_test(NAME convert_language_test
     COMMAND ${Python3_EXECUTABLE} ${OSK_ROOT}/tests/convert_language_test.py)
+  add_test(NAME installer_copy_test
+    COMMAND ${Python3_EXECUTABLE} ${OSK_ROOT}/tests/installer_copy_test.py)
+  set_tests_properties(installer_copy_test PROPERTIES TIMEOUT 300)
 endif()

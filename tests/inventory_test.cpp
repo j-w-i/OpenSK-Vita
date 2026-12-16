@@ -6,6 +6,7 @@
 #include <common/pak_writer.h>
 
 #include <chrono>
+#include <cmath>
 #include <map>
 
 #include <osk/actors.h>

@@ -41,6 +41,34 @@ else()
 endif()
 
 add_compile_options(-Wall -Wextra -Wno-unused-parameter)
+
+# Windows host build (MinGW-w64; cross from macOS/Linux with cmake/mingw-w64-x86_64.cmake, or natively in MSYS2): the
+# POSIX calls the host tools use come from compat/win32, force-included so the code itself stays POSIX. Every program
+# opens files in binary mode (binmode.o) and runs with UTF-8 paths (the manifest).
+if(WIN32 AND NOT VITA)
+  set(OSK_WIN32_COMPAT ${OSK_ROOT}/compat/win32)
+  add_compile_options("SHELL:-include ${OSK_WIN32_COMPAT}/osk_win32_compat.h")
+  add_compile_definitions(_USE_MATH_DEFINES WIN32_LEAN_AND_MEAN NOMINMAX)
+  include_directories(BEFORE ${OSK_WIN32_COMPAT}/include)
+  add_library(osk_win32_compat OBJECT ${OSK_WIN32_COMPAT}/osk_win32_compat.c)
+  link_libraries(osk_win32_compat)
+  execute_process(COMMAND ${CMAKE_C_COMPILER} -print-file-name=binmode.o OUTPUT_VARIABLE OSK_BINMODE_O
+    OUTPUT_STRIP_TRAILING_WHITESPACE)
+  if(NOT IS_ABSOLUTE "${OSK_BINMODE_O}" OR NOT EXISTS "${OSK_BINMODE_O}")
+    message(FATAL_ERROR "binmode.o not found (${OSK_BINMODE_O}): is this MinGW-w64?")
+  endif()
+  if(NOT CMAKE_RC_COMPILER)
+    find_program(CMAKE_RC_COMPILER NAMES windres x86_64-w64-mingw32-windres REQUIRED)
+  endif()
+  set(OSK_MANIFEST_O ${CMAKE_BINARY_DIR}/generated/utf8_manifest.o)
+  file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/generated)
+  execute_process(COMMAND ${CMAKE_RC_COMPILER} -I ${OSK_WIN32_COMPAT} ${OSK_WIN32_COMPAT}/utf8_manifest.rc
+    -O coff -o ${OSK_MANIFEST_O} RESULT_VARIABLE rc_result)
+  if(NOT rc_result EQUAL 0)
+    message(FATAL_ERROR "windres failed on compat/win32/utf8_manifest.rc")
+  endif()
+  string(APPEND CMAKE_EXE_LINKER_FLAGS " \"${OSK_BINMODE_O}\" \"${OSK_MANIFEST_O}\"")
+endif()
 # Build id recorded in benchmark summaries and the GPU matrix (P0). Generated on every build (cmake/build_id.cmake):
 # a configure-time id went stale between re-configures and mislabelled HARDWARE run 3.
 set(OSK_BUILD_ID_H ${CMAKE_BINARY_DIR}/generated/osk_build_id.h)

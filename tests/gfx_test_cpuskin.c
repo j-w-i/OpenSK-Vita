@@ -305,7 +305,7 @@ static void test_actor_pl_cull(void) {
     W[3] = -1800.0f; W[7] = 500.0f;
     CHECK(osk_actor_pl_sphere_hit(npc_sphere, W, lights, 2) == 1);
     /* NULL world matrix (identity at origin): misses light at x=1000, hits light at x=400 */
-    const f32 near_light[1][8] = {{400.0f, 0.0f, 0.0f, 200.0f, 1, 1, 1, 0}};
+    const f32 near_light[1][9] = {{400.0f, 0.0f, 0.0f, 200.0f, 1, 1, 1, 0}};
     CHECK(osk_actor_pl_sphere_hit(npc_sphere, NULL, lights, 2) == 0);
     CHECK(osk_actor_pl_sphere_hit(npc_sphere, NULL, near_light, 1) == 1);
     printf("HOST test_actor_pl_cull: OK\n");

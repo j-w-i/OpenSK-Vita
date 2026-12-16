@@ -4,12 +4,14 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPT = ROOT / 'scripts/convert_all.sh'
+SCRIPT = ROOT / 'scripts/convert_all.py'
 
+@unittest.skipIf(os.name == 'nt', 'the converter stubs are shell scripts')
 class ConvertLanguageTest(unittest.TestCase):
     def test_detection_selection_and_resume(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -38,7 +40,7 @@ fi
             stub.chmod(0o755)
             for name in names:
                 (bins / name).symlink_to(stub)
-            cmd = ['bash', str(SCRIPT), '--data', str(data), '--out', str(out), '--bin', str(bins), '--only', 'records']
+            cmd = [sys.executable, str(SCRIPT), '--data', str(data), '--out', str(out), '--bin', str(bins), '--only', 'records']
             def run(*extra):
                 return subprocess.run(cmd + list(extra), text=True, capture_output=True, check=True).stdout
             self.assertIn('language     German', run())

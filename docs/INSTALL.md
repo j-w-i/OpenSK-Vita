@@ -15,20 +15,26 @@ are for your own use and must never be shared.
 |---|---|
 | A PS Vita | that runs homebrew (HENkaku, h-encore or Enso) with [VitaShell](https://github.com/TheOfficialFloW/VitaShell) |
 | Memory card | about **5 GB free** (4 GB without the extra voices) |
-| A Mac | macOS 12 or newer, Apple silicon or Intel, about **15 GB free** while converting (about 6 GB after) |
+| A computer | a **Mac** (macOS 12 or newer, Apple silicon or Intel) or a **Windows PC** (Windows 10 or 11, 64-bit), with about **15 GB free** while converting (about 6 GB after) |
 | Skyrim | the **2011** game (Legendary Edition data), installed with Steam. Skyrim Special Edition does **not** work |
-| ffmpeg | for Skyrim's music and voices: `brew install ffmpeg` ([Homebrew](https://brew.sh)) |
-| Python 3 | comes with the Xcode command line tools: `xcode-select --install` |
+| ffmpeg | for Skyrim's music and voices. Mac: `brew install ffmpeg` ([Homebrew](https://brew.sh)). Windows: the installer offers to install it (`winget install Gyan.FFmpeg`) |
+| Python 3 | Mac: comes with the Xcode command line tools (`xcode-select --install`). Windows: included in the download |
 | A USB cable | to copy the files to the Vita |
 
-Only the Mac converts. Windows and Linux are not supported yet.
+Linux is not packaged yet; from a checkout the same tools run there too (see the README).
 
 ## Install
 
-1. Unzip `OpenSK-Vita-<version>-macos.zip`.
-2. Start the installer: double-click **Install OpenSK-Vita.command**. If macOS refuses ("unidentified developer"),
-   right-click it, choose **Open**, then **Open** again. Or, in Terminal, in that folder: `sh opensk-install`.
-3. The installer's first screen shows what is ready (✔) and what is missing (✘), and suggests the next step.
+1. Unzip `OpenSK-Vita-<version>-macos.zip` (Mac) or `OpenSK-Vita-<version>-windows.zip` (Windows: right-click it,
+   **Extract All…**).
+2. Start the installer.
+   - **Mac:** double-click **Install OpenSK-Vita.command**. If macOS refuses ("unidentified developer"), right-click
+     it, choose **Open**, then **Open** again. Or, in Terminal, in that folder: `sh opensk-install`.
+   - **Windows:** double-click **Install OpenSK-Vita.bat**. If Windows shows "Windows protected your PC", choose
+     **More info**, then **Run anyway** (the programs are not signed). If your antivirus holds back a file from `bin\`,
+     allow it: the converters only read your Skyrim folder and write the output folder.
+3. The installer's first screen shows what is ready (✔, on Windows √) and what is missing (✘, on Windows ×), and
+   suggests the next step.
 
    ```
     OpenSK-Vita installer                                              0.1.0 (abc1234)
@@ -43,15 +49,16 @@ Only the Mac converts. Windows and Linux are not supported yet.
     Next: convert the game (4).
    ```
 
-4. **Convert the game** (menu 4). The installer finds Skyrim in Steam's folder; if it is somewhere else, choose
-   it with menu 2 (you can drag the folder from Finder into the window). Converting reads your Skyrim files and
-   never changes them. Everything the game needs takes about 5–10 minutes on an Apple silicon Mac. The last stage,
+4. **Convert the game** (menu 4). The installer finds Skyrim in Steam's libraries; if it is somewhere else, choose
+   it with menu 2 (you can drag the folder from Finder or File Explorer into the window). On Windows, if ffmpeg is
+   missing, Convert offers to install it with winget. Converting reads your Skyrim files and never changes them.
+   Everything the game needs takes about 5–10 minutes on an Apple silicon Mac or a recent PC. The last stage,
    the walled cities' precomputed visibility, is optional and takes about 1–2 hours more (Settings: City visibility;
    the game runs without it, a little slower in the cities). Press `q` to stop; choosing Convert again continues
    where it stopped. Once the last stage has started you can stop and copy to the Vita, and let it finish another
    time.
-5. **Connect the Vita**: open VitaShell, press **SELECT**, choose **ux0:** and plug the USB cable into the Mac. The
-   Vita's memory card shows up in Finder.
+5. **Connect the Vita**: open VitaShell, press **SELECT**, choose **ux0:** and plug the USB cable into the computer.
+   The Vita's memory card shows up in Finder (Mac) or as a drive such as `E:` in File Explorer (Windows).
 6. **Copy to the Vita** (menu 5). The VPK goes to `ux0:OpenSKVita.vpk`, the converted files (about 4.5 GB) to
    `ux0:data/opensk/`. Files that are already there and the same are skipped. Every copied file is read back from
    the card and compared, so a bad copy is found before you start the game.
@@ -62,7 +69,8 @@ Only the Mac converts. Windows and Linux are not supported yet.
 
 ## Updating
 
-Unzip the new release and start its installer. It remembers your settings (`~/.opensk/installer.json`).
+Unzip the new release and start its installer. It remembers your settings (`~/.opensk/installer.json`; on Windows
+`C:\Users\<you>\.opensk\installer.json`).
 
 - **Convert** again and choose "Convert everything again": a new release may convert things differently. Finished
   stages are only skipped while their files are complete.
@@ -75,17 +83,18 @@ Your saves (`ux0:data/opensk/saves/`) are never touched.
 
 ## Without the menu
 
-Every step also runs as a command (`sh opensk-install --help`):
+Every step also runs as a command (`sh opensk-install --help`; on Windows `opensk-install.bat --help` in a terminal
+in that folder):
 
 ```sh
 sh opensk-install status                     # what is ready and what is missing
 sh opensk-install convert --data "/path/to/Skyrim/Data" [--no-pvs] [--no-extra-voices]
-sh opensk-install copy [--vita "/Volumes/PS Vita"] [--update-eboot]
+sh opensk-install copy [--vita "/Volumes/PS Vita"] [--update-eboot]     # Windows: --vita E:
 sh opensk-install verify                     # read everything back from the Vita and compare
 sh opensk-install clean                      # remove test switch files and old data files from the Vita (asks first)
 ```
 
-The conversion itself is `scripts/convert_all.sh` (`--help` lists its options and stages); its logs are in
+The conversion itself is `scripts/convert_all.py` (`--help` lists its options and stages); its logs are in
 `<output folder>/logs/`.
 
 ## If something goes wrong
@@ -94,9 +103,9 @@ The conversion itself is `scripts/convert_all.sh` (`--help` lists its options an
 |---|---|
 | "no Skyrim.esm here" | Choose Skyrim's **Data** folder: the one with `Skyrim.esm` and the `Skyrim - *.bsa` files. |
 | "this is Skyrim Special Edition" | OpenSK-Vita reads the 2011 game's files only. |
-| "ffmpeg not found" | `brew install ffmpeg`, then press `r` in the installer. |
+| "ffmpeg not found" | Mac: `brew install ffmpeg`. Windows: choose Convert and let it install ffmpeg, or `winget install Gyan.FFmpeg`. Then press `r` in the installer. |
 | A conversion stage failed | The message names its log (`<output folder>/logs/<stage>.log`). Convert again to retry from that stage. |
-| No Vita found | VitaShell must be in USB mode (SELECT, ux0:). The card appears in Finder. If it has another name, type its path when asked. |
+| No Vita found | VitaShell must be in USB mode (SELECT, ux0:). The card appears in Finder, or as a drive in File Explorer. If the installer does not see it, type its path when asked (for example `/Volumes/PS Vita` or `E:`). |
 | "not enough space on the Vita" | Free space on the memory card, or turn off Extra voices (Settings) and convert again. |
 | A file "did not copy correctly" | Reconnect the cable and copy again; only the bad files are copied. Don't start the game before the check passes. |
 | The game says "app init failed" | The converted files are not where the game looks. Run "Check the copy on the Vita" (menu 6). The game reads `ux0:data/opensk/`, or the folder named in `ux0:data/opensk/data_root.txt`. |
@@ -141,3 +150,6 @@ The full list is in `CONTROLS.md`.
 ## Third-party code
 
 [meshoptimizer](https://github.com/zeux/meshoptimizer) (MIT, `licenses/meshoptimizer.md`) is built into the converters.
+The Windows download also carries [Python](https://www.python.org) (`licenses/python.txt`),
+[windows-curses](https://github.com/zephyrproject-rtos/windows-curses) (`licenses/windows-curses.txt`) and, built into
+the converters, [zlib](https://zlib.net) and the MinGW-w64 runtime (`licenses/zlib-and-mingw.txt`).
