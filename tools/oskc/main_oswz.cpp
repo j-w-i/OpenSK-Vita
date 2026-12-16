@@ -18,7 +18,7 @@ int main(int argc, char **argv) {
         std::ifstream f(argv[i], std::ios::binary);
         std::vector<u8> raw((std::istreambuf_iterator<char>(f)), {});
         std::string name = argv[i];
-        name = name.substr(name.find_last_of('/') + 1);
+        name = name.substr(name.find_last_of("/\\") + 1);
         const size_t dot = name.rfind(".oswf");
         if (raw.empty() || dot == std::string::npos) {
             fprintf(stderr, "osk-oswz: %s: no menu\n", argv[i]);

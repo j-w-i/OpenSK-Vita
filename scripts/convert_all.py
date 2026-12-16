@@ -261,6 +261,7 @@ class Converter:
 
     def call(self, args, stdout=None):
         """run a program, its output in the stage log (or stdout to a file); returns its exit code"""
+        args = [tool_path(str(a)) for a in args]  # glob/os.path add backslashes on Windows
         self.echo("+ " + " ".join(args))
         try:
             return subprocess.call(args, stdout=stdout or self.log, stderr=self.log)
@@ -270,7 +271,7 @@ class Converter:
 
     def run(self, *args, stdout=None):
         """run a converter; on failure say which one and stop the stage"""
-        args = [str(a) for a in args]
+        args = [tool_path(str(a)) for a in args]
         rc = self.call(args, stdout)
         if rc != 0:
             self.echo(f"convert_all: failed ({rc}): {' '.join(args)}")
@@ -278,7 +279,7 @@ class Converter:
 
     def run_tee(self, path, *args):
         """run a converter, its output both in the log and in a file"""
-        args = [str(a) for a in args]
+        args = [tool_path(str(a)) for a in args]  # glob/os.path add backslashes on Windows
         self.echo("+ " + " ".join(args))
         try:
             p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=self.log)

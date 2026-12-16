@@ -44,7 +44,8 @@ jobs:
           for t in build/host/tools/oskc/osk-*.exe build/host/tools/osk-view.exe; do
             objdump -p "$t" | grep -qE "DLL Name: (libstdc|libgcc|libwinpthread|zlib1)" && { echo "$t needs a MinGW DLL"; exit 1; }
           done
-          ./build/host/tools/oskc/osk-bsa.exe 2>&1 | grep -qi usage
+          out=$(./build/host/tools/oskc/osk-bsa.exe 2>&1 || true)  # no arguments: prints usage, exits 2
+          echo "$out" | grep -qi usage
 
   installer:
     runs-on: windows-latest
