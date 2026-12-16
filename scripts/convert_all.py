@@ -213,6 +213,20 @@ def find_ffmpeg():
     return ""
 
 
+def replace(src, dst):
+    """os.replace; on Windows a file just written can be held for a moment by a virus scanner or the search indexer
+    (a sharing violation), so try again for a few seconds"""
+    tries = 40 if WINDOWS else 1
+    for i in range(tries):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if i == tries - 1:
+                raise
+            time.sleep(0.25)
+
+
 def same_path(a, b):
     return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
 
@@ -288,7 +302,7 @@ class Converter:
         if not (os.path.isfile(tmp) and os.path.getsize(tmp) > 0):
             self.echo(f"convert_all: {name}.tmp was not written")
             raise StageFail(1)
-        os.replace(tmp, self.o(name))
+        replace(tmp, self.o(name))
 
     def mesh_lists(self, flag="--list"):
         args = []
@@ -327,7 +341,7 @@ class Converter:
         self.run(self.t("osk-script"), "convert", "--data", self.data, "--out", self.o("scripts.osk.tmp"))
         self.publish("scripts.osk")
         if os.path.isfile(self.o("scripts.osk.tmp_report.txt")):
-            os.replace(self.o("scripts.osk.tmp_report.txt"), self.o("scripts_report.txt"))
+            replace(self.o("scripts.osk.tmp_report.txt"), self.o("scripts_report.txt"))
 
     def stage_questai(self):
         self.run(self.t("osk-questai"), "--lang", self.lang, "--data", self.data, "--out", self.o("quest_ai.osk"))
@@ -502,8 +516,8 @@ class Converter:
         S = self.scratch("chargen")
         self.run(self.t("osk-chargen"), "--lang", self.lang, "--data", self.data, "--out", S, "--anims",
                  self.o("anims.osk"), *self.th)
-        os.replace(S + "/chargen.osk", self.o("chargen.osk"))
-        os.replace(S + "/chargen_tex.osk", self.o("chargen_tex.osk"))
+        replace(S + "/chargen.osk", self.o("chargen.osk"))
+        replace(S + "/chargen_tex.osk", self.o("chargen_tex.osk"))
         self.rmtree(S)
 
     def stage_audio(self):
@@ -511,7 +525,7 @@ class Converter:
         # sounds, music, and the voices of the Helgen / Riverwood / Whiterun quests
         self.run(self.t("osk-audio"), "--data", self.data, "--out", S, "--ffmpeg", self.ffmpeg)
         for name in sorted(os.listdir(S)):
-            os.replace(S + "/" + name, self.o(name))
+            replace(S + "/" + name, self.o(name))
         self.run(self.t("osk-soundscape"), "--data", self.data, "--out", self.out, "--music", self.o("music.osk"))
         self.rmtree(S)
 
@@ -592,7 +606,7 @@ class Converter:
         self.run(self.t("osk-oswz"), S, *sorted(glob.glob(glob.escape(S) + "/*.oswf")))
         for m in UI_MOVIES:
             for ext in (".oswf", ".oswz"):
-                os.replace(S + "/" + m + ext, self.o(m + ext))
+                replace(S + "/" + m + ext, self.o(m + ext))
         self.run(self.t("osk-skillsky"), "--data", D, "--out", self.o("skillsky.osk.tmp"))
         self.publish("skillsky.osk")
         self.run(self.t("osk-map"), "--lang", self.lang, "--data", D, "--out", self.o("map.osk.tmp"))
@@ -625,7 +639,7 @@ class Converter:
         # particle systems of the models the menus show (the magic menu's spell art)
         self.run(self.t("osk-particles"), "--data", D, "--menu", S + "/menu_missing.txt", "--out",
                  S + "/menu_particles.osk")
-        os.replace(S + "/menu_particles.osk", self.o("menu_particles.osk"))
+        replace(S + "/menu_particles.osk", self.o("menu_particles.osk"))
         self.rmtree(S)
 
     def menu_pak(self, meshes, textures, lst, *opts, only_new=False):
@@ -646,8 +660,8 @@ class Converter:
         else:
             self.run(self.t("osk-mesh"), "--outdir", d, "--data", self.data, "--variants", self.o("mesh_variants.txt"),
                      "--list", lst, "--out", mo + ".tmp", "--textures", "--tex-out", to + ".tmp", *opts, *self.th)
-        os.replace(mo + ".tmp", mo)
-        os.replace(to + ".tmp", to)
+        replace(mo + ".tmp", mo)
+        replace(to + ".tmp", to)
         self.rmtree(d)
 
     def stage_worldmap(self):
@@ -712,7 +726,7 @@ class Converter:
         for p in ("world_tamriel.osk", "interiors.osk", "meshes.osk", "textures.osk", "collision.osk"):
             self.run(self.t("osk-pakorder"), "apply", self.o(p), S + "/pak_order.txt", S + "/" + p)
             self.run(self.t("osk-pakorder"), "verify", self.o(p), S + "/" + p)
-            os.replace(S + "/" + p, self.o(p))
+            replace(S + "/" + p, self.o(p))
         self.stage_textail()
         self.rmtree(S)
 
@@ -910,7 +924,7 @@ def main(argv):
             pass
     with open(os.path.join(stages_dir, "language.tmp"), "w", newline="\n") as f:
         f.write(lang + "\n")
-    os.replace(os.path.join(stages_dir, "language.tmp"), os.path.join(stages_dir, "language"))
+    replace(os.path.join(stages_dir, "language.tmp"), os.path.join(stages_dir, "language"))
     t0 = time.time()
 
     conv = Converter({"data": tool_path(data), "out": tool_path(out), "bin": tool_path(bin_dir),
@@ -946,7 +960,7 @@ def main(argv):
             m.write("complete " + ("yes" if complete else "no") + "\n")
             for f in sorted(files):
                 m.write(f"file {f} {files[f]}\n")
-        os.replace(tmp, os.path.join(out, "opensk_manifest.txt"))
+        replace(tmp, os.path.join(out, "opensk_manifest.txt"))
 
     n = sum(1 for s in STAGES if want_stage(s))
     say(f"convert_all: Skyrim data  {data}", f"convert_all: output       {out}", f"convert_all: language     {lang}",

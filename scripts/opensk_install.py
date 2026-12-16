@@ -47,7 +47,7 @@ FILE_MANAGER = "File Explorer" if WINDOWS else ("Finder" if sys.platform == "dar
 FFMPEG_HOW = ("winget install Gyan.FFmpeg" if WINDOWS else
               "brew install ffmpeg" if sys.platform == "darwin" else "install ffmpeg with your package manager")
 OK_MARK, BAD_MARK = ("√", "×") if WINDOWS else ("✔", "✘")  # the Windows console fonts have these
-CONF_PATH = os.path.expanduser("~/.opensk/installer.json")
+CONF_PATH = os.path.join(os.path.expanduser("~"), ".opensk", "installer.json")
 TITLE_ID = "OSKV00001"
 VITA_DIR = "ux0:data/opensk/"
 NEEDED_GAME_FILES = ["Skyrim.esm", "Update.esm", "Skyrim - Meshes.bsa", "Skyrim - Textures.bsa", "Skyrim - Animations.bsa",
@@ -67,7 +67,7 @@ def load_conf():
     except (OSError, ValueError):
         c = {}
     c.setdefault("data", "")
-    c.setdefault("out", os.path.expanduser("~/OpenSK-Vita-install"))
+    c.setdefault("out", os.path.join(os.path.expanduser("~"), "OpenSK-Vita-install"))
     c.setdefault("extra_voices", True)
     c.setdefault("pvs", True)
     c.setdefault("vita", "")
