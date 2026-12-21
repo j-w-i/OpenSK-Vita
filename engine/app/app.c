@@ -13260,7 +13260,23 @@ static u32 mq_line_target(OskQuestSys *qs, OskQuestTarget *t) {
         for (u32 i = 0; i < n && !s_line.giver; i++)
             if (!mq_talked_out(g[i].ref)) s_line.giver = g[i].ref;
     }
-    if (!s_line.giver) return 0;
+    if (!s_line.giver) { /* nobody: a look at the quest's places, each once a stage, a minute there at most */
+        static struct { u32 q, n, been[24], have; int st, run; f32 till; OskMqLead l; } look;
+        const int run = osk_quest_is_running(qs, q);
+        if (look.q != q || look.st != st || look.run != run) memset(&look, 0, sizeof look), look.q = q, look.st = st, look.run = run;
+        if (MQ.since < 5.f || (look.have && s_mq_clock > look.till)) look.have = 0;
+        if (!look.have && MQ.since >= 5.f && look.n < OSK_ARRAY_COUNT(look.been) && osk_mq_lead(qs, q, look.been, look.n, &look.l)) {
+            look.been[look.n++] = look.l.ref, look.have = 1, look.till = s_mq_clock + 60.f;
+            OSK_LOGI("mq: LOOK for %s %d at %s %08x (%.0f %.0f %.0f) world %08x cell %08x", osk_quest_edid(qs, q), st, look.l.volume ? "volume" : "alias",
+                     (unsigned)look.l.ref, (double)look.l.pos[0], (double)look.l.pos[1], (double)look.l.pos[2], (unsigned)look.l.world, (unsigned)look.l.cell);
+        }
+        if (!look.have) return 0;
+        memset(t, 0, sizeof *t);
+        memcpy(t->pos, look.l.pos, 12), t->world = look.l.world, t->cell = look.l.cell;
+        t->quest = q, t->objective = 60001u, t->alias_ref = look.l.volume ? 0 : look.l.ref;
+        t->in_player_space = (u8)space_is_here(t->world, t->cell);
+        return 1;
+    }
     memset(t, 0, sizeof *t);
     if (!script_ref_place(s_line.giver, t->pos, &t->world, &t->cell)) return 0;
     t->quest = q, t->objective = 60000u, t->alias_ref = s_line.giver;
@@ -13303,9 +13319,11 @@ static void mq_frame(f32 dt) {
         static f32 none_t;
         none_t = mq_current(qs) ? 0.f : none_t + dt;
         mq_line_quest(qs);
-        for (u32 i = 0; i < k_mq_n && none_t > (s_line.giver ? 240.f : 45.f); i++) { /* (time to walk to who gives it) */
+        for (u32 i = 0; i < k_mq_n && none_t > (mq_targets(qs, (OskQuestTarget[8]){{0}}, 8) ? 300.f : 45.f); i++) { /* (time to walk to who gives it) */
             if (s_line.over >> i & 1u) continue;
             OSK_LOGW("mq: STARTS %s: it had not begun by itself", osk_quest_edid(qs, k_mq[i]));
+            static u8 tries[32];
+            if (tries[i]++ == 2) OSK_LOGW("mq: %s does not start", osk_quest_edid(qs, k_mq[i])), s_line.over |= 1u << i;
             osk_quest_start(qs, k_mq[i]);
             none_t = 0.f;
         }

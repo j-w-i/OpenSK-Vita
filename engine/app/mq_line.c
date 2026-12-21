@@ -1,6 +1,7 @@
 #include "app/mq_line.h"
 #include "dialogue/dialogue.h"
 #include "osk/records.h"
+#include "osk/records_ai.h"
 #include "osk/records_dialogue.h"
 #include "osk/records_quest.h"
 #include "osk/script.h"
@@ -128,4 +129,47 @@ u32 osk_mq_givers(OskQuestSys *qs, u32 quest, int (*skip)(void *user, u32 ref), 
         }
     }
     return n;
+}
+
+static s32 script_stage(OskQuestSys *qs, const OskScrBindForm *f, u32 quest) { /* the stage its script sets, -1 not of the quest */
+    const void *bind = osk_quest_bindings(qs);
+    const u32 n_stage = osk_script_name(osk_quest_vm(qs), "stage");
+    const OskScrBindAttach *a = (const OskScrBindAttach *)((const u8 *)bind + f->attach_off);
+    if (!script_knows(bind, f, quest)) return -1;
+    for (u32 i = 0; i < f->attach_count; i++) {
+        const OskScrBindProp *p = (const OskScrBindProp *)((const u8 *)bind + a[i].prop_off);
+        for (u32 k = 0; k < a[i].prop_count; k++) if (p[k].name == n_stage && p[k].value.type == OSK_SCR_T_INT) return p[k].value.v.i;
+    }
+    return 0;
+}
+static int seen(const u32 *been, u32 n, u32 ref) {
+    for (u32 i = 0; i < n; i++) if (been[i] == ref) return 1;
+    return 0;
+}
+int osk_mq_lead(OskQuestSys *qs, u32 quest, const u32 *been, u32 nbeen, OskMqLead *out) {
+    const OskQuestTables *t = osk_quest_tables(qs);
+    const void *bind = osk_quest_bindings(qs);
+    s32 best = 0x7FFFFFFF;
+    memset(out, 0, sizeof *out);
+    for (u32 i = 0; bind && i < row_count(t->trig); i++) {
+        const u32 ref = row_key(t->trig, i);
+        const OskScrBindForm *f = osk_script_bindings_find(bind, ref);
+        const s32 st = f && !seen(been, nbeen, ref) ? script_stage(qs, f, quest) : -1;
+        if (st < 0 || st >= best || osk_quest_ref_disabled(qs, ref) > 0 || (st > 0 && osk_quest_stage_done(qs, quest, (u32)st))) continue;
+        const OskRecTrig *g = (const OskRecTrig *)row_at(t->trig, i, sizeof *g);
+        best = st, out->ref = ref, out->volume = 1, out->world = g->cell ? 0 : g->world, out->cell = g->cell;
+        memcpy(out->pos, g->pos, 12);
+    }
+    if (out->ref) return 1;
+    const OskRecQust *q = (const OskRecQust *)osk_rec_find(t->qust, quest);
+    const OskRecQuestAlias *a = q ? (const OskRecQuestAlias *)osk_rec_list(t->qust, q->aliases, 16) : NULL;
+    for (u32 i = 0; a && i < q->aliases.count; i++) {
+        if (a[i].kind == OSK_QALIAS_LOC) continue;
+        const u32 ref = osk_quest_is_running(qs, quest) ? osk_quest_alias_ref(qs, quest, a[i].id) : a[i].resolved;
+        if (!ref || ref == 0x14u || seen(been, nbeen, ref) || osk_quest_ref_disabled(qs, ref) > 0) continue;
+        if (!osk_quest_ref_position(qs, ref, out->pos, &out->world, &out->cell)) continue;
+        out->ref = ref;
+        return 1;
+    }
+    return 0;
 }
