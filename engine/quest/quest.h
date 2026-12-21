@@ -851,6 +851,7 @@ typedef struct OskQuestStats {
     u32 aliases_filled, refs_used, values_used, presentation_calls, scenes_instant;
 } OskQuestStats;
 void osk_quest_sys_stats(const OskQuestSys *qs, OskQuestStats *out);
+void osk_quest_item_forms(OskQuestSys *qs, void (*fn)(u32 form)); /* those its values name (osk_items_set_uses) */
 /* Iterate quests that ran: returns form ids of quests with state (running or stages set), up to cap. */
 u32 osk_quest_list_touched(const OskQuestSys *qs, u32 *forms, u32 cap);
 /* Changes whenever the journal could (a quest starts, stops, completes, an objective changes, a save loads). */

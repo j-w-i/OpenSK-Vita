@@ -2,7 +2,7 @@
  * equipment -> combat stats, consumables, levelled-list loot, world item pickup and save blobs.
  *
  * Pure C11, game thread only. Fixed storage (no per-frame allocation): the player inventory holds
- * OSK_INV_PLAYER_CAP stacks, the container store OSK_CONT_MAX opened containers/corpses (12288 stacks in all, at most
+ * OSK_INV_PLAYER_CAP stacks, the container store OSK_CONT_MAX opened containers/corpses (16384 stacks in all, at most
  * OSK_CONT_STACKS in one),
  * the taken-ref set OSK_WITEMS_TAKEN_MAX refs, the pickable index OSK_WITEMS_INDEX_MAX refs of the loaded cells.
  * The only allocations are the record key columns at osk_items_init (load time).
@@ -151,6 +151,9 @@ typedef struct OskMadeItem { /* compared as bytes: clear it first */
     char name[44];       /* "" = the base's */
 } OskMadeItem;
 u32 osk_items_make(const OskMadeItem *m);   /* its form (the same thing made twice has one form); 0 = no room */
+/* With OSK_MADE_MAX made, forms no inventory, container or pile has any more are given to new things: `uses` calls fn for
+ * those the rest of the game still knows. */
+void osk_items_set_uses(void (*uses)(void (*fn)(u32 form)));
 const OskMadeItem *osk_item_made(u32 form); /* NULL = an ordinary thing */
 u32 osk_item_base(u32 form);
 void osk_item_preview(const OskMadeItem *m, OskItemInfo *out); /* what making it would give */
@@ -447,7 +450,7 @@ typedef int (*OskLootPersonFn)(u32 ref, u32 base, OskLootPerson *out);
 void osk_loot_set_person_fn(OskLootPersonFn fn);
 
 /* Container / corpse store: only contents that were opened live here; untouched containers are re-resolved. */
-#define OSK_CONT_MAX 256
+#define OSK_CONT_MAX 2048 /* (256 were full before the main quest was through, and then somebody's own chest went) */
 #define OSK_CONT_STACKS 512 /* at most; a container takes of the shared pool what it needs, inv->s moves when it grows */
 enum { OSK_CONT_KIND_CONTAINER = 0, OSK_CONT_KIND_CORPSE = 1, OSK_CONT_KIND_PILE = 2 };
 /* Sets/reads the player/encounter level used by osk_loot_open() (default 1). */
@@ -457,7 +460,7 @@ u32 osk_loot_level(void);
 typedef f32 (*OskLootGlobalFn)(u32 global_form);
 void osk_loot_set_global_fn(OskLootGlobalFn fn);
 /* Opens (resolving on first use) the contents of a container ref (base = CONT form) or a dead actor (base = NPC_).
- * Evicts LRU untouched/empty/oldest non-quest containers when full. */
+ * When full, gives up others: untouched ones, corpses, ones that fill up again; what people keep things in last. */
 int osk_loot_emptied(u32 ref); /* opened before, with nothing (left) in it */
 OskInventory *osk_loot_open(u32 ref, u32 base, u32 kind);
 OskInventory *osk_loot_open_level(u32 ref, u32 base, u32 kind, u32 level);
@@ -541,7 +544,7 @@ OskResult osk_staff_craft(const OskStaffRecipe *r);
 u32 osk_staff_enchant(u32 blank, u32 ench, u32 stone, s32 stones);
 
 /* ------------------------------------------------------------------ world items */
-#define OSK_WITEMS_TAKEN_MAX 4096
+#define OSK_WITEMS_TAKEN_MAX 16384
 #define OSK_WITEMS_INDEX_MAX 2560
 #define OSK_WITEMS_DROPPED_MAX 256
 

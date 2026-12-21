@@ -285,6 +285,10 @@ static int load_info(u32 form, OskItemInfo *o) {
     return 0;
 }
 
+void inv_items_changed(u32 form) {
+    for (u32 i = 0; i < CACHE_N; i++) if (D.cache[i].form == form) memset(&D.cache[i], 0, sizeof D.cache[i]);
+}
+
 int osk_items_get(u32 form, OskItemInfo *out) {
     const OskMadeItem *made = osk_item_made(form);
     if (made) {

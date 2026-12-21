@@ -9979,7 +9979,7 @@ typedef struct ActrDeadTrailer { u32 magic, count; } ActrDeadTrailer; /* + f32 h
 #define ACTR_TRAILER_BOUND (sizeof(ActrDeadTrailer) + DEAD_MAX * 4u + ((DEAD_MAX + 3u) & ~3u))
 
 u32 osk_actors_save_bound(void) {
-    return (u32)(sizeof(ActrHeader) + DEAD_MAX * 4 + ACTR_MAX_POS * sizeof(ActrPos) + ACTR_TRAILER_BOUND);
+    return (u32)(sizeof(ActrHeader) + DEAD_MAX * 4 + ACTR_MAX_POS * sizeof(ActrPos) + ACTR_TRAILER_BOUND + 12u + MAX_ACTORS * sizeof(ActrPos));
 }
 
 static void actr_add(ActrPos *p, u32 *n, u32 ref, u32 world, u32 cell, const f32 pos[3], f32 heading) {
@@ -9991,6 +9991,11 @@ static void actr_add(ActrPos *p, u32 *n, u32 ref, u32 world, u32 cell, const f32
     memcpy(e->pos, pos, sizeof e->pos);
     e->heading = heading;
 }
+
+/* Behind that: the living people with a schedule who were about the player, where they stood. A load puts them back there
+ * and their schedule goes on from it (they used to start at their package's place: a whole tavern moved). */
+#define ACTR_SCHED_MAGIC OSK_FOURCC('A', 'S', 'C', 'H')
+typedef struct ActrSchedTrailer { u32 magic, count; f32 hour; } ActrSchedTrailer;
 
 u32 osk_actors_save(void *buf, u32 cap) {
     static ActrPos pos[ACTR_MAX_POS]; /* ~18 KB: off the (Vita) stack; main thread only */
@@ -10022,9 +10027,19 @@ u32 osk_actors_save(void *buf, u32 cap) {
                 actr_add(pos, &np, dead[k], G.sims[si].loc.world, G.sims[si].loc.cell, G.sims[si].pos, G.sims[si].heading);
         }
     }
+    static ActrPos about[MAX_ACTORS];
+    ActrSchedTrailer st = {ACTR_SCHED_MAGIC, 0, G.hour};
+    for (u32 i = 0; G.ok && i < G.cfg.max_actors && st.count < MAX_ACTORS; i++) {
+        const Actor *a = &G.actors[i];
+        if (!a->active || a->sim < 0 || a->combat_dead) continue;
+        const int up = a->furn_state >= FS_ENTER;
+        const ActrPos p = {a->ref_id, G.loc.world, G.loc.cell, {0}, up ? a->furn_from_h : a->heading};
+        about[st.count] = p;
+        memcpy(about[st.count++].pos, up ? a->furn_from : a->pos, sizeof p.pos);
+    }
     const u32 body = (u32)(sizeof(ActrHeader) + nd * 4u + np * sizeof(ActrPos));
     const u32 tsize = nd ? (u32)(sizeof(ActrDeadTrailer) + nd * 4u + ((nd + 3u) & ~3u)) : 0u;
-    u32 need = body + tsize;
+    u32 need = body + tsize + (st.count ? (u32)(sizeof st + st.count * sizeof(ActrPos)) : 0u);
     if (!buf || cap < need) return 0;
     ActrHeader h = {ACTR_MAGIC, nd <= DEAD_OLD_MAX ? 1u : ACTR_VERSION, nd, np};
     u8 *o = (u8 *)buf;
@@ -10039,6 +10054,7 @@ u32 osk_actors_save(void *buf, u32 cap) {
         memset(q + sizeof t + nd * 4u, 0, (nd + 3u) & ~3u);
         memcpy(q + sizeof t + nd * 4u, dead_f, nd);
     }
+    if (st.count) memcpy(o + body + tsize, &st, sizeof st), memcpy(o + body + tsize + sizeof st, about, st.count * sizeof(ActrPos));
     return need;
 }
 
@@ -10104,7 +10120,7 @@ OskResult osk_actors_load(const void *data, u32 size) {
         }
     }
     { /* kill times + flags (saves without the trailer: the kill counts from the load, as before) */
-        const u64 at = sizeof h + h.dead_count * 4ull + h.pos_count * (u64)sizeof(ActrPos);
+        u64 at = sizeof h + h.dead_count * 4ull + h.pos_count * (u64)sizeof(ActrPos);
         ActrDeadTrailer t;
         if (h.dead_count && size >= at + sizeof t) {
             memcpy(&t, (const u8 *)data + at, sizeof t);
@@ -10121,6 +10137,23 @@ OskResult osk_actors_load(const void *data, u32 size) {
                     if (isfinite(hr)) G.dead_hours[idx] = hr;
                     G.dead_flags[idx] |= q[t.count * 4u + k] & (DEAD_F_UNIQUE | DEAD_F_CLEARED);
                 }
+                at += tn;
+            }
+        }
+        ActrSchedTrailer st;
+        if (G.ok && size >= at + sizeof st) {
+            memcpy(&st, (const u8 *)data + at, sizeof st);
+            at += sizeof st;
+            for (u32 k = 0; st.magic == ACTR_SCHED_MAGIC && k < st.count && k < MAX_ACTORS && size >= at + sizeof(ActrPos); k++, at += sizeof(ActrPos)) {
+                ActrPos e;
+                memcpy(&e, (const u8 *)data + at, sizeof e);
+                const s16 si = sim_index(e.ref);
+                if (si < 0 || !isfinite(e.pos[0] + e.pos[1] + e.pos[2] + e.heading + st.hour)) continue;
+                OskSimActor *sm = &G.sims[si];
+                sm->loc.world = e.world, sm->loc.cell = e.cell;
+                memcpy(sm->pos, e.pos, sizeof sm->pos);
+                sm->heading = e.heading;
+                sm->last_hour = st.hour; /* the schedule was at work there a moment ago: it sends nobody off at once */
             }
         }
     }

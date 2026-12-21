@@ -11360,6 +11360,11 @@ static void app_on_pickpocket(u32 target_ref, int success, u32 item_form, s32 co
     if (tc && !(tc->flags & OSK_CBT_F_DEAD)) cb_angers(tc);
 }
 
+static void made_uses(void (*fn)(u32 form)) { /* things of the player's making that others than the inventories know */
+    const u32 *f;
+    for (u32 i = 0, n = osk_favorites(&f); i < n; i++) fn(f[i]);
+    osk_quest_item_forms(osk_quest_app_sys(), fn);
+}
 static void items_init(void) {
     memset(&IT, 0, sizeof IT);
     osk_loot_set_extra(loot_extra);
@@ -11374,6 +11379,7 @@ static void items_init(void) {
     for (u32 i = 0; i < OSK_ARRAY_COUNT(warm); i++) ui_tab(warm[i]);
     osk_witems_set_use_fn(use_kind);
     osk_items_set_npc_look_fn(osk_actors_npc_look);
+    osk_items_set_uses(made_uses);
     osk_items_set_npc_carries_fn(osk_actors_npc_carries);
     osk_items_init();
     osk_witems_reset();
