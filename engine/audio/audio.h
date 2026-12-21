@@ -30,7 +30,7 @@ typedef u32 OskVoice; /* 0 = none */
 typedef struct OskAudioConfig {
     u32 grain;              /* output frames per buffer, multiple of 64; 0 = 512 */
     u32 memory_bytes;       /* total audio budget; 0 = 6 MiB */
-    u32 streams;            /* concurrent streams; 0 = 6 */
+    u32 streams;            /* concurrent streams; 0 = 8 */
     u32 stream_chunk_bytes; /* 0 = 16 KiB */
     u32 stream_chunks;      /* per stream; 0 = 4 */
     u32 stream_threshold;   /* payloads larger than this are streamed; 0 = 192 KiB */

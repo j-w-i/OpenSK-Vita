@@ -2,6 +2,7 @@
  * against the PC game). */
 #include "audio/soundscape.h"
 #include "audio/audio_internal.h"
+#include "audio/music.h"
 #include "core/log.h"
 #include "core/profile.h"
 #include "env/env.h"
@@ -26,16 +27,9 @@
 #define SS_MENU_FADE_OUT 0.5f     /* fMenuModeFadeOutTime:Audio */
 #define SS_DUCK_FADE_IN 1.0f      /* fNonDialogVoiceDuckingFadeIn:Audio */
 #define SS_DUCK_FADE_OUT 1.5f     /* fNonDialogVoiceDuckingFadeOut:Audio */
-#define SS_FINALE_FADE_IN 3.0f    /* fMusicFinaleCrossFadeTimeIn:Audio */
-#define SS_FINALE_FADE_OUT 6.0f   /* fMusicFinaleCrossFadeTimeOut:Audio */
 #define SS_HARD_LAND_VEL 500.0f   /* fHardLandingDamageThreshold:Audio */
-#define SS_DEFAULT_MUSIC_FADE 3.0f
 #define SS_DEFAULT_REVERB_TRANS 2.0f /* fReverbTransitionTime:Audio */
-#define SS_MAX_CANDIDATES 128
 #define SS_MAX_WATER_PTS 16
-#define SS_MUSIC_STACK_CAP 16
-
-enum { MUS_IDLE = 0, MUS_TRACK, MUS_SILENT, MUS_GAP };
 
 typedef struct Bed {
     u32 sound;      /* form id */
@@ -92,8 +86,8 @@ static struct {
     u32 cell_acoustic_count;
     const OskSscWaterSound *water_sounds;
     u32 water_sound_count;
-    const OskSscTrackLoop *track_loops;
-    u32 track_loop_count;
+    const OskSscWorld *worlds; /* OSX2, else NULL */
+    u32 world_count;
     const OskSscSoundCategory *snct;
     u32 snct_count;
     const OskSscSoundOutput *sopm;
@@ -107,7 +101,6 @@ static struct {
     u32 cached_ac_cell;      /* cached cell form_id for find_cell_acoustic */
     u32 cached_ac_aspc_idx;  /* cached acoustic space index (OSK_SSC_NONE if none) */
     f32 reverb_trans_sec;
-    u8 combat_music_override;
     OskWaterAudioPoint water_pts[SS_MAX_WATER_PTS];
     u32 water_pt_count;
     f32 water_amb_fade;
@@ -115,19 +108,10 @@ static struct {
     f32 water_last_pos[3];
 
     u64 rng;
-    /* music */
-    u32 mus_type;        /* index, OSK_SSC_NONE */
-    u32 mus_track;       /* index of the playing track (single or silent), OSK_SSC_NONE */
-    u32 mus_last;        /* last chosen entry of the type list (track index) */
-    u32 mus_order_pos;
-    u32 mus_palette;     /* palette being played, OSK_SSC_NONE */
-    u32 mus_palette_pos;
-    f32 mus_palette_time;
-    int mus_state;
-    f32 mus_timer;
-    u32 mus_played;      /* tracks played in the current type */
-    f32 mus_fade_next;   /* fade-in for the next track */
-    f32 mus_fade_out_next; /* fade-out for the outgoing track (asymmetric finale crossfade) */
+    /* music (music.h does the playing) */
+    u32 place_music;     /* the place's type, OSK_SSC_NONE */
+    u32 combat_music;    /* MUSCombat */
+    u8 fighting;
     /* ambience */
     Bed beds[SS_MAX_BEDS];
     f32 roll_timer;
@@ -214,19 +198,17 @@ int osk_soundscape_table_valid(const void *table, u32 size)
     return 1;
 }
 
+static u32 find_music_by_name(const char *edid);
+
 static void reset_state(void)
 {
-    S.mus_type = S.mus_track = S.mus_last = S.mus_palette = OSK_SSC_NONE;
-    S.mus_state = MUS_IDLE;
-    S.mus_order_pos = 0;
-    S.mus_played = 0;
+    S.place_music = OSK_SSC_NONE;
+    S.fighting = 0;
     S.cached_ac_cell = 0;
     S.cached_ac_aspc_idx = OSK_SSC_NONE;
     memset(S.beds, 0, sizeof S.beds);
     memset(S.emit, 0, sizeof S.emit);
     S.roll_timer = SS_ROLL_PERIOD * 0.5f;
-    S.mus_fade_next = SS_DEFAULT_MUSIC_FADE;
-    S.mus_fade_out_next = SS_DEFAULT_MUSIC_FADE;
     S.reverb_fade = 0.0f;
     S.reverb_sent = -1.0f;
     S.water_fade = S.menu_fade = S.duck_fade = 0.0f;
@@ -258,7 +240,6 @@ OskResult osk_soundscape_init_table(const void *table, u32 size)
     S.aspc = (const OskSscAcousticSpace *)osk_ssc_ext_section(table, size, OSK_SSC_EXT_ACOUSTIC_SPACES, &S.aspc_count);
     S.cell_acoustics = (const OskSscCellAcoustic *)osk_ssc_ext_section(table, size, OSK_SSC_EXT_CELL_ACOUSTICS, &S.cell_acoustic_count);
     S.water_sounds = (const OskSscWaterSound *)osk_ssc_ext_section(table, size, OSK_SSC_EXT_WATER_SOUNDS, &S.water_sound_count);
-    S.track_loops = (const OskSscTrackLoop *)osk_ssc_ext_section(table, size, OSK_SSC_EXT_TRACK_LOOPS, &S.track_loop_count);
     S.snct = (const OskSscSoundCategory *)osk_ssc_ext_section(table, size, OSK_SSC_EXT_SNCT, &S.snct_count);
     S.sopm = (const OskSscSoundOutput *)osk_ssc_ext_section(table, size, OSK_SSC_EXT_SOPM, &S.sopm_count);
     S.sndr_links = (const OskSscSndrLink *)osk_ssc_ext_section(table, size, OSK_SSC_EXT_SNDR_LINKS, &S.sndr_link_count);
@@ -269,6 +250,14 @@ OskResult osk_soundscape_init_table(const void *table, u32 size)
     if (!S.rng)
         S.rng = 0x9E3779B97F4A7C15ull;
     reset_state();
+    S.worlds = (const OskSscWorld *)osk_ssc_ext2_section(table, size, OSK_SSC_EXT2_WORLDS, sizeof(OskSscWorld), &S.world_count);
+    OskMusicTable mt = {.types = S.types, .tracks = S.tracks, .refs = S.refs, .type_count = S.type_count,
+                        .track_count = S.track_count, .ref_count = S.ref_count};
+    mt.loops = (const OskSscTrackLoop *)osk_ssc_ext_section(table, size, OSK_SSC_EXT_TRACK_LOOPS, &mt.loop_count);
+    mt.cues = (const OskSscMusicCues *)osk_ssc_ext2_section(table, size, OSK_SSC_EXT2_MUSIC_CUES, sizeof(OskSscMusicCues), &mt.cue_count);
+    mt.cue_times = (const f32 *)osk_ssc_ext2_section(table, size, OSK_SSC_EXT2_CUE_TIMES, sizeof(f32), &mt.cue_time_count);
+    osk_music_init(&mt, S.rng);
+    S.combat_music = find_music_by_name("MUSCombat"); /* the default object BTMS */
     S.enabled = S.tried = 1;
     S.st.enabled = 1;
     OSK_LOGI("soundscape: %u music types, %u tracks, %u regions, %u cells, %u emitters, %u footstep rows",
@@ -308,7 +297,7 @@ void osk_soundscape_preload(const char *data_root)
 void osk_soundscape_shutdown(void)
 {
     if (S.enabled) {
-        osk_audio_music_stop(0.0f);
+        osk_music_shutdown();
         for (u32 i = 0; i < SS_MAX_BEDS; i++)
             osk_audio_stop(S.beds[i].voice, 0.0f);
         for (u32 i = 0; i < SS_MAX_EMIT; i++)
@@ -331,8 +320,12 @@ void osk_soundscape_get_stats(OskSoundscapeStats *out)
 {
     *out = S.st;
     out->enabled = S.enabled;
-    out->music_type = S.mus_type < S.type_count ? S.types[S.mus_type].name : "";
-    out->music_track = S.mus_track < S.track_count ? S.tracks[S.mus_track].name : "";
+    OskMusicStats ms;
+    osk_music_get_stats(&ms);
+    out->music_type = ms.type < S.type_count ? S.types[ms.type].name : "";
+    out->music_track = ms.track < S.track_count ? S.tracks[ms.track].name : "";
+    out->music_tracks_started = ms.tracks_started;
+    out->music_silences = ms.silences;
     out->reverb_fade = S.reverb_fade;
     out->water_fade = S.water_fade;
     out->menu_fade = S.menu_fade;
@@ -421,51 +414,6 @@ static u64 hour_bit(f32 hour)
     return osk_ssc_hour_bit(hour);
 }
 
-/* ------------------------------------------------------------------ music */
-static int track_usable(u32 t, u64 hb, int depth)
-{
-    if (t >= S.track_count || depth > 3)
-        return 0;
-    const OskSscTrack *k = &S.tracks[t];
-    if (!(k->hour_mask & hb))
-        return 0;
-    if (k->type == OSK_SSC_TRK_SINGLE)
-        return k->key && !(k->flags & OSK_SSC_TRK_MISSING);
-    if (k->type == OSK_SSC_TRK_SILENT)
-        return 1;
-    for (u32 i = 0; i < k->child_count; i++) {
-        u32 c = ref_at(k->first_child + i);
-        if (c < S.track_count && S.tracks[c].type == OSK_SSC_TRK_SINGLE && track_usable(c, hb, depth + 1))
-            return 1;
-    }
-    return 0;
-}
-
-static f32 type_fade(u32 type)
-{
-    if (type >= S.type_count)
-        return SS_DEFAULT_MUSIC_FADE;
-    const OskSscMusicType *m = &S.types[type];
-    if (m->flags & OSK_SSC_MUSF_ABRUPT)
-        return 0.5f;
-    return m->fade > 0.0f ? m->fade : SS_DEFAULT_MUSIC_FADE;
-}
-
-static const OskSscTrackLoop *find_track_loop(u32 track_idx)
-{
-    if (!S.track_loops || !S.track_loop_count)
-        return NULL;
-    u32 lo = 0, hi = S.track_loop_count;
-    while (lo < hi) {
-        u32 mid = lo + (hi - lo) / 2;
-        if (S.track_loops[mid].track_index < track_idx)
-            lo = mid + 1;
-        else
-            hi = mid;
-    }
-    return lo < S.track_loop_count && S.track_loops[lo].track_index == track_idx ? &S.track_loops[lo] : NULL;
-}
-
 static const OskSscCellAcoustic *find_cell_acoustic(u32 cell_form_id)
 {
     if (!S.cell_acoustics || !S.cell_acoustic_count || !cell_form_id)
@@ -515,140 +463,9 @@ static u32 find_water_sound(u32 water_form_id)
     return S.water_sounds[0].ambient_sound;
 }
 
-/* Starts one leaf track (single or silent). Returns 1 if something started. */
-static int start_leaf(u32 t, f32 fade_in, f32 fade_out)
-{
-    const OskSscTrack *k = &S.tracks[t];
-    if (k->type == OSK_SSC_TRK_SILENT) {
-        osk_audio_music_stop(fade_out);
-        S.mus_state = MUS_SILENT;
-        S.mus_timer = k->duration > 0.0f ? k->duration : 10.0f;
-        S.mus_track = t;
-        S.st.music_silences++;
-        return 1;
-    }
-    const OskSscTrackLoop *lp = find_track_loop(t);
-    OskVoice mv;
-    if (lp && lp->loop_end_sec > lp->loop_begin_sec)
-        mv = osk_audio_music_play_looped(k->key, fade_in, fade_out, lp->loop_begin_sec, lp->loop_end_sec, lp->loop_count);
-    else
-        mv = osk_audio_music_play_ex(k->key, fade_in, fade_out, 0);
-    if (!mv)
-        return 0;
-    S.mus_state = MUS_TRACK;
-    S.mus_track = t;
-    S.mus_timer = 0.0f;
-    S.st.music_tracks_started++;
-    OSK_LOGI("soundscape: music %s / %s", S.mus_type < S.type_count ? S.types[S.mus_type].name : "-", k->name);
-    return 1;
-}
-
-/* Next child of the current palette, or 0 when the palette is done. */
-static int palette_step(u64 hb, f32 fade_in, f32 fade_out)
-{
-    const OskSscTrack *p = &S.tracks[S.mus_palette];
-    if (p->duration > 0.0f && S.mus_palette_time >= p->duration)
-        return 0;
-    while (S.mus_palette_pos < p->child_count) {
-        u32 c = ref_at(p->first_child + S.mus_palette_pos++);
-        if (c < S.track_count && S.tracks[c].type != OSK_SSC_TRK_PALETTE && track_usable(c, hb, 1) &&
-            start_leaf(c, fade_in, fade_out))
-            return 1;
-    }
-    return 0;
-}
-
-/* Skyrim-style selection [M, from the MUSC flags]: cycle types pick a random usable entry (never the same
- * one twice in a row) or the next one in order with "maintain track order"; types without "cycle" play one
- * entry, then a 20..60 s gap, then another. */
-static void next_in_type(u64 hb)
-{
-    S.mus_palette = OSK_SSC_NONE;
-    if (S.mus_type >= S.type_count) {
-        osk_audio_music_stop(S.mus_fade_out_next > 0.0f ? S.mus_fade_out_next : SS_DEFAULT_MUSIC_FADE);
-        S.mus_state = MUS_IDLE;
-        S.mus_track = OSK_SSC_NONE;
-        return;
-    }
-    const OskSscMusicType *m = &S.types[S.mus_type];
-    if (m->kind == OSK_SSC_MUS_SILENT || m->track_count == 0) {
-        osk_audio_music_stop(S.mus_fade_out_next > 0.0f ? S.mus_fade_out_next : type_fade(S.mus_type));
-        S.mus_state = MUS_IDLE;
-        S.mus_track = OSK_SSC_NONE;
-        return;
-    }
-    if (!(m->flags & OSK_SSC_MUSF_CYCLE) && S.mus_played > 0 && S.mus_state != MUS_GAP) {
-        S.mus_state = MUS_GAP;
-        S.mus_timer = 20.0f + 40.0f * rnd();
-        S.mus_track = OSK_SSC_NONE;
-        return;
-    }
-    u32 cand[SS_MAX_CANDIDATES], n = 0;
-    u32 pick = OSK_SSC_NONE;
-    if (m->flags & OSK_SSC_MUSF_KEEP_ORDER) {
-        for (u32 i = 0; i < m->track_count && pick == OSK_SSC_NONE; i++) {
-            u32 t = ref_at(m->first_track + (S.mus_order_pos + i) % m->track_count);
-            if (track_usable(t, hb, 0)) {
-                pick = t;
-                S.mus_order_pos = (S.mus_order_pos + i + 1) % m->track_count;
-            }
-        }
-    } else {
-        for (u32 i = 0; i < m->track_count && n < SS_MAX_CANDIDATES; i++) {
-            u32 t = ref_at(m->first_track + i);
-            if (track_usable(t, hb, 0))
-                cand[n++] = t;
-        }
-        if (n > 1) { /* avoid an immediate repeat */
-            u32 w = 0;
-            for (u32 i = 0; i < n; i++)
-                if (cand[i] != S.mus_last)
-                    cand[w++] = cand[i];
-            if (w)
-                n = w;
-        }
-        if (n)
-            pick = cand[(u32)(rnd() * (f32)n) % n];
-    }
-    if (pick == OSK_SSC_NONE) { /* nothing usable now (e.g. time window): retry shortly */
-        S.mus_state = MUS_GAP;
-        S.mus_timer = 15.0f;
-        S.mus_track = OSK_SSC_NONE;
-        return;
-    }
-    S.mus_last = pick;
-    S.mus_played++;
-    const f32 fade_in = S.mus_fade_next;
-    const f32 fade_out = S.mus_fade_out_next > 0.0f ? S.mus_fade_out_next : fade_in;
-    S.mus_fade_next = 1.0f;
-    S.mus_fade_out_next = 1.0f;
-    if (S.tracks[pick].type == OSK_SSC_TRK_PALETTE) {
-        S.mus_palette = pick;
-        S.mus_palette_pos = 0;
-        S.mus_palette_time = 0.0f;
-        if (palette_step(hb, fade_in, fade_out))
-            return;
-        S.mus_palette = OSK_SSC_NONE;
-    } else if (start_leaf(pick, fade_in, fade_out)) {
-        return;
-    }
-    S.mus_state = MUS_GAP; /* stream refused (all stream slots busy): retry soon */
-    S.mus_timer = 2.0f;
-}
-
-static int type_has_silence(u32 type)
-{
-    if (type >= S.type_count)
-        return 1;
-    const OskSscMusicType *m = &S.types[type];
-    for (u32 i = 0; i < m->track_count; i++) {
-        u32 t = ref_at(m->first_track + i);
-        if (t < S.track_count && S.tracks[t].type != OSK_SSC_TRK_SINGLE)
-            return 1; /* silent tracks or palettes (which carry their own silences) */
-    }
-    return 0;
-}
-
+/* ------------------------------------------------------------------ music */
+/* The original's order: the cell or its location (one field, the converter has settled it), indoors nothing more, else the
+ * region that counts most, else the world. */
 static u32 place_music(const OskSoundscapeInput *in, const OskSscCell *cell)
 {
     if (cell && cell->music_type < S.type_count)
@@ -666,41 +483,12 @@ static u32 place_music(const OskSoundscapeInput *in, const OskSscCell *cell)
         if (best != OSK_SSC_NONE)
             return best;
     }
+    for (u32 i = 0; in->world_form_id && i < S.world_count; i++)
+        if (S.worlds[i].form_id == in->world_form_id)
+            return S.worlds[i].music_type;
     if (in->world_form_id && S.h->world_music_type[0] == in->world_form_id)
         return S.h->world_music_type[1];
     return OSK_SSC_NONE;
-}
-
-static struct { u32 form[SS_MUSIC_STACK_CAP]; u32 n; } s_added; /* MUSC priority stack, oldest first */
-void osk_soundscape_music(u32 form, int add)
-{
-    if (!form) { s_added.n = 0; return; }
-    for (u32 i = 0; i < s_added.n; i++)
-        if (s_added.form[i] == form) {
-            memmove(s_added.form + i, s_added.form + i + 1, (--s_added.n - i) * sizeof s_added.form[0]);
-            break;
-        }
-    if (add && form) {
-        if (s_added.n == SS_MUSIC_STACK_CAP)
-            memmove(s_added.form, s_added.form + 1, (--s_added.n) * sizeof s_added.form[0]);
-        s_added.form[s_added.n++] = form;
-    }
-}
-void osk_soundscape_music_push(u32 form) { osk_soundscape_music(form, 1); }
-void osk_soundscape_music_pop(u32 form) { osk_soundscape_music(form, 0); }
-void osk_soundscape_set_combat_music(u8 combat_music_kind) { S.combat_music_override = combat_music_kind; }
-void osk_soundscape_set_acoustic_space(u32 aspc_form_id) { S.override_aspc_form = aspc_form_id; }
-void osk_soundscape_set_reverb_transition_time(f32 seconds)
-{
-    S.reverb_trans_sec = seconds < 0.0f ? 0.0f : (seconds > 30.0f ? 30.0f : seconds);
-    osk_audio_set_reverb_transition_time(S.reverb_trans_sec);
-}
-void osk_soundscape_set_water_points(const OskWaterAudioPoint *pts, u32 count)
-{
-    if (!pts || !count) { S.water_pt_count = 0; return; }
-    if (count > SS_MAX_WATER_PTS) count = SS_MAX_WATER_PTS;
-    memcpy(S.water_pts, pts, count * sizeof *pts);
-    S.water_pt_count = count;
 }
 
 static u32 find_music_by_name(const char *edid)
@@ -722,109 +510,89 @@ static u32 find_music_by_form(u32 form_id)
     return lo < S.type_count && S.types[lo].form_id == form_id ? lo : OSK_SSC_NONE;
 }
 
-static u32 combat_music_type(const OskSoundscapeInput *in)
+/* What scripts asked for and has not been taken back: saved with the game. */
+static struct { u32 form[OSK_SOUNDSCAPE_SCRIPT_MUSIC]; u32 n; } s_added;
+
+void osk_soundscape_music(u32 form, int add)
 {
-    u8 kind = in->combat_music_kind ? in->combat_music_kind : S.combat_music_override;
-    if (!kind && !in->in_combat)
-        return OSK_SSC_NONE;
-    if (!kind && in->in_combat)
-        kind = OSK_COMBAT_MUS_NORMAL;
-    u32 idx = OSK_SSC_NONE;
-    switch (kind) {
-    case OSK_COMBAT_MUS_DRAGON:
-        idx = find_music_by_name("MUSCombatDragon");
-        if (idx == OSK_SSC_NONE) idx = find_music_by_name("MUSCombatBossChargen");
-        if (idx == OSK_SSC_NONE) idx = find_music_by_name("MUSCombatBoss");
-        break;
-    case OSK_COMBAT_MUS_BOSS:
-        idx = find_music_by_name("MUSCombatBoss");
-        break;
-    case OSK_COMBAT_MUS_CIVILWAR:
-        idx = find_music_by_name("MUSCombatCivilWar");
-        break;
-    case OSK_COMBAT_MUS_NORMAL:
-    default:
-        idx = find_music_by_name("MUSCombat");
-        break;
+    if (!form) {
+        for (u32 i = 0; i < s_added.n; i++) {
+            const u32 t = find_music_by_form(s_added.form[i]);
+            if (t != S.place_music) osk_music_remove(t);
+        }
+        s_added.n = 0;
+        return;
     }
-    if (idx == OSK_SSC_NONE) idx = find_music_by_name("MUSCombat");
-    if (idx == OSK_SSC_NONE) {
-        for (u32 i = 0; i < S.type_count; i++)
-            if (S.types[i].kind == OSK_SSC_MUS_COMBAT) { idx = i; break; }
+    const u32 t = find_music_by_form(form);
+    for (u32 i = 0; i < s_added.n; i++)
+        if (s_added.form[i] == form) {
+            memmove(s_added.form + i, s_added.form + i + 1, (--s_added.n - i) * sizeof s_added.form[0]);
+            break;
+        }
+    if (add) {
+        /* (one that plays a single track is over soon, and must not start again after a load) */
+        if (!(t < S.type_count && (S.types[t].flags & OSK_SSC_MUSF_PLAYS_ONE))) {
+            if (s_added.n == OSK_SOUNDSCAPE_SCRIPT_MUSIC)
+                memmove(s_added.form, s_added.form + 1, (--s_added.n) * sizeof s_added.form[0]);
+            s_added.form[s_added.n++] = form;
+        }
+        osk_music_add(t);
+    } else if (t != S.place_music) {
+        osk_music_remove(t);
     }
-    return idx;
 }
 
-/* Full Skyrim LE MUSC priority stack: place music (base) + combat music + script-pushed MUSC stack.
- * Lower MUSC.priority wins; ties are broken by stack recency (most recently pushed wins). */
-static u32 desired_music(const OskSoundscapeInput *in, const OskSscCell *cell)
+u32 osk_soundscape_script_music(u32 *forms, u32 cap)
 {
-    u32 best = place_music(in, cell);
-    int best_pri = best < S.type_count ? (int)S.types[best].priority : (1 << 30);
+    const u32 n = s_added.n < cap ? s_added.n : cap;
+    memcpy(forms, s_added.form, n * sizeof forms[0]);
+    return n;
+}
 
-    const u32 cidx = combat_music_type(in);
-    if (cidx < S.type_count && (int)S.types[cidx].priority <= best_pri) {
-        best = cidx;
-        best_pri = (int)S.types[cidx].priority;
-    }
-    /* Script stack evaluated oldest -> newest so newer entries break ties via <= */
-    for (u32 k = 0; k < s_added.n; k++) {
-        u32 idx = find_music_by_form(s_added.form[k]);
-        if (idx < S.type_count && (int)S.types[idx].priority <= best_pri) {
-            best = idx;
-            best_pri = (int)S.types[idx].priority;
-        }
-    }
-    return best;
+void osk_soundscape_music_event(const char *edid)
+{
+    if (S.enabled) osk_music_add(find_music_by_name(edid));
+}
+
+int osk_soundscape_in_combat_music(void)
+{
+    OskMusicStats ms;
+    osk_music_get_stats(&ms);
+    return S.enabled && ms.type != OSK_SSC_NONE && ms.type == S.combat_music;
+}
+
+void osk_soundscape_set_acoustic_space(u32 aspc_form_id) { S.override_aspc_form = aspc_form_id; }
+void osk_soundscape_set_reverb_transition_time(f32 seconds)
+{
+    S.reverb_trans_sec = seconds < 0.0f ? 0.0f : (seconds > 30.0f ? 30.0f : seconds);
+    osk_audio_set_reverb_transition_time(S.reverb_trans_sec);
+}
+void osk_soundscape_set_water_points(const OskWaterAudioPoint *pts, u32 count)
+{
+    if (!pts || !count) { S.water_pt_count = 0; return; }
+    if (count > SS_MAX_WATER_PTS) count = SS_MAX_WATER_PTS;
+    memcpy(S.water_pts, pts, count * sizeof *pts);
+    S.water_pt_count = count;
 }
 
 static void music_update(const OskSoundscapeInput *in, const OskSscCell *cell, u64 hb)
 {
-    const u32 want = desired_music(in, cell);
-    if (want != S.mus_type) {
-        const int leaving_combat = S.mus_type < S.type_count && S.types[S.mus_type].kind == OSK_SSC_MUS_COMBAT;
-        S.mus_type = want;
-        S.mus_played = 0;
-        S.mus_order_pos = 0;
-        S.mus_last = OSK_SSC_NONE;
-        if (leaving_combat) {
-            /* Skyrim music finale asymmetric crossfade (3.0s in / 6.0s out) */
-            S.mus_fade_next = SS_FINALE_FADE_IN;
-            S.mus_fade_out_next = SS_FINALE_FADE_OUT;
-        } else {
-            S.mus_fade_next = type_fade(want);
-            S.mus_fade_out_next = S.mus_fade_next;
-        }
-        S.mus_state = MUS_IDLE;
-        S.mus_palette = OSK_SSC_NONE;
-        next_in_type(hb); /* crossfades from the old track (osk_audio_music_play_ex) or fades it out */
-        return;
+    const u32 place = place_music(in, cell);
+    if (place != S.place_music) {
+        const u32 old = S.place_music;
+        S.place_music = place;
+        int scripted = 0;
+        for (u32 i = 0; i < s_added.n; i++) scripted |= find_music_by_form(s_added.form[i]) == old;
+        if (!scripted) osk_music_remove(old);
+        osk_music_add(place);
     }
-    if (S.mus_palette != OSK_SSC_NONE)
-        S.mus_palette_time += in->dt;
-    int done = 0;
-    switch (S.mus_state) {
-    case MUS_IDLE: done = S.mus_type != OSK_SSC_NONE; break;
-    case MUS_TRACK: done = !osk_audio_is_playing(osk_audio_state ? osk_audio_state->music : 0); break;
-    case MUS_SILENT:
-    case MUS_GAP:
-        S.mus_timer -= in->dt;
-        done = S.mus_timer <= 0.0f;
-        break;
+    const u8 fighting = in->in_combat != 0;
+    if (fighting != S.fighting) {
+        S.fighting = fighting;
+        if (fighting) osk_music_add(S.combat_music);
+        else osk_music_remove(S.combat_music);
     }
-    if (!done)
-        return;
-    if (S.mus_palette != OSK_SSC_NONE && palette_step(hb, 1.0f, 1.0f))
-        return;
-    if (S.mus_state == MUS_TRACK && !type_has_silence(S.mus_type)) {
-        /* [M] types whose list has no silent track (town, tavern) still breathe between tracks */
-        S.mus_state = MUS_GAP;
-        S.mus_timer = 10.0f + 20.0f * rnd();
-        S.mus_track = OSK_SSC_NONE;
-        S.st.music_silences++;
-        return;
-    }
-    next_in_type(hb);
+    osk_music_update(in->dt, hb, in->against_dragon);
 }
 
 /* ------------------------------------------------------------------ ambience */

@@ -2668,9 +2668,7 @@ static void audio_frame(const OskFrameView *v, f32 hour, int fighting) {
                              .in_menu = osk_ui_active() || app_magic_menu_open(),
                              .in_dialogue = osk_dialogue_active(),
                              .underwater = A.player.underwater != 0};
-    if (fighting) {
-        si.combat_music_kind = cb_fighting_dragon() ? OSK_COMBAT_MUS_DRAGON : OSK_COMBAT_MUS_NORMAL;
-    }
+    si.against_dragon = fighting && cb_fighting_dragon();
     memcpy(si.player_pos, A.player.pos, sizeof si.player_pos);
     memcpy(si.player_vel, A.player.vel, sizeof si.player_vel);
     osk_soundscape_update(&si); /* music, region/weather ambience, emitters, footsteps */

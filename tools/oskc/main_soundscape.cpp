@@ -70,10 +70,10 @@ int main(int argc, char **argv) {
                   "soundscape.osk: %zu bytes in %.2f s (HOST)\n"
                   "music types %u, tracks %u (missing in music.osk %u, with non-time conditions %u)\n"
                   "regions with sound data %u, region sounds %u, weather sounds %u\n"
-                  "cells %u (with music %u, of which town policy %u), emitters %u (SOUN %u, ACTI %u, MSTT %u, LIGH %u)\n"
+                  "cells %u (with music %u, of which from the location %u) in %u worlds (with music %u), emitters %u (SOUN %u, ACTI %u, MSTT %u, LIGH %u)\n"
                   "footstep rows %u (materials falling back to default %u)\n",
                   blob.size(), secs, rep.music_types, rep.tracks, rep.tracks_missing, rep.tracks_unknown_cond,
-                  rep.regions, rep.region_sounds, rep.weather_sounds, rep.cells, rep.cells_with_music, rep.cells_town_inferred, rep.emitters,
+                  rep.regions, rep.region_sounds, rep.weather_sounds, rep.cells, rep.cells_with_music, rep.cells_music_location, rep.worlds, rep.worlds_with_music, rep.emitters,
                   rep.emitters_by_type[0], rep.emitters_by_type[1], rep.emitters_by_type[2], rep.emitters_by_type[3],
                   rep.footsteps, rep.footstep_materials_default);
     std::fputs(sum, stdout);

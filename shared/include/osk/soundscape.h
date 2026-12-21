@@ -49,7 +49,7 @@ typedef struct OskSscHeader {
     u16 version;
     u16 header_size;
     OskSscSection sec[OSK_SSC_SEC_COUNT];
-    u32 world_music_type[2]; /* world form id, music type index for exteriors without cell/region music */
+    u32 world_music_type[2]; /* before OSX2: one world's form id and music type index */
     u32 reserved[4];
 } OskSscHeader;
 OSK_STATIC_ASSERT(sizeof(OskSscHeader) == 8 + 8 * OSK_SSC_SEC_COUNT + 24, "OskSscHeader size");
@@ -88,7 +88,12 @@ typedef struct OskSscMusicType {
 OSK_STATIC_ASSERT(sizeof(OskSscMusicType) == 56, "OskSscMusicType size");
 
 enum { OSK_SSC_TRK_SINGLE = 0, OSK_SSC_TRK_SILENT = 1, OSK_SSC_TRK_PALETTE = 2 };
-enum { OSK_SSC_TRK_UNKNOWN_COND = 1u << 0, OSK_SSC_TRK_MISSING = 1u << 1 /* ANAM not in music.osk */ };
+enum {
+    OSK_SSC_TRK_UNKNOWN_COND = 1u << 0,
+    OSK_SSC_TRK_MISSING = 1u << 1,  /* ANAM not in music.osk */
+    OSK_SSC_TRK_DRAGON = 1u << 2,   /* only while the player's opponent is a dragon (CTDA 707, ActorTypeDragon) */
+    OSK_SSC_TRK_NO_DRAGON = 1u << 3 /* only while it is not */
+};
 
 typedef struct OskSscTrack {
     u64 key;          /* music.osk key of ANAM (".wav" in the record -> ".xwm"), 0 for silent/palette */
@@ -99,7 +104,7 @@ typedef struct OskSscTrack {
     u16 pad;
     f32 duration;     /* FLTV: silent length / palette length, 0 = play to end */
     f32 fade_out;     /* DNAM */
-    u32 first_child;  /* palettes: into REFS (SNAM order, null entries dropped) */
+    u32 first_child;  /* palettes: into REFS (SNAM order; OSK_SSC_NONE separates the layers that play at once) */
     u32 child_count;
     char name[24];
 } OskSscTrack;        /* 64 B */
@@ -141,14 +146,14 @@ typedef struct OskSscWeatherSound {
 
 enum { /* OskSscCell.flags */
     OSK_SSC_CELL_TOWN = 1u << 0,          /* XLCN location has keyword LocTypeTown or LocTypeCity */
-    OSK_SSC_CELL_MUSIC_INFERRED = 1u << 1 /* music_type is the engine's town policy, not the cell's XCMO */
+    OSK_SSC_CELL_MUSIC_INFERRED = 1u << 1 /* music_type is that of the location (LCTN NAM1, or a parent's) */
 };
 
 typedef struct OskSscCell {
     u32 form_id;
     u32 world;        /* 0 = interior */
     s16 grid_x, grid_y;
-    u32 music_type;   /* XCMO as an index (or the town music type, see flags), OSK_SSC_NONE */
+    u32 music_type;   /* XCMO, else the location's (see flags), as an index; OSK_SSC_NONE */
     u32 location;     /* XLCN form id, 0 = none */
     u32 flags;        /* OSK_SSC_CELL_* */
     u32 first_region; /* into REFS (XCLR, only regions with sound data) */
@@ -327,6 +332,55 @@ static inline const void *osk_ssc_ext_section(const void *payload, u32 payload_s
     if (!eh || ext_sec >= OSK_SSC_EXT_COUNT || !eh->sec[ext_sec].count) return NULL;
     if (count) *count = eh->sec[ext_sec].count;
     return (const u8 *)payload + eh->sec[ext_sec].offset;
+}
+
+/* ------------------------------------------------------------------ Second extension block ("OSX2")
+ *   OskSscHeader.reserved[3] = byte offset of OskSscExt2Header from payload start (8-byte aligned; 0 = none)
+ * New sections may be added at the end: a reader treats those beyond sec_count as empty. */
+#define OSK_SSC_EXT2_MAGIC OSK_FOURCC('O', 'S', 'X', '2')
+
+enum {
+    OSK_SSC_EXT2_MUSIC_CUES = 0, /* OskSscMusicCues[], sorted by track_index */
+    OSK_SSC_EXT2_CUE_TIMES,      /* f32[], seconds, ascending per track */
+    OSK_SSC_EXT2_WORLDS,         /* OskSscWorld[], sorted by form_id */
+    OSK_SSC_EXT2_COUNT
+};
+
+typedef struct OskSscExt2Header {
+    u32 magic;
+    u32 sec_count; /* sections present, <= OSK_SSC_EXT2_COUNT known to the writer */
+    OskSscSection sec[OSK_SSC_EXT2_COUNT]; /* offsets from payload start */
+} OskSscExt2Header;
+
+/* MUST FNAM + BNAM: where a track may be left (combat music), and the finale that ends it. */
+typedef struct OskSscMusicCues {
+    u64 finale_key; /* music.osk key, 0 = none */
+    u32 track_index;
+    u32 first_cue;  /* into OSK_SSC_EXT2_CUE_TIMES */
+    u32 cue_count;
+    u32 pad;
+} OskSscMusicCues; /* 24 B */
+OSK_STATIC_ASSERT(sizeof(OskSscMusicCues) == 24, "OskSscMusicCues size");
+
+typedef struct OskSscWorld {
+    u32 form_id;
+    u32 music_type; /* WRLD ZNAM as an index, OSK_SSC_NONE */
+} OskSscWorld;
+
+static inline const void *osk_ssc_ext2_section(const void *payload, u32 payload_size, u32 sec, u32 elem, u32 *count) {
+    const OskSscHeader *h = (const OskSscHeader *)payload;
+    if (count) *count = 0;
+    if (!h || payload_size < sizeof *h || h->reserved[3] < sizeof *h || (h->reserved[3] & 7u) ||
+        (u64)h->reserved[3] + 8 > payload_size)
+        return NULL;
+    const OskSscExt2Header *e = (const OskSscExt2Header *)((const u8 *)payload + h->reserved[3]);
+    if (e->magic != OSK_SSC_EXT2_MAGIC || sec >= e->sec_count || e->sec_count > 64u ||
+        (u64)h->reserved[3] + 8 + 8u * (u64)e->sec_count > payload_size)
+        return NULL;
+    const OskSscSection s = e->sec[sec];
+    if (!s.count || (s.offset & 3u) || (u64)s.offset + (u64)s.count * elem > payload_size) return NULL;
+    if (count) *count = s.count;
+    return (const u8 *)payload + s.offset;
 }
 
 /* Bit for an hour in [0, 24). */

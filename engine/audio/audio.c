@@ -55,7 +55,7 @@ OskResult osk_audio_init(const OskAudioConfig *cfg)
     if (!c.memory_bytes)
         c.memory_bytes = 6u * 1024 * 1024;
     if (!c.streams)
-        c.streams = 6;
+        c.streams = 8; /* music alone may take 5: a palette's three layers under a fight, whose finale fades in */
     if (!c.stream_chunk_bytes)
         c.stream_chunk_bytes = 16u * 1024;
     if (!c.stream_chunks)
