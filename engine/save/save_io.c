@@ -79,6 +79,11 @@ static int worker(void *arg) {
             scan_slots();
             break;
         case OSK_SAVE_OP_READ: {
+            const u64 want = osk_save_file_size(path);
+            if (want > IO.rcap && want < (64u << 20)) { /* a long game's: more than any before */
+                u8 *nb = (u8 *)realloc(IO.rbuf, (size_t)want);
+                if (nb) osk_mem_track(OSK_MEM_CORE, (ptrdiff_t)want - (ptrdiff_t)IO.rcap), IO.rbuf = nb, IO.rcap = (u32)want;
+            }
             s64 n = osk_save_read_file(path, IO.rbuf, IO.rcap);
             r.result = n < 0 ? (OskResult)n : OSK_OK;
             if (n >= 0) { r.data = IO.rbuf; r.size = (u32)n; }

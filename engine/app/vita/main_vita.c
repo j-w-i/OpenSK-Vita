@@ -574,6 +574,8 @@ static void rm_draw(void) {
 /* ------------------------------------------------------------------ session (U1) */
 static struct {
     u8 *img;              /* serialisation buffer */
+    u32 img_cap;          /* IMG_CAP; more once a long game needs it (image_save) */
+    u32 settings_failed;  /* writes of the settings that failed in a row: three tries */
     u8 *newgame;          /* state right after init = "New Game" */
     u32 newgame_size;
     u32 save_index;
@@ -667,6 +669,20 @@ static void apply_settings(void) {
     osk_app_apply_options(&o);
 }
 
+/* The game into S.img, which grows with it. 0 = failed. */
+static u32 image_save(const OskSaveMeta *m) {
+    for (;;) {
+        const u32 n = S.img ? osk_app_save_state(S.img, S.img_cap, m, map_extra, NULL) : 0;
+        if (n || !S.img || S.img_cap >= (32u << 20)) return n;
+        u8 *more = (u8 *)malloc(S.img_cap * 2u);
+        if (!more) return 0;
+        free(S.img);
+        S.img = more;
+        S.img_cap *= 2u;
+        OSK_LOGI("save: image buffer %u MB", (unsigned)(S.img_cap >> 20));
+    }
+}
+
 static void do_save(int slot, const OskUiContext *c) {
     if (osk_app_player_dead()) { osk_app_message("You cannot save right now."); return; }
     char label[48];
@@ -682,7 +698,7 @@ static void do_save(int slot, const OskUiContext *c) {
     m.level = sk ? sk->level : 1;
     m.flags = slot == OSK_SAVE_SLOT_QUICK ? OSK_SAVEF_QUICK : osk_save_slot_is_auto(slot) ? OSK_SAVEF_AUTO : 0;
     u64 t0 = osk_time_us();
-    u32 n = osk_app_save_state(S.img, IMG_CAP, &m, map_extra, NULL);
+    u32 n = image_save(&m);
     S.last_ser_us = (u32)(osk_time_us() - t0);
     if (!n) { osk_app_message("Save failed."); OSK_LOGW("save: the state does not fit"); return; }
     const OskResult wr = osk_save_io_write(slot, S.img, n);
@@ -739,7 +755,11 @@ static void death_frame(int route_owns_input) {
 static void handle_io(void) {
     OskSaveIoResult r;
     if (!osk_save_io_poll(&r)) return;
-    if (r.op == OSK_SAVE_OP_WRITE && r.slot != OSK_SAVE_SLOT_SETTINGS) {
+    if (r.op == OSK_SAVE_OP_WRITE && r.slot == OSK_SAVE_SLOT_SETTINGS) {
+        if (r.result == OSK_OK) S.settings_failed = 0;
+        else if (++S.settings_failed < 3u) S.settings_dirty = 1;
+        else OSK_LOGW("save: the settings could not be written (%d)", (int)r.result);
+    } else if (r.op == OSK_SAVE_OP_WRITE) {
         const int own = r.slot != OSK_SAVE_SLOT_QUICK && !osk_save_slot_is_auto(r.slot); /* made in the menu: its line says so there */
         const int full = r.result == OSK_ERR_NOMEM;
         if (own) osk_ui_message(r.result == OSK_OK ? "SAVE SUCCESSFUL" : full ? "SAVE FAILED - MEMORY CARD FULL" : "SAVE FAILED", 2.5f);
@@ -1675,6 +1695,7 @@ int main(void) {
     memset(&S, 0, sizeof S);
     S.pending_slot = S.pending_save = -1;
     S.img = (u8 *)malloc(IMG_CAP);
+    S.img_cap = S.img ? IMG_CAP : 0;
     S.newgame = (u8 *)malloc(IMG_CAP);
     osk_ui_init();
     osk_ui_set_notice(osk_app_message);
@@ -1690,7 +1711,7 @@ int main(void) {
     {
         char path[256];
         snprintf(path, sizeof path, "%ssettings.oss", SAVE_DIR);
-        s64 n = S.img ? osk_save_read_file(path, S.img, IMG_CAP) : -1; /* load time: small sync read */
+        s64 n = S.img ? osk_save_read_file(path, S.img, S.img_cap) : -1; /* load time: small sync read */
         if (n > 0 && osk_ui_settings_from_image(S.img, (u32)n)) OSK_LOGI("save: settings loaded");
         apply_settings();
     }
@@ -1755,7 +1776,7 @@ int main(void) {
         osk_app_new_game(1);
         if ((AUTO.intro_load_keep || AUTO.intro_load_exit) && S.img) {
             const char *sfile = AUTO.intro_load_exit ? SAVE_DIR_TEST "intro_exit.oss" : SAVE_DIR_TEST "intro_keep.oss";
-            s64 n = osk_save_read_file(sfile, S.img, IMG_CAP);
+            s64 n = osk_save_read_file(sfile, S.img, S.img_cap);
             if (n > 0 && apply_image(S.img, (u32)n, AUTO.intro_load_exit ? "INTRO_EXIT" : "INTRO_KEEP"))
                 OSK_LOGI("intro: loaded %s (%u bytes)", sfile, (unsigned)n);
             else {
@@ -1969,7 +1990,7 @@ int main(void) {
                         sm.name = "Prisoner";
                         sm.race = 0x13746u;
                         sm.level = 1;
-                        u32 sn = osk_app_save_state(S.img, IMG_CAP, &sm, map_extra, NULL);
+                        u32 sn = image_save(&sm);
                         if (sn) {
                             FILE *sfp = fopen(sfile, "wb");
                             if (sfp) {
@@ -2066,7 +2087,7 @@ int main(void) {
         }
         death_frame(route_owns_input || CAP.on || osk_app_combat_info()->autoplay);
         if (S.settings_dirty && !osk_save_io_busy()) {
-            u32 n = osk_ui_settings_image(S.img, IMG_CAP);
+            u32 n = osk_ui_settings_image(S.img, S.img_cap);
             if (n && osk_save_io_write(OSK_SAVE_SLOT_SETTINGS, S.img, n) == OSK_OK) S.settings_dirty = 0;
         }
 

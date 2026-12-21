@@ -28,6 +28,7 @@ typedef struct ClassRT {
     struct ClassRT *parent;
     u32 *lit; /* literal index -> string handle */
     u32 *set; /* bit per variable: a function of the class or a parent writes it (slots_written) */
+    u32 saved; /* osk_script_save: where the variables of an instance of it stand with their names, 0 = none yet */
 } ClassRT;
 
 typedef struct Instance {
@@ -136,6 +137,10 @@ struct OskScriptVM {
     const OskScrIndexHeader *ix;
     const u8 *ixb;
     OskHeap *heap;
+    OskHeap *more[8];            /* blocks of their own once it is full (vm_alloc) */
+    u8 strs_own, arrs_own;       /* ... and these two (table_grow) */
+    u8 inst_own;                 /* the instance table and object map grew: they are malloc'ed (instances_make_room) */
+    u8 full_logged;              /* FULL_*: each said once */
     size_t mem_total;
     /* classes */
     ClassRT *classes;
@@ -267,13 +272,60 @@ const char *osk_script_native_label(const OskScriptVM *vm, u32 id, char *buf, u3
 }
 
 /* ------------------------------------------------------------------------------------------------ */
+/* memory                                                                                            */
+/* ------------------------------------------------------------------------------------------------ */
+
+/* The scripts of every reference the player has come across stay, as in the original: the main quest alone leaves 3600, a
+ * whole game many times that. So nothing here has a size a long game outgrows: the heap gets further blocks, the table of
+ * instances doubles (instances_make_room). */
+#define MORE_HEAP (1u << 20)
+enum { FULL_HEAP = 1, FULL_INST = 2 };
+static void *vm_alloc(OskScriptVM *vm, size_t size) {
+    void *p = osk_heap_alloc(vm->heap, size, 0);
+    for (u32 i = 0; !p && i < OSK_ARRAY_COUNT(vm->more); i++) {
+        if (!vm->more[i]) {
+            void *mem = size < MORE_HEAP / 2 ? malloc(MORE_HEAP) : NULL;
+            vm->more[i] = mem ? osk_heap_create(mem, MORE_HEAP) : NULL; /* it starts at mem */
+            if (!vm->more[i]) { free(mem); break; }
+            vm->mem_total += MORE_HEAP;
+            osk_mem_track(OSK_MEM_SCRIPT, (ptrdiff_t)MORE_HEAP);
+            OSK_LOGI("script: heap block %u added (%u KB in all)", i + 1, (unsigned)(vm->mem_total >> 10));
+        }
+        p = osk_heap_alloc(vm->more[i], size, 0);
+    }
+    if (!p && !(vm->full_logged & FULL_HEAP)) vm->full_logged |= FULL_HEAP, OSK_LOGE("script: out of memory (%u bytes wanted)", (unsigned)size);
+    return p;
+}
+static void vm_free(OskScriptVM *vm, void *p) {
+    for (u32 i = 0; i < OSK_ARRAY_COUNT(vm->more); i++)
+        if (vm->more[i] && (uintptr_t)p - (uintptr_t)vm->more[i] < MORE_HEAP) { osk_heap_free(vm->more[i], p); return; }
+    osk_heap_free(vm->heap, p);
+}
+
+/* ------------------------------------------------------------------------------------------------ */
 /* strings / arrays                                                                                  */
 /* ------------------------------------------------------------------------------------------------ */
 
 static void gc(OskScriptVM *vm);
 
+/* Twice the size for the string or array table, when a gc() has left it more than three quarters full. 0 = it stays. */
+static int table_grow(OskScriptVM *vm, void **t, u32 *cap, u32 live, size_t row, u8 *own, const char *what) {
+    if ((u64)live * 4 < (u64)*cap * 3 || *cap >= 262144u) return 0;
+    void *n = calloc(*cap * 2u, row);
+    if (!n) return 0;
+    memcpy(n, *t, *cap * row);
+    const size_t add = *own ? *cap * row : *cap * 2u * row; /* the first one stays in the VM's block */
+    if (*own) free(*t);
+    *t = n, *own = 1, *cap *= 2u;
+    vm->mem_total += add;
+    osk_mem_track(OSK_MEM_SCRIPT, (ptrdiff_t)add);
+    OSK_LOGI("script: %s table -> %u (%u used)", what, *cap, live);
+    return 1;
+}
+
 static u32 str_slot(OskScriptVM *vm) {
     for (int pass = 0; pass < 2; pass++) {
+        if (pass || vm->no_gc) table_grow(vm, (void **)&vm->strs, &vm->cfg.max_strings, vm->strs_live, sizeof(Str), &vm->strs_own, "string");
         for (u32 n = 0; n < vm->cfg.max_strings; n++) {
             u32 i = (vm->str_free_hint + n) % vm->cfg.max_strings;
             if (!vm->strs[i].used) { vm->str_free_hint = i + 1; return i + 1; }
@@ -298,10 +350,10 @@ static u32 str_static(OskScriptVM *vm, const char *p) {
 static u32 str_new(OskScriptVM *vm, const char *p, u32 len) {
     u32 h = str_slot(vm);
     if (!h) { OSK_LOGE("script: string table full"); return 0; }
-    char *m = (char *)osk_heap_alloc(vm->heap, len + 1, 0);
+    char *m = (char *)vm_alloc(vm, len + 1);
     if (!m) {
         gc(vm);
-        m = (char *)osk_heap_alloc(vm->heap, len + 1, 0);
+        m = (char *)vm_alloc(vm, len + 1);
         if (!m) { OSK_LOGE("script: out of heap for string (%u B)", len); return 0; }
     }
     memcpy(m, p, len);
@@ -341,6 +393,7 @@ static OskScriptValue type_default(u8 type, u8 elem) {
 static u32 arr_new(OskScriptVM *vm, u8 elem, u32 len) {
     u32 slot = 0;
     for (int pass = 0; pass < 2 && !slot; pass++) {
+        if (pass || vm->no_gc) table_grow(vm, (void **)&vm->arrs, &vm->cfg.max_arrays, vm->arrs_live, sizeof(Arr), &vm->arrs_own, "array");
         for (u32 i = 0; i < vm->cfg.max_arrays; i++)
             if (!vm->arrs[i].used) { slot = i + 1; break; }
         if (!slot && pass == 0) gc(vm);
@@ -348,8 +401,8 @@ static u32 arr_new(OskScriptVM *vm, u8 elem, u32 len) {
     if (!slot) { OSK_LOGE("script: array table full"); return 0; }
     OskScriptValue *d = NULL;
     if (len) {
-        d = (OskScriptValue *)osk_heap_alloc(vm->heap, len * sizeof(OskScriptValue), 0);
-        if (!d) { gc(vm); d = (OskScriptValue *)osk_heap_alloc(vm->heap, len * sizeof(OskScriptValue), 0); }
+        d = (OskScriptValue *)vm_alloc(vm, len * sizeof(OskScriptValue));
+        if (!d) { gc(vm); d = (OskScriptValue *)vm_alloc(vm, len * sizeof(OskScriptValue)); }
         if (!d) { OSK_LOGE("script: out of heap for array"); return 0; }
         for (u32 i = 0; i < len; i++) d[i] = type_default(elem, 0);
     }
@@ -420,7 +473,7 @@ static void gc(OskScriptVM *vm) {
     for (u32 i = 0; i < vm->cfg.max_strings; i++) {
         Str *s = &vm->strs[i];
         if (s->used && s->dyn && !s->mark) {
-            osk_heap_free(vm->heap, (void *)s->p);
+            vm_free(vm, (void *)s->p);
             s->used = 0;
             s->p = NULL;
             vm->strs_live--;
@@ -429,7 +482,7 @@ static void gc(OskScriptVM *vm) {
     for (u32 i = 0; i < vm->cfg.max_arrays; i++) {
         Arr *a = &vm->arrs[i];
         if (a->used && !a->mark) {
-            if (a->data) osk_heap_free(vm->heap, a->data);
+            if (a->data) vm_free(vm, a->data);
             a->used = 0;
             a->data = NULL;
             vm->arrs_live--;
@@ -513,7 +566,7 @@ static ClassRT *load_class(OskScriptVM *vm, u32 name, int depth) {
     c->parent = parent;
     c->total_vars = (u16)(c->h->var_base + c->h->var_count);
     if (c->h->str_count) {
-        c->lit = (u32 *)osk_heap_alloc(vm->heap, c->h->str_count * sizeof(u32), 0);
+        c->lit = (u32 *)vm_alloc(vm, c->h->str_count * sizeof(u32));
         if (!c->lit) { OSK_LOGE("script: out of heap loading %s", osk_script_name_str(vm, name)); c->status = 2; return NULL; }
         const u32 *offs = (const u32 *)(c->base + c->h->str_off);
         for (u32 i = 0; i < c->h->str_count; i++) c->lit[i] = str_static(vm, (const char *)(c->base + offs[i]));
@@ -532,13 +585,13 @@ static u32 class_release(OskScriptVM *vm, ClassRT *c) {
     for (u32 i = 0; i < n; i++) {
         Str *t = c->lit[i] ? &vm->strs[c->lit[i] - 1] : NULL;
         if (!t || !t->mark) continue;
-        char *m = (char *)osk_heap_alloc(vm->heap, t->len + 1, 0);
+        char *m = (char *)vm_alloc(vm, t->len + 1);
         if (!m) {
             const u32 *offs = (const u32 *)(c->base + c->h->str_off);
             for (u32 k = 0; k < i; k++) {
                 Str *q = c->lit[k] ? &vm->strs[c->lit[k] - 1] : NULL;
                 if (!q || !q->mark) continue;
-                osk_heap_free(vm->heap, (void *)q->p);
+                vm_free(vm, (void *)q->p);
                 q->p = (const char *)(c->base + offs[k]);
                 q->dyn = 0;
             }
@@ -555,8 +608,8 @@ static u32 class_release(OskScriptVM *vm, ClassRT *c) {
         t->p = NULL;
         vm->strs_live--;
     }
-    if (c->lit) osk_heap_free(vm->heap, c->lit);
-    if (c->set) osk_heap_free(vm->heap, c->set);
+    if (c->lit) vm_free(vm, c->lit);
+    if (c->set) vm_free(vm, c->set);
     c->set = NULL;
     const u32 size = c->h->size;
     OskScrClassDir d;
@@ -715,6 +768,38 @@ static u32 *objmap_slot(OskScriptVM *vm, u32 form, u16 alias, int create) {
     return NULL;
 }
 
+/* Between runs and while a save loads (nobody holds a pointer into the table then): twice the size once `used` instances
+ * take three quarters of it. */
+#define INST_MAX 65536u
+static void instances_make_room(OskScriptVM *vm, u32 used) {
+    u32 cap = vm->inst_cap;
+    while ((u64)used * 4 >= (u64)cap * 3 && cap < INST_MAX) cap *= 2;
+    if (cap == vm->inst_cap) return;
+    u32 map = 1;
+    while (map < cap * 2) map <<= 1;
+    Instance *t = (Instance *)calloc(cap, sizeof *t);
+    u64 *key = (u64 *)calloc(map, sizeof *key);
+    u32 *val = (u32 *)calloc(map, sizeof *val);
+    if (!t || !key || !val) { /* as before: full at its old size */
+        free(t), free(key), free(val);
+        return;
+    }
+    memcpy(t, vm->inst, vm->inst_cap * sizeof *t);
+    u64 *old_key = vm->objmap_key;
+    u32 *old_val = vm->objmap_val;
+    const u32 old_map = vm->objmap_cap;
+    vm->objmap_key = key, vm->objmap_val = val, vm->objmap_cap = map;
+    for (u32 i = 0; i < old_map; i++)
+        if (old_key[i]) *objmap_slot(vm, (u32)old_key[i], (u16)(old_key[i] >> 32), 1) = old_val[i];
+    const size_t was = vm->inst_own ? vm->inst_cap * sizeof *t + old_map * 12u : 0u, now = cap * sizeof *t + map * 12u;
+    if (vm->inst_own) free(vm->inst), free(old_key), free(old_val);
+    OSK_LOGI("script: instance table %u -> %u (%u used)", vm->inst_cap, cap, vm->inst_used);
+    if (vm->inst_used == vm->inst_cap) vm->inst_free_scan = vm->inst_cap;
+    vm->inst = t, vm->inst_cap = cap, vm->inst_own = 1;
+    vm->mem_total += now - was;
+    osk_mem_track(OSK_MEM_SCRIPT, (ptrdiff_t)now - (ptrdiff_t)was);
+}
+
 static Instance *inst_get(const OskScriptVM *vm, OskScriptInst h) {
     if (!h || h > vm->inst_cap) return NULL;
     Instance *in = &vm->inst[h - 1];
@@ -789,10 +874,13 @@ OskScriptInst osk_script_instance_create(OskScriptVM *vm, u32 form_id, u16 alias
         u32 i = (vm->inst_free_scan + n) % vm->inst_cap;
         if (!vm->inst[i].cls) { idx = i; vm->inst_free_scan = i + 1; break; }
     }
-    if (idx == OSK_SCR_NONE) { OSK_LOGE("script: instance table full"); return 0; }
+    if (idx == OSK_SCR_NONE) {
+        if (!(vm->full_logged & FULL_INST)) vm->full_logged |= FULL_INST, OSK_LOGE("script: instance table full (%u)", vm->inst_cap);
+        return 0;
+    }
     OskScriptValue *vars = NULL;
     if (c->total_vars) {
-        vars = (OskScriptValue *)osk_heap_alloc(vm->heap, c->total_vars * sizeof(OskScriptValue), 0);
+        vars = (OskScriptValue *)vm_alloc(vm, c->total_vars * sizeof(OskScriptValue));
         if (!vars) { OSK_LOGE("script: out of heap for instance vars"); return 0; }
         for (ClassRT *k = c; k; k = k->parent) {
             const OskScrVar *v = (const OskScrVar *)(k->base + k->h->var_off);
@@ -801,7 +889,7 @@ OskScriptInst osk_script_instance_create(OskScriptVM *vm, u32 form_id, u16 alias
         mark_unbound(vm, c, vars);
     }
     head = objmap_slot(vm, form_id, alias, 1);
-    if (!head) { OSK_LOGE("script: object map full"); if (vars) osk_heap_free(vm->heap, vars); return 0; }
+    if (!head) { OSK_LOGE("script: object map full"); if (vars) vm_free(vm, vars); return 0; }
     Instance *in = &vm->inst[idx];
     in->cls = c;
     in->form = form_id;
@@ -1036,7 +1124,7 @@ static u32 op_dest(const u32 *ip) {
 static const u32 *slots_written(OskScriptVM *vm, ClassRT *c) {
     if (c->set || !c->total_vars) return c->set;
     const u32 bytes = ((c->total_vars + 31u) >> 5) * 4u;
-    u32 *set = (u32 *)osk_heap_alloc(vm->heap, bytes, 0);
+    u32 *set = (u32 *)vm_alloc(vm, bytes);
     if (!set) return NULL;
     memset(set, 0, bytes);
     for (const ClassRT *k = c; k; k = k->parent)
@@ -1448,12 +1536,12 @@ static void exec(OskScriptVM *vm, Stack *st, u32 sid, u64 *budget) {
             const char *s2 = str_view(vm, rd(vm, st, fr, a[2]), t2);
             u32 l1 = (u32)strlen(s1), l2 = (u32)strlen(s2);
             char tmp[512];
-            char *buf = (l1 + l2 < sizeof tmp) ? tmp : (char *)osk_heap_alloc(vm->heap, l1 + l2 + 1, 0);
+            char *buf = (l1 + l2 < sizeof tmp) ? tmp : (char *)vm_alloc(vm, l1 + l2 + 1);
             if (!buf) { rt_error(vm, fr, "strcat out of memory", OSK_SCR_NONE); wr(vm, st, fr, a[0], vstr(0)); break; }
             memcpy(buf, s1, l1);
             memcpy(buf + l1, s2, l2);
             wr(vm, st, fr, a[0], vstr(str_new(vm, buf, l1 + l2)));
-            if (buf != tmp) osk_heap_free(vm->heap, buf);
+            if (buf != tmp) vm_free(vm, buf);
             break;
         }
         case OSK_SCR_OP_CALLNATIVE:
@@ -2113,6 +2201,7 @@ u64 osk_script_run(OskScriptVM *vm, f32 dt, u32 budget_us, u64 max_instructions)
         vm->trim_at = vm->real_time + (classes_trim(vm, vm->cfg.class_budget, 8, 300) ? 1.0 : 10.0);
         vm->class_over = vm->st.class_bytes > vm->cfg.class_budget;
     }
+    instances_make_room(vm, vm->inst_used);
     wake_real(vm);
     u64 t0 = budget_us ? osk_time_us() : 0;
     vm->run_deadline = budget_us ? t0 + budget_us : 0;
@@ -2393,7 +2482,14 @@ typedef struct W {
     u8 *p;
     u32 n, cap;
     int overflow;
+    u32 *seen; /* SEEN places of strings written before, by hash (NULL: every string in full) */
 } W;
+#define SEEN 4096u
+#define STR_BEFORE 0xFFFFu /* in place of a string's length: a u32 follows, where in the blob the string stands in full */
+#define VARS_BEFORE 0x8000u /* in an instance's variable count: a u32 follows, where another instance of its class has its
+                             * variables, in the same order and with their names; here only the values */
+#define SAVE_VERSION_PLAIN OSK_SCR_VERSION /* has neither */
+#define SAVE_VERSION 2u
 
 static void w_bytes(W *w, const void *d, u32 k) {
     if (w->n + k > w->cap) { w->overflow = 1; return; }
@@ -2403,7 +2499,19 @@ static void w_bytes(W *w, const void *d, u32 k) {
 static void w_u32(W *w, u32 v) { w_bytes(w, &v, 4); }
 static void w_u16(W *w, u16 v) { w_bytes(w, &v, 2); }
 static void w_u8(W *w, u8 v) { w_bytes(w, &v, 1); }
-static void w_str(W *w, const char *s) { u16 l = (u16)strlen(s); w_u16(w, l); w_bytes(w, s, l); }
+static void w_str(W *w, const char *s) {
+    size_t n = strlen(s);
+    const u16 l = (u16)(n < STR_BEFORE ? n : STR_BEFORE - 1u);
+    if (w->seen && l > 4u) {
+        u32 *at = &w->seen[osk_scr_name_hash(s, l) % SEEN];
+        u16 k = 0;
+        if (*at) memcpy(&k, w->p + *at, 2);
+        if (*at && k == l && !memcmp(w->p + *at + 2, s, l)) { w_u16(w, STR_BEFORE); w_u32(w, *at); return; }
+        if (w->n + 2u + l <= w->cap) *at = w->n;
+    }
+    w_u16(w, l);
+    w_bytes(w, s, l);
+}
 
 /* Value encoding: u8 type, then: int/float/bool u32 raw; string: str; object: u32 form, u16 alias;
  * array: u8 elem, u32 n, values (no nested arrays in Papyrus). */
@@ -2432,7 +2540,8 @@ static int stack_extra(const Stack *st) {
 
 u32 osk_script_save(OskScriptVM *vm, void *out, u32 cap) {
     if (vm->defer_count) osk_script_flush_deferred(vm); /* T-P4: the blob has no queue: attach/run them now */
-    W w = {(u8 *)out, 0, cap, 0};
+    W w = {(u8 *)out, 0, cap, 0, (u32 *)calloc(SEEN, sizeof(u32))};
+    for (u32 i = 0; i < vm->class_cap; i++) vm->classes[i].saved = 0;
     u32 ngt = 0; /* T-QUEST2: game-time timers go to an extra 'TIMG' section, written only when there are any (saves without
                   * them keep the 3-section layout older builds read) */
     for (u32 i = 0; i < vm->cfg.max_timers; i++) ngt += vm->timers[i].used && vm->timers[i].game;
@@ -2440,7 +2549,7 @@ u32 osk_script_save(OskScriptVM *vm, void *out, u32 cap) {
     for (u32 i = 0; i < vm->ev_count; i++) nev += inst_get(vm, vm->events[(vm->ev_head + i) % vm->cfg.max_events].inst) != NULL;
     u32 nsx = 0; /* threads 'STK2' does not say enough about */
     for (u32 i = 0; i < vm->cfg.max_stacks; i++) nsx += stack_extra(&vm->stacks[i]);
-    OskScrSaveHeader h = {OSK_SCR_MAGIC_SAVE, OSK_SCR_VERSION, 0, (ngt ? 4u : 3u) + 1u + (nev ? 1u : 0u) + (nsx ? 1u : 0u)};
+    OskScrSaveHeader h = {OSK_SCR_MAGIC_SAVE, SAVE_VERSION, 0, (ngt ? 4u : 3u) + 1u + (nev ? 1u : 0u) + (nsx ? 1u : 0u)};
     w_bytes(&w, &h, sizeof h);
     /* VMST (first: the timers and waits below are relative to its clock): VM clock, real clock, random state */
     w_u32(&w, OSK_FOURCC('V', 'M', 'S', 'T'));
@@ -2458,11 +2567,14 @@ u32 osk_script_save(OskScriptVM *vm, void *out, u32 cap) {
         w_u16(&w, in->alias);
         w_str(&w, osk_script_name_str(vm, in->cls->name));
         w_str(&w, in->state == 0xFFFFFFF0u ? "" : osk_script_name_str(vm, in->state));
-        w_u16(&w, in->cls->total_vars);
+        const u32 before = in->cls->total_vars < VARS_BEFORE ? in->cls->saved : 0;
+        w_u16(&w, (u16)(in->cls->total_vars | (before ? VARS_BEFORE : 0u)));
+        if (before) w_u32(&w, before);
+        else in->cls->saved = w.n;
         for (ClassRT *c = in->cls; c; c = c->parent) {
             const OskScrVar *v = (const OskScrVar *)(c->base + c->h->var_off);
             for (u32 k = 0; k < c->h->var_count; k++) {
-                w_str(&w, osk_script_name_str(vm, v[k].name));
+                if (!before) w_str(&w, osk_script_name_str(vm, v[k].name));
                 w_value(&w, vm, in->vars[c->h->var_base + k]);
             }
         }
@@ -2573,6 +2685,7 @@ u32 osk_script_save(OskScriptVM *vm, void *out, u32 cap) {
             for (u32 k = 0; k < e->argc; k++) w_value(&w, vm, e->args[k]);
         }
     }
+    free(w.seen);
     if (w.overflow) return 0;
     ((OskScrSaveHeader *)out)->size = w.n;
     return w.n;
@@ -2582,6 +2695,7 @@ typedef struct R {
     const u8 *p;
     u32 n, pos;
     int bad;
+    u32 *strs; /* osk_script_load: SEEN handles of strings made so far, by hash (NULL: none kept) */
 } R;
 static void r_bytes(R *r, void *d, u32 k) {
     if (r->bad || k > r->n - r->pos) { r->bad = 1; memset(d, 0, k); return; }
@@ -2594,10 +2708,29 @@ static u8 r_u8(R *r) { u8 v; r_bytes(r, &v, 1); return v; }
 /* returns a pointer into the buffer (not NUL-terminated) */
 static const char *r_str(R *r, u16 *len) {
     *len = r_u16(r);
+    if (*len == STR_BEFORE) {
+        const u32 at = r_u32(r);
+        u16 l = 0;
+        if (!r->bad && at < r->pos) memcpy(&l, r->p + at, 2); /* (the 6 bytes just read lie behind it) */
+        if (!l || l == STR_BEFORE || l > r->pos - at - 2u) { r->bad = 1; *len = 0; return ""; }
+        *len = l;
+        return (const char *)r->p + at + 2;
+    }
     if (r->bad || *len > r->n - r->pos) { r->bad = 1; *len = 0; return ""; }
     const char *s = (const char *)r->p + r->pos;
     r->pos += *len;
     return s;
+}
+/* An instance's variable count: *names stands at the variables that have the names (VARS_BEFORE), .p NULL = this one's own. */
+static u16 r_var_count(R *r, R *names) {
+    u16 n = r_u16(r);
+    memset(names, 0, sizeof *names);
+    if (!(n & VARS_BEFORE)) return n;
+    *names = *r;
+    names->pos = r_u32(r);
+    if (r->bad || names->pos >= r->pos) { r->bad = 1; return 0; }
+    names->n = r->pos;
+    return (u16)(n & ~VARS_BEFORE);
 }
 
 static OskScriptValue r_value_depth(R *r, OskScriptVM *vm, int depth) {
@@ -2606,7 +2739,16 @@ static OskScriptValue r_value_depth(R *r, OskScriptVM *vm, int depth) {
     if (r->bad) return v;
     switch (v.type) {
     case OSK_SCR_T_INT: case OSK_SCR_T_FLOAT: case OSK_SCR_T_BOOL: v.v.u = r_u32(r); break;
-    case OSK_SCR_T_STRING: { u16 l; const char *s = r_str(r, &l); v = vstr(l ? str_new(vm, s, l) : 0); break; }
+    case OSK_SCR_T_STRING: { /* equal ones share a handle (strings never change): thousands of scripts hold the same few */
+        u16 l;
+        const char *s = r_str(r, &l);
+        u32 *had = r->strs ? &r->strs[osk_scr_name_hash(s, l) % SEEN] : NULL;
+        const Str *t = had && *had ? &vm->strs[*had - 1] : NULL;
+        if (t && t->used && t->len == l && !memcmp(t->p, s, l)) { v = vstr(*had); break; }
+        v = vstr(l ? str_new(vm, s, l) : 0);
+        if (had) *had = v.v.u;
+        break;
+    }
     case OSK_SCR_T_OBJECT: v.v.u = r_u32(r); v.aux = r_u16(r); break;
     case OSK_SCR_T_ARRAY: {
         u8 elem = r_u8(r);
@@ -2774,18 +2916,22 @@ static void r_skip(R *r, u32 k) {
 
 /* Would osk_script_load take all of it? Changes nothing: a load asks before it drops the running session. */
 OskResult osk_script_save_check(const void *data, u32 size) {
-    R r = {(const u8 *)data, size, 0, 0};
+    R r = {(const u8 *)data, size, 0, 0, NULL};
     OskScrSaveHeader h;
     u16 l;
     r_bytes(&r, &h, sizeof h);
-    if (r.bad || h.magic != OSK_SCR_MAGIC_SAVE || h.version != OSK_SCR_VERSION) return OSK_ERR_FORMAT;
+    if (r.bad || h.magic != OSK_SCR_MAGIC_SAVE || (h.version != SAVE_VERSION_PLAIN && h.version != SAVE_VERSION)) return OSK_ERR_FORMAT;
     for (u32 s = 0; s < h.section_count && !r.bad; s++) {
         const u32 tag = r_u32(&r), count = r_u32(&r);
         for (u32 i = 0; i < count && !r.bad; i++) {
             if (tag == OSK_FOURCC('I', 'N', 'S', 'T')) {
                 r_skip(&r, 6);
                 r_str(&r, &l), r_str(&r, &l);
-                for (u32 k = r_u16(&r); k && !r.bad; k--) r_str(&r, &l), r_skip_value(&r, 0);
+                R names;
+                for (u32 k = r_var_count(&r, &names); k && !r.bad; k--) {
+                    r_str(names.p ? &names : &r, &l), r_skip_value(&r, 0);
+                    if (names.p) r_skip_value(&names, 0), r.bad |= names.bad;
+                }
             } else if (tag == OSK_FOURCC('T', 'I', 'M', 'R') || tag == OSK_FOURCC('T', 'I', 'M', 'G')) {
                 r_skip(&r, 6), r_str(&r, &l), r_skip(&r, 8);
             } else if (tag == OSK_FOURCC('V', 'M', 'S', 'T')) {
@@ -2814,17 +2960,20 @@ OskResult osk_script_save_check(const void *data, u32 size) {
     return r.bad ? OSK_ERR_FORMAT : OSK_OK;
 }
 
+static void r_skip_value(R *r, int depth);
 OskResult osk_script_load(OskScriptVM *vm, const void *data, u32 size) {
-    R r = {(const u8 *)data, size, 0, 0};
+    R r = {(const u8 *)data, size, 0, 0, NULL};
     OskScrSaveHeader h;
     r_bytes(&r, &h, sizeof h);
-    if (r.bad || h.magic != OSK_SCR_MAGIC_SAVE || h.version != OSK_SCR_VERSION) return OSK_ERR_FORMAT;
+    if (r.bad || h.magic != OSK_SCR_MAGIC_SAVE || (h.version != SAVE_VERSION_PLAIN && h.version != SAVE_VERSION)) return OSK_ERR_FORMAT;
     char name[256];
+    r.strs = (u32 *)calloc(SEEN, sizeof(u32));
     vm->no_gc = 1;
     int async = vm->async; /* T-P4: a load is a loading screen: classes load synchronously */
     vm->async = 0;
     for (u32 s = 0; s < h.section_count && !r.bad; s++) {
         u32 tag = r_u32(&r), count = r_u32(&r);
+        if (tag == OSK_FOURCC('I', 'N', 'S', 'T') && count < r.n) instances_make_room(vm, vm->inst_used + count);
         for (u32 i = 0; i < count && !r.bad; i++) {
             if (tag == OSK_FOURCC('I', 'N', 'S', 'T')) {
                 u32 form = r_u32(&r);
@@ -2833,15 +2982,17 @@ OskResult osk_script_load(OskScriptVM *vm, const void *data, u32 size) {
                 u32 cls = name_lookup(vm, cn, l);
                 const char *sn = r_str(&r, &l);
                 u32 state = l ? name_lookup(vm, sn, l) : 0;
-                u16 nv = r_u16(&r);
+                R names;
+                u16 nv = r_var_count(&r, &names);
                 OskScriptInst inst = cls != OSK_SCR_NONE ? osk_script_instance_create(vm, form, alias, cls) : 0;
                 Instance *in = inst_get(vm, inst);
                 if (in) in->state = state == OSK_SCR_NONE ? 0xFFFFFFF0u : state;
                 ClassRT *vc = in ? in->cls : NULL;
                 u32 vk = 0;
                 for (u16 k = 0; k < nv && !r.bad; k++) {
-                    const char *vn = r_str(&r, &l);
+                    const char *vn = r_str(names.p ? &names : &r, &l);
                     OskScriptValue v = r_value(&r, vm);
+                    if (names.p) r_skip_value(&names, 0), r.bad |= names.bad;
                     if (!in) continue;
                     u32 vid = name_lookup(vm, vn, l);
                     int slot = -1;
@@ -2908,11 +3059,13 @@ OskResult osk_script_load(OskScriptVM *vm, const void *data, u32 size) {
             } else {
                 vm->no_gc = 0;
                 vm->async = async;
+                free(r.strs);
                 return OSK_ERR_FORMAT;
             }
         }
     }
     (void)name;
+    free(r.strs);
     vm->no_gc = 0;
     vm->async = async;
     return r.bad ? OSK_ERR_FORMAT : OSK_OK;
@@ -2925,7 +3078,7 @@ void osk_script_reset(OskScriptVM *vm) {
     if (!vm) return;
     for (u32 i = 0; i < vm->inst_cap; i++) {
         Instance *in = &vm->inst[i];
-        if (in->cls && in->vars) osk_heap_free(vm->heap, in->vars);
+        if (in->cls && in->vars) vm_free(vm, in->vars);
         memset(in, 0, sizeof *in);
     }
     vm->inst_used = 0;
@@ -3029,7 +3182,12 @@ OskScriptVM *osk_script_vm_create(const OskScriptConfig *in_cfg, const void *ind
 }
 
 void osk_script_vm_destroy(OskScriptVM *vm) {
-    if (vm) osk_mem_track(OSK_MEM_SCRIPT, -(ptrdiff_t)vm->mem_total);
+    if (!vm) return;
+    osk_mem_track(OSK_MEM_SCRIPT, -(ptrdiff_t)vm->mem_total);
+    if (vm->inst_own) free(vm->inst), free(vm->objmap_key), free(vm->objmap_val);
+    if (vm->strs_own) free(vm->strs);
+    if (vm->arrs_own) free(vm->arrs);
+    for (u32 i = 0; i < OSK_ARRAY_COUNT(vm->more); i++) free(vm->more[i]);
 }
 
 u32 osk_script_error_kinds(const OskScriptVM *vm, const char **what, u32 *count, u32 cap) {
@@ -3065,5 +3223,7 @@ void osk_script_stats(const OskScriptVM *vm, OskScriptStats *out) {
     osk_heap_stats(vm->heap, &hs);
     out->heap_used = hs.used;
     out->heap_peak = hs.peak_used;
+    for (u32 i = 0; i < OSK_ARRAY_COUNT(vm->more) && vm->more[i]; i++)
+        osk_heap_stats(vm->more[i], &hs), out->heap_used += hs.used, out->heap_peak += hs.peak_used;
     out->mem_total = vm->mem_total;
 }
