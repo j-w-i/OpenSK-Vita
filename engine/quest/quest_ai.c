@@ -12,6 +12,8 @@
 
 #include <osk/actor_values.h>
 #include <osk/packages.h>
+#include <osk/records_ai.h>
+#include <osk/records_parity.h>
 #include <osk/records_door.h>
 #include <osk/records_magic.h>
 #include <osk/records_subrec.h>
@@ -515,7 +517,10 @@ static int input_spot(OskQuestSys *qs, AiActor *a, const OskRecPkaiInput *in, Sp
 
 static int leaf_runnable(OskQuestSys *qs, AiActor *a, const OskRecPkaiLeaf *lf) {
     OskCondCtx ctx = {a->quest, a->ref, OSK_PLAYER_REF, NULL, 0, 0, 0, NULL};
-    return conds_ok(qs, lf->cond, &ctx);
+    osk_q_cond_package(a->ref, a->pkg); /* it is asked of packages somebody has not begun too */
+    const int ok = conds_ok(qs, lf->cond, &ctx);
+    osk_q_cond_package(0, 0);
+    return ok;
 }
 
 /* ---------------------------------------------------------------- horses ("Ride Horse if Possible?") */
@@ -2474,51 +2479,63 @@ static u32 npc_first_pkg(OskQuestSys *qs, u32 ref, u32 base) {
 /* ---------------------------------------------------------------- opening hours (issue #13) */
 /* Shops and houses are locked by the people who live there: the sleep packages have a Lock Doors procedure, the others an
  * Unlock Doors one. The AI here runs only those who are in an alias or greet somebody, so who keeps a shop never came round
- * to its door, and it stood open all night. This asks their package lists instead what they would be at now. */
-#define HOURS_OPEN 8.f /* nobody of the house says anything: the shops' hours [ASSUMED] */
-#define HOURS_SHUT 20.f
-#define HOURS_WHO 8
-static struct {
+ * to its door, and it stood open all night. This asks their package lists instead: a door stays as the last of them left
+ * it (the original's lock is a state on the door, and the two procedures set it for every door of the place that has a
+ * lock at all). A house nobody of ever locks or unlocks is as the data has it. */
+#define HOURS_WHO 12
+typedef struct House { /* the people of an interior: its owner's, and the lock list's (KEEP) */
     const OskQuestSys *qs;
     u32 cell, owner, stamp;
-    u8 n, res;
+    u8 n, locks;    /* locks: a door of it can be locked at all */
+    s8 res;         /* what its people last did with the doors: 1 locked, 0 opened, -1 nothing */
+    u16 keeps;      /* bits: those on the lock list */
     u32 base[HOURS_WHO], ref[HOURS_WHO];
-} s_hours[64];
+} House;
+static House s_hours[64];
 static u32 s_hours_next;
 
-static void hours_people(OskQuestSys *qs, u32 owner, u32 *base, u32 *ref, u8 *n) {
-    *n = 0;
+static const OskRecKeep *keep_of(const OskQuestSys *qs, u32 cell) {
+    return qs->t.keep && cell ? (const OskRecKeep *)osk_rec_find(qs->t.keep, cell) : NULL;
+}
+static void hours_people(OskQuestSys *qs, House *s) {
+    s->n = 0, s->keeps = 0;
     if (!qs->t.npkg || !qs->t.npc) return;
-    if (osk_rec_find(qs->t.npc, owner)) base[(*n)++] = owner;
-    else {
+    const OskRecKeep *kp = keep_of(qs, s->cell);
+    const u32 *list = kp ? osk_rec_list(qs->t.keep, kp->who, 1) : NULL;
+    for (u32 i = 0; list && i < kp->who.count && s->n < HOURS_WHO; i++) s->keeps |= (u16)(1u << s->n), s->base[s->n++] = list[i];
+    const u32 owner = s->owner;
+    int own = 0;
+    for (u32 i = 0; i < s->n; i++) own |= s->base[i] == owner;
+    if (owner && osk_rec_find(qs->t.npc, owner)) { if (!own && s->n < HOURS_WHO) s->base[s->n++] = owner; }
+    else if (owner) {
         const OskRecTableHeader *h = th(qs->t.npc);
         const u32 *keys = (const u32 *)((const u8 *)qs->t.npc + h->keys_offset);
         const OskRecNpc *rows = (const OskRecNpc *)((const u8 *)qs->t.npc + h->rows_offset);
-        for (u32 i = 0; i < h->count && *n < HOURS_WHO; i++) {
+        for (u32 i = 0; i < h->count && s->n < HOURS_WHO; i++) {
             const OskRecNpc *p = &rows[i];
             const u32 *f = osk_rec_list(qs->t.npc, p->factions, 2);
             for (u32 j = 0; f && j < p->factions.count; j++)
                 if (f[2 * j] == owner && (s32)f[2 * j + 1] >= 0) {
-                    if (keys[i] != 7u && osk_rec_find(qs->t.npkg, keys[i])) base[(*n)++] = keys[i];
+                    u32 k = 0;
+                    while (k < s->n && s->base[k] != keys[i]) k++;
+                    if (k == s->n && keys[i] != 7u && osk_rec_find(qs->t.npkg, keys[i])) s->base[s->n++] = keys[i];
                     break;
                 }
         }
     }
-    const OskRecTableHeader *h = *n && qs->t.refl ? th(qs->t.refl) : NULL;
+    const OskRecTableHeader *h = s->n && qs->t.refl ? th(qs->t.refl) : NULL;
     const u32 *keys = h ? (const u32 *)((const u8 *)qs->t.refl + h->keys_offset) : NULL;
     const OskRecRefLoc *rows = h ? (const OskRecRefLoc *)((const u8 *)qs->t.refl + h->rows_offset) : NULL;
     u8 found = 0;
-    for (u32 i = 0; h && i < h->count && found < *n; i++) {
+    for (u32 i = 0; h && i < h->count && found < s->n; i++) {
         if (!(rows[i].flags & OSK_REFL_ACTOR)) continue;
         const u32 b = rows[i].base;
-        for (u32 j = 0; j < *n; j++) if (b == base[j] && !ref[j]) { ref[j] = keys[i]; found++; break; }
+        for (u32 j = 0; j < s->n; j++) if (b == s->base[j] && !s->ref[j]) { s->ref[j] = keys[i]; found++; break; }
     }
 }
 
-/* What one of them does about the doors of `cell` at this hour: 1 locked, 0 open, -1 nothing. */
-static int hours_one(OskQuestSys *qs, u32 base, u32 ref, u32 cell) {
-    if (ref && (osk_q_ref_dead(qs, ref) || osk_quest_ref_disabled(qs, ref))) return -1;
-    const u32 pkg = npc_first_pkg(qs, ref, base);
+/* What one of them does about the doors of `cell` in package `pkg`: 1 locks, 0 unlocks, -1 nothing. */
+static int hours_pkg(OskQuestSys *qs, u32 pkg, u32 ref, u32 cell) {
     const OskRecPkai *p = pkg ? pkai_of(qs, pkg) : NULL;
     if (!p) return -1;
     const OskRecPkaiLeaf *lf = leaves_of(qs, p);
@@ -2526,12 +2543,11 @@ static int hours_one(OskQuestSys *qs, u32 base, u32 ref, u32 cell) {
     memset(&who, 0, sizeof who);
     who.ref = ref;
     who.pkg = pkg;
-    int sleeps = 0, eats = 0, r = -1;
+    who.quest = p->quest;
     for (u32 i = 0; i < p->leaves.count; i++) {
-        eats |= lf[i].proc == OSK_AIPROC_EAT;
         const int lock = lf[i].proc == OSK_AIPROC_LOCK_DOORS;
-        if (lf[i].proc == OSK_AIPROC_SLEEP) sleeps = 1;
-        if (r >= 0 || (!lock && lf[i].proc != OSK_AIPROC_UNLOCK_DOORS)) continue;
+        if (!lock && lf[i].proc != OSK_AIPROC_UNLOCK_DOORS) continue;
+        if (!leaf_runnable(qs, &who, &lf[i])) continue; /* "Unlock on Arrival?" is off in nine of ten sandboxes */
         const OskRecPkaiInput *in = inputs_of(qs, p) + lf[i].input_first;
         int here = 0, does = 1;
         for (u32 j = 0; j < lf[i].input_count; j++) {
@@ -2542,31 +2558,60 @@ static int hours_one(OskQuestSys *qs, u32 base, u32 ref, u32 cell) {
             /* where they were placed is taken for home when they are not in the data's list of references */
             here = !ref && in[j].sub == OSK_PLOC_NEAR_EDITOR ? 1 : input_spot(qs, &who, &in[j], &s, &t, NULL) && s.cell == cell;
         }
-        if (here && does) r = lock;
+        if (here && does) return lock;
     }
-    if (r == 1 || (r < 0 && sleeps)) return 1;
-    /* Open for business is a package with its hours. One without (what they do with the rest of the day) and a meal have the
-     * procedure too, with "Unlock on Arrival" off in the package's data, which the records do not carry. */
-    return r == 0 && p->hour >= 0 && !eats ? 0 : -1;
+    return -1;
 }
-
-int osk_quest_door_hours(OskQuestSys *qs, u32 ref) { return osk_q_door_hours(qs, ref); }
-int osk_q_door_hours(OskQuestSys *qs, u32 ref) {
-    const OskRecDoor *d = qs && qs->t.door && ref ? (const OskRecDoor *)osk_rec_find(qs->t.door, ref) : NULL;
-    if (!d || !d->cell == !d->dest_cell || !qs->cb.form_row) return -1;
-    const OskRecDoor *o = (const OskRecDoor *)osk_rec_find(qs->t.door, d->dest_door);
-    OskRecLock lk, lo;
-    const u32 cell = d->cell ? d->cell : d->dest_cell;
-    const int a = qs->cb.form_row(qs->cb.user, OSK_FOURCC('U', 'L', 'C', 'K'), ref, &lk, sizeof lk);
-    const int b = o && qs->cb.form_row(qs->cb.user, OSK_FOURCC('U', 'L', 'C', 'K'), d->dest_door, &lo, sizeof lo);
-    if (!a && !b && !((d->flags | (o ? o->flags : 0u)) & 0x100u)) return -1; /* no lock: an inn, a temple, a hall */
-    const s32 level = a ? (s32)lk.level : b ? (s32)lo.level : 1;
-    if (level > 100) return -1; /* needs a key, whatever the hour */
+static int door_has_lock(OskQuestSys *qs, u32 ref) { /* one side has it for both */
+    const OskRecDoor *d = (const OskRecDoor *)osk_rec_find(qs->t.door, ref);
+    const OskRecDoor *o = d ? (const OskRecDoor *)osk_rec_find(qs->t.door, d->dest_door) : NULL;
+    OskRecLock l;
+    return ((d ? d->flags : 0u) | (o ? o->flags : 0u)) & 0x100u ? 1 : qs->cb.form_row && (qs->cb.form_row(qs->cb.user, OSK_FOURCC('U', 'L', 'C', 'K'), ref, &l, sizeof l) || (o && qs->cb.form_row(qs->cb.user, OSK_FOURCC('U', 'L', 'C', 'K'), d->dest_door, &l, sizeof l)));
+}
+/* What the people of the house were at, some time today: their packages, and who of the lock list is at home. */
+typedef struct HouseThen { u32 pkg[HOURS_WHO]; s8 does[HOURS_WHO]; u16 home; } HouseThen;
+static void house_then(OskQuestSys *qs, const House *s, HouseThen *o, const HouseThen *later) {
+    o->home = 0;
+    for (u32 i = 0; i < s->n; i++) {
+        const u32 ref = s->ref[i];
+        o->pkg[i] = 0, o->does[i] = -1;
+        if (ref && (osk_q_ref_dead(qs, ref) || osk_quest_ref_disabled(qs, ref))) continue;
+        o->pkg[i] = npc_first_pkg(qs, ref, s->base[i]);
+        if (later && later->pkg[i] == o->pkg[i]) { o->does[i] = later->does[i], o->home |= later->home & (u16)(1u << i); continue; }
+        o->does[i] = (s8)hours_pkg(qs, o->pkg[i], ref, s->cell);
+        u32 w = 0, c = 0;
+        f32 at[3];
+        /* (where nobody knows where it takes them, they stay) */
+        if ((s->keeps >> i & 1) && o->pkg[i] && (!ref || !osk_quest_package_target(qs, o->pkg[i], ref, &w, &c, at) || c == s->cell)) o->home |= (u16)(1u << i);
+    }
+}
+/* The last thing that happened to the doors of the house: somebody's package unlocked or locked them as it began, or the
+ * last of the lock list went out and locked up behind them. */
+static int house_doors(OskQuestSys *qs, const House *s) {
+    const double now = qs->game_days, into = fmod(now * 24.0, 1.0);
+    HouseThen t[2];
+    int r = -1;
+    house_then(qs, s, &t[0], NULL);
+    for (u32 k = 1; k <= 24 && r < 0; k++) { /* the end of every hour before */
+        HouseThen *after = &t[(k - 1) & 1], *before = &t[k & 1];
+        qs->game_days = now - (into + (double)(k - 1) + 0.01) / 24.0;
+        if (qs->game_days < 0.0) break;
+        house_then(qs, s, before, after);
+        for (u32 i = 0; i < s->n; i++)
+            if (before->pkg[i] != after->pkg[i] && after->does[i] >= 0 && r != 0) r = after->does[i]; /* at the same hour: whoever opens */
+        if (r < 0 && before->home && !after->home) r = 1;
+    }
+    qs->game_days = now;
+    if (r >= 0) return r;
+    for (u32 i = 0; i < s->n && r != 0; i++) if (t[0].does[i] >= 0) r = t[0].does[i]; /* the same the whole day long */
+    return r;
+}
+static House *house_of(OskQuestSys *qs, u32 cell) {
     u32 owner = 0;
     OskRecOwn own;
-    if (!osk_quest_owner(qs, cell, &owner) && qs->cb.form_row(qs->cb.user, OSK_FOURCC('U', 'O', 'W', 'N'), cell, &own, sizeof own))
-        owner = own.owner;
-    if (!owner || owner == 7u || owner == OSK_PLAYER_REF || osk_q_faction_rank(qs, OSK_PLAYER_REF, owner) >= 0) return -1; /* the player's */
+    if (!qs || !cell || !qs->cb.form_row) return NULL;
+    if (!osk_quest_owner(qs, cell, &owner) && qs->cb.form_row(qs->cb.user, OSK_FOURCC('U', 'O', 'W', 'N'), cell, &own, sizeof own)) owner = own.owner;
+    if (!owner || owner == 7u || owner == OSK_PLAYER_REF) return NULL;
     const u32 stamp = 1u + (u32)(qs->game_days * 96.0); /* every quarter of an hour */
     u32 k = 0;
     while (k < OSK_ARRAY_COUNT(s_hours) && (s_hours[k].qs != qs || s_hours[k].cell != cell || s_hours[k].owner != owner)) k++;
@@ -2576,21 +2621,51 @@ int osk_q_door_hours(OskQuestSys *qs, u32 ref) {
         s_hours[k].qs = qs;
         s_hours[k].cell = cell;
         s_hours[k].owner = owner;
-        hours_people(qs, owner, s_hours[k].base, s_hours[k].ref, &s_hours[k].n);
+        hours_people(qs, &s_hours[k]);
+        const OskRecTableHeader *h = qs->t.door ? th(qs->t.door) : NULL;
+        const u32 *keys = h ? (const u32 *)((const u8 *)qs->t.door + h->keys_offset) : NULL;
+        const OskRecDoor *d = h ? (const OskRecDoor *)((const u8 *)qs->t.door + h->rows_offset) : NULL;
+        for (u32 i = 0; h && i < h->count && !s_hours[k].locks; i++) s_hours[k].locks = (u8)(d[i].cell == cell && door_has_lock(qs, keys[i]));
     }
     if (s_hours[k].stamp != stamp) {
-        int open = 0, shut = 0;
-        for (u32 i = 0; i < s_hours[k].n; i++) {
-            const int r = hours_one(qs, s_hours[k].base[i], s_hours[k].ref[i], cell);
-            open |= r == 0;
-            shut |= r == 1;
-        }
-        const f32 h = (f32)fmod(qs->game_days * 24.0, 24.0);
-        /* a better lock is for keeping people out: it opens only for somebody who says so */
-        s_hours[k].res = open ? 0 : shut ? 1 : level > 1 ? 1 : h < HOURS_OPEN || h >= HOURS_SHUT;
         s_hours[k].stamp = stamp;
+        s_hours[k].res = (s8)house_doors(qs, &s_hours[k]);
     }
-    return s_hours[k].res;
+    return &s_hours[k];
+}
+
+int osk_quest_door_hours(OskQuestSys *qs, u32 ref) { return osk_q_door_hours(qs, ref); }
+int osk_q_door_hours(OskQuestSys *qs, u32 ref) {
+    const OskRecDoor *d = qs && qs->t.door && ref ? (const OskRecDoor *)osk_rec_find(qs->t.door, ref) : NULL;
+    if (!d || !d->cell == !d->dest_cell || !door_has_lock(qs, ref)) return -1; /* no lock: an inn, a temple, a hall */
+    const House *s = house_of(qs, d->cell ? d->cell : d->dest_cell);
+    if (!s || osk_q_faction_rank(qs, OSK_PLAYER_REF, s->owner) >= 0) return -1; /* the player's */
+    return s->res;
+}
+/* Whether `who` may be in an interior: the original's rule. It is nobody's, a public one, theirs, a friend's; or its people
+ * have opened it: unlocking the doors makes it public until they are locked again. */
+static int friend_of_house(OskQuestSys *qs, const House *s, u32 who) {
+    const OskRecFact *f = qs->t.fact ? (const OskRecFact *)osk_rec_find(qs->t.fact, s->owner) : NULL;
+    if (f && !(f->flags & OSK_FACT_F_CAN_BE_OWNER)) return 0;
+    for (u32 i = 0; i < s->n; i++) {
+        if (f ? !(s->ref[i] && osk_q_faction_rank(qs, s->ref[i], s->owner) >= 0) : s->base[i] != s->owner) continue;
+        if (s->ref[i] && osk_q_relation_rank(qs, s->ref[i], who) >= 1) return 1;
+    }
+    return 0;
+}
+int osk_quest_off_limits(OskQuestSys *qs, u32 cell, u32 who) {
+    const OskRecKeep *kp = qs ? keep_of(qs, cell) : NULL;
+    if (!kp || (kp->flags & OSK_KEEP_F_PUBLIC)) return 0;
+    const House *s = house_of(qs, cell);
+    if (!s || (s->locks && s->res == 0)) return 0;
+    if (osk_q_faction_rank(qs, who, s->owner) >= 0 || osk_q_ref_base(qs, who) == s->owner) return 0;
+    return !friend_of_house(qs, s, who);
+}
+u32 osk_quest_household(OskQuestSys *qs, u32 cell, u32 *refs, u32 cap) {
+    const House *s = qs ? house_of(qs, cell) : NULL;
+    u32 n = 0;
+    for (u32 i = 0; s && i < s->n && n < cap; i++) if (s->ref[i]) refs[n++] = s->ref[i];
+    return n;
 }
 
 static int pkg_greets(const OskQuestSys *qs, u32 pkg) {

@@ -808,7 +808,8 @@ static void use_furniture(u32 base) {
         else if (osk_ui_open_craft(base)) osk_app_pause(1);
         return;
     }
-    if (osk_app_combat_info()->in_combat) osk_app_message("You cannot sleep when enemies are nearby.");
+    const char *no = osk_app_wait_refused(1);
+    if (no) osk_app_message(no);
     else osk_ui_open_wait(1), osk_app_pause(1);
 }
 
@@ -2092,7 +2093,8 @@ int main(void) {
                 in.pressed &= ~(u32)OSK_BTN_SQUARE;
                 in.buttons &= ~(u32)OSK_BTN_SQUARE;
             } else if (shortcut == OSK_MENU_SHORTCUT_WAIT) {
-                if (osk_app_combat_info()->in_combat) osk_app_message("You cannot wait when enemies are nearby.");
+                const char *no = osk_app_wait_refused(0);
+                if (no) osk_app_message(no);
                 else osk_ui_open_wait(0), osk_app_pause(1);
                 in.pressed &= ~(u32)OSK_BTN_TRIANGLE;
                 in.buttons &= ~(u32)OSK_BTN_TRIANGLE;

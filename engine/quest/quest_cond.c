@@ -247,8 +247,10 @@ static int location_has_keyword(const OskQuestSys *qs, u32 loc, u32 kw) {
 }
 /* Package data (run on package data / "use package data" parameters): data input `index` (UNAM) of the package the
  * subject runs now; a reference input names its ref, alias (owning quest) or the subject itself. */
+static u32 s_ask_ref, s_ask_pkg;
+void osk_q_cond_package(u32 ref, u32 pkg) { s_ask_ref = ref, s_ask_pkg = pkg; }
 static const OskRecPkaiInput *pkg_input(const OskQuestSys *qs, u32 actor, u32 index, u32 *quest) {
-    const u32 pkg = actor ? osk_quest_ai_current_package(qs, actor) : 0;
+    const u32 pkg = s_ask_pkg && actor == s_ask_ref ? s_ask_pkg : actor ? osk_quest_ai_current_package(qs, actor) : 0;
     const OskRecPkai *p = pkg && qs->t.pkai ? (const OskRecPkai *)osk_rec_find(qs->t.pkai, pkg) : NULL;
     if (!p) return NULL;
     const OskRecPkaiInput *in = (const OskRecPkaiInput *)osk_rec_list(qs->t.pkai, p->inputs, 4);

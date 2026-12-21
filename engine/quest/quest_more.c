@@ -1562,6 +1562,7 @@ static s32 relation_rank(OskQuestSys *qs, u32 a, u32 b) {
     OskQuestRelation r;
     return k ? (s32)*k - 1000 : a && b && osk_q_relation(qs, a, b, 0, &r) ? r.rank : 0;
 }
+s32 osk_q_relation_rank(OskQuestSys *qs, u32 a, u32 b) { return relation_rank(qs, a, b); }
 static int a_rel_get(OskScriptCall *c, void *u) { return ret_i(c, relation_rank(QS(u), self_of(QS(u), c), arg_of(QS(u), c, 0))); }
 static int a_rel_set(OskScriptCall *c, void *u) { /* one record for the two of them: both see the new rank; a change tells the story manager */
     OskQuestSys *qs = QS(u);

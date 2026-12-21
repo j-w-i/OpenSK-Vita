@@ -502,7 +502,7 @@ bool convert_ai(const esm::LoadOrder &lo, Result &R, std::string *err) {
     TableBuilder pkai(OSK_FOURCC('P', 'K', 'A', 'I'), sizeof(OskRecPkai));
     std::set<u32> input_refs;  // refs named by inputs (for AREF)
     int proc_census[OSK_AIPROC_COUNT] = {};
-    int leaves_total = 0, inputs_total = 0, missing_inputs = 0, no_tree = 0, ride_horse = 0, greet_locs = 0;
+    int leaves_total = 0, inputs_total = 0, missing_inputs = 0, no_tree = 0, ride_horse = 0, greet_locs = 0, cond_inputs = 0;
     for (auto &kv : packs) {
         const Pack &p = kv.second;
         // template chain
@@ -621,6 +621,28 @@ bool convert_ai(const esm::LoadOrder &lo, Result &R, std::string *err) {
                 }
             }
         }
+        // Inputs no procedure takes, only the conditions of the tree ("Unlock On Arrival?", "Allow Eating?" ...): after the
+        // procedures' own, found by their index. Without them GetNumericPackageData has nothing to compare.
+        if (treep) {
+            std::unordered_set<int> have;
+            for (size_t i = 0; i < inputs.size(); i += 4) {
+                OskRecPkaiInput in;
+                std::memcpy(&in, &inputs[i], sizeof in);
+                if (in.kind != OSK_AIIN_NONE) have.insert(in.index);
+            }
+            std::map<int, OskRecPkaiInput> rest;
+            for (const Pack *q : chain)
+                for (const auto &v : q->values)
+                    if (!have.count(v.first)) rest.emplace(v.first, v.second);
+            for (const auto &v : rest) {
+                if (v.second.a && ((v.second.kind == OSK_AIIN_LOCATION && v.second.sub == OSK_PLOC_NEAR_REF) ||
+                                   ((v.second.kind == OSK_AIIN_SINGLE_REF || v.second.kind == OSK_AIIN_TARGET_SELECTOR) && v.second.sub == OSK_AITGT_REF)))
+                    input_refs.insert(v.second.a);
+                const u32 *w = (const u32 *)&v.second;
+                inputs.insert(inputs.end(), w, w + 4);
+                cond_inputs++;
+            }
+        }
         row.leaves = pkai.list(leaves, 5);
         row.inputs = pkai.list(inputs, 4);
         inputs_total += (int)(inputs.size() / 4);
@@ -657,6 +679,26 @@ bool convert_ai(const esm::LoadOrder &lo, Result &R, std::string *err) {
             u32 race = n->race;
             hrse.add(kv.first, race);
         }
+    }
+
+    // ---- KEEP: who looks after an interior (XILL) and whether it is a public one (DATA 0x20) ----
+    TableBuilder keep(OSK_FOURCC('K', 'E', 'E', 'P'), sizeof(OskRecKeep));
+    for (const Record &r : lo.records()) {
+        if (r.type != tag("CELL") || r.parent_world || lo.winner(r.form_id) != &r) continue;
+        RecordData cd;
+        if (!lo.read(r, cd)) continue;
+        const Subrecord *dt = cd.find(tag("DATA")), *own = cd.find(tag("XOWN")), *ill = cd.find(tag("XILL"));
+        if (!dt || dt->size < 1 || !(dt->data[0] & 1) || (!own && !ill)) continue;
+        OskRecKeep k{};
+        k.flags = dt->data[0] | (dt->size > 1 ? (u32)dt->data[1] << 8 : 0u);
+        if (ill && ill->size >= 4) {
+            const u32 f = lo.resolve(r.plugin, rd32(ill->data));
+            std::vector<u32> who;
+            if (npcs.count(f)) who.push_back(f);
+            else for (u32 m : flst[f]) if (npcs.count(m)) who.push_back(m);
+            k.who = keep.list(who, 1);
+        }
+        keep.add(r.form_id, k);
     }
 
     // ---- FURN: furniture base forms (T-QUEST8: OnSit; records.osk 'FDIR' has no FURN) ----
@@ -904,6 +946,8 @@ bool convert_ai(const esm::LoadOrder &lo, Result &R, std::string *err) {
     R.payloads.push_back(actv.payload("quest_ai:ACTV"));
     R.payloads.push_back(dest.payload("quest_ai:DEST"));
     R.payloads.push_back(qafc.payload("quest_ai:QAFC"));
+    R.payloads.push_back(keep.payload("quest_ai:KEEP"));
+    R.counts["KEEP"] = (int)keep.rows.size();
     for (const auto &sh : sm_hours) if (sh.second > 0.f) smhr.add(sh.first, sh.second);
     R.payloads.push_back(smhr.payload("quest_ai:SMHR"));
     R.counts["SMHR"] = (int)smhr.rows.size();
@@ -936,7 +980,7 @@ bool convert_ai(const esm::LoadOrder &lo, Result &R, std::string *err) {
     appendf(rep, "  PKAI %zu packages (%d without a procedure tree in their template chain), %d leaves, %d inputs (%d "
                  "missing in the chain; index 255 = unused slot not counted), %u conditions in AICN\n", pkai.rows.size(), no_tree, leaves_total, inputs_total,
             missing_inputs, ncond);
-    appendf(rep, "  AIST %zu condition strings, %d force greet wait / trigger locations; FURN %zu furniture bases; ACTV %zu activatable bases\n", str_of.size(), greet_locs, furn.rows.size(), actv.rows.size());
+    appendf(rep, "  AIST %zu condition strings, %d force greet wait / trigger locations, %d inputs only conditions use; FURN %zu furniture bases; ACTV %zu activatable bases\n", str_of.size(), greet_locs, cond_inputs, furn.rows.size(), actv.rows.size());
     static const char *kProc[] = {"none", "Travel", "Escort", "Follow", "FollowTo", "Patrol", "Wander", "Sandbox", "Sit",
                                   "Sleep", "Eat", "UseIdleMarker", "Activate", "Acquire", "HoldPosition", "Wait", "Guard",
                                   "ForceGreet", "Say", "UseWeapon", "UseMagic", "Shout", "Flee", "Find", "KeepAnEyeOn",

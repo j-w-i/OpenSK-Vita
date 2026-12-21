@@ -129,11 +129,15 @@ static int line_busy_hook(void *user, u32 speaker);
 static int force_greet_hook(void *user, u32 actor, u32 topic);
 
 static int bark_topic(const OskRecDial *d) {
-    /* and the miscellaneous reactions: goodbye, bumped into, trespass, stealing, assault, murder, observing a corpse,
-     * time to go */
-    static const u32 kMisc[] = {OSK_FOURCC('G', 'B', 'Y', 'E'), OSK_FOURCC('B', 'U', 'M', 'P'), OSK_FOURCC('T', 'R', 'E', 'S'),
-                                OSK_FOURCC('S', 'T', 'O', 'L'), OSK_FOURCC('A', 'S', 'S', 'A'), OSK_FOURCC('M', 'U', 'R', 'D'),
-                                OSK_FOURCC('O', 'B', 'S', 'V'), OSK_FOURCC('T', 'I', 'M', 'E')};
+    /* and the miscellaneous reactions (the codes of Skyrim.esm's topics): goodbye, bumped into (an actor in the way), time
+     * to go, a corpse, watching a fight, a shout, weapons out, spells about, things knocked over or carried off, locks
+     * and doors, traps, being looted from or stared at. (Stealing, assault, murder, trespass ... are combat topics.) */
+    static const u32 kMisc[] = {OSK_FOURCC('G', 'B', 'Y', 'E'), OSK_FOURCC('A', 'C', 'A', 'C'), OSK_FOURCC('T', 'I', 'T', 'G'),
+                                OSK_FOURCC('N', 'O', 'T', 'I'), OSK_FOURCC('O', 'B', 'C', 'O'), OSK_FOURCC('P', 'C', 'S', 'H'),
+                                OSK_FOURCC('S', 'W', 'M', 'W'), OSK_FOURCC('F', 'I', 'W', 'E'), OSK_FOURCC('Z', 'K', 'E', 'Y'),
+                                OSK_FOURCC('K', 'N', 'O', 'O'), OSK_FOURCC('D', 'E', 'O', 'B'), OSK_FOURCC('S', 'T', 'O', 'F'),
+                                OSK_FOURCC('L', 'O', 'O', 'B'), OSK_FOURCC('P', 'I', 'C', 'T'), OSK_FOURCC('P', 'U', 'R', 'S'),
+                                OSK_FOURCC('P', 'I', 'R', 'N'), OSK_FOURCC('L', 'W', 'B', 'S')};
     for (u32 i = 0; i < OSK_ARRAY_COUNT(kMisc); i++) if (d->subtype == kMisc[i]) return 1;
     return d->category == OSK_DIAL_CAT_COMBAT || d->category == OSK_DIAL_CAT_DETECTION || d->subtype == OSK_FOURCC('H', 'E', 'L', 'O') ||
            d->subtype == OSK_FOURCC('I', 'D', 'L', 'E');
@@ -639,7 +643,7 @@ static int said_lately(u32 info, f32 within) {
 
 int osk_dialogue_bark(u32 speaker, u32 subtype, int now) {
     /* the game has them complain about being bumped into: a small bump, unless it said more (osk_quest_actor_bumped) */
-    if (D.ok && subtype == OSK_FOURCC('B', 'U', 'M', 'P')) osk_quest_actor_bump_noted(D.qs, speaker, PLAYER_REF);
+    if (D.ok && subtype == OSK_FOURCC('A', 'C', 'A', 'C')) osk_quest_actor_bump_noted(D.qs, speaker, PLAYER_REF);
     if (!D.ok || !D.nbarks || !speaker || D.state != ST_IDLE || !scene_audible(speaker)) return 0;
     const struct Speech *s = speech_of(speaker);
     if (s && (!now || s->scene)) return 0;

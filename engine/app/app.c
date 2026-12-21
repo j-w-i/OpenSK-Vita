@@ -1,5 +1,6 @@
 /* Integration layer, see app.h. Owner: lead. */
 #include "app/people.h"
+#include "app/trespass.h"
 #include "app/app.h"
 #include "core/fidelity.h"
 #include "app/imod.h"
@@ -3843,38 +3844,43 @@ static void app_jail_frame(void) {
     else if (s_jail.there) app_jail_escaped(1);
 }
 
-/* ---- trespassing: somebody else's place behind a lock the player picked. Whoever sees it tells them to go; who still
- * is there after a while is reported. */
-#define TRESPASS_WARN_S 20.f
-static int is_owned(u32 ref, u32 cell);
-static struct { u32 cell; f32 t; } s_trespass; /* the place broken into; seconds since the warning, 0 = none yet */
+/* ---- trespassing (trespass.c has the rules) */
 static void app_crime_trespass(u32 victim) {
     OskQuestSys *qs = osk_quest_app_sys();
     world_sys_ensure();
     app_crime_report_witnessed(app_current_hold(), OSK_CRIME_TRESPASS, 0, victim);
     if (qs) osk_quest_story_trespass(qs, victim, 0x14u, osk_quest_player_location(qs), 3);
 }
-static void app_trespass_broke_in(u32 door) { /* a lock was picked: a door's leads somewhere */
-    const OskQuestSys *qs = osk_quest_app_sys();
-    const void *t = qs ? osk_quest_tables(qs)->door : NULL;
-    const OskRecDoor *d = t ? (const OskRecDoor *)osk_rec_find(t, door) : NULL;
-    if (d && d->dest_cell && is_owned(0, d->dest_cell)) s_trespass.cell = d->dest_cell, s_trespass.t = 0.f;
+static void script_walk_with(u32 ref, int on);
+static int trespass_here(void *user, u32 ref, f32 pos[3]) {
+    (void)user;
+    OskActorState as;
+    const OskCombatant *c = osk_combatant_get(ref);
+    if (!osk_actors_get_loaded(ref, &as) || as.dead || as.combat || as.rests >= 2 || (c && (c->flags & OSK_CBT_F_HOSTILE))) return 0;
+    memcpy(pos, as.pos, 12);
+    return 1;
 }
+static int trespass_notices(void *user, u32 ref) {
+    (void)user;
+    u32 who[16];
+    if ((A.player.sneaking && CB.detection < 0.8f) || s_undetected) return 0;
+    const u32 n = app_crime_find_witnesses(0, who, 16);
+    for (u32 i = 0; i < n; i++) if (who[i] == ref) return 1;
+    return 0;
+}
+static void trespass_come(void *user, u32 ref, int on) { (void)user; script_walk_with(ref, on); }
+static int trespass_say(void *user, u32 ref, u32 subtype) { (void)user; return osk_dialogue_bark(ref, subtype, 1); }
+static void trespass_crime(void *user, u32 ref) { (void)user; app_crime_trespass(ref); }
 static void app_trespass_frame(f32 dt) {
-    u32 seen_by = 0;
-    if (!s_trespass.cell || DR.phase != OSK_APP_TRANSITION_NONE) return;
-    if (!DR.interior || DR.interior_cell != s_trespass.cell) { s_trespass.t = 0.f; return; }
-    if (s_trespass.t > 0.f) s_trespass.t += dt;
-    if ((CB.frame % 30u) != 0 || (s_trespass.t > 0.f && s_trespass.t < TRESPASS_WARN_S)) return;
-    if ((A.player.sneaking && CB.detection < 0.8f) || s_undetected || !app_crime_find_witnesses(0, &seen_by, 1)) return;
-    if (s_trespass.t <= 0.f) {
-        osk_ui_notice("You're not supposed to be in here.");
-        if (osk_quest_app_sys()) osk_quest_trespass_warned(osk_quest_app_sys(), seen_by, 0x14u);
-        s_trespass.t = 0.001f;
-        return;
-    }
-    app_crime_trespass(seen_by);
-    s_trespass.cell = 0;
+    static const OskTrespassCb cb = {NULL, trespass_here, trespass_notices, trespass_come, trespass_say, trespass_crime};
+    if (DR.phase != OSK_APP_TRANSITION_NONE || osk_dialogue_active()) return;
+    osk_trespass_frame(osk_quest_app_sys(), &cb, DR.interior && !app_in_jail() ? DR.interior_cell : 0, A.player.pos, dt);
+}
+/* Why the player cannot wait or sleep here, in the game's words; NULL = they can. */
+const char *osk_app_wait_refused(int sleep) {
+    if (osk_app_combat_info()->in_combat) return sleep ? "You cannot sleep when enemies are nearby." : "You cannot wait when enemies are nearby.";
+    if (osk_trespassing()) return sleep ? "You cannot sleep while trespassing." : "You cannot wait while trespassing.";
+    return NULL;
 }
 
 /* ---- the law: who is a guard, what the arrest offers and what each way out does.
@@ -7027,7 +7033,6 @@ void osk_app_lock_picked(u32 ref) {
     }
     s_open_now = ref;
     if (app_in_jail() && s_jail.there) app_jail_escaped(0); /* the cell's door */
-    else app_trespass_broke_in(ref);
 }
 void osk_app_ui_sound(const char *name) {
     const OskSoundDesc *d = osk_audio_find_desc_by_name(name);
@@ -9530,7 +9535,7 @@ static void app_perk_engine_sync(void) {
 }
 /* ---- what scripts ask for (OSK_QDO_*), by system ---- */
 /* Actors a script moves or holds, on top of their packages (the directives are given anew every frame). */
-enum { SMOVE_NONE = 0, SMOVE_PATH, SMOVE_HOLD, SMOVE_OFFSET };
+enum { SMOVE_NONE = 0, SMOVE_PATH, SMOVE_HOLD, SMOVE_OFFSET, SMOVE_WITH };
 typedef struct ScriptMove {
     u8 kind, speed;       /* speed: OskActorDirective.speed */
     u32 ref, target, stack;
@@ -9615,7 +9620,7 @@ static int script_move_frame(ScriptMove *m, f32 dt) {
     f32 to[3];
     u32 world = 0, cell = 0;
     if (!script_ref_place(m->target, to, &world, &cell) || !space_is_here(world, cell)) {
-        if (m->kind == SMOVE_OFFSET) return 1;
+        if (m->kind == SMOVE_OFFSET || m->kind == SMOVE_WITH) return 1;
         script_move_end(m, 0);
         return 0;
     }
@@ -9636,12 +9641,23 @@ static int script_move_frame(ScriptMove *m, f32 dt) {
         else if (!as.combat && (m->t += dt) > 12.f) { script_move_end(m, 0); return 0; } /* there is no way there */
     }
     memcpy(d.goal, to, 12);
+    if (m->kind == SMOVE_WITH) { /* up to the player, and stays by them */
+        d.radius = 130.f, d.still = 1, d.speed = dist > 300.f, d.faces = 1, d.heading = atan2f(dx, dy);
+        osk_actors_set_look_at(m->ref, 0x14u, NULL);
+        osk_actors_set_directive(m->ref, &d);
+        return 1;
+    }
     d.radius = 48.f;
     d.exact = m->kind == SMOVE_PATH;
     d.still = 1;
     d.speed = m->kind == SMOVE_PATH ? m->speed : dist > 300.f ? 2 : dist > 120.f ? 1 : 0;
     osk_actors_set_directive(m->ref, &d);
     return 1;
+}
+static void script_walk_with(u32 ref, int on) { /* somebody comes up to the player and stays with them */
+    ScriptMove *m = on ? script_move_begin(ref, SMOVE_WITH) : script_move_of(ref, 0);
+    if (m && on) m->target = 0x14u;
+    else if (m && m->kind == SMOVE_WITH) script_move_end(m, 0), osk_actors_set_look_at(ref, 0, NULL);
 }
 static int sun_gazing(void) { /* the player looks into the sun, and sees it */
     if (DR.interior || !A.env_ok || A.env_state.sun_dir[2] <= 0.f) return 0;
@@ -9952,7 +9968,7 @@ static void script_state_reset(void) { /* a new game or a loaded one: nothing wa
     memset(s_bumped, 0, sizeof s_bumped);
     memset(s_moves, 0, sizeof s_moves);
     memset(&s_gift, 0, sizeof s_gift);
-    memset(&s_trespass, 0, sizeof s_trespass);
+    osk_trespass_reset();
     memset(&s_cell_fog, 0, sizeof s_cell_fog);
     for (u32 i = 0; i < OSK_ARRAY_COUNT(s_snct); i++)
         if (s_snct[i].snct) osk_audio_set_snct_duck(s_snct[i].snct, 1.f);

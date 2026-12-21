@@ -71,7 +71,7 @@ enum { OSK_AITGT_REF = 0, OSK_AITGT_OBJECT_ID = 1, OSK_AITGT_OBJECT_TYPE = 2, OS
  *   TOPIC          sub = PDTO type (0 topic form, 1 subtype), a = DIAL form or subtype fourcc */
 typedef struct OskRecPkaiInput {
     u8 kind, sub;
-    u8 index;          /* UNAM data input index (debug) */
+    u8 index;          /* UNAM data input index: package data conditions name their input by it */
     u8 role;           /* OSK_AIIN_ROLE_*: extra inputs of a force greet (T-QUEST8; 0 in older files) */
     u32 a;
     s32 b;
@@ -119,7 +119,7 @@ typedef struct OskRecPkai {
     u32 root_template; /* package whose procedure tree is used (self when it has its own) */
     OskRecCondRef cond;/* package conditions (CTDA before the data inputs), 'AICN' */
     OskRecList leaves; /* OskRecPkaiLeaf (5 u32), tree order (depth first) */
-    OskRecList inputs; /* OskRecPkaiInput (4 u32) */
+    OskRecList inputs; /* OskRecPkaiInput (4 u32): the procedures' own, then those only conditions use */
 } OskRecPkai;          /* 52 B */
 
 /* ---------------- TRIG ---------------- */
@@ -178,6 +178,15 @@ typedef struct OskRecDoor {
     u32 flags;         /* XTEL flags | 0x100 locked (XLOC present) */
 } OskRecDoor;          /* 52 B */
 
+/* ---------------- KEEP: interiors somebody owns or looks after ----------------
+ * CELL's lock list (XILL): when the last of these people walks out, the doors of the place are locked behind them, and
+ * whoever is none of the owner's is asked to leave first. */
+enum { OSK_KEEP_F_PUBLIC = 0x20u /* CELL DATA: anybody may be here at any hour */ };
+typedef struct OskRecKeep {
+    OskRecList who;    /* NPC_ (1 u32) */
+    u32 flags;         /* CELL DATA */
+} OskRecKeep;          /* 12 B */
+
 /* ---------------- DNAV, RGNR, RGNP (issue #21: quest marker routes) ----------------
  * A region is a connected piece of a space's navmesh. Ledges one can only drop from join two regions one way, so that
  * the way out at the end of a dungeon is no way in. A space whose doors all stand on one region has region 0
@@ -222,6 +231,7 @@ static_assert(sizeof(OskRecPkaiLeaf) == 20, "OskRecPkaiLeaf");
 static_assert(sizeof(OskRecPkai) == 52, "OskRecPkai");
 static_assert(sizeof(OskRecTrig) == 84, "OskRecTrig");
 static_assert(sizeof(OskRecDoor) == 52, "OskRecDoor");
+static_assert(sizeof(OskRecKeep) == 12, "OskRecKeep");
 static_assert(sizeof(OskRecDoorNav) == 8 && sizeof(OskRecRegionPoint) == 8 && sizeof(OskRecRegionMap) == 12, "regions");
 static_assert(sizeof(OskRecAiRef) == 44, "OskRecAiRef");
 #else
@@ -230,6 +240,7 @@ OSK_STATIC_ASSERT(sizeof(OskRecPkaiLeaf) == 20, "OskRecPkaiLeaf");
 OSK_STATIC_ASSERT(sizeof(OskRecPkai) == 52, "OskRecPkai");
 OSK_STATIC_ASSERT(sizeof(OskRecTrig) == 84, "OskRecTrig");
 OSK_STATIC_ASSERT(sizeof(OskRecDoor) == 52, "OskRecDoor");
+OSK_STATIC_ASSERT(sizeof(OskRecKeep) == 12, "OskRecKeep");
 OSK_STATIC_ASSERT(sizeof(OskRecDoorNav) == 8 && sizeof(OskRecRegionPoint) == 8 && sizeof(OskRecRegionMap) == 12, "regions");
 OSK_STATIC_ASSERT(sizeof(OskRecAiRef) == 44, "OskRecAiRef");
 #endif

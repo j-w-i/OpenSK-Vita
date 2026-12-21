@@ -609,6 +609,7 @@ OskResult osk_quest_init(const OskQuestAppConfig *cfg) {
         qc.tables.npkg = ai_table(OSK_FOURCC('N', 'P', 'K', 'G'));
         qc.tables.trig = ai_table(OSK_FOURCC('T', 'R', 'I', 'G'));
         qc.tables.door = ai_table(OSK_FOURCC('D', 'O', 'O', 'R'));
+        qc.tables.keep = ai_table(OSK_FOURCC('K', 'E', 'E', 'P')); /* optional */
         qc.tables.dnav = ai_table(OSK_FOURCC('D', 'N', 'A', 'V')); /* issue #21: optional */
         qc.tables.rgnr = ai_table(OSK_FOURCC('R', 'G', 'N', 'R'));
         qc.tables.rgnp = ai_table(OSK_FOURCC('R', 'G', 'N', 'P'));

@@ -38,6 +38,7 @@ typedef struct OskQuestTables {
      * actions do not block, as before). */
     const void *pkai, *aicn, *qapk, *scap, *npkg, *trig, *door, *aref, *hrse, *qafc;
     const void *dnav, *rgnr, *rgnp; /* issue #21: regions round the teleport doors, for marker routes (optional) */
+    const void *keep; /* who looks after an interior: osk/records_ai.h OskRecKeep (optional) */
     const void *furn; /* T-QUEST8: furniture base forms (optional) */
     const void *actv; /* T-QUEST8: activatable base forms (OskRecActv; optional) */
     const void *dest; /* T-QUEST8: base forms that break (OskRecDest; optional) */
@@ -417,6 +418,10 @@ u32 osk_quest_door_partner(const OskQuestSys *qs, u32 ref);
 int osk_quest_door_front(const OskQuestSys *qs, u32 ref, f32 out[3]);
 /* Opening hours of a load door into a place with an owner and a lock: 1 shut now, 0 open now, -1 = it keeps none. */
 int osk_quest_door_hours(OskQuestSys *qs, u32 ref);
+/* Whether `who` has no business in an interior now (locked up, or never opened to anybody), and the refs of its people:
+ * those who own it and those who look after its doors. */
+int osk_quest_off_limits(OskQuestSys *qs, u32 cell, u32 who);
+u32 osk_quest_household(OskQuestSys *qs, u32 cell, u32 *refs, u32 cap);
 /* The console and the game's own use of ObjectReference.Enable / Disable, SetLockLevel, SetScale and Actor.Resurrect */
 void osk_quest_ref_set_disabled(OskQuestSys *qs, u32 ref, int disabled);
 void osk_quest_ref_set_lock_level(OskQuestSys *qs, u32 ref, s32 level);

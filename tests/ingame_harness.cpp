@@ -160,10 +160,8 @@ static void use_furniture(u32 base) {
     if (!ui_row("UFRN", base, &f, sizeof f)) return;
     if (!f.sleep) {
         if (!osk_app_combat_info()->in_combat && osk_ui_open_craft(base)) osk_app_pause(1);
-    } else if (!osk_app_combat_info()->in_combat) {
-        osk_ui_open_wait(1);
-        osk_app_pause(1);
-    }
+    } else if (const char *no = osk_app_wait_refused(1)) osk_app_message(no);
+    else osk_ui_open_wait(1), osk_app_pause(1);
 }
 static void item_acquired(void *, u32 form, s32 count, u32 ref, int stolen) { osk_app_item_acquired(form, count, ref, stolen); }
 
@@ -190,7 +188,7 @@ const OskAppFrame *ig_step(OskInput in) {
     if (!osk_ui_active()) {
         if (k == OSK_MENU_SHORTCUT_MAGIC) osk_ui_open(OSK_UI_MAGIC), osk_app_pause(1);
         else if (k == OSK_MENU_SHORTCUT_WAIT) {
-            if (osk_app_combat_info()->in_combat) osk_app_message("You cannot wait when enemies are nearby.");
+            if (const char *no = osk_app_wait_refused(0)) osk_app_message(no);
             else osk_ui_open_wait(0), osk_app_pause(1);
         } else if (k == OSK_MENU_SHORTCUT_INVENTORY) osk_ui_open_inventory(), osk_app_pause(1);
         else if (k == OSK_MENU_SHORTCUT_TWEEN) osk_ui_open(OSK_UI_TWEEN), osk_app_pause(1);

@@ -638,6 +638,7 @@ f32 osk_q_cond_value(OskQuestSys *qs, u32 func, u32 ref, u32 p1, u32 p2);
 int osk_q_cond_known(u32 func); /* TESV.exe has that condition function */
 u32 osk_q_x(const OskQuestSys *qs, u32 ref, u32 key);          /* KV_XSTATE value, 0 = none */
 void osk_q_x_set(OskQuestSys *qs, u32 ref, u32 key, u32 val);  /* 0 removes it */
+s32 osk_q_relation_rank(OskQuestSys *qs, u32 ref_a, u32 ref_b); /* GetRelationshipRank: -4 archnemesis .. 4 lover */
 int osk_q_relation(const OskQuestSys *qs, u32 ref_a, u32 ref_b, u32 i, OskQuestRelation *out); /* by reference; b 0: the i-th */
 int osk_q_worn_keyword(OskQuestSys *qs, u32 actor, u32 kw, int armor_only); /* worn items with the keyword: count */
 int osk_q_item_has_keyword(const OskQuestSys *qs, u32 item, u32 kw);        /* WEAP / ARMO / ... rows: -1 unknown */
@@ -731,6 +732,7 @@ int osk_q_start_wait_ex(OskQuestSys *qs, u32 stack, int initial_ok);
 int osk_q_start_script(OskQuestSys *qs, u32 quest, u32 stack); /* Quest.Start(): 0/1 done, -1 latent */
 /* Opening hours of a door from outside into a place with an owner and a lock: 1 locked now, 0 open, -1 = no such door */
 int osk_q_door_hours(OskQuestSys *qs, u32 ref);
+void osk_q_cond_package(u32 ref, u32 pkg); /* until (0, 0): package data conditions about `ref` read this package, not the one it runs */
 f32 osk_q_prop_anim(OskQuestSys *qs, u32 ref, const char *anim, const char *event); /* OSK_QDO_ANIM(_WAIT): seconds */
 /* quest_route.c: t->pos/world/cell = the target's place; leaves there what the player's marker points at (and door, approx,
  * way). 0 = the target is in another space and no doors lead there (nothing but way is written). */
