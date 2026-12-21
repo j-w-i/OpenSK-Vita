@@ -18,7 +18,7 @@ def summary(log, quest):
     forced = re.findall(r'mq: FORCED \S+ ([^:(\n]+?)(?: \(|:)', s)
     lost = n(r'\bFELL out of the world')
     return '\t'.join(map(str, (quest, done, 'started by the run' if n('mq: STARTS') else 'by itself', 'forced %d' % n('mq: FORCED'), ' '.join(x.replace(' -> ', '>') for x in forced),
-                               'gives %d' % n('mq: GIVES'), 'assists %d' % n('mq: ASSIST'), 'fell %d' % lost, '%s s' % (secs[-1] if secs else '?'))))
+                               'rests' if n('mq: RESTS') else 'no start' if n('does not start\\b(?!:)') else '', 'gives %d' % n('mq: GIVES'), 'assists %d' % n('mq: ASSIST'), 'fell %d' % lost, '%s s' % (secs[-1] if secs else '?'))))
 
 
 def main():
