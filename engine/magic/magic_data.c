@@ -35,6 +35,7 @@ int osk_magic_data_open(OskMagicData *d) {
     osk_rec_lookup_open(&d->arto, OSK_FOURCC('A', 'R', 'T', 'O'));
     osk_rec_lookup_open(&d->expl, OSK_FOURCC('E', 'X', 'P', 'L'));
     osk_rec_lookup_open(&d->ipds, OSK_FOURCC('I', 'P', 'D', 'S'));
+    osk_rec_lookup_open(&d->ench, OSK_FOURCC('E', 'N', 'C', 'H'));
     d->ok = d->spel.ok && d->mgef.ok;
     return d->ok;
 }
@@ -47,6 +48,7 @@ void osk_magic_data_close(OskMagicData *d) {
     osk_rec_lookup_close(&d->shou);
     osk_rec_lookup_close(&d->woop);
     osk_rec_lookup_close(&d->strp);
+    osk_rec_lookup_close(&d->ench);
     osk_rec_lookup_close(&d->arto);
     osk_rec_lookup_close(&d->expl);
     osk_rec_lookup_close(&d->ipds);
@@ -403,6 +405,11 @@ static u8 fx_family(const OskRecMgef *m) {
     return OSK_MAGIC_FX_GENERIC;
 }
 
+/* The effects of a SPEL or ENCH row (`tbl` holds its effect list) and what the first applied one brings: skill, art,
+ * sounds, lights, projectile, hazard. Returns the formula cost (the SPIT/ENIT cost when that is 0). */
+typedef struct LoadHead { OskRecList effects; u32 cond_mask; u8 type, cast_type; } LoadHead;
+static f32 load_effects(OskMagicData *d, OskRecLookup *tbl, const LoadHead *h, OskMagicSpell *out);
+
 int osk_magic_load_spell(OskMagicData *d, u32 form, OskMagicSpell *out) {
     memset(out, 0, sizeof *out);
     OskRecSpel s;
@@ -415,9 +422,37 @@ int osk_magic_load_spell(OskMagicData *d, u32 form, OskMagicSpell *out) {
     out->equip = s.equip_type;
     out->flags = s.flags;
     out->charge_time = s.charge_time;
+    const LoadHead h = {s.effects, s.cond_mask, s.type, s.cast_type};
+    const f32 formula = load_effects(d, &d->spel, &h, out);
+    out->base_cost = s.base_cost > 0 ? (f32)s.base_cost : formula;
+    if (!out->name[0]) osk_rec_lookup_str(&d->strp, 0, out->name, sizeof out->name);
+    return 1;
+}
+
+/* A staff's enchantment (ENCH type 12, ENIT): cast like a spell from the staff, paid from its charge, not magicka. */
+int osk_magic_load_ench(OskMagicData *d, u32 form, OskMagicSpell *out) {
+    memset(out, 0, sizeof *out);
+    OskRecEnch r;
+    if (!d->ok || !d->ench.ok || !osk_rec_lookup_row(&d->ench, form, &r, sizeof r)) return 0;
+    out->form_id = form;
+    osk_rec_lookup_str(&d->strp, r.name, out->name, sizeof out->name);
+    out->type = OSK_SPEL_SPELL;
+    out->cast_type = r.cast_type;
+    out->delivery = r.delivery;
+    out->equip = OSK_EQUP_EITHER_HAND;
+    out->charge_time = r.charge_time;
+    out->staff = 1;
+    const LoadHead h = {r.effects, r.cond_mask, OSK_SPEL_SPELL, r.cast_type};
+    const f32 formula = load_effects(d, &d->ench, &h, out);
+    out->base_cost = r.cost > 0 ? (f32)r.cost : formula; /* charge per use (concentration: per second) */
+    return 1;
+}
+
+static f32 load_effects(OskMagicData *d, OskRecLookup *tbl, const LoadHead *h, OskMagicSpell *out) {
+    const LoadHead s = *h;
     out->skill = -1;
     u32 e[OSK_MAGIC_MAX_EFFECTS * 4];
-    u32 n = osk_rec_lookup_list(&d->spel, s.effects, 4, e, OSK_MAGIC_MAX_EFFECTS);
+    u32 n = osk_rec_lookup_list(tbl, s.effects, 4, e, OSK_MAGIC_MAX_EFFECTS);
     f32 formula = 0.f;
     int first = -1;
     for (u32 i = 0; i < n; i++) {
@@ -499,9 +534,7 @@ int osk_magic_load_spell(OskMagicData *d, u32 form, OskMagicSpell *out) {
             extras_of(d, &out->effects[0], &m, out);
         }
     }
-    out->base_cost = s.base_cost > 0 ? (f32)s.base_cost : formula;
-    if (!out->name[0]) osk_rec_lookup_str(&d->strp, 0, out->name, sizeof out->name);
-    return 1;
+    return formula;
 }
 
 int osk_magic_load_shout(OskMagicData *d, u32 form, OskMagicShout *out) {

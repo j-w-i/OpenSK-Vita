@@ -190,7 +190,8 @@ typedef struct OskMagicSpell {
     u8 is_ward;              /* 1 = Accumulate Magnitude ward spell */
     /* appended */
     u8 has_dual;             /* proj_dual is valid (the MGEF's DUAL data replaces the projectile) */
-    u8 pad_s[5];
+    u8 staff;                /* a staff's enchantment (osk_magic_load_ench): charge, not magicka, pays for it */
+    u8 pad_s[4];
     OskMagicProjDef proj_dual;
     u64 art_proj_dual;
     const struct OskMagicHazardDef *hazard; /* ground hazard the spell leaves (walls, Blizzard, runes), NULL none */
@@ -375,6 +376,11 @@ typedef struct OskMagicCaster {
     f32 beam_flash_len;
     f32 beam_flash_origin[3], beam_flash_dir[3];
     u32 casts;
+    /* appended: a released fire-and-forget spell leaves at its release clip's SpellFire_Event (osk_magic_spellfire_delay
+     * after the release), not at the button's release: RELEASE holds it until then. fired counts the moments it left. */
+    u8 fire_pending, pad_f[3];
+    f32 fire_at;
+    u32 fired;
 } OskMagicCaster;
 
 enum {
@@ -415,6 +421,7 @@ typedef struct OskMagicProjectile {
     u32 hit_ids[OSK_MAGIC_WAVE_HITS];
     u32 hit_n;
     const OskMagicProjDef *def; /* appended: spell->proj, or proj_dual for a dual cast */
+    u32 caster;              /* appended: 0 the player, else the ref of the NPC that cast it (never hits its caster) */
 } OskMagicProjectile;
 
 typedef struct OskMagicHazard {
@@ -466,10 +473,32 @@ typedef struct OskMagicFrameIn {
     u8 pad_in[2];
 } OskMagicFrameIn;
 
+/* When a released fire-and-forget spell leaves the hand: the release clip's SpellFire_Event (magicbehavior.hkx, 1st and 3rd
+ * person alike): MRh/MLh_Release and DualMagic_AimRelease 0.167 s, MRh/MLh_SelfRelease and DualMagic_SelfRelease 0.367 s;
+ * the staff's StfMagicRight_Release 0.341 s (StfMagic_Release 0.334 s). The next cast is taken from then on (MRh_WinStart). */
+#define OSK_MAGIC_SPELLFIRE_AIMED 0.167f
+#define OSK_MAGIC_SPELLFIRE_SELF 0.367f
+#define OSK_MAGIC_SPELLFIRE_STAFF 0.341f
+f32 osk_magic_spellfire_delay(const OskMagicSpell *s);
+
 /* A held shout has its second word after this long held, its third after OSK_MAGIC_SHOUT_WORD3_S (the player's "Fus..."
  * is said as the hold passes the second word, issue #4). */
 #define OSK_MAGIC_SHOUT_WORD2_S 0.45f
 #define OSK_MAGIC_SHOUT_WORD3_S 0.9f
+
+/* A spell an NPC is casting over time (osk_magic_npc_cast): a concentration stream, a ward, a held self spell. */
+#define OSK_MAGIC_MAX_NPC 8
+typedef struct OskMagicNpcCast {
+    const OskMagicSpell *spell;
+    u32 caster;              /* its ref */
+    u8 live, ward, hand, pad; /* hand: OSK_MAGIC_HAND_* it comes from */
+    f32 skill;               /* the caster's skill in the spell's school (cost) */
+    f32 t, left;             /* seconds cast, seconds still to cast */
+    f32 origin[3], dir[3];   /* this frame's hand and aim (osk_magic_npc_aim) */
+    f32 stream_len;          /* how far the stream reached this frame */
+    u32 last_target, loop_voice;
+    f32 ward_power, ward_max; /* a ward's pool, as the player's (Accumulate Magnitude) */
+} OskMagicNpcCast;
 
 typedef struct OskMagic {
     OskMagicGmst gmst;
@@ -520,6 +549,12 @@ typedef struct OskMagic {
     struct { f32 t, duration, magnitude; } concussion;
     const struct OskPerkOwner *perks; /* osk_magic_set_perks */
     u32 also_cast;           /* of the special event being sent */
+    /* appended: NPC casters. Their spells reach the player through player_cap (id 0) and the other NPCs, never the caster. */
+    OskMagicNpcCast npc[OSK_MAGIC_MAX_NPC];
+    OskCombatCapsule player_cap;
+    u8 player_cap_ok, pad_npc[3];
+    u32 npc_casts;           /* fire-and-forget spells NPCs released */
+    u32 npc_hits_player;     /* spells of others (NPCs, traps) that reached the player: first contact of each */
 } OskMagic;
 #define OSK_MAGIC_NIGHT_EYE_FADE_S 0.5f
 
@@ -533,6 +568,23 @@ int osk_magic_equip(OskMagic *m, int hand, const OskMagicSpell *spell);
 void osk_magic_set_shout(OskMagic *m, const OskMagicShout *shout, u32 words_known);
 void osk_magic_set_targets(OskMagic *m, const OskCombatCapsule *caps, const u32 *ids, u32 n);
 void osk_magic_update(OskMagic *m, const OskMagicFrameIn *in);
+/* The player's capsule this frame, so that what NPCs cast can strike the player (id 0). NULL: none. */
+void osk_magic_set_player_capsule(OskMagic *m, const OskCombatCapsule *c);
+/* What a spell costs an NPC of `skill` in its school (osk_magic_npc_skill_cost; Skyrim's caster cost, not the player's). */
+f32 osk_magic_npc_cost(const OskMagic *m, const OskMagicSpell *s, f32 skill);
+/* NPC `caster` (a ref the target hook knows) casts `s` from its hand at `origin` along `dir`. Fire and forget: pays the
+ * cost from the caster's magicka and releases now (projectile, stream hit, self or a place); the caller times this to the
+ * cast clip's SpellFire event. Concentration (streams, wards, held self spells): starts a slot that casts for `hold`
+ * seconds, draining magicka per second, until osk_magic_npc_stop or the magicka runs out. Returns 0 when it cannot
+ * (not enough magicka, no slot). */
+int osk_magic_npc_cast(OskMagic *m, const OskMagicSpell *s, u32 caster, int hand, f32 skill, const f32 origin[3],
+                       const f32 dir[3], f32 hold);
+/* Moves an NPC's held cast (hand < 0: all its hands) with its hand and aim; left >= 0: casts that much longer. */
+void osk_magic_npc_aim(OskMagic *m, u32 caster, int hand, const f32 origin[3], const f32 dir[3], f32 left);
+/* Ends the caster's held casts (all its hands: hand < 0; every NPC's: caster 0). */
+void osk_magic_npc_stop(OskMagic *m, u32 caster, int hand);
+/* The caster's held cast in `hand` (< 0 any), NULL none. */
+const OskMagicNpcCast *osk_magic_npc_get(const OskMagic *m, u32 caster, int hand);
 /* Stops loops and casting (menus, death, unequip). */
 void osk_magic_cancel(OskMagic *m);
 /* Applies a spell to target `id` directly (tests, scripts): scale = 1 for fire and forget, dt for a concentration

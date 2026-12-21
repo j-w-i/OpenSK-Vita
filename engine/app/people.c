@@ -102,6 +102,21 @@ void app_person_records(u32 ref, u32 npc, u32 *traits, u32 *spells, s32 *level) 
     if (p.spells) *spells = p.spells;
     if (osk_quest_actor_stats(qs, ref, npc, &st)) *level = st.level;
 }
+int app_person_combat_style(u32 ref, u32 npc, OskCombatStyle *out) {
+    OskQuestPerson p;
+    OskRecNpc a;
+    OskRecCsty c;
+    OskQuestSys *qs = osk_quest_app_sys();
+    const u32 ai = P.on && qs && osk_quest_person(qs, ref, npc, 0, &p) && p.ai ? p.ai : npc;
+    if (!npc_row(ai, &a) || !a.combat_style || !osk_rec_lookup_row(&P.csty, a.combat_style, &c, sizeof c)) return 0;
+    osk_actors_default_combat_style(out);
+    /* CSGD: the general offensive / defensive mults (0..1), and the equipment score mults: magic against the weapon */
+    out->offensive = c.offensive_mult, out->defensive = c.defensive_mult, out->group_offensive = c.group_offensive_mult;
+    out->melee_mult = c.equip_melee, out->shout_mult = c.equip_shout, out->unarmed_mult = c.equip_unarmed;
+    if (c.equip_staff > 0.f) out->staff_mult = c.equip_staff; /* (a CSGD without it: the default) */
+    out->magic = c.equip_magic + c.equip_melee > 0.f ? c.equip_magic / (c.equip_magic + c.equip_melee) : 0.5f;
+    return 1;
+}
 u32 app_person_traits(u32 ref) {
     OskQuestPerson p;
     OskQuestSys *qs = osk_quest_app_sys();
@@ -111,10 +126,11 @@ u32 app_person_traits(u32 ref) {
 
 void app_people_init(void) {
     osk_rec_lookup_close(&P.npc), osk_rec_lookup_close(&P.csty), osk_rec_lookup_close(&P.clas);
-    P.on = osk_quest_app_sys() && osk_actors_have_bodies() && osk_rec_lookup_open(&P.npc, OSK_FOURCC('N', 'P', 'C', '_'));
+    const int npc_ok = osk_rec_lookup_open(&P.npc, OSK_FOURCC('N', 'P', 'C', '_'));
+    osk_rec_lookup_open(&P.csty, OSK_FOURCC('C', 'S', 'T', 'Y')); /* (combat styles whoever draws the people) */
+    osk_rec_lookup_open(&P.clas, OSK_FOURCC('C', 'L', 'A', 'S'));
+    P.on = osk_quest_app_sys() && osk_actors_have_bodies() && npc_ok;
     if (P.on) {
-        osk_rec_lookup_open(&P.csty, OSK_FOURCC('C', 'S', 'T', 'Y'));
-        osk_rec_lookup_open(&P.clas, OSK_FOURCC('C', 'L', 'A', 'S'));
         osk_quest_people_follow(osk_quest_app_sys(), 1);
     } else OSK_LOGI("people: no bodies in the actor tables (records from before format 10): everybody as the converter drew them");
     osk_actors_set_person_fn(P.on ? person_fn : NULL, NULL);

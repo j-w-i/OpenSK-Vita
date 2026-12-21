@@ -388,23 +388,55 @@ enum {
     OSK_ASPELL_DISARM = 9,
     OSK_ASPELL_PARALYZE = 10,
     OSK_ASPELL_SCROLL = 11,  /* consumable scroll: 0 magicka cost, decrements charges */
-    OSK_ASPELL_STAFF = 12    /* enchanted staff: 0 magicka cost, decrements charges, weighted by staff_mult */
+    OSK_ASPELL_STAFF = 12,   /* enchanted staff: 0 magicka cost, decrements charges, weighted by staff_mult */
+    OSK_ASPELL_ARMOR = 13,   /* Oakflesh and the like: cast when the target comes within fCombatMagicArmorDistanceMax */
+    OSK_ASPELL_KINDS = 14
 };
+/* OskActorSpell.flags */
+enum { OSK_ASPELL_F_CONC = 1,   /* concentration: held (Flames, Sparks, Healing, wards) */
+       OSK_ASPELL_F_SELF = 2,   /* delivered on the caster (MRh_Self* clips) */
+       OSK_ASPELL_F_LEFT = 4,   /* goes in the left hand (ETYP LeftHand, or the right one is busy) */
+       OSK_ASPELL_F_WARD = 8 }; /* a ward (MRh_WardCharge clips) */
 typedef struct OskActorSpell {
     u32 form;                /* SPEL / SCRL / WEAP (staff) */
     f32 base_cost;           /* SPIT cost (magicka; 0 for scrolls/staves) */
     f32 range;               /* units it is cast from (attack spells), 0 = 2048 */
     u8 kind, skill;          /* OSK_ASPELL_*; the caster's skill in its school (0..100) */
     u16 charges;             /* remaining uses for SCROLL / STAFF (0 = unlimited for normal spells) */
+    f32 charge;              /* appended: SPIT charge time (s) of a fire-and-forget spell */
+    u8 flags, pad[3];        /* OSK_ASPELL_F_* */
 } OskActorSpell;
 #define OSK_ACTOR_SPELLS 12
 void osk_actors_set_combat_spells(u32 ref_id, const OskActorSpell *spells, u32 n); /* up to OSK_ACTOR_SPELLS */
-/* Magicka an NPC pays for a spell of base_cost at `skill` (0..100): base_cost * (1 - (skill / 400) ^ 0.65), the
- * game's skill-based cost reduction without perks. */
+/* Magicka an NPC pays for a spell of base_cost at `skill` (0..100): base_cost * fMagicCasterSkillCostMult 0.5 *
+ * (1 - (skill * fMagicCasterSkillCostBase 0.005) ^ fMagicSkillCostScale 0.5) (Skyrim.esm), as engine/magic's
+ * osk_magic_npc_skill_cost. */
 f32 osk_actors_npc_spell_cost(f32 base_cost, f32 skill);
-/* What the combat module knows: health (fraction of max), magicka now and its max, healing potions carried. Magicka is
- * then tracked here (spent on casts, regenerating 3% of max a second, a third of that in combat) until set again. */
+/* What the combat module knows: health (fraction of max), magicka now and its max, healing potions carried. The caller
+ * feeds them every frame (the combat module regenerates magicka; casts are paid by engine/magic). */
 void osk_actors_set_combat_vitals(u32 ref_id, f32 health_frac, f32 magicka, f32 magicka_max, u32 potions);
+/* An NPC's spell in hand (combat AI). The spell leaves at the cast clip's SpellFire event: then the combat event callback
+ * gets OSK_ACTOR_CEV_CAST / HEAL / STAFF (form, at the target); a concentration spell or a ward then runs (phase
+ * OSK_ACAST_HOLD) for `left` seconds or until osk_actors_cast_stop. */
+enum { OSK_ACAST_NONE = 0, OSK_ACAST_CHARGE, OSK_ACAST_HOLD, OSK_ACAST_RELEASE };
+typedef struct OskActorCast {
+    u32 form;
+    u8 phase, hand, kind, flags; /* OSK_ACAST_*; 0 left 1 right; OSK_ASPELL_*; OSK_ASPELL_F_* */
+    f32 left;                /* HOLD: seconds still to cast */
+} OskActorCast;
+int osk_actors_casting(u32 ref_id, OskActorCast *out);
+/* The spell being cast cannot go on (out of magicka, the ward broke): the hand drops. */
+void osk_actors_cast_stop(u32 ref_id);
+/* A spell is on its way to the actor, or the one it fights casts at it: a ward goes up (fCombatMagicWard*). */
+void osk_actors_set_magic_threat(u32 ref_id, int threat);
+/* What of its own magic is up on it now (bit OSK_ASPELL_*: CLOAK, ARMOR, SUMMON / REANIMATE): not cast again meanwhile. */
+void osk_actors_set_magic_active(u32 ref_id, u32 kinds);
+/* World position of an actor's magic node (hand: 0 left, 1 right; "NPC L/R MagicNode", else the hand), from its last
+ * pose. Returns 0 when it is not loaded or has no pose yet. */
+int osk_actors_hand_pos(u32 ref_id, int hand, f32 out[3]);
+/* A spellcaster's stand-off: within `dist` of its target (the far edge of its spell's optimal range) it stops closing in
+ * and casts from there; a target that comes nearer it fights as before. 0: none (it closes to its reach). */
+void osk_actors_set_combat_keep(u32 ref_id, f32 dist);
 /* Feeds target combat cues so NPC AI can exploit stagger, bash blockers, and path out of water. */
 void osk_actors_set_target_state(u32 ref_id, int target_staggered, int target_blocking, int target_in_water);
 /* Disarms an NPC: drops weapon at `dropped_pos` (within 2048 u NPC tries to pick it up; else switches to `backup_weapon` or fists). */
@@ -471,6 +503,7 @@ typedef struct OskCombatEvalIn {
     u8 has_corpse_near;
     u8 is_invisible;
     u8 potions;
+    u8 has_armor;            /* appended: an armor spell (Oakflesh) is up on it */
 } OskCombatEvalIn;
 typedef struct OskCombatEvalOut {
     u8 tactic;          /* OSK_TACTIC_* */

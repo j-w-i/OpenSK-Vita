@@ -108,7 +108,9 @@ enum { FU_SIT_FRONT = 0, FU_SIT_LEFT, FU_SIT_RIGHT, FU_BED_LEFT, FU_BED_RIGHT, F
        FU_LEAN_RAIL, FU_FORGE, FU_ANVIL, FU_GRIND, FU_CHOP, FU_TANNING, FU_COOK, FU_ALCHEMY, FU_ENCHANT, FU_COUNT };
 enum { FC_ENTER = 0, FC_LOOP, FC_EXIT, FC_COUNT };
 enum { SN_COUNT = 4 };
-enum { MC_PRE = 0, MC_REL, MC_SELF_PRE, MC_SELF_REL, MC_COUNT };
+/* an NPC casting: per hand (MC_HAND clips apart, left first) the magicbehavior clips of each way to cast (mcast_*) */
+enum { MC_PRE = 0, MC_REL, MC_SELF_PRE, MC_SELF_REL, MC_CON_PRE, MC_CON_LOOP, MC_SELFCON_PRE, MC_SELFCON_LOOP, MC_WARD_PRE,
+       MC_WARD_LOOP, MC_STF_PRE, MC_STF_REL, MC_STFCON_PRE, MC_STFCON_LOOP, MC_HAND, MC_COUNT = 2 * MC_HAND };
 #define QIDLE_MAX 48 /* T-INTROVIS: distinct quest idle clips per set (MQ101 carts: 4 prisoners + driver, idle/sway/exit) */
 static const char *const kFurnClips[FU_COUNT][FC_COUNT] = {
     {"chair_frontentervar1", "chair_idlebasevar2", "chair_frontexit"},
@@ -183,7 +185,8 @@ typedef struct AnimSet {
     u8 bleed_keys;              /* 1 = bleed[].key resolved from the set's folder */
     u8 sneak_keys;              /* 1 = sneak[].key resolved */
     FurnClip sneak[SN_COUNT];          /* crouched (human sets): idle / idle with a weapon / walk / run (SN_*), read on first use */
-    FurnClip mcast[MC_COUNT];   /* casting a spell (human sets): the right hand's magicbehavior clips (MC_*), read on first use */
+    FurnClip mcast[MC_COUNT];   /* casting a spell (human sets): the hands' magicbehavior clips (MC_*), read on first use */
+    s16 mag_bone[2];            /* NPC L / R MagicNode (else the hand): where a spell leaves */
     u8 mcast_keys;              /* 1 = mcast[].key resolved */
     f32 sneak_speed[2];         /* ground speed of the crouched walk and run (units/s, scale 1) */
     u8 furn_loaded[FU_COUNT];   /* A1: 1 = the use's clips are loaded, 2 = tried and unavailable, 3 = loading (T-P3) */
@@ -409,9 +412,17 @@ typedef struct Actor {
     f32 block_t, block_cool, tac_t, tac_cool, strafe_dir, heal_cool, cast_cool, cast_t, search_t;
     f32 search_pos[3];
     u32 cast_form;
-    f32 mc_t, mc_rel, mc_end;      /* casting animation: seconds into it, when the release clip starts, when it is over */
-    u8 mc_on, mc_self;             /* playing; a self spell (MRh_Self*) rather than an aimed one */
+    f32 mc_t, mc_rel, mc_end;      /* casting: seconds into it, when the charge (or the pre clip) ends, when it is over */
+    u8 mc_on, mc_self;             /* the clips play (human sets); a self spell (MRh_Self*) rather than an aimed one */
     OskActorSpell spell[OSK_ACTOR_SPELLS];
+    /* appended: the cast's way (MCS_*), hand (0 left 1 right), fired (the SpellFire event passed), held (a stream or ward
+     * runs from mc_rel to mc_stop); restrict: seconds until a kind may be cast again; threat: a spell comes at it */
+    u8 mc_style, mc_hand, mc_fired, mc_kind, mc_flags, magic_threat, pad_mc[2];
+    f32 mc_fire, mc_stop, magic_think, heal_from, threat_t; /* heal_from: health when a held heal began */
+    u8 has_armor, pad_ha[3];
+    f32 keep_max;               /* a caster stops closing in this near its target (osk_actors_set_combat_keep), 0 none */
+    f32 restrict_t[OSK_ASPELL_KINDS];
+    u32 mc_frame;                  /* G.frame cs_tactics last ran the cast: a cast it no longer runs ends */
     /* killmove (osk_actors_trigger_killmove): on the attacker */
     u32 km_victim;
     f32 km_t, km_dur;
@@ -1020,51 +1031,97 @@ static void sneak_pose(const Actor *a, const AnimSet *S, OskAnimPose *pa, OskAni
     osk_anim_blend(pa, pa, pb, a->run_w * a->walk_w * a->sneak_w, n);
 }
 /* ---- casting a spell ----
- * An NPC casting (combat_behave's cast_t) plays the right hand of Skyrim's magicbehavior graph (3rd-person clips at
- * speed 1.0): MRh_PreCharge (MRh_SelfPreCharge for a spell on itself) while it charges, then MRh_Release
- * (MRh_SelfRelease) from when its MRh_SpellFire_Event lands on the moment the spell is let go, on to its end (its
- * MRh_Equipped_Event). States blend over blendDefault. Staffs have clips of their own (StfMagic*): none here. */
-#define MC_BLEND_S 0.2f      /* magicbehavior.hkx blendDefault */
-#define MC_FIRE_AIMED 0.167f /* MRh_Release: MRh_SpellFire_Event */
-#define MC_FIRE_SELF 0.367f  /* MRh_SelfRelease: MRh_SpellFire_Event */
-#define MC_END_AIMED 0.833f  /* MRh_Release: MRh_Equipped_Event (its end) */
-#define MC_END_SELF 1.0f     /* MRh_SelfRelease: MRh_Equipped_Event (its end) */
-#define MC_FIRE_LEFT 0.4f    /* combat_behave lets the spell go this long before cast_t runs out */
-static void mcast_begin(Actor *a, u8 kind, f32 cast_len) {
-    a->mc_on = 0;
-    if (kind == OSK_ASPELL_STAFF) return;
-    const int self = kind == OSK_ASPELL_HEAL || kind == OSK_ASPELL_CLOAK || kind == OSK_ASPELL_BOUND_WEAPON ||
-                     kind == OSK_ASPELL_INVISIBILITY || kind == OSK_ASPELL_LIGHT || kind == OSK_ASPELL_WARD;
-    const f32 rel = cast_len - MC_FIRE_LEFT - (self ? MC_FIRE_SELF : MC_FIRE_AIMED);
-    a->mc_on = 1, a->mc_self = (u8)self, a->mc_t = 0.f;
-    a->mc_rel = rel > 0.f ? rel : 0.f;
-    a->mc_end = a->mc_rel + (self ? MC_END_SELF : MC_END_AIMED);
+ * An NPC casting (cs_tactics' cast_begin) plays one hand of Skyrim's magicbehavior graph: 3rd-person clips at speed 1.0,
+ * event times from DefaultMale's behaviour (osk-anim motion):
+ *  fire and forget at the target: MRh_PreCharge while it charges and holds, then MRh_Release: MRh_SpellFire_Event at
+ *    0.167 s (the spell leaves), MRh_Equipped_Event 0.833 s (its end); on itself MRh_SelfPreCharge, MRh_SelfRelease
+ *    0.367 / 1.0 s;
+ *  concentration: MRh_PreAimedCon, the stream starts at its MRh_PreAimedConcentrationOut (0.300 s) and
+ *    MRh_AimedConcentration loops; on itself MRh_PreSelfCon (MRh_PreSelfConOut 0.500 s), MRh_SelfConcentration;
+ *  a ward: MRh_PreWardCharge (MRh_PreChargeOut 0.467 s), MRh_WardLoop;
+ *  a staff: StaffMagicRight_PreCharge (MRh_PreChargeOut 0.5 s), StfMagicRight_Release (MRh_SpellFire_Event 0.341 s,
+ *    end 0.667 s); one of concentration StfMagicRight_PreAimedCon (out 0.299 s), StfMagicRight_AimConLoop.
+ * The left hand plays the MLh_ / StfMagic_ clips (the same times; StfMagic_Release lets go at 0.334 s). States blend
+ * over blendDefault. The timeline runs for every caster; only human sets have the clips. */
+#define MC_BLEND_S 0.2f /* magicbehavior.hkx blendDefault */
+enum { MCS_AIMED = 0, MCS_SELF, MCS_CON, MCS_SELFCON, MCS_WARD, MCS_STAFF, MCS_STAFFCON, MCS_COUNT };
+static const struct { u8 pre, rel, loop; f32 fire, end; } kMcs[MCS_COUNT] = {
+    [MCS_AIMED] = {MC_PRE, MC_REL, 255, 0.167f, 0.833f},          [MCS_SELF] = {MC_SELF_PRE, MC_SELF_REL, 255, 0.367f, 1.0f},
+    [MCS_CON] = {MC_CON_PRE, 255, MC_CON_LOOP, 0.300f, 0.f},      [MCS_SELFCON] = {MC_SELFCON_PRE, 255, MC_SELFCON_LOOP, 0.500f, 0.f},
+    [MCS_WARD] = {MC_WARD_PRE, 255, MC_WARD_LOOP, 0.467f, 0.f},   [MCS_STAFF] = {MC_STF_PRE, MC_STF_REL, 255, 0.341f, 0.667f},
+    [MCS_STAFFCON] = {MC_STFCON_PRE, 255, MC_STFCON_LOOP, 0.299f, 0.f}};
+static int mcs_held(u8 st) { return kMcs[st].rel == 255; }
+/* The way a spell is cast and how long: `ready` = seconds charging and holding before the release (fire and forget),
+ * `hold` = seconds a stream / ward runs. */
+static void cast_begin(Actor *a, const OskActorSpell *sp, f32 ready, f32 hold) {
+    const int staff = sp->kind == OSK_ASPELL_STAFF, conc = (sp->flags & OSK_ASPELL_F_CONC) != 0;
+    const u8 st = (sp->flags & OSK_ASPELL_F_WARD) ? MCS_WARD : staff ? (conc ? MCS_STAFFCON : MCS_STAFF)
+                  : (sp->flags & OSK_ASPELL_F_SELF) ? (conc ? MCS_SELFCON : MCS_SELF) : conc ? MCS_CON : MCS_AIMED;
+    a->cast_form = sp->form;
+    a->mc_style = st, a->mc_kind = sp->kind, a->mc_flags = sp->flags, a->mc_fired = 0;
+    a->mc_hand = (u8)((sp->flags & OSK_ASPELL_F_LEFT) ? 0 : 1);
+    a->mc_t = 0.f;
+    if (mcs_held(st)) {
+        a->mc_rel = a->mc_fire = kMcs[st].fire;
+        a->mc_stop = a->mc_fire + (hold > 0.f ? hold : 0.f);
+        a->mc_end = a->mc_stop + MC_BLEND_S;
+    } else {
+        const f32 fire = st == MCS_STAFF && !a->mc_hand ? 0.334f : kMcs[st].fire;
+        a->mc_rel = ready > 0.f ? ready : 0.f;
+        a->mc_fire = a->mc_stop = a->mc_rel + fire;
+        a->mc_end = a->mc_rel + kMcs[st].end;
+    }
+    a->cast_t = a->mc_end;
+    a->mc_frame = G.frame;
+    a->mc_on = 1, a->mc_self = (u8)(st == MCS_SELF || st == MCS_SELFCON);
     static int trace = -1;
     if (trace < 0) trace = getenv("OSK_CAST_TRACE") != NULL;
-    if (trace) OSK_LOGI("actor: %08x casts (kind %u, %s, release at %.2f s)", (unsigned)a->ref_id, kind, self ? "self" : "aimed", (double)a->mc_rel);
+    if (trace)
+        OSK_LOGI("actor: %08x casts %08x (kind %u, way %u, %s hand, leaves at %.2f s, held to %.2f s)", (unsigned)a->ref_id,
+                 (unsigned)sp->form, sp->kind, st, a->mc_hand ? "right" : "left", (double)a->mc_fire, (double)a->mc_stop);
+}
+/* The cast ends now: before the spell left nothing goes; a stream or a ward stops (the hand comes down). */
+static void cast_cut(Actor *a) {
+    if (a->cast_t <= 0.f) return;
+    if (!a->mc_fired) a->mc_fired = 1, a->cast_form = 0;
+    if (a->mc_t < a->mc_stop) a->mc_stop = a->mc_t;
+    const f32 end = a->mc_t + MC_BLEND_S;
+    if (a->mc_end > end) a->mc_end = end;
+    a->cast_t = a->mc_end - a->mc_t;
 }
 static void mcast_step(Actor *a, AnimSet *S, f32 dt) {
-    static const char *const kClips[MC_COUNT] = {"mrh_precharge", "mrh_release", "mrh_selfprecharge", "mrh_selfrelease"};
+    static const char *const kClips[MC_HAND][2] = {
+        {"mlh_precharge", "mrh_precharge"}, {"mlh_release", "mrh_release"}, {"mlh_selfprecharge", "mrh_selfprecharge"},
+        {"mlh_selfrelease", "mrh_selfrelease"}, {"mlh_preaimedcon", "mrh_preaimedcon"},
+        {"mlh_aimedconcentration", "mrh_aimedconcentration"}, {"mlh_preselfcon", "mrh_preselfcon"},
+        {"mlh_selfconcentration", "mrh_selfconcentration"}, {"mlh_prewardcharge", "mrh_prewardcharge"},
+        {"mlh_wardloop", "mrh_wardloop"}, {"stfmagic_precharge", "stfmagicright_precharge"},
+        {"stfmagic_release", "stfmagicright_release"}, {"stfmagic_preaimcon", "stfmagicright_preaimcon"},
+        {"stfmagic_aimconloop", "stfmagicright_aimconloop"}};
+    (void)dt;
     if (!a->mc_on) return;
-    if (!(S->set_flags & OSK_ASET_HUMAN) || a->combat_dead || a->bl_on) { a->mc_on = 0; return; }
+    /* a cast cs_tactics no longer runs (stagger, death, the fight over) ends */
+    if (a->cast_t > 0.f && G.frame - a->mc_frame > 2u) cast_cut(a), a->cast_t = 0.f;
+    if (!(S->set_flags & OSK_ASET_HUMAN) || a->combat_dead || a->bl_on || a->cast_t <= 0.f) { a->mc_on = 0; return; }
     if (!S->mcast_keys) {
         S->mcast_keys = 1;
-        for (int c = 0; c < MC_COUNT; c++) {
-            char path[128];
-            snprintf(path, sizeof path, "meshes/actors/character/animations/%s.hkx", kClips[c]);
-            const u64 key = osk_path_key(path);
-            if (osk_assets_find(key, NULL)) S->mcast[c].key = key;
-        }
+        for (int h = 0; h < 2; h++)
+            for (int c = 0; c < MC_HAND; c++) {
+                char path[128];
+                snprintf(path, sizeof path, "meshes/actors/character/animations/%s.hkx", kClips[c][h]);
+                const u64 key = osk_path_key(path);
+                if (osk_assets_find(key, NULL)) S->mcast[h * MC_HAND + c].key = key;
+            }
     }
-    (void)lazy_clip(S, &S->mcast[a->mc_self ? MC_SELF_PRE : MC_PRE]);
-    (void)lazy_clip(S, &S->mcast[a->mc_self ? MC_SELF_REL : MC_REL]);
-    if (a->cast_t <= 0.f && a->mc_t < a->mc_rel && a->mc_end > a->mc_t + MC_BLEND_S) a->mc_end = a->mc_t + MC_BLEND_S; /* cut short */
-    if ((a->mc_t += dt) >= a->mc_end) a->mc_on = 0;
+    const u32 base = a->mc_hand ? MC_HAND : 0u;
+    (void)lazy_clip(S, &S->mcast[base + kMcs[a->mc_style].pre]);
+    const u8 next = mcs_held(a->mc_style) ? kMcs[a->mc_style].loop : kMcs[a->mc_style].rel;
+    (void)lazy_clip(S, &S->mcast[base + next]);
 }
-/* pa's right arm towards pb's by w (rotations: the arm hangs off the collar bone). */
-static void right_arm_toward(const AnimSet *S, OskAnimPose *pa, const OskAnimPose *pb, f32 w) {
+/* pa's arm (1 left, 2 right) towards pb's by w (rotations: the arm hangs off the collar bone). */
+static void arm_toward(const AnimSet *S, OskAnimPose *pa, const OskAnimPose *pb, f32 w, u8 arm) {
     for (u32 i = 0; i < S->skel.bone_count && i < MAX_BONES; i++) {
-        if (S->arm_bone[i] != 2) continue;
+        if (S->arm_bone[i] != arm) continue;
         const f32 sg = pa->qx[i] * pb->qx[i] + pa->qy[i] * pb->qy[i] + pa->qz[i] * pb->qz[i] + pa->qw[i] * pb->qw[i] < 0.f ? -1.f : 1.f;
         const f32 x = pa->qx[i] + (sg * pb->qx[i] - pa->qx[i]) * w, y = pa->qy[i] + (sg * pb->qy[i] - pa->qy[i]) * w;
         const f32 z = pa->qz[i] + (sg * pb->qz[i] - pa->qz[i]) * w, q = pa->qw[i] + (sg * pb->qw[i] - pa->qw[i]) * w;
@@ -1074,18 +1131,22 @@ static void right_arm_toward(const AnimSet *S, OskAnimPose *pa, const OskAnimPos
 }
 static f32 mc_smooth(f32 u) { u = u < 0.f ? 0.f : u > 1.f ? 1.f : u; return u * u * (3.f - 2.f * u); }
 static void mcast_pose(const Actor *a, const AnimSet *S, OskAnimPose *pa, OskAnimPose *pb) {
-    const FurnClip *pre = &S->mcast[a->mc_self ? MC_SELF_PRE : MC_PRE], *rel = &S->mcast[a->mc_self ? MC_SELF_REL : MC_REL];
-    if (!pre->ok || !rel->ok) return;
+    const u32 base = a->mc_hand ? MC_HAND : 0u;
+    const int held = mcs_held(a->mc_style);
+    const FurnClip *pre = &S->mcast[base + kMcs[a->mc_style].pre];
+    const FurnClip *nx = &S->mcast[base + (held ? kMcs[a->mc_style].loop : kMcs[a->mc_style].rel)];
+    if (!pre->ok || !nx->ok) return;
+    const u8 arm = a->mc_hand ? 2 : 1;
     const f32 in = a->mc_t / MC_BLEND_S, out = (a->mc_end - a->mc_t) / MC_BLEND_S, w = mc_smooth(in < out ? in : out);
     const f32 tp = a->mc_t < a->mc_rel ? a->mc_t : a->mc_rel;
     osk_anim_pose_bind(&S->skel, pb);
     osk_anim_sample(&pre->clip, osk_anim_time(&pre->clip, tp, 0), pb);
-    right_arm_toward(S, pa, pb, w);
+    arm_toward(S, pa, pb, w, arm);
     if (a->mc_t < a->mc_rel) return;
     const f32 tr = a->mc_t - a->mc_rel;
     osk_anim_pose_bind(&S->skel, pb);
-    osk_anim_sample(&rel->clip, osk_anim_time(&rel->clip, tr, 0), pb);
-    right_arm_toward(S, pa, pb, w * mc_smooth(tr / MC_BLEND_S));
+    osk_anim_sample(&nx->clip, osk_anim_time(&nx->clip, tr, held), pb);
+    arm_toward(S, pa, pb, w * mc_smooth(tr / MC_BLEND_S), arm);
 }
 /* Length (s) of one gait cycle and the speed over the ground (units/s, scale 1), from the walk to the run by `rw`. */
 static void gait(const Actor *a, const AnimSet *S, f32 rw, f32 *cycle, f32 *speed) {
@@ -1307,6 +1368,10 @@ static void look_bones(AnimSet *S) {
     S->chest_bone = (s16)osk_anim_skeleton_find(&S->skel, osk_anim_name_hash("NPC Spine2 [Spn2]"));
     S->head_bone = (s16)osk_anim_skeleton_find(&S->skel, osk_anim_name_hash("NPC Head [Head]"));
     S->mouth_bone = (s16)osk_anim_skeleton_find(&S->skel, osk_anim_name_hash("NPC Head MagicNode [Hmag]"));
+    S->mag_bone[0] = (s16)osk_anim_skeleton_find(&S->skel, osk_anim_name_hash("NPC L MagicNode [LMag]"));
+    S->mag_bone[1] = (s16)osk_anim_skeleton_find(&S->skel, osk_anim_name_hash("NPC R MagicNode [RMag]"));
+    if (S->mag_bone[0] < 0) S->mag_bone[0] = (s16)osk_anim_skeleton_find(&S->skel, osk_anim_name_hash("NPC L Hand [LHnd]"));
+    if (S->mag_bone[1] < 0) S->mag_bone[1] = (s16)osk_anim_skeleton_find(&S->skel, osk_anim_name_hash("NPC R Hand [RHnd]"));
     S->mouth_is_head = 0;
     if (S->mouth_bone < 0) {
         S->mouth_bone = (s16)osk_anim_skeleton_find(&S->skel, osk_anim_name_hash("NPC Head"));
@@ -7024,6 +7089,44 @@ void osk_actors_default_combat_style(OskCombatStyle *cs) {
     cs->flight_flying_attack_chance = 0.5f;
 }
 
+/* Skyrim's combat magic: GMSTs of TESV.exe (Skyrim.esm sets none of these). The "Min/Max" pairs are lerped by the
+ * caster's combat style offensive mult (CSGD). */
+#define CM_IMM_CHANCE_MIN 0.05f      /* fCombatCastImmediateOffensiveMagicChanceMin */
+#define CM_IMM_CHANCE_MAX 0.75f      /* fCombatCastImmediateOffensiveMagicChanceMax */
+#define CM_IMM_HOLD_MIN 0.5f         /* fCombatCastImmediateOffensiveMagicHoldTimeMin */
+#define CM_IMM_HOLD_MAX 1.5f         /* fCombatCastImmediateOffensiveMagicHoldTimeMax */
+#define CM_IMM_HOLD_ABS_MIN 0.1f     /* fCombatCastImmediateOffensiveMagicHoldTimeAbsoluteMin */
+#define CM_IMM_HOLD_MIN_DIST 256.f   /* fCombatCastImmediateOffensiveMagicHoldTimeMinDistance */
+#define CM_CON_CHANCE_MIN 0.25f      /* fCombatCastConcentrationOffensiveMagicChanceMin */
+#define CM_CON_CHANCE_MAX 1.f        /* fCombatCastConcentrationOffensiveMagicChanceMax */
+#define CM_CON_TIME_MIN 4.f          /* fCombatCastConcentrationOffensiveMagicCastTimeMin */
+#define CM_CON_TIME_MAX 10.f         /* fCombatCastConcentrationOffensiveMagicCastTimeMax */
+#define CM_CON_WAIT_MIN 0.5f         /* fCombatCastConcentrationOffensiveMagicWaitTimeMin */
+#define CM_CON_WAIT_MAX 2.5f         /* fCombatCastConcentrationOffensiveMagicWaitTimeMax */
+#define CM_CON_MIN_CAST 2.f          /* fCombatMagicConcentrationMinCastTime */
+#define CM_DEFAULT_MIN_CAST 1.f      /* fCombatMagicDefaultMinCastTime: how often it thinks of a spell again */
+#define CM_OFFENSIVE_MIN_CAST 3.f    /* fCombatMagicOffensiveMinCastTime */
+#define CM_WARD_COOLDOWN 1.f         /* fCombatMagicWardCooldownTime */
+#define CM_WARD_CAST_LIMIT 0.25f     /* fCombatMagicWardMagickaCastLimit: of its magicka, to keep a ward up */
+#define CM_WARD_EQUIP_LIMIT 0.5f     /* fCombatMagicWardMagickaEquipLimit: to raise one */
+#define CM_WARD_MIN_CAST 1.5f        /* fCombatMagicWardMinCastTime */
+#define CM_CLOAK_DIST_MAX 384.f      /* fCombatMagicCloakDistanceMax */
+#define CM_CLOAK_MIN_CAST 5.f        /* fCombatMagicCloakMinCastTime */
+#define CM_ARMOR_DIST_MAX 512.f      /* fCombatMagicArmorDistanceMax */
+#define CM_ARMOR_MIN_CAST 15.f       /* fCombatMagicArmorMinCastTime */
+#define CM_SUMMON_RESTRICT 30.f      /* fCombatMagicSummonRestrictTime */
+#define CM_REANIMATE_RESTRICT 30.f   /* fCombatMagicReanimateRestrictTime */
+#define CM_PARALYZE_DIST 384.f       /* fCombatMagicParalyzeDistance */
+#define CM_PARALYZE_RESTRICT 30.f    /* fCombatMagicParalyzeRestrictTime */
+#define CM_DISARM_DIST 256.f         /* fCombatMagicDisarmDistance */
+#define CM_DISARM_RESTRICT 30.f      /* fCombatMagicDisarmRestrictTime */
+#define CM_INVIS_MIN_CAST 15.f       /* fCombatMagicInvisibilityMinCastTime */
+#define CM_LIGHT_MIN_CAST 10.f       /* fCombatMagicLightMinCastTime */
+#define CM_HEAL_BELOW 0.5f           /* fCombatRestoreHealthPercentMax */
+#define CM_HEAL_RESTRICT 15.f        /* fCombatRestoreHealthRestrictTime */
+#define CM_HEAL_STOP 0.25f           /* fCombatRestoreStopCastThreshold: a held heal stops this far above where it began */
+#define CM_STAFF_TIMER 2.f           /* fCombatStaffTimer */
+static f32 cm_lerp(f32 a, f32 b, f32 t) { t = t < 0.f ? 0.f : t > 1.f ? 1.f : t; return a + (b - a) * t; }
 static const OskActorSpell *eval_find_spell(const OskActorSpell *sp, u32 n, u8 kind, f32 magicka, f32 dist) {
     if (!sp) return NULL;
     for (u32 i = 0; i < n; i++) {
@@ -7118,9 +7221,13 @@ void osk_actors_eval_combat_decision(const OskCombatEvalIn *in, OskCombatEvalOut
             const OskActorSpell *lt = eval_find_spell(in->spells, in->spell_count, OSK_ASPELL_LIGHT, in->magicka, 0.f);
             if (lt) { out->tactic = OSK_TACTIC_CAST; out->selected_form = lt->form; out->selected_kind = OSK_ASPELL_LIGHT; return; }
         }
-        if (!in->has_cloak && in->distance < 600.f) {
+        if (!in->has_cloak && in->distance <= CM_CLOAK_DIST_MAX) {
             const OskActorSpell *cl = eval_find_spell(in->spells, in->spell_count, OSK_ASPELL_CLOAK, in->magicka, 0.f);
             if (cl) { out->tactic = OSK_TACTIC_CAST; out->selected_form = cl->form; out->selected_kind = OSK_ASPELL_CLOAK; return; }
+        }
+        if (!in->has_armor && in->distance <= CM_ARMOR_DIST_MAX) {
+            const OskActorSpell *ar = eval_find_spell(in->spells, in->spell_count, OSK_ASPELL_ARMOR, in->magicka, 0.f);
+            if (ar) { out->tactic = OSK_TACTIC_CAST; out->selected_form = ar->form; out->selected_kind = OSK_ASPELL_ARMOR; return; }
         }
         if (!in->has_summon) {
             const OskActorSpell *sm = eval_find_spell(in->spells, in->spell_count, OSK_ASPELL_SUMMON, in->magicka, 0.f);
@@ -7136,9 +7243,9 @@ void osk_actors_eval_combat_decision(const OskCombatEvalIn *in, OskCombatEvalOut
         }
         /* Offensive control spells: Paralyze & Disarm */
         const OskActorSpell *pa = eval_find_spell(in->spells, in->spell_count, OSK_ASPELL_PARALYZE, in->magicka, in->distance);
-        if (pa && cs->magic >= 0.3f) { out->tactic = OSK_TACTIC_CAST; out->selected_form = pa->form; out->selected_kind = OSK_ASPELL_PARALYZE; return; }
+        if (pa && cs->magic >= 0.3f && in->distance <= CM_PARALYZE_DIST) { out->tactic = OSK_TACTIC_CAST; out->selected_form = pa->form; out->selected_kind = OSK_ASPELL_PARALYZE; return; }
         const OskActorSpell *di = eval_find_spell(in->spells, in->spell_count, OSK_ASPELL_DISARM, in->magicka, in->distance);
-        if (di && cs->magic >= 0.3f && in->distance <= 512.f) { out->tactic = OSK_TACTIC_CAST; out->selected_form = di->form; out->selected_kind = OSK_ASPELL_DISARM; return; }
+        if (di && cs->magic >= 0.3f && in->distance <= CM_DISARM_DIST) { out->tactic = OSK_TACTIC_CAST; out->selected_form = di->form; out->selected_kind = OSK_ASPELL_DISARM; return; }
     }
 
     /* 6. Melee tactical decisions within/near weapon reach */
@@ -7212,7 +7319,7 @@ static const OskCombatStyle *style_of(Actor *a) {
 }
 f32 osk_actors_npc_spell_cost(f32 base, f32 skill) {
     skill = skill < 0.f ? 0.f : skill > 100.f ? 100.f : skill;
-    return base * (1.f - powf(skill / 400.f, 0.65f));
+    return base * 0.5f * (1.f - sqrtf(skill * 0.005f)); /* fMagicCasterSkillCostMult, Base, fMagicSkillCostScale */
 }
 static int has_melee(const Actor *a) { return a->arm_kind == AK_1H || a->arm_kind == AK_2H; }
 /* A step along (ux, uy) with the chase's ground rules (step height, walls, closed doors). */
@@ -7267,15 +7374,69 @@ static void block_begin(Actor *a, f32 secs) {
     a->block_t = secs;
     a->tactic = OSK_TACTIC_BLOCK;
 }
+/* The cast's SpellFire event: the spell leaves (the app casts it through engine/magic). */
+static void cast_fire(Actor *a, const f32 T[3]) {
+    a->mc_fired = 1;
+    OskActorSpell *sp = NULL;
+    for (u32 i = 0; i < a->nspell && !sp; i++) if (a->spell[i].form == a->cast_form) sp = &a->spell[i];
+    if (!sp) return;
+    G.stats.casts++;
+    if (sp->kind == OSK_ASPELL_SCROLL || sp->kind == OSK_ASPELL_STAFF) {
+        if (sp->charges > 0u) sp->charges--;
+        cev(a, sp->kind == OSK_ASPELL_SCROLL ? OSK_ACTOR_CEV_SCROLL : OSK_ACTOR_CEV_STAFF, sp->form, T);
+        return;
+    }
+    cev(a, sp->kind == OSK_ASPELL_HEAL ? OSK_ACTOR_CEV_HEAL : OSK_ACTOR_CEV_CAST, sp->form, (sp->flags & OSK_ASPELL_F_SELF) ? a->pos : T);
+}
+/* The cast is over: when it may come again (the restrict and min cast times of its kind). */
+static void cast_over(Actor *a) {
+    const OskCombatStyle *cs = style_of(a);
+    const u8 k = a->mc_kind < OSK_ASPELL_KINDS ? a->mc_kind : 0;
+    static const f32 kRestrict[OSK_ASPELL_KINDS] = {
+        [OSK_ASPELL_ATTACK] = CM_OFFENSIVE_MIN_CAST, [OSK_ASPELL_HEAL] = CM_HEAL_RESTRICT, [OSK_ASPELL_WARD] = CM_WARD_COOLDOWN,
+        [OSK_ASPELL_CLOAK] = CM_CLOAK_MIN_CAST, [OSK_ASPELL_SUMMON] = CM_SUMMON_RESTRICT, [OSK_ASPELL_REANIMATE] = CM_REANIMATE_RESTRICT,
+        [OSK_ASPELL_BOUND_WEAPON] = CM_DEFAULT_MIN_CAST, [OSK_ASPELL_INVISIBILITY] = CM_INVIS_MIN_CAST, [OSK_ASPELL_LIGHT] = CM_LIGHT_MIN_CAST,
+        [OSK_ASPELL_DISARM] = CM_DISARM_RESTRICT, [OSK_ASPELL_PARALYZE] = CM_PARALYZE_RESTRICT, [OSK_ASPELL_SCROLL] = CM_DEFAULT_MIN_CAST,
+        [OSK_ASPELL_STAFF] = CM_STAFF_TIMER, [OSK_ASPELL_ARMOR] = CM_ARMOR_MIN_CAST};
+    f32 r = kRestrict[k];
+    /* a stream of offensive magic: waits fCombatCastConcentrationOffensiveMagicWaitTime before the next */
+    if (k == OSK_ASPELL_ATTACK && (a->mc_flags & OSK_ASPELL_F_CONC)) r = cm_lerp(CM_CON_WAIT_MAX, CM_CON_WAIT_MIN, cs->offensive);
+    if (a->mc_fired && a->cast_form) a->restrict_t[k] = r; /* (one cut before it left counts as not cast) */
+    a->cast_t = 0.f;
+    a->cast_form = 0;
+    a->tactic = OSK_TACTIC_CLOSE;
+}
+/* Begins casting `sp` at a target `d` away: a fire-and-forget spell charges for its charge time, then is held
+ * fCombatCastImmediateOffensiveMagicHoldTime (Max .. Min by the offensive mult; a target within the
+ * ...HoldTimeMinDistance of its reach: the shortest), at least ...HoldTimeAbsoluteMin; a stream of offensive magic runs
+ * fCombatCastConcentrationOffensiveMagicCastTime (Min .. Max), a heal until it has healed (at most the same), a ward at
+ * least fCombatMagicWardMinCastTime. */
+static void cast_start(Actor *a, const OskActorSpell *sp, f32 d) {
+    const OskCombatStyle *cs = style_of(a);
+    f32 ready = 0.f, hold = 0.f;
+    if (sp->flags & OSK_ASPELL_F_CONC) {
+        hold = (sp->flags & OSK_ASPELL_F_WARD) ? CM_WARD_MIN_CAST
+               : sp->kind == OSK_ASPELL_ATTACK ? cm_lerp(CM_CON_TIME_MIN, CM_CON_TIME_MAX, cs->offensive)
+               : sp->kind == OSK_ASPELL_HEAL ? CM_CON_TIME_MAX : CM_CON_MIN_CAST;
+    } else {
+        const f32 near = d <= a->combat_reach + CM_IMM_HOLD_MIN_DIST ? 1.f : cs->offensive;
+        f32 h = sp->kind == OSK_ASPELL_ATTACK ? cm_lerp(CM_IMM_HOLD_MAX, CM_IMM_HOLD_MIN, near) : 0.f;
+        if (h < CM_IMM_HOLD_ABS_MIN) h = CM_IMM_HOLD_ABS_MIN;
+        ready = (sp->charge > 0.f ? sp->charge : 0.f) + h;
+    }
+    cast_begin(a, sp, ready, hold);
+}
 /* The tactics of a fighting actor with a target (chase state). 1 = handled this frame. */
 static int cs_tactics(Actor *a, const AnimSet *S, const OskCollisionWorld *col, f32 d, f32 dt) {
     const OskCombatStyle *cs = style_of(a);
     const f32 *T = a->combat_target, reach = a->combat_reach;
     const f32 hp = 1.f - a->hp_lost;
-    /* magicka: 3% of max a second, a third of that while fighting */
-    if (a->mp_max > 0.f && a->mp < a->mp_max) { a->mp += a->mp_max * 0.03f * 0.33f * dt; if (a->mp > a->mp_max) a->mp = a->mp_max; }
     if (a->heal_cool > 0.f) a->heal_cool -= dt;
     if (a->cast_cool > 0.f) a->cast_cool -= dt;
+    if (a->magic_think > 0.f) a->magic_think -= dt;
+    if (a->threat_t > 0.f && (a->threat_t -= dt) <= 0.f) a->magic_threat = 0;
+    for (int k = 0; k < OSK_ASPELL_KINDS; k++)
+        if (a->restrict_t[k] > 0.f) a->restrict_t[k] -= dt;
     if (a->block_cool > 0.f) a->block_cool -= dt;
     if (a->tac_cool > 0.f) a->tac_cool -= dt;
     /* guard up */
@@ -7287,35 +7448,27 @@ static int cs_tactics(Actor *a, const AnimSet *S, const OskCollisionWorld *col, 
         if (a->block_t <= 0.f || !has_melee(a)) block_end(a);
         return 1;
     }
-    /* a spell / scroll / staff being cast: stands, faces, lets it go at 60% */
+    /* a spell, scroll or staff being cast: stands and faces the target; the spell leaves at the clip's SpellFire event */
     if (a->cast_t > 0.f) {
-        a->cast_t -= dt;
+        a->mc_frame = G.frame;
+        a->mc_t += dt;
         cs_face(a, T[0], T[1], 5.f, dt);
         a->walk_w = approach(a->walk_w, 0.f, dt * 6.f);
         a->speed = 0.f;
-        if (a->cast_form && a->cast_t <= 0.4f) {
-            OskActorSpell *sp = NULL;
-            for (u32 i = 0; i < a->nspell && !sp; i++) if (a->spell[i].form == a->cast_form) sp = &a->spell[i];
-            if (sp) {
-                if (sp->kind == OSK_ASPELL_SCROLL || sp->kind == OSK_ASPELL_STAFF) {
-                    if (sp->charges > 0u) sp->charges--;
-                    G.stats.casts++;
-                    cev(a, sp->kind == OSK_ASPELL_SCROLL ? OSK_ACTOR_CEV_SCROLL : OSK_ACTOR_CEV_STAFF, sp->form, T);
-                } else {
-                    a->mp -= osk_actors_npc_spell_cost(sp->base_cost, sp->skill);
-                    if (a->mp < 0.f) a->mp = 0.f;
-                    if (sp->kind == OSK_ASPELL_CLOAK) a->has_cloak = 1;
-                    else if (sp->kind == OSK_ASPELL_SUMMON || sp->kind == OSK_ASPELL_REANIMATE) a->has_summon = 1;
-                    G.stats.casts++;
-                    const int self_spell = sp->kind == OSK_ASPELL_HEAL || sp->kind == OSK_ASPELL_CLOAK ||
-                                           sp->kind == OSK_ASPELL_BOUND_WEAPON || sp->kind == OSK_ASPELL_INVISIBILITY ||
-                                           sp->kind == OSK_ASPELL_LIGHT;
-                    cev(a, sp->kind == OSK_ASPELL_HEAL ? OSK_ACTOR_CEV_HEAL : OSK_ACTOR_CEV_CAST, sp->form, self_spell ? a->pos : T);
-                }
+        a->tactic = a->mc_kind == OSK_ASPELL_HEAL ? OSK_TACTIC_HEAL : OSK_TACTIC_CAST;
+        if (!a->mc_fired && a->mc_t >= a->mc_fire) cast_fire(a, T);
+        if (mcs_held(a->mc_style) && a->mc_fired && a->mc_t < a->mc_stop) {
+            const f32 held = a->mc_t - a->mc_fire, mpf = a->mp_max > 0.f ? a->mp / a->mp_max : 0.f;
+            if (a->mc_style == MCS_WARD) { /* up while the threat lasts and the magicka holds, at least its min cast time */
+                if (a->magic_threat && mpf >= CM_WARD_CAST_LIMIT && a->mc_stop < a->mc_t + 0.25f) a->mc_stop = a->mc_t + 0.25f;
+                if (mpf < CM_WARD_CAST_LIMIT && held >= CM_WARD_MIN_CAST) cast_cut(a);
+            } else if (a->mc_kind == OSK_ASPELL_HEAL) { /* until healed past where it began */
+                if (hp >= a->heal_from + CM_HEAL_STOP && held >= CM_CON_MIN_CAST) cast_cut(a);
             }
-            a->cast_form = 0;
+            if (a->mp_max > 0.f && a->mp <= 0.f) cast_cut(a);
         }
-        if (a->cast_t <= 0.f) a->tactic = OSK_TACTIC_CLOSE;
+        a->cast_t = a->mc_end - a->mc_t;
+        if (a->cast_t <= 0.f) cast_over(a);
         return 1;
     }
     /* Torch AI: equip at night (20:00..06:00) or in dark interiors */
@@ -7384,9 +7537,20 @@ static int cs_tactics(Actor *a, const AnimSet *S, const OskCollisionWorld *col, 
         ein.target_in_water = a->target_in_water;
         ein.is_dark = (u8)(a->is_dark_area || G.hour < 6.f || G.hour >= 20.f);
         ein.has_torch = a->has_torch;
-        ein.has_summon = a->has_summon;
-        ein.has_cloak = a->has_cloak;
+        ein.has_summon = (u8)(a->has_summon || a->restrict_t[OSK_ASPELL_SUMMON] > 0.f || a->restrict_t[OSK_ASPELL_REANIMATE] > 0.f);
+        ein.has_cloak = (u8)(a->has_cloak || a->restrict_t[OSK_ASPELL_CLOAK] > 0.f);
+        ein.has_armor = (u8)(a->has_armor || a->restrict_t[OSK_ASPELL_ARMOR] > 0.f);
+        ein.is_invisible = (u8)(a->restrict_t[OSK_ASPELL_INVISIBILITY] > 0.f);
         ein.potions = a->potions;
+        { /* what the restrict timers keep it from: those spells are not in the book for now */
+            static OskActorSpell avail[OSK_ACTOR_SPELLS];
+            u32 n = 0;
+            for (u32 i = 0; i < a->nspell; i++)
+                if (a->restrict_t[a->spell[i].kind < OSK_ASPELL_KINDS ? a->spell[i].kind : 0] <= 0.f &&
+                    !(a->spell[i].kind == OSK_ASPELL_ATTACK || a->spell[i].kind == OSK_ASPELL_WARD || a->spell[i].kind == OSK_ASPELL_HEAL))
+                    avail[n++] = a->spell[i];
+            ein.spells = avail, ein.spell_count = n;
+        }
         osk_actors_eval_combat_decision(&ein, &eout);
         if (eout.tactic == OSK_TACTIC_YIELD && !a->yielding) {
             a->yielding = 1;
@@ -7411,12 +7575,12 @@ static int cs_tactics(Actor *a, const AnimSet *S, const OskCollisionWorld *col, 
             return 1;
         }
         if (eout.tactic == OSK_TACTIC_CAST && eout.selected_form && a->cast_cool <= 0.f) {
-            a->cast_form = eout.selected_form;
-            a->cast_t = 1.1f;
-            mcast_begin(a, eout.selected_kind, a->cast_t);
-            a->tactic = OSK_TACTIC_CAST;
-            a->cast_cool = 2.5f + 2.f * (1.f - cs->magic);
-            return 1;
+            const OskActorSpell *sp = NULL;
+            for (u32 i = 0; i < a->nspell && !sp; i++) if (a->spell[i].form == eout.selected_form) sp = &a->spell[i];
+            if (sp) {
+                cast_start(a, sp, d);
+                return 1;
+            }
         }
         if (eout.tactic == OSK_TACTIC_COVER && G.nav_ok && a->tac_cool <= 0.f) {
             f32 cov[3];
@@ -7433,15 +7597,26 @@ static int cs_tactics(Actor *a, const AnimSet *S, const OskCollisionWorld *col, 
             }
         }
     }
-    /* hurt: heal (a healing spell if there is magicka, else a potion) */
-    if (cs->heals && hp < 0.5f && a->heal_cool <= 0.f) {
+    /* hurt: a restoring spell (fCombatRestoreHealthPercentMax, not again for fCombatRestoreHealthRestrictTime), else a
+     * potion */
+    if (hp < CM_HEAL_BELOW && a->restrict_t[OSK_ASPELL_HEAL] <= 0.f && a->nspell) {
         const OskActorSpell *sp = cs_spell(a, OSK_ASPELL_HEAL, 0.f);
-        a->heal_cool = 8.f;
         if (sp) {
-            a->cast_form = sp->form, a->cast_t = 1.0f, a->tactic = OSK_TACTIC_HEAL;
-            mcast_begin(a, sp->kind, a->cast_t);
+            a->heal_from = hp; /* where the heal began (fCombatRestoreStopCastThreshold) */
+            cast_start(a, sp, d);
             return 1;
         }
+    }
+    /* a spell is coming: a ward (fCombatMagicWard*) */
+    if (a->magic_threat && a->nspell && a->restrict_t[OSK_ASPELL_WARD] <= 0.f && a->mp_max > 0.f && a->mp >= a->mp_max * CM_WARD_EQUIP_LIMIT) {
+        const OskActorSpell *sp = cs_spell(a, OSK_ASPELL_WARD, 0.f);
+        if (sp) {
+            cast_start(a, sp, d);
+            return 1;
+        }
+    }
+    if (cs->heals && hp < 0.5f && a->heal_cool <= 0.f) {
+        a->heal_cool = 8.f;
         if (a->potions) {
             a->potions--;
             G.stats.heals++;
@@ -7468,15 +7643,22 @@ static int cs_tactics(Actor *a, const AnimSet *S, const OskCollisionWorld *col, 
         }
         return 1;
     }
-    /* spells at range: an attack spell when the target is beyond the weapon and in the spell's range */
-    if (a->nspell && a->cast_cool <= 0.f && d > reach * 1.3f) {
-        const OskActorSpell *sp = cs_spell(a, OSK_ASPELL_ATTACK, d);
-        const f32 want = cs->magic + (has_melee(a) ? 0.f : 0.3f);
-        a->cast_cool = 1.0f; /* thinks again in a second */
-        if (sp && rng_f(&a->rng) < want) {
-            a->cast_form = sp->form, a->cast_t = 1.2f, a->tactic = OSK_TACTIC_CAST, a->cast_cool = 2.5f + 2.f * (1.f - cs->magic);
-            mcast_begin(a, sp->kind, a->cast_t);
-            return 1;
+    /* offensive spells: who has a weapon in hand and likes it better (CSGD equipment score mults) strikes when near;
+     * else, the target in a spell's range, a fire-and-forget spell with fCombatCastImmediateOffensiveMagicChance, a
+     * concentration one with fCombatCastConcentrationOffensiveMagicChance (lerped by the style's offensive mult),
+     * thought of every fCombatMagicDefaultMinCastTime */
+    if (a->nspell && a->magic_think <= 0.f && a->restrict_t[OSK_ASPELL_ATTACK] <= 0.f && a->cast_cool <= 0.f) {
+        a->magic_think = CM_DEFAULT_MIN_CAST;
+        if (!(has_melee(a) && d <= reach * 1.3f && cs->magic < 0.5f)) {
+            const OskActorSpell *sp = cs_spell(a, OSK_ASPELL_ATTACK, d);
+            if (sp) {
+                const f32 chance = (sp->flags & OSK_ASPELL_F_CONC) ? cm_lerp(CM_CON_CHANCE_MIN, CM_CON_CHANCE_MAX, cs->offensive)
+                                                                   : cm_lerp(CM_IMM_CHANCE_MIN, CM_IMM_CHANCE_MAX, cs->offensive);
+                if (rng_f(&a->rng) < chance) {
+                    cast_start(a, sp, d);
+                    return 1;
+                }
+            }
         }
     }
     /* between blows near the target: guard up, or circle (strafe / flank) */
@@ -7605,6 +7787,17 @@ static int combat_behave(Actor *a, const OskCollisionWorld *col, f32 dt) {
     f32 dx = a->combat_target[0] - a->pos[0], dy = a->combat_target[1] - a->pos[1], d = sqrtf(dx * dx + dy * dy);
     if (!a->combat_soft && cs_tactics(a, S, col, d, dt)) {
         a->mode = MODE_FACE;
+        a->t_idle = osk_anim_time(&S->clip[CLIP_IDLE], a->t_idle + dt, 1);
+        return 1;
+    }
+    /* a caster within its stand-off distance (its spell's optimal range): holds there, facing the target, and casts */
+    if (a->keep_max > 0.f && d > a->combat_reach && d <= a->keep_max) {
+        cs_face(a, a->combat_target[0], a->combat_target[1], 5.f, dt);
+        a->walk_w = approach(a->walk_w, 0.f, dt * 6.f);
+        a->run_w = approach(a->run_w, 0.f, dt * 4.f);
+        a->speed = 0.f;
+        a->mode = MODE_FACE;
+        a->cpath_n = 0;
         a->t_idle = osk_anim_time(&S->clip[CLIP_IDLE], a->t_idle + dt, 1);
         return 1;
     }
@@ -7857,6 +8050,10 @@ void osk_actors_set_combat_target(u32 ref, const f32 target[3], f32 reach) {
     a->combat_reach = reach;
     a->combat_soft = 0;
 }
+void osk_actors_set_combat_keep(u32 ref, f32 dist) {
+    Actor *a = find_actor(ref);
+    if (a) a->keep_max = dist > 0.f ? dist : 0.f;
+}
 void osk_actors_combat_soft(u32 ref) {
     Actor *a = find_actor(ref);
     if (a) a->combat_soft = 1;
@@ -7921,6 +8118,43 @@ void osk_actors_set_combat_vitals(u32 ref, f32 health, f32 mp, f32 mp_max, u32 p
     a->mp_max = mp_max > 0.f ? mp_max : 0.f;
     a->mp = clampf(mp, 0.f, a->mp_max);
     a->potions = (u8)(potions > 255u ? 255u : potions);
+}
+int osk_actors_hand_pos(u32 ref, int hand, f32 out[3]) {
+    const Actor *a = find_actor(ref);
+    if (!a || !out || !a->model || !a->model_valid) return 0;
+    const s16 b = G.sets[a->set].mag_bone[hand ? 1 : 0];
+    if (b < 0) return 0;
+    f32 w[12], m[12];
+    actor_world(a, w);
+    mat34_mul(w, a->model[b], m);
+    out[0] = m[3], out[1] = m[7], out[2] = m[11];
+    return 1;
+}
+int osk_actors_casting(u32 ref, OskActorCast *o) {
+    const Actor *a = find_actor(ref);
+    if (!o) return 0;
+    memset(o, 0, sizeof *o);
+    if (!a || a->cast_t <= 0.f || !a->cast_form) return 0;
+    o->form = a->cast_form, o->hand = a->mc_hand, o->kind = a->mc_kind, o->flags = a->mc_flags;
+    o->phase = !a->mc_fired ? OSK_ACAST_CHARGE : mcs_held(a->mc_style) && a->mc_t < a->mc_stop ? OSK_ACAST_HOLD : OSK_ACAST_RELEASE;
+    o->left = o->phase == OSK_ACAST_HOLD ? a->mc_stop - a->mc_t : 0.f;
+    return 1;
+}
+void osk_actors_cast_stop(u32 ref) {
+    Actor *a = find_actor(ref);
+    if (a) cast_cut(a);
+}
+void osk_actors_set_magic_threat(u32 ref, int threat) {
+    Actor *a = find_actor(ref);
+    if (!a) return;
+    if (threat) a->magic_threat = 1, a->threat_t = 0.5f; /* lasts a moment past the last report */
+}
+void osk_actors_set_magic_active(u32 ref, u32 kinds) {
+    Actor *a = find_actor(ref);
+    if (!a) return;
+    a->has_cloak = (u8)((kinds >> OSK_ASPELL_CLOAK) & 1u);
+    a->has_armor = (u8)((kinds >> OSK_ASPELL_ARMOR) & 1u);
+    a->has_summon = (u8)(((kinds >> OSK_ASPELL_SUMMON) | (kinds >> OSK_ASPELL_REANIMATE)) & 1u);
 }
 int osk_actors_combat_info(u32 ref, OskActorCombatInfo *o) {
     const Actor *a = find_actor(ref);

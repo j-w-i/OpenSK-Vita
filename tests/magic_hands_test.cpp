@@ -45,6 +45,7 @@ static std::string tmp_path(const char *name) {
 
 extern "C" {
 void app_person_records(u32, u32, u32 *, u32 *, s32 *) {} /* everybody is their own record */
+int app_person_combat_style(u32, u32, struct OskCombatStyle *) { return 0; } /* no combat styles: the defaults */
 void app_phys_hit(const f32 p[3], const f32 v[3], f32 r) { (void)p; (void)v; (void)r; }
 void app_phys_blast(const f32 p[3], f32 r, const f32 d[3], f32 sp, f32 up) { (void)p; (void)r; (void)d; (void)sp; (void)up; }
 void app_phys_wave(const f32 o[3], const f32 d[3], f32 a, f32 b, f32 h, f32 sp, f32 up) {
@@ -1149,8 +1150,10 @@ static void test_dynamic_abilities_powers_save_and_cost() {
     in_press.pressed = gs.btn_attack;
     app_magic_filter_input(&in_press, &gs, mf.dt, 1, 0);
     app_magic_pre_body(&mf); // enters CHARGING -> READY (charge_time == 0)
-    app_magic_filter_input(&in_rel, &gs, mf.dt, 1, 0);
-    app_magic_pre_body(&mf); // releases Firebolt!
+    for (int k = 0; k < 30; k++) { // releases Firebolt; it leaves at MRh_Release's SpellFire_Event (0.167 s)
+        app_magic_filter_input(&in_rel, &gs, mf.dt, 1, 0);
+        app_magic_pre_body(&mf);
+    }
     const f32 drained_50 = 100.f - av.cur[OSK_AV_MAGICKA];
     CHECK_NEAR(drained_50, cost_50, 0.5f);
 
@@ -1184,8 +1187,10 @@ static void test_dynamic_abilities_powers_save_and_cost() {
     in_press.pressed = gs.btn_attack;
     app_magic_filter_input(&in_press, &gs, mf.dt, 1, 0);
     app_magic_pre_body(&mf);
-    app_magic_filter_input(&in_rel, &gs, mf.dt, 1, 0);
-    app_magic_pre_body(&mf);
+    for (int k = 0; k < 30; k++) { // a self spell leaves at MRh_SelfRelease's SpellFire_Event (0.367 s)
+        app_magic_filter_input(&in_rel, &gs, mf.dt, 1, 0);
+        app_magic_pre_body(&mf);
+    }
     CHECK(app_magic_has_ability(SPL_DISEASE_ATAXIA) == 0);
     CHECK(std::strcmp(g_ab_cb.last_notice, "All diseases cured.") == 0);
 

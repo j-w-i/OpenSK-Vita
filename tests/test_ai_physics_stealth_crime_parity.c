@@ -612,8 +612,8 @@ static void test_combat_ai_and_companions(void) {
     /* Without summon (at 650 u outside cloak range) -> picks SUMMON */
     osk_actors_eval_combat_decision(&in, &out);
     CHECK(out.tactic == OSK_TACTIC_CAST && out.selected_kind == OSK_ASPELL_SUMMON);
-    /* Closer (< 600 u) with summon + no cloak -> picks CLOAK */
-    in.has_summon = 1; in.distance = 400.f;
+    /* Within fCombatMagicCloakDistanceMax (384 u) with summon + no cloak -> picks CLOAK */
+    in.has_summon = 1; in.distance = 300.f;
     osk_actors_eval_combat_decision(&in, &out);
     CHECK(out.tactic == OSK_TACTIC_CAST && out.selected_kind == OSK_ASPELL_CLOAK);
     /* With cloak + corpse near (and no summon spell, has_summon = 0) -> picks REANIMATE */
@@ -634,7 +634,7 @@ static void test_combat_ai_and_companions(void) {
     in.is_dark = 0; in.style.confidence = 1; in.health_frac = 0.25f;
     osk_actors_eval_combat_decision(&in, &out);
     CHECK(out.tactic == OSK_TACTIC_CAST && out.selected_kind == OSK_ASPELL_INVISIBILITY);
-    /* Brave + full HP -> picks PARALYZE */
+    /* Brave + full HP, within fCombatMagicParalyzeDistance (384 u) -> picks PARALYZE */
     in.style.confidence = 3; in.health_frac = 0.9f;
     osk_actors_eval_combat_decision(&in, &out);
     CHECK(out.tactic == OSK_TACTIC_CAST && out.selected_kind == OSK_ASPELL_PARALYZE);

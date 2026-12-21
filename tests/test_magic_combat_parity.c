@@ -246,7 +246,7 @@ static void test_new_archetypes(void) {
     F.held[OSK_MAGIC_HAND_RIGHT] = 1;
     run(0.2f);
     F.held[OSK_MAGIC_HAND_RIGHT] = 0;
-    run(0.1f);
+    run(0.25f); /* leaves at the release clip's SpellFire_Event, 0.167 s */
     CHECK(event(OSK_MSPEC_OPEN, 1, &id) && id == 0x56u && (g_ref_asked & OSK_MREF_DOOR));
 
     /* 28 Cure Addiction: ends addictions, leaves the rest */
@@ -478,7 +478,7 @@ static void test_status_archetypes(void) {
     F.held[OSK_MAGIC_HAND_RIGHT] = 1;
     run(1.f);
     F.held[OSK_MAGIC_HAND_RIGHT] = 0;
-    run(0.2f);
+    run(0.45f); /* a self spell leaves at SpellFire 0.367 s */
     CHECK(!osk_magic_has_status(&M, 0, OSK_MGEF_ARCH_INVISIBILITY));
     CHECK(osk_magic_has_status(&M, FOE, OSK_MGEF_ARCH_INVISIBILITY));
     osk_magic_break_invisibility(&M, FOE);
@@ -1224,7 +1224,7 @@ static void test_dual_and_perks(void) {
     F.held[0] = F.held[1] = 1;
     run(0.4f);
     F.held[0] = F.held[1] = 0;
-    run(DT);
+    run(OSK_MAGIC_SPELLFIRE_AIMED + DT); /* DualMagic_AimRelease's SpellFire_Event */
     int seen = 0;
     for (u32 i = 0; i < OSK_MAGIC_MAX_PROJ; i++)
         if (M.proj[i].live) { CHECK(M.proj[i].dual && M.proj[i].def && M.proj[i].def->form == 0x11); seen++; }

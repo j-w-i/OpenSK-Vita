@@ -2717,6 +2717,7 @@ static u32 app_dynamic_look_base(u32 base) {
 static void app_add_dynamic(u32 ref, u32 base) { osk_actors_add_dynamic(ref, app_dynamic_look_base(base)); }
 
 static void cb_npc_hit_player(void *user, u32 ref);
+static void cb_combat_event(void *user, u32 ref, u32 ev, u32 form, const f32 pos[3]);
 static void cb_actor_event(void *user, u32 ref, const char *e, const f32 pos[3]);
 static void cb_dragon(void *user, u32 ref, u32 ev, const f32 pos[3], const f32 dir[3]); /* T-CHARS4 */
 static void cb_skill_notify(const char *text, const OskSkillEvent *e); /* T-SKILLS: HUD skill increase */
@@ -2789,14 +2790,16 @@ static int cb_fighting_dragon(void) {
     }
     return 0;
 }
-/* What the player conjured. Each is a dynamic actor of its own that the player commands (osk_quest_set_commander), follows
- * the player, and goes when its time is up, it dies, it is dispelled or a newer one takes its place. */
+/* What the player (or an NPC) conjured. Each is a dynamic actor of its own that its caster commands
+ * (osk_quest_set_commander); the player's follows the player; it goes when its time is up, it dies, it is dispelled, a newer
+ * one takes its place, or the NPC that conjured it dies. */
 #define SUMMON_REF_BASE 0xFF800000u
 #define SUMMON_FADE_OUT_S 1.5f /* fSummonedCreatureFadeOutSeconds */
 #define SUMMON_FADE_IN_S 0.5f  /* [ASSUMED] */
 #define SUMMON_MAX 8           /* those on their way out included */
 typedef struct AppSummon {
     u32 ref, npc, spell, world, cell, serial;
+    u32 owner;           /* who conjured it: 0x14 the player, else an NPC */
     f32 pos[3], heading; /* where it was put / last seen */
     f32 left, fade_out_t; /* seconds it stays; seconds of going */
     u8 place, fading, gone;
@@ -3005,6 +3008,7 @@ static void combat_init(void) {
     bc.data_root = A.cfg.data_root;
     osk_body_init(&bc);
     osk_actors_set_attack_callback(cb_npc_hit_player, NULL);
+    osk_actors_set_combat_event_callback(cb_combat_event, NULL);
     osk_actors_set_dragon_callback(cb_dragon, NULL);
     char path[512], buf[64];
     OskFile f;
@@ -3213,8 +3217,16 @@ static void summon_tick(f32 dt) {
             m->world = DR.interior ? 0 : DR.cur_world;
             m->cell = DR.interior ? DR.interior_cell : 0;
         }
-        const OskCombatant *c = osk_combatant_get(m->ref);
+        OskCombatant *c = osk_combatant_get(m->ref);
         if (!m->fading && ((m->left -= dt) <= 0.f || (c && (c->flags & OSK_CBT_F_DEAD)))) summon_fade(m);
+        if (m->owner != 0x14u && !m->fading) { /* an NPC's: it fights whom its caster fights, and goes when the caster dies */
+            const OskCombatant *o = osk_combatant_get(m->owner);
+            if (!o || (o->flags & OSK_CBT_F_DEAD)) summon_fade(m);
+            else if (c) {
+                c->flags |= o->flags & (u32)(OSK_CBT_F_HOSTILE | OSK_CBT_F_IN_COMBAT);
+                if (o->foe && !c->foe) c->foe = o->foe;
+            }
+        }
         if (m->fading && (m->fade_out_t -= dt) <= 0.f) summon_drop(m);
     }
 }
@@ -3226,13 +3238,16 @@ static u32 summon_limit(u32 spell) {
 static void summon_conjure(const OskMagicSpecialEvent *e) {
     OskQuestSys *qs = osk_quest_app_sys();
     if (!e->assoc) { OSK_LOGW("app: spell %08x conjures nobody (its effect names no actor)", (unsigned)e->spell); return; }
-    const u32 limit = summon_limit(e->spell);
+    const u32 owner = e->caster ? e->caster : 0x14u;
+    f32 opos[3] = {A.player.pos[0], A.player.pos[1], A.player.pos[2]}, ohead = A.player.heading;
+    if (owner != 0x14u && !osk_actors_position(owner, opos, &ohead)) return;
+    const u32 limit = owner == 0x14u ? summon_limit(e->spell) : 1u; /* an NPC: one (no Twin Souls) */
     for (;;) { /* the oldest makes room */
         AppSummon *old = NULL;
         u32 n = 0;
         for (u32 i = 0; i < SUMMON_MAX; i++) {
             AppSummon *m = &s_summon.e[i];
-            if (!m->ref || m->fading) continue;
+            if (!m->ref || m->fading || m->owner != owner) continue;
             n++;
             if (!old || (s32)(m->serial - old->serial) < 0) old = m;
         }
@@ -3244,12 +3259,15 @@ static void summon_conjure(const OskMagicSpecialEvent *e) {
         if (!s_summon.e[i].ref) m = &s_summon.e[i];
     for (u32 i = 0; i < SUMMON_MAX && !m; i++)
         if (s_summon.e[i].fading) { m = &s_summon.e[i]; summon_drop(m), summon_free(m); } /* (it stays the player's until the next load) */
+    for (u32 i = 0; i < SUMMON_MAX && !m && owner == 0x14u; i++) /* the player's before an NPC's */
+        if (s_summon.e[i].owner != 0x14u) { m = &s_summon.e[i]; summon_drop(m), summon_free(m); }
     if (!m) return;
     u32 ref;
     do ref = SUMMON_REF_BASE | (++s_summon.gen & 0xFFFFu); /* not one that a loaded save has dead */
     while (osk_actors_is_dead(ref) || (qs && osk_quest_ref_dead(qs, ref)));
     memset(m, 0, sizeof *m);
     m->ref = ref;
+    m->owner = owner;
     m->npc = e->assoc;
     m->spell = e->spell;
     m->serial = ++s_summon.serial;
@@ -3257,22 +3275,22 @@ static void summon_conjure(const OskMagicSpecialEvent *e) {
     m->place = 1;
     if (fabsf(e->pos[0]) + fabsf(e->pos[1]) + fabsf(e->pos[2]) > 1.f) memcpy(m->pos, e->pos, 12);
     else {
-        m->pos[0] = A.player.pos[0] + sinf(A.player.heading) * 140.f;
-        m->pos[1] = A.player.pos[1] + cosf(A.player.heading) * 140.f;
-        m->pos[2] = A.player.pos[2];
+        m->pos[0] = opos[0] + sinf(ohead) * 140.f;
+        m->pos[1] = opos[1] + cosf(ohead) * 140.f;
+        m->pos[2] = opos[2];
     }
     m->world = DR.interior ? 0 : DR.cur_world;
     m->cell = DR.interior ? DR.interior_cell : 0;
     f32 gz = m->pos[2];
     if (!DR.interior && q3_ground(NULL, m->pos[0], m->pos[1], m->pos[2] + 32.f, m->world, 0, &gz)) m->pos[2] = gz;
-    m->heading = A.player.heading;
-    if (qs) osk_quest_set_commander(qs, ref, 0x14u);
+    m->heading = ohead;
+    if (qs) osk_quest_set_commander(qs, ref, owner);
     osk_actors_set_presence(ref, 0.f, 0.f); /* it takes shape */
     osk_actors_set_presence(ref, 1.f, SUMMON_FADE_IN_S);
     osk_actors_add_dynamic(ref, m->npc);
-    osk_actors_follower_cmd(ref, OSK_FOLLOW_CMD_FOLLOW);
+    if (owner == 0x14u) osk_actors_follower_cmd(ref, OSK_FOLLOW_CMD_FOLLOW);
     s_summon.dirty = 1;
-    OSK_LOGI("app: the player conjures %08x (npc %08x, %.0f s) at %.0f %.0f %.0f", (unsigned)ref, (unsigned)m->npc, (double)m->left,
+    OSK_LOGI("app: %08x conjures %08x (npc %08x, %.0f s) at %.0f %.0f %.0f", (unsigned)owner, (unsigned)ref, (unsigned)m->npc, (double)m->left,
              (double)m->pos[0], (double)m->pos[1], (double)m->pos[2]);
 }
 /* Calm from now on: nothing it was fighting is remembered. */
@@ -3365,11 +3383,12 @@ static void app_magic_special(u32 target_ref, const OskMagicSpecialEvent *e) {
     } else if (e->kind == OSK_MSPEC_HAZARD && e->active) {
         const f32 up[3] = {0.f, 0.f, 1.f}, col[4] = {0.9f, 0.45f, 0.1f, 0.7f};
         app_decal_push(e->pos, up, e->area > 20.f ? fminf(e->area * 0.4f, 64.f) : 28.f, col, e->duration > 1.f ? e->duration : 12.f);
-    } else if (e->kind == OSK_MSPEC_SUMMON && !e->caster) {
+    } else if (e->kind == OSK_MSPEC_SUMMON) {
+        const u32 owner = e->caster ? e->caster : 0x14u;
         if (e->active) summon_conjure(e);
         else
             for (u32 i = 0; i < SUMMON_MAX; i++) /* the effect ended (time, dispel): what that spell brought */
-                if (s_summon.e[i].ref && s_summon.e[i].spell == e->spell) summon_fade(&s_summon.e[i]);
+                if (s_summon.e[i].ref && s_summon.e[i].spell == e->spell && s_summon.e[i].owner == owner) summon_fade(&s_summon.e[i]);
     }
 }
 
@@ -4954,6 +4973,11 @@ static void cb_find_foe(u32 i) {
     OSK_LOGI("combat: %08x fights %08x", (unsigned)c->ref_id, (unsigned)foe);
     quest_npc_combat(c->ref_id, foe, 1);
 }
+/* The combat AI's events: a spell, a staff's charge or a healing spell leaves an NPC's hand at the cast clip's SpellFire. */
+static void cb_combat_event(void *user, u32 ref, u32 ev, u32 form, const f32 pos[3]) {
+    (void)user;
+    if ((ev == OSK_ACTOR_CEV_CAST || ev == OSK_ACTOR_CEV_HEAL || ev == OSK_ACTOR_CEV_STAFF) && form) app_magic_npc_cast(ref, ev, form, pos);
+}
 static void cb_npc_strikes_player(OskCombatant *c, const f32 from[3]);
 static void cb_npc_hit_player(void *user, u32 ref) {
     (void)user;
@@ -5710,10 +5734,47 @@ static void cb_arrows_frame(OskAppFrame *F, f32 dt) {
     osk_arrows_draw(&F->view, &F->draws);
 }
 
+/* An NPC's spell reached the player (engine/magic applied it): OnHit, and the jolt of it. */
+static void cb_player_spell_hit(const OskMagicHitEvent *e) {
+    if (e->first) quest_hit(0x14u, e->caster, e->spell, 0, 0);
+    if (e->hostile) CB.pc.combat_t = 0.f;
+    if (e->damage > 0.f && e->first) {
+        const f32 k = osk_camera_hit_strength(e->damage / fmaxf(1.f, CB.pc.av.base[0]), 0, e->archetype == OSK_MGEF_ARCH_STAGGER, 0);
+        osk_camera_shake_add(&A.camera, k, 0.2f + 0.35f * k);
+    }
+    if (e->first && (e->damage > 0.f || e->killed))
+        OSK_LOGI("combat: %08x's spell %08x hits player: %.1f -> health %.0f%s", (unsigned)e->caster, (unsigned)e->spell, (double)e->damage,
+                 (double)CB.pc.av.cur[0], e->killed ? " (killed)" : "");
+}
+/* An NPC's spell reached another NPC: as a blow of one at the other (cb_npc_strikes): OnHit, a kill theirs, and who was
+ * meant strikes back; a stray one (an ally in the way) is forgiven. */
+static void cb_npc_spell_hit(OskCombatant *c, const OskMagicHitEvent *e) {
+    OskCombatant *by = osk_combatant_get(e->caster);
+    OskQuestSys *qs = osk_quest_app_sys();
+    if (e->first) c->hits_taken++, quest_hit(c->ref_id, e->caster, e->spell, 0, 0);
+    if (e->hostile) c->last_hit_t = 0.f;
+    if (!e->killed && c->av.cur[0] <= 1.f && qs && (c->flags & OSK_CBT_F_ESSENTIAL || osk_quest_actor_protection(qs, c->ref_id) & OSK_QACT_PROTECTED)) {
+        c->av.cur[0] = c->av.base[0] * 0.35f;
+        app_bleedout(qs, c->ref_id);
+        return;
+    }
+    if (e->killed) {
+        c->flags |= OSK_CBT_F_DEAD;
+        osk_dialogue_bark(c->ref_id, OSK_FOURCC('D', 'E', 'T', 'H'), 1);
+        osk_actors_command(c->ref_id, OSK_ACTOR_CMD_DIE);
+        quest_on_kill(c->ref_id, e->caster);
+        if (by && by->foe == c->ref_id) cb_foe_end(by);
+        return;
+    }
+    if (e->archetype == OSK_MGEF_ARCH_STAGGER) osk_actors_command(c->ref_id, OSK_ACTOR_CMD_STAGGER);
+    if (e->hostile && by && by->foe == c->ref_id && !c->foe) c->foe = e->caster, quest_npc_combat(c->ref_id, e->caster, 1);
+}
 /* M1: an NPC hit by a player spell (damage already applied by engine/magic): same bookkeeping as a sword hit */
 static void cb_magic_hit(u32 ref, u32 npc_id, const OskMagicHitEvent *e) {
+    if (!ref) { cb_player_spell_hit(e); return; }
     OskCombatant *c = osk_combatant_get(ref);
     if (!c || ((c->flags & OSK_CBT_F_DEAD) && !e->killed)) return;
+    if (e->caster && e->caster != 0x14u) { cb_npc_spell_hit(c, e); return; }
     if (e->first) c->hits_taken++;
     if (e->hostile && osk_combat_brawl_with(&s_brawl, ref)) {
         osk_combat_brawl_check(&s_brawl, 0x14u, ref, OSK_BRAWL_HIT_SPELL, &c->av, NULL);
@@ -6269,6 +6330,11 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) {
             }
             osk_actors_set_combat_target(c->ref_id, to, reach);
             if (tg == 3) osk_actors_combat_soft(c->ref_id);
+            else if (!CB.cap_dragon[i]) { /* its spells, style, vitals; a caster stands off where it sees the target */
+                const f32 keep = app_magic_npc_combat(c->ref_id, CB.caps[i].id, &c->av);
+                if (keep > 0.f && !(c->ranged && osk_actors_has_bow(c->ref_id)) && ((CB.frame + i) % 20u) == 0) c->sees = (u8)cb_sees(CB.caps[i].feet, to);
+                osk_actors_set_combat_keep(c->ref_id, keep > reach && c->sees ? keep : 0.f);
+            }
         } else if (c->target) osk_actors_set_combat_target(c->ref_id, NULL, 0.f);
         c->target = tg;
         if (engage) {

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Plays the in-game parity suite (test_ingame_quests_parity) on the real converted Skyrim data and sums it up.
 
-  python3 scripts/ingame_parity_test.py                   build, then all four scenarios side by side
+  python3 scripts/ingame_parity_test.py                   build, then all five scenarios side by side
   python3 scripts/ingame_parity_test.py --scenario 3 -v   one of them, with everything it saw
   python3 scripts/ingame_parity_test.py --asan            under ASan + UBSan (build/host-asan)
   python3 scripts/ingame_parity_test.py --report FILE     the known gaps and failures as Markdown
@@ -25,7 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 STEAM = Path.home() / "Library/Application Support/Steam/steamapps/common/Skyrim/Data"
-NAMES = {1: "Bleak Falls Barrow", 2: "Riverwood", 3: "Whiterun, shops at night", 4: "quest lines"}
+NAMES = {1: "Bleak Falls Barrow", 2: "Riverwood", 3: "Whiterun, shops at night", 4: "quest lines", 5: "mages"}
 NEEDED = ("records.osk", "interiors.osk", "world_tamriel.osk", "scripts.osk")
 # what is converted again: file (and what comes with it), tool, its arguments
 TABLES = (

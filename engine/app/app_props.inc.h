@@ -983,7 +983,8 @@ static void wsta_save(OskSaveWriter *w) {
     }
     const AppSummon *sm = NULL;
     for (u32 i = 0; i < SUMMON_MAX; i++)
-        if (s_summon.e[i].ref && !s_summon.e[i].gone && (!sm || (sm->fading && !s_summon.e[i].fading))) sm = &s_summon.e[i];
+        if (s_summon.e[i].ref && !s_summon.e[i].gone && s_summon.e[i].owner == 0x14u && (!sm || (sm->fading && !s_summon.e[i].fading)))
+            sm = &s_summon.e[i]; /* (the player's: an NPC's goes with the fight) */
     if (sm) {
         SaveSummon s;
         OskActorState as;
@@ -1046,7 +1047,7 @@ static void wsta_load(const OskSaveImage *img) {
             summon_reset();
             AppSummon *m = &s_summon.e[0];
             s_summon.gen = s.gen;
-            m->ref = SUMMON_REF_BASE | (s.gen & 0xFFFFu), m->npc = s.npc;
+            m->ref = SUMMON_REF_BASE | (s.gen & 0xFFFFu), m->npc = s.npc, m->owner = 0x14u;
             m->world = s.world, m->cell = s.cell, m->heading = s.heading;
             memcpy(m->pos, s.pos, sizeof s.pos);
             m->left = 60.f, m->serial = ++s_summon.serial;

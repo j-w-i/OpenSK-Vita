@@ -25,6 +25,7 @@
 #include "app/app_skills.h"
 #include "app/people.h"
 #include "magic/magic_data.h"
+#include "quest/quest.h"
 #include "ui/ui.h"
 #include <osk/records_magic.h>
 #include "magic/magic_fx.h"
@@ -156,11 +157,16 @@ static struct {
     int menu, menu_sel;
     /* NPC resistances (race + NPC ability spells), by actor ref */
     /* T-P4: NPC_ spell lists are outside the resident NPC_ rows: streamed on first sight (was 1 sync read) */
-    struct { u32 ref; f32 res[OSK_MAGIC_RES_COUNT]; OskStreamId sid; u32 forms[24]; u32 race_k; u8 pending, type; f32 level;
+    struct { u32 ref; f32 res[OSK_MAGIC_RES_COUNT]; OskStreamId sid; u32 forms[24]; u32 race_k; u8 pending, type, forms_n, pad_rc; f32 level;
              f32 regen[APP_MAGIC_REGEN_AVS]; /* what its race and own abilities do to the regen AVs (app_magic_npc_regen) */ } rc[RES_CACHE];
     u32 rc_n;
     u32 cap_npc[OSK_MAGIC_MAX_TARGETS], cap_ref[OSK_MAGIC_MAX_TARGETS], cap_n;
-    OskRecLookup npc, race;
+    OskRecLookup npc, race, lvsp, weap;
+    /* this frame's actors (app_magic_pre_body): NPC casters aim at them */
+    const OskCombatCapsule *fcaps;
+    const u32 *fcap_ref;
+    u32 fcap_n;
+    f32 pfeet[3], peye_h;
     /* automagic */
     int autoplay, auto_all, auto_showcase;
     u32 auto_sc;
@@ -250,6 +256,7 @@ static void npc_list_done(void *user, OskStreamId id, OskResult r, void *dst, u3
     if (r != OSK_OK) return;
     u32 kn = size / 4u, k = M.rc[slot].race_k;
     memmove(M.rc[slot].forms + kn, M.rc[slot].forms + 12, k * 4u); /* [npc list | race list] */
+    M.rc[slot].forms_n = (u8)(kn + k);
     if (kn + k) osk_magic_resist_from_spells(&M.data, M.rc[slot].forms, kn + k, M.rc[slot].res);
     regen_from_spells(M.rc[slot].forms, kn + k, M.rc[slot].regen);
 }
@@ -279,11 +286,17 @@ static void npc_resist_cache(u32 ref, u32 npc_id) { /* first sight, at most once
     memset(M.rc[slot].res, 0, sizeof M.rc[slot].res);
     memset(M.rc[slot].regen, 0, sizeof M.rc[slot].regen);
     M.rc[slot].type = 0;
+    M.rc[slot].forms_n = 0;
     M.rc[slot].level = 0.f;
     OskRecNpc n;
     OskRecRace r;
     u32 *forms = M.rc[slot].forms, k = 0, kr = 0, off = 0, bytes = 0, traits = npc_id, spells = npc_id;
     s32 level = 0;
+    { /* made at run time (PlaceAtMe, a conjuration): its own NPC_, not the one it borrows a look from */
+        OskQuestSys *qs = osk_quest_app_sys();
+        const u32 made = qs ? osk_quest_dynamic_base(qs, ref) : 0u;
+        if (made) npc_id = traits = spells = made;
+    }
     app_person_records(ref, npc_id, &traits, &spells, &level);
     if (!osk_rec_lookup_row(&M.npc, traits, &n, sizeof n)) return;
     if (osk_rec_lookup_row(&M.race, n.race, &r, sizeof r)) {
@@ -317,6 +330,7 @@ static void npc_resist_cache(u32 ref, u32 npc_id) { /* first sight, at most once
     }
     memmove(forms + k, forms + 12, kr * 4u);
     k += kr;
+    M.rc[slot].forms_n = (u8)k;
     if (k) osk_magic_resist_from_spells(&M.data, forms, k, M.rc[slot].res);
     regen_from_spells(forms, k, M.rc[slot].regen);
 }
@@ -515,6 +529,7 @@ static void h_special(void *user, u32 id, const OskMagicSpecialEvent *e) {
         if (!e->caster) magic_notice(e->active ? "Conjured creature summoned." : "Conjured creature vanished.");
         break;
     case OSK_MSPEC_REANIMATE:
+        if (e->caster) break; /* (an NPC's: the app has it) */
         if (e->active) {
             OSK_LOGI("magic: reanimate target %08x (spell %08x, %.0f s)", (unsigned)id, (unsigned)e->spell, (double)e->duration);
             magic_notice("Corpse reanimated.");
@@ -523,6 +538,7 @@ static void h_special(void *user, u32 id, const OskMagicSpecialEvent *e) {
         }
         break;
     case OSK_MSPEC_BOUND_WEAPON:
+        if (e->caster) break; /* the player's hands only */
         if (e->active) {
             M.bound_weapon = e->assoc;
             M.bound_remaining = e->duration > 0.f ? e->duration : 120.f;
@@ -581,6 +597,7 @@ static void h_special(void *user, u32 id, const OskMagicSpecialEvent *e) {
         }
         break;
     case OSK_MSPEC_DETECT_LIFE:
+        if (e->caster) break;
         if (e->active) {
             M.detect_life_radius = e->area > 0.f ? e->area * 24.f : (e->magnitude > 0.f ? e->magnitude * 24.f : 1200.f);
             M.detect_life_remaining = e->duration > 0.f ? e->duration : 30.f;
@@ -646,7 +663,10 @@ static void h_special(void *user, u32 id, const OskMagicSpecialEvent *e) {
 
 static void h_hit(void *user, u32 id, const OskMagicHitEvent *e) {
     (void)user;
-    if (id == 0) return; /* self (healing): nothing for the app */
+    if (id == 0) { /* the player: an NPC's spell is the app's to feel (OnHit, the camera); their own healing is not */
+        if (e->caster && M.on_hit) M.on_hit(0, 0, e);
+        return;
+    }
     u32 npc = 0;
     for (u32 i = 0; i < M.cap_n; i++)
         if (M.cap_ref[i] == id) npc = M.cap_npc[i];
@@ -1287,6 +1307,8 @@ void app_magic_init(const AppMagicInit *in) {
     }
     osk_rec_lookup_open(&M.npc, OSK_FOURCC('N', 'P', 'C', '_'));
     osk_rec_lookup_open(&M.race, OSK_FOURCC('R', 'A', 'C', 'E'));
+    osk_rec_lookup_open(&M.lvsp, OSK_FOURCC('L', 'V', 'S', 'P'));
+    osk_rec_lookup_open(&M.weap, OSK_FOURCC('W', 'E', 'A', 'P'));
     load_player_base_spells();
     M.shout_n = 0;
     for (u32 i = 0; i < (u32)OSK_ARRAY_COUNT(kShouts) && M.shout_n < MAX_SHOUTS; i++) {
@@ -1352,6 +1374,8 @@ void app_magic_shutdown(void) {
     osk_magic_fx_shutdown();
     osk_rec_lookup_close(&M.npc);
     osk_rec_lookup_close(&M.race);
+    osk_rec_lookup_close(&M.lvsp);
+    osk_rec_lookup_close(&M.weap);
     osk_magic_data_close(&M.data);
     M.ok = 0;
 }
@@ -1924,6 +1948,7 @@ static struct {
     OskArtId hand[OSK_MAGIC_HANDS], stream[OSK_MAGIC_HANDS], hit[OSK_MAGIC_HANDS];
     const OskMagicSpell *hand_spell[OSK_MAGIC_HANDS], *stream_spell[OSK_MAGIC_HANDS], *hit_spell[OSK_MAGIC_HANDS];
     u8 prev_state[OSK_MAGIC_HANDS];
+    u32 prev_fired[OSK_MAGIC_HANDS]; /* OskMagicCaster.fired seen: a self spell's burst plays as it leaves the hand */
     f32 hit_t[OSK_MAGIC_HANDS], hand_scale[OSK_MAGIC_HANDS];
     OskArtId proj[OSK_MAGIC_MAX_PROJ];
     const OskMagicSpell *proj_spell[OSK_MAGIC_MAX_PROJ];
@@ -2093,7 +2118,7 @@ static void art_frame(const OskMagic *m, int ready, const f32 feet[3], const f32
             art_release(&MA.hit[h]);
         }
         if (s && s->art_hit && osk_art_has(s->art_hit) && s->delivery == OSK_DELIVERY_SELF && s->cast_type != OSK_CAST_CONCENTRATION &&
-            c->state == OSK_MAGIC_ST_RELEASE && MA.prev_state[h] != OSK_MAGIC_ST_RELEASE && !(c->dual && h == 1)) {
+            m->hand[c->dual ? 0 : h].fired != MA.prev_fired[h] && !(c->dual && h == 1)) { /* at the SpellFire_Event */
             f32 bw[12];
             osk_art_frame_at(bw, torso, body_fwd, 1);
             if (c->dual) osk_art_scale(bw, 1.25f);
@@ -2112,6 +2137,7 @@ static void art_frame(const OskMagic *m, int ready, const f32 feet[3], const f32
             art_burst(s->art_impact, p, sd, 0.3f, &kArtImpact);
         }
         MA.prev_state[h] = c->state;
+        MA.prev_fired[h] = m->hand[c->dual ? 0 : h].fired;
     }
     for (u32 i = 0; i < OSK_MAGIC_MAX_PROJ; i++) {
         const OskMagicProjectile *p = &m->proj[i];
@@ -2168,6 +2194,361 @@ static void refresh_hand_origins(const AppMagicFrame *f) {
     }
 }
 
+/* ------------------------------------------------------------------ NPC combat magic
+ * What an NPC casts in a fight: its NPC_ spell list (SPLO, with the template it takes spells from) and its race's, the
+ * leveled spell lists (LVSP) in them resolved at its level, and the staff in its hand. The actor's combat AI chooses
+ * and times the cast (engine/actor: CSTY weights, fCombatMagic* GMSTs, the cast clips); at the clip's SpellFire event
+ * the spell leaves through engine/magic as the player's would: projectiles, streams, wards, self spells. */
+#define NPC_BOOKS 16
+#define NPC_SPELL_CACHE 24 /* loaded spells NPCs cast (shared: a camp of mages knows a few between them) */
+#define NPC_SPELL_KEEP 12.f /* seconds a loaded spell stays after its last use (a projectile's flight, a held cast) */
+typedef struct NpcBook {
+    u32 ref, staff, seen; /* staff: the enchantment of the staff in its hand; seen: M.frame of the last use */
+    u8 n, ready, styled, pad;
+    OskActorSpell sp[OSK_ACTOR_SPELLS];
+    OskCombatStyle style;
+} NpcBook;
+static NpcBook s_book[NPC_BOOKS];
+static struct { u32 form; f32 idle; OskMagicSpell s; } s_nsp[NPC_SPELL_CACHE];
+static struct { u32 ref; u8 hand, pad[3]; } s_held[OSK_MAGIC_MAX_NPC];
+static struct { u32 ref, kinds; } s_npc_active[OSK_MAGIC_MAX_TARGETS]; /* this frame's self spells up on each NPC */
+static u32 s_npc_active_n;
+
+/* OSK_CAST_TRACE: every NPC cast and spell book in the log */
+static int cast_trace(void) {
+    static int t = -1;
+    if (t < 0) t = getenv("OSK_CAST_TRACE") != NULL;
+    return t;
+}
+static int spell_hostile(const OskMagicSpell *s) {
+    for (u32 i = 0; i < s->effect_count; i++)
+        if (!s->effects[i].skipped && (s->effects[i].flags & OSK_MGEF_F_HOSTILE)) return 1;
+    return 0;
+}
+static u32 npc_hash(u32 x) {
+    x ^= x >> 16, x *= 0x7feb352du, x ^= x >> 15, x *= 0x846ca68bu, x ^= x >> 16;
+    return x;
+}
+/* A leveled spell list at `level`: the entries of the highest level not above it (all levels up to it with LVLF "all
+ * levels"), one of them by the actor's own roll. Returns the SPEL, 0 for none, the form itself when it is no list. */
+static u32 lvsp_pick(u32 form, f32 level, u32 seed, int depth) {
+    OskRecLvsp l;
+    if (!M.lvsp.ok || !osk_rec_lookup_row(&M.lvsp, form, &l, sizeof l)) return form;
+    if (depth > 4 || (l.chance_none && npc_hash(seed) % 100u < l.chance_none)) return 0;
+    u32 e[32 * 3];
+    const u32 n = osk_rec_lookup_list(&M.lvsp, l.entries, 3, e, 32);
+    u32 top = 0, k = 0, pick[32];
+    for (u32 i = 0; i < n; i++)
+        if ((f32)e[i * 3] <= level && e[i * 3] > top) top = e[i * 3];
+    for (u32 i = 0; i < n; i++)
+        if ((f32)e[i * 3] <= level && ((l.flags & 0x1u) || e[i * 3] == top)) pick[k++] = e[i * 3 + 1];
+    if (!k) return 0;
+    return lvsp_pick(pick[npc_hash(seed * 31u + form) % k], level, seed + 1u, depth + 1);
+}
+/* What the combat AI makes of a spell (OSK_ASPELL_*, flags), from its first applied effect. -1: not a combat spell. */
+static int npc_spell_kind(const OskMagicSpell *s, u8 *flags) {
+    const OskMagicEffect *e = NULL;
+    for (u32 i = 0; i < s->effect_count && !e; i++)
+        if (!s->effects[i].skipped) e = &s->effects[i];
+    if (!e || s->type != OSK_SPEL_SPELL || s->cast_type == OSK_CAST_CONSTANT) return -1;
+    const int self = s->delivery == OSK_DELIVERY_SELF, hostile = (e->flags & OSK_MGEF_F_HOSTILE) != 0;
+    *flags = (u8)((s->cast_type == OSK_CAST_CONCENTRATION ? OSK_ASPELL_F_CONC : 0) | (self ? OSK_ASPELL_F_SELF : 0) |
+                  (s->equip == OSK_EQUP_LEFT_HAND ? OSK_ASPELL_F_LEFT : 0));
+    if (s->is_ward) return *flags |= OSK_ASPELL_F_WARD, OSK_ASPELL_WARD;
+    switch (e->archetype) {
+    case OSK_MGEF_ARCH_SUMMON: return OSK_ASPELL_SUMMON;
+    case OSK_MGEF_ARCH_REANIMATE: return OSK_ASPELL_REANIMATE;
+    case OSK_MGEF_ARCH_CLOAK: return OSK_ASPELL_CLOAK;
+    case OSK_MGEF_ARCH_INVISIBILITY: return OSK_ASPELL_INVISIBILITY;
+    case OSK_MGEF_ARCH_BOUND_WEAPON: case OSK_MGEF_ARCH_LIGHT: return -1; /* the player's hands and light only, as yet */
+    case OSK_MGEF_ARCH_DISARM: return OSK_ASPELL_DISARM;
+    case OSK_MGEF_ARCH_PARALYSIS: return OSK_ASPELL_PARALYZE;
+    case OSK_MGEF_ARCH_VALUE_MOD: case OSK_MGEF_ARCH_PEAK_VALUE_MOD: case OSK_MGEF_ARCH_DUAL_VALUE_MOD:
+        if (self && !hostile && !(e->flags & OSK_MGEF_F_DETRIMENTAL) && e->av == 24) return OSK_ASPELL_HEAL;  /* Health */
+        if (self && !hostile && !(e->flags & OSK_MGEF_F_DETRIMENTAL) && e->av == 39) return OSK_ASPELL_ARMOR; /* DamageResist */
+        break;
+    default: break;
+    }
+    return !self && hostile ? OSK_ASPELL_ATTACK : -1;
+}
+static f32 npc_spell_range(const OskMagicSpell *s) {
+    if (s->delivery == OSK_DELIVERY_CONTACT) return 192.f;
+    return s->proj.range > 0.f ? s->proj.range : 0.f; /* 0: the AI's 2048 */
+}
+/* A loaded spell an NPC casts (staff: ENCH). NULL when it cannot be loaded or the cache is busy. */
+static const OskMagicSpell *npc_spell(u32 form, int staff) {
+    int free_i = -1;
+    f32 idle = NPC_SPELL_KEEP;
+    for (int i = 0; i < NPC_SPELL_CACHE; i++) {
+        if (s_nsp[i].form == form && s_nsp[i].s.staff == (u8)(staff != 0)) return s_nsp[i].idle = 0.f, &s_nsp[i].s;
+        if (!s_nsp[i].form && free_i < 0) free_i = i, idle = 1e9f;
+        else if (s_nsp[i].form && s_nsp[i].idle >= idle) free_i = i, idle = s_nsp[i].idle;
+    }
+    if (free_i < 0) return NULL;
+    s_nsp[free_i].form = 0;
+    if (!(staff ? osk_magic_load_ench(&M.data, form, &s_nsp[free_i].s) : osk_magic_load_spell(&M.data, form, &s_nsp[free_i].s))) return NULL;
+    art_check(&s_nsp[free_i].s);
+    s_nsp[free_i].form = form, s_nsp[free_i].idle = 0.f;
+    return &s_nsp[free_i].s;
+}
+static void npc_book_add(NpcBook *b, const OskMagicSpell *s, int kind, u8 fl, const OskQuestActorStats *st) {
+    if (b->n >= OSK_ACTOR_SPELLS) return;
+    for (u32 i = 0; i < b->n; i++)
+        if (b->sp[i].form == s->form_id) return;
+    OskActorSpell *a = &b->sp[b->n];
+    memset(a, 0, sizeof *a);
+    a->form = s->form_id;
+    a->base_cost = s->staff ? 0.f : s->base_cost;
+    a->range = npc_spell_range(s);
+    a->kind = (u8)kind;
+    const int k = s->skill - OSK_AV_FIRST_SKILL;
+    a->skill = (u8)(st && k >= 0 && k < 18 ? st->skill[k] : 15u); /* (15: the skill an actor starts from) */
+    a->charges = s->staff ? 0xFFFFu : 0u; /* an NPC's staff never runs dry (Skyrim) */
+    a->charge = s->charge_time;
+    a->flags = fl;
+    /* the strongest first (the AI takes the first it can pay for): cost follows strength in Skyrim's spell maths */
+    for (u32 i = b->n; i > 0 && b->sp[i - 1].base_cost < a->base_cost; i--) {
+        const OskActorSpell t = b->sp[i - 1];
+        b->sp[i - 1] = *a, *a = t, a = &b->sp[i - 1];
+    }
+    b->n++;
+}
+static void npc_book_build(NpcBook *b, u32 npc) {
+    const int ri = rc_find(b->ref);
+    if (ri < 0 || M.rc[ri].pending) return; /* its list is still on its way */
+    OskQuestActorStats st;
+    OskQuestSys *qs = osk_quest_app_sys();
+    const int have = qs && osk_quest_actor_stats(qs, b->ref, npc, &st);
+    const f32 level = M.rc[ri].level > 0.f ? M.rc[ri].level : have && st.level > 0 ? (f32)st.level : 1.f;
+    static OskMagicSpell t; /* (big) */
+    for (u32 i = 0; i < M.rc[ri].forms_n && b->n < OSK_ACTOR_SPELLS; i++) {
+        const u32 f = lvsp_pick(M.rc[ri].forms[i], level, b->ref, 0);
+        OskRecSpel row;
+        u8 fl = 0;
+        if (!f || !osk_rec_lookup_row(&M.data.spel, f, &row, sizeof row) || row.type != OSK_SPEL_SPELL || !osk_magic_load_spell(&M.data, f, &t)) continue;
+        const int kind = npc_spell_kind(&t, &fl);
+        if (kind >= 0) npc_book_add(b, &t, kind, fl, have ? &st : NULL);
+    }
+    if (b->staff && osk_magic_load_ench(&M.data, b->staff, &t)) {
+        u8 fl = 0;
+        if (npc_spell_kind(&t, &fl) == OSK_ASPELL_ATTACK) npc_book_add(b, &t, OSK_ASPELL_STAFF, fl & (u8)~OSK_ASPELL_F_LEFT, have ? &st : NULL);
+    }
+    b->ready = 1;
+    if (b->n) OSK_LOGI("magic: %08x (level %.0f) fights with %u spells%s", (unsigned)b->ref, (double)level, (unsigned)b->n, b->staff ? " and a staff" : "");
+    for (u32 i = 0; i < b->n && cast_trace(); i++)
+        OSK_LOGI("magic:   %08x kind %u flags %x cost %.0f range %.0f skill %u", (unsigned)b->sp[i].form, b->sp[i].kind,
+                 b->sp[i].flags, (double)b->sp[i].base_cost, (double)b->sp[i].range, b->sp[i].skill);
+}
+/* The enchantment of a staff it holds (WEAP animation type 8, EITM), 0 none. */
+static u32 npc_staff(u32 ref, u32 npc) {
+    u32 n = 0;
+    const u32 *h = osk_actors_held(ref, npc, &n);
+    for (u32 i = 0; h && i < n && M.weap.ok; i++) {
+        OskRecWeap w;
+        if (osk_items_kind(h[i * 4 + 3]) == OSK_ITEM_WEAPON && osk_rec_lookup_row(&M.weap, osk_item_base(h[i * 4 + 3]), &w, sizeof w) &&
+            w.anim_type == 8 && w.enchantment)
+            return w.enchantment;
+    }
+    return 0;
+}
+static NpcBook *npc_book_find(u32 ref) {
+    for (u32 i = 0; i < NPC_BOOKS; i++)
+        if (s_book[i].ref == ref) return &s_book[i];
+    return NULL;
+}
+/* TESV.exe's combat inventory: a ranged weapon's (a spell's) max range is its projectile's range x
+ * fCombatProjectileMaxRangeMult; the optimal range fCombatInventoryOptimalRangePercent of it, at most
+ * fCombatMaximumOptimalRange (Min 1024 / Mid 1280 / Max 1536: the mid); the actor keeps within
+ * fCombatOptimalRangeMaxBufferDistance beyond that (and the max range). */
+#define CM_PROJ_MAX_RANGE_MULT 0.9f
+#define CM_OPTIMAL_RANGE_PCT 0.75f
+#define CM_MAX_OPTIMAL_RANGE 1280.f
+#define CM_OPTIMAL_MAX_BUFFER 512.f
+f32 app_magic_npc_combat(u32 ref, u32 npc, const OskActorValues *av) {
+    if (!M.ok || !ref) return 0.f;
+    NpcBook *b = npc_book_find(ref);
+    if (!b || !b->ready) { /* made at run time: its own NPC_ (the actor module knows the one it borrows a look from) */
+        OskQuestSys *qs = osk_quest_app_sys();
+        const u32 made = qs ? osk_quest_dynamic_base(qs, ref) : 0u;
+        if (made) npc = made;
+    }
+    if (!b) {
+        b = &s_book[0];
+        for (u32 i = 1; i < NPC_BOOKS && b->ref; i++)
+            if (!s_book[i].ref || (s32)(s_book[i].seen - b->seen) < 0) b = &s_book[i];
+        memset(b, 0, sizeof *b);
+        b->ref = ref, b->staff = npc_staff(ref, npc);
+        b->styled = (u8)app_person_combat_style(ref, npc, &b->style);
+    }
+    b->seen = M.frame;
+    if (!b->ready) {
+        npc_resist_cache(ref, npc);
+        npc_book_build(b, npc);
+    }
+    osk_actors_set_combat_spells(ref, b->sp, b->n);
+    if (b->styled) osk_actors_set_combat_style(ref, &b->style);
+    if (av) {
+        const f32 hb = av->base[OSK_AV_HEALTH] > 0.f ? av->base[OSK_AV_HEALTH] : 1.f;
+        osk_actors_set_combat_vitals(ref, av->cur[OSK_AV_HEALTH] / hb, av->cur[OSK_AV_MAGICKA], av->base[OSK_AV_MAGICKA], 0u);
+    }
+    u32 kinds = 0;
+    for (u32 i = 0; i < s_npc_active_n; i++)
+        if (s_npc_active[i].ref == ref) kinds = s_npc_active[i].kinds;
+    osk_actors_set_magic_active(ref, kinds);
+    /* where it stands off: a caster that likes its spells better than a weapon in hand (CSGD), with the magicka for the
+     * spell it would cast (the strongest it can pay for, as the AI takes it) */
+    OskActorHeard h;
+    const int armed = osk_actors_heard(ref, &h) && h.armed && h.weapon;
+    if (armed && !(b->styled && b->style.magic > 0.5f)) return 0.f;
+    const f32 mp = av ? av->cur[OSK_AV_MAGICKA] : 0.f;
+    for (u32 i = 0; i < b->n; i++) {
+        const OskActorSpell *sp = &b->sp[i];
+        if ((sp->kind != OSK_ASPELL_ATTACK && sp->kind != OSK_ASPELL_STAFF) ||
+            (sp->kind == OSK_ASPELL_ATTACK && mp + 0.01f < osk_actors_npc_spell_cost(sp->base_cost, (f32)sp->skill)))
+            continue;
+        const f32 max_r = (sp->range > 0.f ? sp->range : 2048.f) * CM_PROJ_MAX_RANGE_MULT;
+        const f32 opt = fminf(max_r * CM_OPTIMAL_RANGE_PCT, CM_MAX_OPTIMAL_RANGE);
+        return fminf(opt + CM_OPTIMAL_MAX_BUFFER, max_r);
+    }
+    return 0.f;
+}
+static int npc_cap(u32 ref) {
+    for (u32 i = 0; i < M.fcap_n && M.fcap_ref; i++)
+        if (M.fcap_ref[i] == ref) return (int)i;
+    return -1;
+}
+/* Where an NPC's spell leaves: its magic node, else in front of its chest. */
+static void npc_hand(u32 ref, int hand, f32 out[3]) {
+    if (osk_actors_hand_pos(ref, hand, out)) return;
+    const int k = npc_cap(ref);
+    f32 h = 0.f;
+    if (k >= 0) memcpy(out, M.fcaps[k].feet, 12), out[2] += M.fcaps[k].height * 0.7f;
+    else if (osk_actors_position(ref, out, &h)) out[2] += 90.f, out[0] += sinf(h) * 30.f, out[1] += cosf(h) * 30.f;
+}
+/* Whom it casts at and where to aim: the chest of the player or of its foe (its capsule), else `at`. */
+static void npc_aim_dir(u32 ref, const f32 from[3], const f32 at[3], f32 dir[3]) {
+    const OskCombatant *c = osk_combatant_get(ref);
+    f32 t[3] = {at ? at[0] : from[0], at ? at[1] : from[1], at ? at[2] + 90.f : from[2]};
+    if (c && c->target == 1) memcpy(t, M.pfeet, 12), t[2] += M.peye_h * 0.8f;
+    else if (c && (c->target == 2 || c->target == 3)) {
+        const int k = npc_cap(c->target == 2 ? c->foe : c->watch);
+        if (k >= 0) memcpy(t, M.fcaps[k].feet, 12), t[2] += M.fcaps[k].height * 0.6f;
+    }
+    f32 d[3] = {t[0] - from[0], t[1] - from[1], t[2] - from[2]};
+    f32 l = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    if (l < 1.f) {
+        f32 h = 0.f, p[3];
+        osk_actors_position(ref, p, &h);
+        d[0] = sinf(h), d[1] = cosf(h), d[2] = 0.f, l = 1.f;
+    }
+    for (int i = 0; i < 3; i++) dir[i] = d[i] / l;
+}
+static f32 npc_skill_of(u32 ref, u32 form) {
+    const NpcBook *b = npc_book_find(ref);
+    for (u32 i = 0; b && i < b->n; i++)
+        if (b->sp[i].form == form) return (f32)b->sp[i].skill;
+    return 15.f;
+}
+int app_magic_npc_cast(u32 ref, u32 ev, u32 form, const f32 at[3]) {
+    if (!M.ok || !ref || !form || (ev != OSK_ACTOR_CEV_CAST && ev != OSK_ACTOR_CEV_HEAL && ev != OSK_ACTOR_CEV_STAFF)) return 0;
+    const OskMagicSpell *s = npc_spell(form, ev == OSK_ACTOR_CEV_STAFF);
+    OskActorCast ac;
+    if (!s || !osk_actors_casting(ref, &ac)) {
+        osk_actors_cast_stop(ref);
+        return 0;
+    }
+    const int hand = ac.hand ? OSK_MAGIC_HAND_RIGHT : OSK_MAGIC_HAND_LEFT;
+    f32 o[3], d[3];
+    npc_hand(ref, hand, o);
+    npc_aim_dir(ref, o, at, d);
+    const int conc = s->cast_type == OSK_CAST_CONCENTRATION;
+    if (!osk_magic_npc_cast(&M.m, s, ref, hand, npc_skill_of(ref, form), o, d, conc ? ac.left : 0.f)) {
+        osk_actors_cast_stop(ref); /* too little magicka: the hand drops */
+        return 0;
+    }
+    if (cast_trace())
+        OSK_LOGI("magic: %08x casts %08x \"%s\" (%s hand)%s from %.0f %.0f %.0f along %.2f %.2f %.2f", (unsigned)ref, (unsigned)form, s->name,
+                 hand ? "right" : "left", conc ? " held" : "", (double)o[0], (double)o[1], (double)o[2], (double)d[0], (double)d[1], (double)d[2]);
+    if (conc) {
+        u32 k = 0;
+        while (k < OSK_MAGIC_MAX_NPC && s_held[k].ref && !(s_held[k].ref == ref && s_held[k].hand == hand)) k++;
+        if (k < OSK_MAGIC_MAX_NPC) s_held[k].ref = ref, s_held[k].hand = (u8)hand;
+    }
+    return 1;
+}
+/* Every frame before the magic update: held NPC casts follow the hand and the target and end with the cast clip (or end
+ * the clip when engine/magic ended them); loaded spells age; wards go up against what comes at an NPC. */
+static void npc_magic_frame(f32 dt) {
+    for (int i = 0; i < NPC_SPELL_CACHE; i++)
+        if (s_nsp[i].form) s_nsp[i].idle += dt;
+    for (u32 k = 0; k < OSK_MAGIC_MAX_NPC; k++) {
+        if (!s_held[k].ref) continue;
+        const u32 ref = s_held[k].ref;
+        const int hand = s_held[k].hand;
+        OskActorCast ac;
+        const int on = osk_actors_casting(ref, &ac) && ac.phase == OSK_ACAST_HOLD && (ac.hand ? 1 : 0) == hand;
+        const OskMagicNpcCast *c = osk_magic_npc_get(&M.m, ref, hand);
+        if (!c || !on) {
+            if (c) osk_magic_npc_stop(&M.m, ref, hand);
+            else if (on) osk_actors_cast_stop(ref); /* out of magicka, or its ward broke */
+            s_held[k].ref = 0;
+            continue;
+        }
+        for (int i = 0; i < NPC_SPELL_CACHE; i++)
+            if (&s_nsp[i].s == c->spell) s_nsp[i].idle = 0.f;
+        f32 o[3], d[3];
+        npc_hand(ref, hand, o);
+        npc_aim_dir(ref, o, NULL, d);
+        osk_magic_npc_aim(&M.m, ref, hand, o, d, ac.left);
+    }
+    /* what of its own magic is up on each NPC: a cloak or an armor spell is not cast again meanwhile */
+    s_npc_active_n = 0;
+    for (u32 i = 0; i < OSK_MAGIC_MAX_ACTIVE && M.m.active_n; i++) {
+        const OskMagicActive *a = &M.m.active[i];
+        if (a->remaining <= 0.f || !a->target || a->caster != a->target) continue;
+        u32 bit = a->kind == OSK_MAGIC_ACT_CLOAK ? 1u << OSK_ASPELL_CLOAK
+                  : a->kind == OSK_MAGIC_ACT_RECOVER && a->skyrim_av == 39 && !a->hostile ? 1u << OSK_ASPELL_ARMOR : 0u;
+        if (!bit) continue;
+        u32 j = 0;
+        while (j < s_npc_active_n && s_npc_active[j].ref != a->target) j++;
+        if (j == s_npc_active_n) {
+            if (j >= OSK_MAGIC_MAX_TARGETS) continue;
+            s_npc_active[s_npc_active_n].ref = a->target, s_npc_active[s_npc_active_n++].kinds = 0;
+        }
+        s_npc_active[j].kinds |= bit;
+    }
+    /* a spell coming at an NPC: the player readying a hostile one at it, a hostile projectile on its way to it, an NPC
+     * casting at it (fCombatMagicWard*: the actor decides whether to raise a ward) */
+    u32 cast_at[16], at_n = 0; /* whom NPCs cast offensive spells at now */
+    for (u32 j = 0; j < M.fcap_n && M.fcaps && at_n < 16; j++) {
+        const OskCombatant *o = osk_combatant_get(M.fcap_ref[j]);
+        OskActorCast ac;
+        if (o && o->target == 2 && o->foe && osk_actors_casting(o->ref_id, &ac) && ac.kind == OSK_ASPELL_ATTACK) cast_at[at_n++] = o->foe;
+    }
+    for (u32 i = 0; i < M.fcap_n && M.fcaps; i++) {
+        const u32 ref = M.fcap_ref[i];
+        const OskCombatCapsule *cp = &M.fcaps[i];
+        const f32 ch[3] = {cp->feet[0], cp->feet[1], cp->feet[2] + cp->height * 0.6f};
+        int threat = 0;
+        for (int h = 0; h < OSK_MAGIC_HANDS && !threat; h++) {
+            const OskMagicCaster *pc = &M.m.hand[h];
+            if (!pc->spell || pc->state == OSK_MAGIC_ST_IDLE || !spell_hostile(pc->spell) || pc->spell->delivery == OSK_DELIVERY_SELF) continue;
+            const f32 v[3] = {ch[0] - M.m.aim_origin[0], ch[1] - M.m.aim_origin[1], ch[2] - M.m.aim_origin[2]};
+            const f32 l = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+            threat = l > 1.f && l < 4096.f && (v[0] * M.m.aim_dir[0] + v[1] * M.m.aim_dir[1] + v[2] * M.m.aim_dir[2]) > l * 0.94f;
+        }
+        for (u32 p = 0; p < OSK_MAGIC_MAX_PROJ && !threat; p++) {
+            const OskMagicProjectile *pr = &M.m.proj[p];
+            if (!pr->live || pr->caster == ref || !pr->spell || !spell_hostile(pr->spell)) continue;
+            const f32 v[3] = {ch[0] - pr->pos[0], ch[1] - pr->pos[1], ch[2] - pr->pos[2]};
+            const f32 l = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+            threat = l < 2048.f && (v[0] * pr->dir[0] + v[1] * pr->dir[1] + v[2] * pr->dir[2]) > l * 0.9f;
+        }
+        for (u32 j = 0; j < at_n && !threat; j++) threat = cast_at[j] == ref;
+        if (threat) osk_actors_set_magic_threat(ref, 1);
+    }
+}
+
 void app_magic_pre_body(const AppMagicFrame *f) {
     if (!M.ok) return;
     OSK_ZONE_BEGIN("magic");
@@ -2193,6 +2574,13 @@ void app_magic_pre_body(const AppMagicFrame *f) {
         }
     }
     osk_magic_set_targets(&M.m, f->caps, f->cap_ref, n);
+    M.fcaps = f->caps, M.fcap_ref = f->cap_ref, M.fcap_n = n;
+    memcpy(M.pfeet, f->feet, sizeof M.pfeet);
+    M.peye_h = f->eye_height > 0.f ? f->eye_height : 120.f;
+    { /* NPC spells reach the player too */
+        const OskCombatCapsule pc = {{f->feet[0], f->feet[1], f->feet[2]}, 22.f, M.peye_h * (128.f / 120.f), 0x14u};
+        osk_magic_set_player_capsule(&M.m, f->dead ? NULL : &pc);
+    }
     M.unarmored = f->unarmored;
     M.absorb_chance = f->absorb_chance;
     memcpy(M.school_cost_pct, f->school_cost_pct, sizeof M.school_cost_pct);
@@ -2241,6 +2629,7 @@ void app_magic_pre_body(const AppMagicFrame *f) {
     in.shout_cooldown_mult = M.shout_cd_mult > 0.f ? M.shout_cd_mult : 1.f;
     in.restoration_mag_pct = M.rest_mag_pct;
     in.illusion_mag_pct = M.ill_mag_pct;
+    npc_magic_frame(in.dt);
     osk_magic_update(&M.m, &in);
     body_hands();
     OSK_ZONE_END();

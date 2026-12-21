@@ -257,6 +257,22 @@ void osk_magic_set_targets(OskMagic *m, const OskCombatCapsule *caps, const u32 
     m->cap_n = n;
 }
 
+void osk_magic_set_player_capsule(OskMagic *m, const OskCombatCapsule *c) {
+    if (!m) return;
+    m->player_cap_ok = c != NULL;
+    if (c) m->player_cap = *c;
+}
+
+/* The actors a spell of `caster` can reach: this frame's capsules, then the player's (id 0) when an NPC casts; never the
+ * caster itself. Returns NULL past the end or for the caster's own entry (skip it). */
+static u32 tgt_n(const OskMagic *m) { return m->cap_n + (m->player_cap_ok ? 1u : 0u); }
+static const OskCombatCapsule *tgt_at(const OskMagic *m, u32 caster, u32 i, u32 *id) {
+    const OskCombatCapsule *c = NULL;
+    if (i < m->cap_n) *id = m->cap_ids[i], c = &m->caps[i];
+    else if (i == m->cap_n && m->player_cap_ok) *id = 0, c = &m->player_cap;
+    return c && *id != caster ? c : NULL;
+}
+
 static void grip_release(OskMagic *m, int thrown);
 void osk_magic_cancel(OskMagic *m) {
     for (int h = 0; h < OSK_MAGIC_HANDS; h++) {
@@ -269,6 +285,7 @@ void osk_magic_cancel(OskMagic *m) {
         c->stream_len = 0.f;
         c->beam_flash_t = 0.f;
         c->last_target = 0;
+        c->fire_pending = 0;
     }
     if (m->tk.held) { /* dropped, not thrown */
         m->tk.speed = m->tk.damage = 0.f;
@@ -919,6 +936,34 @@ static void entry_factors(const OskPerkOwner *po, const OskPerkOwner *to, const 
 #define MAX_AMOUNT 1e9f /* of a magnitude or duration: past any game value, and sums of them stay finite */
 
 /* Applies the effects in `only` to one actor. base: 1 for a fire and forget cast, dt for a concentration frame. */
+/* A hostile spell's damage against an NPC holding a ward (its cast slot's pool, the player's rules: the front
+ * fWardAngleForExplosions, the pool breaks when spent). Returns what goes through. */
+static f32 npc_ward_absorb(OskMagic *m, u32 id, f32 dmg, const f32 travel_dir[3], int *broke) {
+    for (u32 k = 0; k < OSK_MAGIC_MAX_NPC; k++) {
+        OskMagicNpcCast *w = &m->npc[k];
+        if (!w->live || w->caster != id || !w->ward || !(w->ward_power > 0.f) || !(dmg > 0.f)) continue;
+        if (travel_dir) { /* the ward faces the NPC's aim */
+            const f32 hl = sqrtf(travel_dir[0] * travel_dir[0] + travel_dir[1] * travel_dir[1]);
+            const f32 al = sqrtf(w->dir[0] * w->dir[0] + w->dir[1] * w->dir[1]);
+            if (hl > 1e-4f && al > 1e-4f) {
+                const f32 dot = (w->dir[0] * -travel_dir[0] + w->dir[1] * -travel_dir[1]) / (hl * al);
+                const f32 half = (m->gmst.ward_angle > 0.f ? m->gmst.ward_angle : 90.f) * 0.5f;
+                if (dot < cosf(half * 0.017453293f)) return dmg;
+            }
+        }
+        if (dmg <= w->ward_power) { w->ward_power -= dmg; m->st.ward_blocks++; return 0.f; }
+        dmg -= w->ward_power;
+        w->ward_power = 0.f;
+        w->live = 0; /* shattered: the hand drops */
+        if (w->loop_voice && m->hooks.sound_stop) m->hooks.sound_stop(m->hooks.user, w->loop_voice);
+        w->loop_voice = 0;
+        m->st.ward_breaks++;
+        if (broke) *broke = 1;
+        return dmg;
+    }
+    return dmg;
+}
+
 static u32 apply_ex(OskMagic *m, const OskMagicSpell *s, u32 caster_id, u32 id, f32 base, int dual, u32 only,
                     const f32 pos[3], const f32 dir[3], int first) {
     if (!s || !m->hooks.target) return 0;
@@ -1068,6 +1113,13 @@ static u32 apply_ex(OskMagic *m, const OskMagicSpell *s, u32 caster_id, u32 id, 
                             if (ev.magnitude < 1.2f) ev.magnitude = 1.2f; /* ward shatter staggers the caster */
                         }
                         if (ward_mp > 0.f) heal(&ti, OSK_AV_MAGICKA, ward_mp);
+                    } else if (id != 0 && (e->flags & OSK_MGEF_F_HOSTILE)) {
+                        int wb = 0;
+                        amt = npc_ward_absorb(m, id, amt, dir, &wb);
+                        if (wb) {
+                            ev.ward_broke = 1;
+                            if (ev.magnitude < 1.2f) ev.magnitude = 1.2f;
+                        }
                     }
                     f32 dealt_hp = hurt(&ti, avi, amt, &ev.killed);
                     ev.damage += dealt_hp;
@@ -1145,8 +1197,19 @@ static u32 apply_ex(OskMagic *m, const OskMagicSpell *s, u32 caster_id, u32 id, 
                 /* Accumulate to full strength in ~0.5s while held; base = dt for concentration. */
                 m->ward_power += max_w * 2.0f * (base > 0.f ? base : 0.033f); /* max_w has the dual cast in it */
                 if (m->ward_power > m->ward_max) m->ward_power = m->ward_max;
+                ev.magnitude = m->ward_power;
+            } else { /* an NPC's ward: the same pool in its cast slot */
+                OskMagicNpcCast *w = NULL;
+                for (u32 k2 = 0; k2 < OSK_MAGIC_MAX_NPC && !w; k2++)
+                    if (m->npc[k2].live && m->npc[k2].caster == id && m->npc[k2].spell == s) w = &m->npc[k2];
+                if (w) {
+                    w->ward = 1;
+                    if (max_w > w->ward_max) w->ward_max = max_w;
+                    w->ward_power += max_w * 2.0f * (base > 0.f ? base : 0.033f);
+                    if (w->ward_power > w->ward_max) w->ward_power = w->ward_max;
+                    ev.magnitude = w->ward_power;
+                }
             }
-            ev.magnitude = m->ward_power;
             ev.archetype = OSK_MGEF_ARCH_ACCUMULATE_MAGNITUDE;
             applied++;
             break;
@@ -1362,6 +1425,7 @@ static u32 apply_ex(OskMagic *m, const OskMagicSpell *s, u32 caster_id, u32 id, 
         }
     }
     m->st.effects_applied += applied;
+    if (applied && first && id == 0 && caster_id) m->npc_hits_player++;
     if (applied && m->hooks.hit) m->hooks.hit(m->hooks.user, id, &ev);
     return applied;
 }
@@ -1533,14 +1597,18 @@ int osk_magic_beam(const OskMagic *m, int hand, OskMagicBeam *out) {
 }
 
 /* ------------------------------------------------------------------ targeting */
-/* Nearest capsule touched by the segment origin + dir * [0, range] with radius r; static world occludes. */
-static int ray_target(const OskMagic *m, const f32 o[3], const f32 dir[3], f32 range, f32 r, f32 *dist) {
+/* Nearest capsule touched by the segment origin + dir * [0, range] with radius r; static world occludes. 1: an actor
+ * (*id), -2: the world, -1: nothing. `caster` is never struck. */
+static int ray_target(const OskMagic *m, u32 caster, const f32 o[3], const f32 dir[3], f32 range, f32 r, f32 *dist, u32 *id) {
     f32 b[3];
     madd(b, o, dir, range);
     int best = -1;
     f32 bd = range;
-    for (u32 i = 0; i < m->cap_n; i++) {
-        const OskCombatCapsule *c = &m->caps[i];
+    *id = 0;
+    for (u32 i = 0, n = tgt_n(m); i < n; i++) {
+        u32 cid;
+        const OskCombatCapsule *c = tgt_at(m, caster, i, &cid);
+        if (!c) continue;
         f32 q0[3] = {c->feet[0], c->feet[1], c->feet[2] + c->radius};
         f32 q1[3] = {c->feet[0], c->feet[1], c->feet[2] + (c->height > 2.f * c->radius ? c->height - c->radius : c->radius)};
         f32 s, t;
@@ -1548,7 +1616,7 @@ static int ray_target(const OskMagic *m, const f32 o[3], const f32 dir[3], f32 r
         f32 rr = r + c->radius;
         if (!(d2 <= rr * rr)) continue;
         f32 along = s * range;
-        if (along < bd) bd = along, best = (int)i;
+        if (along < bd) bd = along, best = 1, *id = cid;
     }
     if (best >= 0 && m->hooks.raycast) {
         f32 t;
@@ -1576,7 +1644,7 @@ static f32 skill_of(const OskMagicSpell *s, const OskMagicFrameIn *in) {
 
 /* A spell cast on oneself: effects with an area reach the others in it (Fire Storm, Harmony, Grand Healing), the rest the
  * caster. Returns bit 0 = the caster was affected, bit 1 = somebody else was. */
-static u32 apply_self(OskMagic *m, const OskMagicSpell *s, f32 base, int dual, const f32 at[3], int first) {
+static u32 apply_self(OskMagic *m, const OskMagicSpell *s, u32 caster, f32 base, int dual, const f32 at[3], int first) {
     u32 around = 0;
     f32 reach = 0.f;
     for (u32 k = 0; k < s->effect_count; k++) {
@@ -1591,10 +1659,12 @@ static u32 apply_self(OskMagic *m, const OskMagicSpell *s, f32 base, int dual, c
         around |= 1u << k;
         if ((f32)e->area * 24.f > reach) reach = (f32)e->area * 24.f;
     }
-    u32 hit = apply_ex(m, s, 0, 0, base, dual, ~around, at, NULL, first) ? 1u : 0u;
+    u32 hit = apply_ex(m, s, caster, caster, base, dual, ~around, at, NULL, first) ? 1u : 0u;
     if (!around) return hit;
-    for (u32 ci = 0; ci < m->cap_n; ci++) {
-        const OskCombatCapsule *c = &m->caps[ci];
+    for (u32 ci = 0, n = tgt_n(m); ci < n; ci++) {
+        u32 cid;
+        const OskCombatCapsule *c = tgt_at(m, caster, ci, &cid);
+        if (!c) continue;
         const f32 cc[3] = {c->feet[0], c->feet[1], c->feet[2] + c->height * 0.5f};
         const f32 from[3] = {at[0], at[1], at[2] + 64.f};
         f32 to[3] = {cc[0] - from[0], cc[1] - from[1], cc[2] - from[2]};
@@ -1607,7 +1677,7 @@ static u32 apply_self(OskMagic *m, const OskMagicSpell *s, f32 base, int dual, c
         f32 wt;
         if (!(s->flags & OSK_SPEL_F_AREA_IGNORES_LOS) && m->hooks.raycast && dist > c->radius + 8.f &&
             m->hooks.raycast(m->hooks.user, from, to, dist - c->radius, &wt)) continue;
-        if (apply_ex(m, s, 0, m->cap_ids[ci], base, dual, in, cc, to, first)) hit |= 2u;
+        if (apply_ex(m, s, caster, cid, base, dual, in, cc, to, first)) hit |= 2u;
     }
     return hit;
 }
@@ -1620,7 +1690,7 @@ static f32 location_range(const OskMagic *m, const OskMagicSpell *s, f32 range) 
     return range;
 }
 
-static void spawn_projectile_ex(OskMagic *m, const OskMagicSpell *s, const f32 o[3], const f32 dir[3], int wave, int dual) {
+static OskMagicProjectile *spawn_projectile_ex(OskMagic *m, const OskMagicSpell *s, const f32 o[3], const f32 dir[3], int wave, int dual) {
     OskMagicProjectile *p = NULL;
     for (u32 i = 0; i < OSK_MAGIC_MAX_PROJ && !p; i++)
         if (!m->proj[i].live) p = &m->proj[i];
@@ -1646,11 +1716,17 @@ static void spawn_projectile_ex(OskMagic *m, const OskMagicSpell *s, const f32 o
     if (!wave && p->range > 6000.f && s->delivery != OSK_DELIVERY_TARGET_LOCATION) p->range = 6000.f; /* slice budget: missiles live <= 6000 units */
     m->st.projectiles_fired++;
     play(m, pd->sound, o, 0);
+    return p;
 }
 static void spawn_projectile(OskMagic *m, const OskMagicSpell *s, const f32 o[3], const f32 dir[3], int wave) {
     spawn_projectile_ex(m, s, o, dir, wave, 0);
 }
 
+f32 osk_magic_spellfire_delay(const OskMagicSpell *s) {
+    return s && s->delivery == OSK_DELIVERY_SELF ? OSK_MAGIC_SPELLFIRE_SELF : OSK_MAGIC_SPELLFIRE_AIMED;
+}
+
+#define SPELLFIRE_EPS 1e-3f /* frame times that add up to the event within float error reach it */
 #define DUAL_SYNC_WINDOW 0.15f /* Skyrim dual-cast simultaneous press window */
 
 static f32 dual_cost_mult(const OskMagic *m) { return m->gmst.dual_cost_mult > 0.f ? m->gmst.dual_cost_mult : 2.8f; }
@@ -1694,7 +1770,7 @@ static void cast_release_ex(OskMagic *m, OskMagicCaster *c, const OskMagicFrameI
     if (m->hooks.cast) m->hooks.cast(m->hooks.user, s->form_id); /* T-QUEST5 */
     if (!spell_is_invisibility(s)) osk_magic_break_invisibility(m, 0);
     if (s->delivery == OSK_DELIVERY_SELF) {
-        const u32 hit = apply_self(m, s, 1.f, dual, in->caster_pos, 1);
+        const u32 hit = apply_self(m, s, 0, 1.f, dual, in->caster_pos, 1);
         if (hit & 2u) award_target_hit_xp(m, s, xp_mult);
         else if (hit) award_self_or_loc_xp(m, s, xp_mult);
         flash(m, s, origin);
@@ -1718,11 +1794,12 @@ static void cast_release_ex(OskMagic *m, OskMagicCaster *c, const OskMagicFrameI
         spawn_projectile_ex(m, s, origin, dir, 1, dual);
     } else { /* beam / flame / target actor / contact: hitscan */
         f32 range = s->delivery == OSK_DELIVERY_CONTACT ? 192.f : (s->proj.range > 0.f ? s->proj.range : 2048.f), d;
-        int i = ray_target(m, origin, dir, range, s->proj.radius > 0.f ? s->proj.radius : 10.f, &d);
+        u32 tid;
+        int i = ray_target(m, 0, origin, dir, range, s->proj.radius > 0.f ? s->proj.radius : 10.f, &d, &tid);
         if (i >= 0) {
             f32 hp[3];
             madd(hp, origin, dir, d);
-            if (apply_ex(m, s, 0, m->cap_ids[i], 1.f, dual, ALL_EFFECTS, hp, dir, 1))
+            if (apply_ex(m, s, 0, tid, 1.f, dual, ALL_EFFECTS, hp, dir, 1))
                 award_target_hit_xp(m, s, xp_mult);
             flash(m, s, hp);
         }
@@ -1745,7 +1822,7 @@ static void cast_concentrate_ex(OskMagic *m, OskMagicCaster *c, const OskMagicFr
     if (m->hooks.cast && c->cast_t <= in->dt) m->hooks.cast(m->hooks.user, s->form_id); /* T-QUEST5: first frame */
     if (!spell_is_invisibility(s)) osk_magic_break_invisibility(m, 0);
     if (s->delivery == OSK_DELIVERY_SELF) {
-        if (apply_self(m, s, in->dt, dual, in->caster_pos, c->cast_t <= in->dt))
+        if (apply_self(m, s, 0, in->dt, dual, in->caster_pos, c->cast_t <= in->dt))
             award_self_or_loc_xp(m, s, xp_scale);
         return;
     }
@@ -1759,12 +1836,12 @@ static void cast_concentrate_ex(OskMagic *m, OskMagicCaster *c, const OskMagicFr
     /* flames: a widening stream ([ASSUMED] radius + 24 units); beams: the projectile radius */
     f32 r = (s->proj.radius > 0.f ? s->proj.radius : 10.f) + ((t & OSK_PROJ_FLAME) ? 24.f : 0.f) + (dual ? 8.f : 0.f);
     f32 d;
-    int i = ray_target(m, origin, dir, range, r, &d);
+    u32 id;
+    int i = ray_target(m, 0, origin, dir, range, r, &d, &id);
     c->stream_len = d;
     if (i >= 0) {
         f32 hp[3];
         madd(hp, origin, dir, d);
-        u32 id = m->cap_ids[i];
         if (apply_ex(m, s, 0, id, in->dt, dual, ALL_EFFECTS, hp, dir, id != c->last_target))
             award_target_hit_xp(m, s, xp_scale);
         if (id != c->last_target) flash(m, s, hp);
@@ -1897,16 +1974,22 @@ static void update_dual_hands(OskMagic *m, const OskMagicFrameIn *in) {
         break;
     }
     case OSK_MAGIC_ST_READY:
-        if (!h0 || !h1) {
-            if (mp >= cost) cast_release_ex(m, c0, in, m->dual_origin, m->dual_dir, 1);
-            else { c0->fizzled = c1->fizzled = 1; m->st.fizzles++; }
+        if (!h0 || !h1) { /* DualMagic_AimRelease / SelfRelease starts; the spell leaves at its SpellFire_Event */
             c0->state = c1->state = OSK_MAGIC_ST_RELEASE;
             c0->t = c1->t = 0.f;
             c0->want_cast = c1->want_cast = 0;
+            c0->fire_pending = 1;
+            c0->fire_at = c1->fire_at = osk_magic_spellfire_delay(s);
         }
-        break;
+        if (c0->state != OSK_MAGIC_ST_RELEASE) break;
+        /* fall through */
     case OSK_MAGIC_ST_RELEASE:
-        if (c0->t >= 0.22f) {
+        if (c0->fire_pending && c0->t + SPELLFIRE_EPS >= c0->fire_at) {
+            c0->fire_pending = 0;
+            if (mp >= cost) cast_release_ex(m, c0, in, m->dual_origin, m->dual_dir, 1), c0->fired++;
+            else { c0->fizzled = c1->fizzled = 1; m->st.fizzles++; }
+        }
+        if (!c0->fire_pending && c0->t + SPELLFIRE_EPS >= c0->fire_at) {
             c0->state = c1->state = OSK_MAGIC_ST_IDLE;
             c0->dual = c1->dual = 0;
             m->dual_cast = 0;
@@ -1939,9 +2022,16 @@ static void update_hand(OskMagic *m, int h, const OskMagicFrameIn *in) {
     int conc = s->cast_type == OSK_CAST_CONCENTRATION;
     c->t += in->dt;
     switch (c->state) {
-    case OSK_MAGIC_ST_IDLE:
     case OSK_MAGIC_ST_RELEASE:
-        if (c->state == OSK_MAGIC_ST_RELEASE && c->t < 0.22f) break;
+        if (c->fire_pending && !in->ready) c->fire_pending = 0; /* put away before it left: nothing is cast */
+        if (c->fire_pending && c->t + SPELLFIRE_EPS >= c->fire_at) { /* SpellFire_Event of the release clip */
+            c->fire_pending = 0;
+            if (mp >= cost) cast_release_ex(m, c, in, c->origin, c->dir, 0), c->fired++;
+            else { c->fizzled = 1; m->st.fizzles++; }
+        }
+        if (c->fire_pending || c->t + SPELLFIRE_EPS < c->fire_at) break;
+        /* fall through */
+    case OSK_MAGIC_ST_IDLE:
         c->state = OSK_MAGIC_ST_IDLE;
         c->stream_len = 0.f;
         if (!c->want_cast || !in->ready) break;
@@ -1990,11 +2080,16 @@ static void update_hand(OskMagic *m, int h, const OskMagicFrameIn *in) {
         break;
     case OSK_MAGIC_ST_READY:
         if (!in->ready) { c->state = OSK_MAGIC_ST_IDLE; c->t = 0.f; break; }
-        if (!held) {
-            if (mp >= cost) cast_release_ex(m, c, in, c->origin, c->dir, 0);
-            else { c->fizzled = 1; m->st.fizzles++; }
+        if (!held) { /* the release clip starts; the spell leaves at its SpellFire_Event */
             c->state = OSK_MAGIC_ST_RELEASE;
             c->t = 0.f;
+            c->fire_pending = 1;
+            c->fire_at = osk_magic_spellfire_delay(s);
+            if (c->fire_at <= 0.f) { /* (no delay: this frame) */
+                c->fire_pending = 0;
+                if (mp >= cost) cast_release_ex(m, c, in, c->origin, c->dir, 0), c->fired++;
+                else { c->fizzled = 1; m->st.fizzles++; }
+            }
         }
         break;
     default: c->state = OSK_MAGIC_ST_IDLE; break;
@@ -2016,14 +2111,15 @@ static void fire_shout(OskMagic *m, u32 level, const OskMagicFrameIn *in) {
     play(m, s->sounds[OSK_MGEF_SND_RELEASE], o, 0);
     if (s->proj.form && (s->proj.type & OSK_PROJ_CONE)) spawn_projectile(m, s, o, dir, 1);
     else if (s->proj.form) spawn_projectile(m, s, o, dir, 0);
-    else if (s->delivery == OSK_DELIVERY_SELF) apply_self(m, s, 1.f, 0, in->caster_pos, 1);
+    else if (s->delivery == OSK_DELIVERY_SELF) apply_self(m, s, 0, 1.f, 0, in->caster_pos, 1);
     else { /* aimed without a projectile: hitscan along the aim, never the caster */
         f32 d;
-        int i = ray_target(m, o, dir, s->proj.range > 0.f ? s->proj.range : 1000.f, 32.f, &d);
+        u32 tid;
+        int i = ray_target(m, 0, o, dir, s->proj.range > 0.f ? s->proj.range : 1000.f, 32.f, &d, &tid);
         if (i >= 0) {
             f32 hp[3];
             madd(hp, o, dir, d);
-            osk_magic_apply_spell(m, s, m->cap_ids[i], 1.f, hp, dir, 1);
+            osk_magic_apply_spell(m, s, tid, 1.f, hp, dir, 1);
         }
     }
 }
@@ -2048,6 +2144,167 @@ static void update_shout(OskMagic *m, const OskMagicFrameIn *in) {
     fire_shout(m, level, in);
 }
 
+/* ------------------------------------------------------------------ NPC casters */
+f32 osk_magic_npc_cost(const OskMagic *m, const OskMagicSpell *s, f32 skill) {
+    if (!m || !s || s->staff) return 0.f; /* a staff spends its charge (the caller's) */
+    return osk_magic_npc_skill_cost(s->base_cost, skill, &m->gmst);
+}
+
+static OskActorValues *npc_av(OskMagic *m, u32 caster) {
+    OskMagicTargetInfo ti;
+    memset(&ti, 0, sizeof ti);
+    if (!caster || !m->hooks.target || !m->hooks.target(m->hooks.user, caster, &ti) || ti.dead) return NULL;
+    return ti.av;
+}
+
+static void npc_slot_end(OskMagic *m, OskMagicNpcCast *c) {
+    if (c->loop_voice && m->hooks.sound_stop) m->hooks.sound_stop(m->hooks.user, c->loop_voice);
+    memset(c, 0, sizeof *c);
+}
+
+/* A fire-and-forget spell leaving an NPC's hand: the player's release without the player's perks, XP or crosshair. */
+static void npc_release(OskMagic *m, const OskMagicSpell *s, u32 caster, const f32 origin[3], const f32 dir[3], const f32 feet[3]) {
+    play(m, s->sounds[OSK_MGEF_SND_RELEASE], origin, 0);
+    m->st.casts++;
+    m->npc_casts++;
+    if (!spell_is_invisibility(s)) osk_magic_break_invisibility(m, caster);
+    if (s->delivery == OSK_DELIVERY_SELF) {
+        apply_self(m, s, caster, 1.f, 0, feet, 1);
+        flash(m, s, origin);
+        return;
+    }
+    const u16 t = s->proj.form ? s->proj.type : 0;
+    if (t & (OSK_PROJ_MISSILE | OSK_PROJ_LOBBER | OSK_PROJ_ARROW) || s->delivery == OSK_DELIVERY_TARGET_LOCATION) {
+        spawn_projectile_ex(m, s, origin, dir, 0, 0)->caster = caster;
+    } else if (t & OSK_PROJ_CONE) {
+        spawn_projectile_ex(m, s, origin, dir, 1, 0)->caster = caster;
+    } else { /* beam / flame / target actor / contact: hitscan */
+        const f32 range = s->delivery == OSK_DELIVERY_CONTACT ? 192.f : (s->proj.range > 0.f ? s->proj.range : 2048.f);
+        f32 d;
+        u32 tid;
+        if (ray_target(m, caster, origin, dir, range, s->proj.radius > 0.f ? s->proj.radius : 10.f, &d, &tid) >= 0) {
+            f32 hp[3];
+            madd(hp, origin, dir, d);
+            apply_ex(m, s, caster, tid, 1.f, 0, ALL_EFFECTS, hp, dir, 1);
+            flash(m, s, hp);
+        }
+    }
+}
+
+int osk_magic_npc_cast(OskMagic *m, const OskMagicSpell *s, u32 caster, int hand, f32 skill, const f32 origin[3],
+                       const f32 dir[3], f32 hold) {
+    if (!m || !s || !caster || !origin || !dir) return 0;
+    OskActorValues *av = npc_av(m, caster);
+    if (!av) return 0;
+    const f32 cost = osk_magic_npc_cost(m, s, skill);
+    const f32 mp = av->cur[OSK_AV_MAGICKA];
+    if (s->cast_type != OSK_CAST_CONCENTRATION) {
+        if (cost > 0.f && mp < cost) { m->st.fizzles++; return 0; }
+        drain(av, cost, &m->gmst);
+        f32 feet[3] = {origin[0], origin[1], origin[2]};
+        for (u32 i = 0; i < m->cap_n; i++)
+            if (m->cap_ids[i] == caster) memcpy(feet, m->caps[i].feet, sizeof feet);
+        npc_release(m, s, caster, origin, dir, feet);
+        return 1;
+    }
+    /* concentration: a slot of its own per caster and hand; a second cast of the same hand takes it over */
+    if (cost > 0.f && !(mp > 0.f)) { m->st.fizzles++; return 0; }
+    OskMagicNpcCast *c = NULL, *free_slot = NULL;
+    for (u32 i = 0; i < OSK_MAGIC_MAX_NPC; i++) {
+        OskMagicNpcCast *q = &m->npc[i];
+        if (q->live && q->caster == caster && q->hand == (u8)hand) c = q;
+        else if (!q->live && !free_slot) free_slot = q;
+    }
+    if (c && c->spell != s) npc_slot_end(m, c);
+    if (!c || !c->live) c = c ? c : free_slot;
+    if (!c) { m->st.fizzles++; return 0; }
+    if (!c->live) {
+        memset(c, 0, sizeof *c);
+        c->live = 1;
+        c->spell = s;
+        c->caster = caster;
+        c->hand = (u8)hand;
+        c->last_target = (u32)-1; /* 0 is the player */
+        c->loop_voice = play(m, s->sounds[OSK_MGEF_SND_CAST_LOOP], origin, 1);
+        m->st.casts++;
+    }
+    c->skill = skill;
+    c->left = hold > 0.f ? hold : 0.f;
+    memcpy(c->origin, origin, sizeof c->origin);
+    memcpy(c->dir, dir, sizeof c->dir);
+    return 1;
+}
+
+void osk_magic_npc_aim(OskMagic *m, u32 caster, int hand, const f32 origin[3], const f32 dir[3], f32 left) {
+    if (!m) return;
+    for (u32 i = 0; i < OSK_MAGIC_MAX_NPC; i++) {
+        OskMagicNpcCast *c = &m->npc[i];
+        if (!c->live || c->caster != caster || (hand >= 0 && c->hand != (u8)hand)) continue;
+        if (origin) memcpy(c->origin, origin, sizeof c->origin);
+        if (dir) memcpy(c->dir, dir, sizeof c->dir);
+        if (left >= 0.f) c->left = left;
+    }
+}
+
+void osk_magic_npc_stop(OskMagic *m, u32 caster, int hand) {
+    if (!m) return;
+    for (u32 i = 0; i < OSK_MAGIC_MAX_NPC; i++)
+        if (m->npc[i].live && (!caster || m->npc[i].caster == caster) && (hand < 0 || m->npc[i].hand == (u8)hand))
+            npc_slot_end(m, &m->npc[i]);
+}
+
+const OskMagicNpcCast *osk_magic_npc_get(const OskMagic *m, u32 caster, int hand) {
+    if (!m) return NULL;
+    for (u32 i = 0; i < OSK_MAGIC_MAX_NPC; i++)
+        if (m->npc[i].live && m->npc[i].caster == caster && (hand < 0 || m->npc[i].hand == (u8)hand)) return &m->npc[i];
+    return NULL;
+}
+
+/* One frame of every NPC's held cast: magicka per second (the NPC cost), then the stream, ward or self spell. */
+static void update_npc_casts(OskMagic *m, f32 dt) {
+    for (u32 i = 0; i < OSK_MAGIC_MAX_NPC; i++) {
+        OskMagicNpcCast *c = &m->npc[i];
+        if (!c->live) continue;
+        const OskMagicSpell *s = c->spell;
+        OskActorValues *av = npc_av(m, c->caster);
+        const f32 cost = osk_magic_npc_cost(m, s, c->skill) * dt;
+        if (!av || c->left <= 0.f || (cost > 0.f && av->cur[OSK_AV_MAGICKA] < cost)) { npc_slot_end(m, c); continue; }
+        drain(av, cost, &m->gmst);
+        const int first = c->t <= 0.f;
+        c->t += dt;
+        c->left -= dt;
+        m->event_caster = c->caster;
+        if (s->delivery == OSK_DELIVERY_SELF) {
+            f32 feet[3] = {c->origin[0], c->origin[1], c->origin[2]};
+            for (u32 k = 0; k < m->cap_n; k++)
+                if (m->cap_ids[k] == c->caster) memcpy(feet, m->caps[k].feet, sizeof feet);
+            apply_self(m, s, c->caster, dt, 0, feet, first);
+            continue;
+        }
+        const u16 t = s->proj.form ? s->proj.type : 0;
+        const f32 range = s->delivery == OSK_DELIVERY_CONTACT ? 192.f : (s->proj.range > 0.f ? s->proj.range : 1024.f);
+        const f32 r = (s->proj.radius > 0.f ? s->proj.radius : 10.f) + ((t & OSK_PROJ_FLAME) ? 24.f : 0.f);
+        f32 d;
+        u32 id;
+        const int hit = ray_target(m, c->caster, c->origin, c->dir, range, r, &d, &id);
+        c->stream_len = d;
+        if (hit >= 0) {
+            f32 hp[3];
+            madd(hp, c->origin, c->dir, d);
+            apply_ex(m, s, c->caster, id, dt, 0, ALL_EFFECTS, hp, c->dir, id != c->last_target);
+            if (id != c->last_target) flash(m, s, hp);
+            c->last_target = id;
+        } else {
+            c->last_target = (u32)-1;
+            if (s->hazard && hit == -2) {
+                f32 at[3];
+                madd(at, c->origin, c->dir, d);
+                osk_magic_place_hazard(m, s->hazard, c->caster, s->form_id, s->fx, at, 0.f, 0);
+            }
+        }
+    }
+}
+
 /* ------------------------------------------------------------------ projectiles */
 static void update_projectiles(OskMagic *m, f32 dt) {
     for (u32 pi = 0; pi < OSK_MAGIC_MAX_PROJ; pi++) {
@@ -2060,23 +2317,25 @@ static void update_projectiles(OskMagic *m, f32 dt) {
         if (p->kind == 1) { /* cone wave: hits every capsule the front passes inside the cone */
             f32 front = p->travelled + v * dt;
             f32 half = (pd->cone_spread > 0.f ? pd->cone_spread : 15.f) * 0.0174533f;
-            for (u32 i = 0; i < m->cap_n && p->hit_n < OSK_MAGIC_WAVE_HITS; i++) {
-                const OskCombatCapsule *c = &m->caps[i];
+            for (u32 i = 0, n = tgt_n(m); i < n && p->hit_n < OSK_MAGIC_WAVE_HITS; i++) {
+                u32 cid;
+                const OskCombatCapsule *c = tgt_at(m, p->caster, i, &cid);
+                if (!c) continue;
                 f32 to[3] = {c->feet[0] - p->origin[0], c->feet[1] - p->origin[1], c->feet[2] + c->height * 0.5f - p->origin[2]};
                 f32 d = sqrtf(dot3(to, to));
                 if (d > front || d > p->range || d < 1.f) continue;
                 f32 cosang = dot3(to, p->dir) / d, widen = asinf(c->radius < d ? c->radius / d : 1.f);
                 if (cosang < cosf(half + widen)) continue;
                 int seen = 0;
-                for (u32 k = 0; k < p->hit_n; k++) seen |= p->hit_ids[k] == m->cap_ids[i];
+                for (u32 k = 0; k < p->hit_n; k++) seen |= p->hit_ids[k] == cid;
                 if (seen) continue;
-                p->hit_ids[p->hit_n++] = m->cap_ids[i];
+                p->hit_ids[p->hit_n++] = cid;
                 f32 t;
                 f32 n[3] = {to[0] / d, to[1] / d, to[2] / d};
                 if (m->hooks.raycast && m->hooks.raycast(m->hooks.user, p->origin, n, d - c->radius, &t)) continue; /* behind a wall */
                 f32 hp[3] = {c->feet[0], c->feet[1], c->feet[2] + c->height * 0.5f};
-                if (apply_ex(m, s, 0, m->cap_ids[i], 1.f, p->dual, ALL_EFFECTS, hp, n, 1)) {
-                    if (p->hit_n == 1) award_target_hit_xp(m, s, p->dual ? dual_cost_mult(m) : 1.f);
+                if (apply_ex(m, s, p->caster, cid, 1.f, p->dual, ALL_EFFECTS, hp, n, 1)) {
+                    if (p->hit_n == 1 && !p->caster) award_target_hit_xp(m, s, p->dual ? dual_cost_mult(m) : 1.f);
                 }
                 m->st.wave_hits++;
                 play(m, s->sounds[OSK_MGEF_SND_HIT], hp, 0);
@@ -2103,42 +2362,44 @@ static void update_projectiles(OskMagic *m, f32 dt) {
             }
         }
         f32 r = pd->radius > 0.f ? pd->radius : 10.f, d;
-        int i = ray_target(m, p->pos, step_dir, step, r, &d);
+        u32 tid;
+        int i = ray_target(m, p->caster, p->pos, step_dir, step, r, &d, &tid);
         if (i != -1) { /* actor (>= 0) or static (-2) */
             f32 hp[3];
             madd(hp, p->pos, step_dir, d);
             const f32 xp_s = p->dual ? dual_cost_mult(m) : 1.f;
+            const u32 pc = p->caster;
             int any_actor_hit = 0;
             if (i >= 0) {
-                if (apply_ex(m, s, 0, m->cap_ids[i], 1.f, p->dual, ALL_EFFECTS, hp, step_dir, 1)) any_actor_hit = 1;
+                if (apply_ex(m, s, pc, tid, 1.f, p->dual, ALL_EFFECTS, hp, step_dir, 1)) any_actor_hit = 1;
                 m->st.projectile_hits++;
             } else if (i == -2 && s->delivery == OSK_DELIVERY_TARGET_LOCATION) {
                 /* TargetLocation / Rune / Summon / Hazard placement on ground/wall impact. */
                 OskMagicTargetInfo none;
                 memset(&none, 0, sizeof none);
-                m->event_caster = 0;
+                m->event_caster = pc;
                 int placed = 0;
                 for (u32 k = 0; k < s->effect_count; k++) {
                     const OskMagicEffect *e = &s->effects[k];
-                    if (e->skipped || !osk_magic_gate_open(m, &e->gate, 0, 1u, &none)) continue;
+                    if (e->skipped || !osk_magic_gate_open(m, &e->gate, pc, 1u, &none)) continue;
                     f32 km, kd;
                     dual_factors(m, s, e, p->dual, &km, &kd);
                     f32 mag = e->magnitude * km;
-                    entry_factors(m->perks, NULL, s, e, 0u, &mag, &kd);
+                    if (!pc) entry_factors(m->perks, NULL, s, e, 0u, &mag, &kd);
                     if (e->archetype == OSK_MGEF_ARCH_SUMMON || e->archetype == OSK_MGEF_ARCH_SPAWN_SCRIPTED_REF) {
                         const int sum = e->archetype == OSK_MGEF_ARCH_SUMMON;
-                        const f32 dur = (e->duration > 0.f ? e->duration : 60.f) * kd * (sum && !m->perks && has_perk(m, OSK_PERK_ATROMANCY) ? 2.f : 1.f);
+                        const f32 dur = (e->duration > 0.f ? e->duration : 60.f) * kd * (sum && !pc && !m->perks && has_perk(m, OSK_PERK_ATROMANCY) ? 2.f : 1.f);
                         emit_special(m, 0, sum ? OSK_MSPEC_SUMMON : OSK_MSPEC_SPAWN_REF, s->form_id, e->mgef, e->assoc, e->archetype, 1,
                                      p->dual, mag, dur, (f32)e->area, hp);
                     } else {
                         if (s->hazard && !placed)
-                            placed = osk_magic_place_hazard(m, s->hazard, 0, s->form_id, s->fx, hp, e->duration * kd, p->dual);
+                            placed = osk_magic_place_hazard(m, s->hazard, pc, s->form_id, s->fx, hp, e->duration * kd, p->dual);
                         emit_special(m, 0, OSK_MSPEC_HAZARD, s->form_id, e->mgef, e->assoc, e->archetype, 1, p->dual,
                                      mag, e->duration * kd, (f32)e->area, hp);
                     }
                     m->st.effects_applied++;
                 }
-                award_self_or_loc_xp(m, s, xp_s);
+                if (!pc) award_self_or_loc_xp(m, s, xp_s);
             }
             /* AoE splash damage on impact (Fireball, Ice Storm, Chain Lightning) — applies on BOTH actor and floor/wall impacts! */
             f32 max_area_u = 0.f;
@@ -2150,9 +2411,10 @@ static void update_projectiles(OskMagic *m, f32 dt) {
             }
             if (max_area_u > 0.f && s->delivery != OSK_DELIVERY_TARGET_LOCATION) {
                 const u32 wide = bits_if(s, 1); /* an effect without an area stays with the one that was struck */
-                for (u32 ci = 0; ci < m->cap_n; ci++) {
-                    if ((int)ci == i) continue;
-                    const OskCombatCapsule *c = &m->caps[ci];
+                for (u32 ci = 0, n = tgt_n(m); ci < n; ci++) {
+                    u32 cid;
+                    const OskCombatCapsule *c = tgt_at(m, pc, ci, &cid);
+                    if (!c || (i >= 0 && cid == tid)) continue;
                     f32 cc[3] = {c->feet[0], c->feet[1], c->feet[2] + c->height * 0.5f};
                     f32 to[3] = {cc[0] - hp[0], cc[1] - hp[1], cc[2] - hp[2]};
                     f32 dist = sqrtf(dot3(to, to));
@@ -2164,13 +2426,13 @@ static void update_projectiles(OskMagic *m, f32 dt) {
                         f32 wt = 0.f;
                         if (m->hooks.raycast(m->hooks.user, hp, sdir, dist - c->radius, &wt)) continue;
                     }
-                    if (apply_ex(m, s, 0, m->cap_ids[ci], 1.f, p->dual, wide, cc, sdir, 1)) {
+                    if (apply_ex(m, s, pc, cid, 1.f, p->dual, wide, cc, sdir, 1)) {
                         any_actor_hit = 1;
                         if (i < 0) m->st.projectile_hits++;
                     }
                 }
             }
-            if (any_actor_hit) award_target_hit_xp(m, s, xp_s);
+            if (any_actor_hit && !pc) award_target_hit_xp(m, s, xp_s);
             play(m, s->sounds[OSK_MGEF_SND_HIT], hp, 0);
             flash(m, s, hp);
             memcpy(p->pos, hp, sizeof p->pos);
@@ -2233,27 +2495,35 @@ static void update_active(OskMagic *m, const OskMagicFrameIn *in) {
         }
         if (a->kind == OSK_MAGIC_ACT_CLOAK) {
             a->remaining -= in->dt;
-            if (a->target == 0 && a->rate > 0.f && dt > 0.f) {
-                emit_special(m, 0, OSK_MSPEC_CLOAK_TICK, a->spell, a->mgef, a->assoc, a->archetype, 1, 0,
-                             a->rate, dt, a->area, in->caster_pos);
+            /* the wearer's feet: the player's, or an NPC's capsule (Flame Cloak on a mage) */
+            const f32 *at = a->target == 0 ? in->caster_pos : NULL;
+            for (u32 ci = 0; !at && ci < m->cap_n; ci++)
+                if (m->cap_ids[ci] == a->target) at = m->caps[ci].feet;
+            if (at && a->rate > 0.f && dt > 0.f) {
+                emit_special(m, a->target, OSK_MSPEC_CLOAK_TICK, a->spell, a->mgef, a->assoc, a->archetype, 1, 0,
+                             a->rate, dt, a->area, at);
                 const f32 r2 = a->area * a->area;
-                for (u32 ci = 0; ci < m->cap_n; ci++) {
-                    const f32 dx = m->caps[ci].feet[0] - in->caster_pos[0];
-                    const f32 dy = m->caps[ci].feet[1] - in->caster_pos[1];
-                    const f32 dz = m->caps[ci].feet[2] - in->caster_pos[2];
+                for (u32 ci = 0, nt = tgt_n(m); ci < nt; ci++) {
+                    u32 cid;
+                    const OskCombatCapsule *cc = tgt_at(m, a->target, ci, &cid);
+                    if (!cc) continue;
+                    const f32 dx = cc->feet[0] - at[0];
+                    const f32 dy = cc->feet[1] - at[1];
+                    const f32 dz = cc->feet[2] - at[2];
                     if (dx * dx + dy * dy + dz * dz > r2) continue;
                     OskMagicTargetInfo cti;
                     memset(&cti, 0, sizeof cti);
-                    if (!m->hooks.target || !m->hooks.target(m->hooks.user, m->cap_ids[ci], &cti) || !cti.av || cti.dead)
+                    if (!m->hooks.target || !m->hooks.target(m->hooks.user, cid, &cti) || !cti.av || cti.dead)
                         continue;
                     f32 mult = osk_magic_resist_mult(cti.resist, a->resist_av, &m->gmst);
                     f32 amt = a->rate * dt * mult;
                     OskMagicHitEvent cev;
                     memset(&cev, 0, sizeof cev);
                     cev.spell = a->spell, cev.mgef = a->mgef, cev.hostile = 1, cev.archetype = OSK_MGEF_ARCH_CLOAK;
+                    cev.caster = a->target;
                     cev.damage = hurt(&cti, OSK_AV_HEALTH, amt, &cev.killed);
                     m->st.damage_dealt += amt;
-                    if (m->hooks.hit && (cev.damage > 0.f || cev.killed)) m->hooks.hit(m->hooks.user, m->cap_ids[ci], &cev);
+                    if (m->hooks.hit && (cev.damage > 0.f || cev.killed)) m->hooks.hit(m->hooks.user, cid, &cev);
                 }
             }
             if (a->remaining > 0.f) n++;
@@ -2268,7 +2538,7 @@ static void update_active(OskMagic *m, const OskMagicFrameIn *in) {
         }
         OskMagicHitEvent ev;
         memset(&ev, 0, sizeof ev);
-        ev.spell = a->spell, ev.mgef = a->mgef, ev.hostile = a->hostile;
+        ev.spell = a->spell, ev.mgef = a->mgef, ev.hostile = a->hostile, ev.caster = a->caster; /* (whose burn it is: not the player's) */
         if (a->kind == OSK_MAGIC_ACT_TAPER) {
             f32 amt = a->rate * (dt / a->remaining);
             a->rate -= amt;
@@ -2458,6 +2728,7 @@ void osk_magic_update(OskMagic *m, const OskMagicFrameIn *in) {
         if (!m->ward_active) m->ward_power = m->ward_max = 0.f;
         if (m->links) update_links(m, in->dt);
         update_shout(m, in);
+        update_npc_casts(m, in->dt);
         update_projectiles(m, in->dt);
         update_active(m, in);
         if (m->hazard_n) update_hazards(m, in->dt);

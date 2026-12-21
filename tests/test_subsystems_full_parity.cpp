@@ -751,7 +751,7 @@ static void magic_shouts_wards_hands() {
             osk_magic_set_school_cost(&M, p);
             osk_magic_equip(&M, 1, &s);
             g_av[0].cur[1] = 0, g_av[0].cur[2] = 10;
-            F.held[1] = 1, run(.3f), F.held[1] = 0, run(.1f);
+            F.held[1] = 1, run(.3f), F.held[1] = 0, run(.45f); // self: leaves at SpellFire 0.367 s
             CHECK(pct == 100 ? g_av[0].cur[2] > 10 && M.st.fizzles == 0 : g_av[0].cur[2] == 10 && M.st.fizzles == 1);
             CHECK(g_av[0].cur[1] == 0);
         }
