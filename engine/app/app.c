@@ -6330,9 +6330,10 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) {
             osk_actors_set_combat_target(c->ref_id, to, reach);
             if (tg == 3) osk_actors_combat_soft(c->ref_id);
             else if (!CB.cap_dragon[i]) { /* its spells, style, vitals; a caster stands off where it sees the target */
-                const f32 keep = app_magic_npc_combat(c->ref_id, CB.caps[i].id, &c->av);
+                f32 near = 0.f;
+                const f32 keep = app_magic_npc_combat(c->ref_id, CB.caps[i].id, &c->av, &near);
                 if (keep > 0.f && !(c->ranged && osk_actors_has_bow(c->ref_id)) && ((CB.frame + i) % 20u) == 0) c->sees = (u8)cb_sees(CB.caps[i].feet, to);
-                osk_actors_set_combat_keep(c->ref_id, keep > reach && c->sees ? keep : 0.f);
+                osk_actors_set_combat_keep(c->ref_id, near, keep > reach && c->sees ? keep : 0.f);
             }
         } else if (c->target) osk_actors_set_combat_target(c->ref_id, NULL, 0.f);
         c->target = tg;
@@ -14234,6 +14235,19 @@ static int con_command(void *u, const char *cmd, u32 ref, int argc, const char *
         look.female = !look.female;
         osk_app_set_player_look(&look);
         if (qs) osk_quest_set_player_race(qs, look.race, look.female);
+        return 1;
+    }
+    if (!strcmp(cmd, "placeatme")) { /* actors (NPC_), side by side 200 units in front of where the player looks */
+        const long n = argc > 1 ? strtol(argv[1], NULL, 10) : 1;
+        if (!qs || !con_is_player(ref) || !form || n < 1 || n > 16) return 0;
+        const f32 fx = sinf(A.camera.yaw), fy = cosf(A.camera.yaw);
+        for (long i = 0; i < n; i++) {
+            const f32 side = ((f32)i - (f32)(n - 1) * 0.5f) * 120.f;
+            const f32 p[3] = {A.player.pos[0] + fx * 200.f + fy * side, A.player.pos[1] + fy * 200.f - fx * side, A.player.pos[2] + 20.f};
+            const u32 made = osk_quest_spawn(qs, form, p, A.camera.yaw + 3.14159265f, 0);
+            if (!made) return 0;
+            con_out(out, cap, "%s%08X", i ? " " : "", (unsigned)made);
+        }
         return 1;
     }
     if (!strcmp(cmd, "removespell")) return con_is_player(ref) && app_magic_unlearn(form);

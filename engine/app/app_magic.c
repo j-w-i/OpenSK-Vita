@@ -2367,7 +2367,9 @@ static NpcBook *npc_book_find(u32 ref) {
 #define CM_OPTIMAL_RANGE_PCT 0.75f
 #define CM_MAX_OPTIMAL_RANGE 1280.f
 #define CM_OPTIMAL_MAX_BUFFER 512.f
-f32 app_magic_npc_combat(u32 ref, u32 npc, const OskActorValues *av) {
+#define CM_OPTIMAL_MIN_BUFFER 256.f /* fCombatOptimalRangeMinBufferDistance */
+f32 app_magic_npc_combat(u32 ref, u32 npc, const OskActorValues *av, f32 *near) {
+    if (near) *near = 0.f;
     if (!M.ok || !ref) return 0.f;
     NpcBook *b = npc_book_find(ref);
     if (!b || !b->ready) { /* made at run time: its own NPC_ (the actor module knows the one it borrows a look from) */
@@ -2411,6 +2413,7 @@ f32 app_magic_npc_combat(u32 ref, u32 npc, const OskActorValues *av) {
             continue;
         const f32 max_r = (sp->range > 0.f ? sp->range : 2048.f) * CM_PROJ_MAX_RANGE_MULT;
         const f32 opt = fminf(max_r * CM_OPTIMAL_RANGE_PCT, CM_MAX_OPTIMAL_RANGE);
+        if (near) *near = opt > CM_OPTIMAL_MIN_BUFFER ? opt - CM_OPTIMAL_MIN_BUFFER : 0.f;
         return fminf(opt + CM_OPTIMAL_MAX_BUFFER, max_r);
     }
     return 0.f;

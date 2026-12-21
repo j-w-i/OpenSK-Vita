@@ -421,6 +421,9 @@ typedef struct Actor {
     f32 mc_fire, mc_stop, magic_think, heal_from, threat_t; /* heal_from: health when a held heal began */
     u8 has_armor, pad_ha[3];
     f32 keep_max;               /* a caster stops closing in this near its target (osk_actors_set_combat_keep), 0 none */
+    f32 keep_min;               /* and walks away when nearer than this, 0 never */
+    f32 keep_cornered;          /* seconds it does not try to walk away again (it could not) */
+    f32 back_dir;               /* the heading it walks away along (kept while it can), 0 none yet */
     f32 restrict_t[OSK_ASPELL_KINDS];
     u32 mc_frame;                  /* G.frame cs_tactics last ran the cast: a cast it no longer runs ends */
     /* killmove (osk_actors_trigger_killmove): on the attacker */
@@ -7790,6 +7793,33 @@ static int combat_behave(Actor *a, const OskCollisionWorld *col, f32 dt) {
         a->t_idle = osk_anim_time(&S->clip[CLIP_IDLE], a->t_idle + dt, 1);
         return 1;
     }
+    /* a caster nearer than its spell's optimal range: walks away (no clip walks backwards: it turns, as a retreat does)
+     * until it is out there; where it cannot go on, it holds and fights */
+    if (a->keep_cornered > 0.f) a->keep_cornered -= dt;
+    if (a->keep_min > 0.f && d < a->keep_min && d > 1.f && ready && a->keep_cornered <= 0.f) {
+        /* straight away from the target, else as near that as the ground lets it (a rock, a ledge behind it) */
+        static const f32 k_off[5] = {0.f, 0.6f, -0.6f, 1.2f, -1.2f};
+        const f32 away = atan2f(-dx, -dy);
+        cs_walk_anim(a, S, 0.f, dt);
+        const f32 v = S->walk_speed * a->walk_w * a->scale;
+        a->mode = MODE_FACE;
+        a->cpath_n = 0;
+        if (v < 1.f) { /* only setting off: it turns */
+            cs_face(a, a->pos[0] + sinf(away), a->pos[1] + cosf(away), 6.f, dt);
+            return 1;
+        }
+        for (int k = -1; k < 5; k++) { /* (-1: the way it went last frame, while that stays within the fan) */
+            if (k < 0 && (a->back_dir == 0.f || fabsf(wrap_pi(a->back_dir - away)) > 1.3f)) continue;
+            const f32 h = k < 0 ? a->back_dir : wrap_pi(away + k_off[k]);
+            if (cs_step(a, col, sinf(h), cosf(h), v, dt)) {
+                cs_face(a, a->pos[0] + sinf(h), a->pos[1] + cosf(h), 6.f, dt);
+                a->back_dir = h;
+                return 1;
+            }
+        }
+        a->back_dir = 0.f;
+        a->keep_cornered = 2.f; /* [ASSUMED] cornered: it fights from here a while before it tries again */
+    }
     /* a caster within its stand-off distance (its spell's optimal range): holds there, facing the target, and casts */
     if (a->keep_max > 0.f && d > a->combat_reach && d <= a->keep_max) {
         cs_face(a, a->combat_target[0], a->combat_target[1], 5.f, dt);
@@ -8050,9 +8080,11 @@ void osk_actors_set_combat_target(u32 ref, const f32 target[3], f32 reach) {
     a->combat_reach = reach;
     a->combat_soft = 0;
 }
-void osk_actors_set_combat_keep(u32 ref, f32 dist) {
+void osk_actors_set_combat_keep(u32 ref, f32 near, f32 far) {
     Actor *a = find_actor(ref);
-    if (a) a->keep_max = dist > 0.f ? dist : 0.f;
+    if (!a) return;
+    a->keep_max = far > 0.f ? far : 0.f;
+    a->keep_min = far > 0.f && near > 0.f && near < far ? near : 0.f;
 }
 void osk_actors_combat_soft(u32 ref) {
     Actor *a = find_actor(ref);

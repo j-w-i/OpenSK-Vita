@@ -434,9 +434,10 @@ void osk_actors_set_magic_active(u32 ref_id, u32 kinds);
 /* World position of an actor's magic node (hand: 0 left, 1 right; "NPC L/R MagicNode", else the hand), from its last
  * pose. Returns 0 when it is not loaded or has no pose yet. */
 int osk_actors_hand_pos(u32 ref_id, int hand, f32 out[3]);
-/* A spellcaster's stand-off: within `dist` of its target (the far edge of its spell's optimal range) it stops closing in
- * and casts from there; a target that comes nearer it fights as before. 0: none (it closes to its reach). */
-void osk_actors_set_combat_keep(u32 ref_id, f32 dist);
+/* A spellcaster's stand-off: within `far` of its target (the far edge of its spell's optimal range) it stops closing in
+ * and casts from there; nearer than `near` (the near edge) it walks away again until it is out there or cannot go on,
+ * and fights from where it is then. 0: none (it closes to its reach). */
+void osk_actors_set_combat_keep(u32 ref_id, f32 near, f32 far);
 /* Feeds target combat cues so NPC AI can exploit stagger, bash blockers, and path out of water. */
 void osk_actors_set_target_state(u32 ref_id, int target_staggered, int target_blocking, int target_in_water);
 /* Disarms an NPC: drops weapon at `dropped_pos` (within 2048 u NPC tries to pick it up; else switches to `backup_weapon` or fists). */

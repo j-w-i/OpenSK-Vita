@@ -37,6 +37,9 @@ interior 0x000133C6   # play inside this interior CELL (osk_app_travel, like a d
 lookahead 80          # walk: carrot distance (units) ahead of the path projection (default 80)
 stuck 3               # walk: end the route early when the player gains < 32 units in this many seconds
                       # (default 3; 0 = never); logged as "walk blocked at X Y" + summary tracking.blocked
+console T LINE        # a console line T seconds into the warm-up (at most 4), e.g. "console 6 player.placeatme
+                      # 00045C69 4": four fire warlocks 200 units in front of where the player looks
+                      # (bench/routes_magic/plains_mages.route)
 wp T X Y Z YAW PITCH  # waypoint at T seconds; Z = number or "ground"; YAW = degrees clockwise
                       # from north, or "path" (face the direction of travel); PITCH in degrees
 ```

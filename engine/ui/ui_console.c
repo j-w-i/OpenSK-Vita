@@ -77,6 +77,7 @@ static const ConCmd k_cmds[] = {
     /* the player and other actors */
     {"additem", {"AddItemToContainer"}, "<form> [count] - Add an item", c_item, 1},
     {"removeitem", {"RemoveItemFromContainer"}, "<form> [count] - Remove an item", c_item, 1},
+    {"placeatme", {"PlaceAtMe"}, "<form> [count] - Make an actor in front of the reference", c_app_form, 1},
     {"addspell", {"AddSpellToActor"}, "<form> - Teach a spell", c_spell, 1},
     {"removespell", {"RemoveSpellFromActor"}, "<form> - Take a spell away", c_app_form, 1},
     {"addshout", {"AddShoutToActor"}, "<form> - Teach a shout", c_app_form, 1},

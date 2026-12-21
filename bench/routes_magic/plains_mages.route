@@ -1,0 +1,16 @@
+# Frame cost of NPC mages: four level 2 fire warlocks (EncWarlockFire02ImperialM: Firebolt, Flames, Lesser Ward,
+# Oakflesh, Healing) made 200 units in front of the player on the open tundra of the Whiterun plains, where they see
+# the player. The player stands, kept alive; the warlocks back off to their spells' optimal range and fight it with
+# their spells for the 30 s recorded.
+route plains_mages
+mode walk
+dt 0.0333333
+hour 12
+weather 0x0000081A
+warmup 8
+duration 30
+stuck 0
+console 0.5 player.setav health 100000
+console 6 player.placeatme 00045C69 4
+wp 0 24500 -30500 ground 310 0
+wp 30 24502 -30500 ground 310 0

@@ -19,6 +19,7 @@
 #include "game/settings.h"
 #include "platform/file.h"
 #include "platform/platform.h"
+#include "ui/ui_console.h"
 #include "world/world.h"
 #ifdef __vita__
 #include "gfx/gfx.h"
@@ -56,6 +57,8 @@ typedef struct Route {
     u32 world;       /* T-WORLD: exterior worldspace form id (city worlds, Blackreach, ...); 0 = the app's start world */
     Waypoint wp[MAX_WP];
     u32 wp_count;
+    struct { f32 t; char line[96]; } con[4]; /* "console T LINE": a console line T seconds into the warm-up */
+    u32 con_n;
 } Route;
 
 /* Per-frame record. Column order = COLS below. */
@@ -147,6 +150,7 @@ static struct {
     OskGameSettings gs;
     /* current route */
     f32 t;            /* sim seconds in the phase */
+    u32 con_done;     /* console lines of the route run so far */
     u32 frames;       /* frames simulated in the phase */
     u32 settle_frames;
     int free_enabled;
@@ -209,6 +213,19 @@ static int parse_file(const char *path) {
         line_no++;
         char *hash = strchr(line, '#');
         if (hash) *hash = 0;
+        if (r && !strncmp(line, "console ", 8)) { /* the rest of the line is the command */
+            char *end;
+            const f32 t = strtof(line + 8, &end);
+            while (*end == ' ' || *end == '\t') end++;
+            if (end != line + 8 && *end && r->con_n < 4) {
+                r->con[r->con_n].t = t;
+                snprintf(r->con[r->con_n].line, sizeof r->con[r->con_n].line, "%s", end);
+                for (char *c = r->con[r->con_n].line; *c; c++)
+                    if (*c == '\r') *c = 0;
+                r->con_n++;
+            } else OSK_LOGW("route: %s:%u: console T LINE (at most 4)", path, (unsigned)line_no);
+            continue;
+        }
         char *tok[8];
         int nt = 0;
         for (char *p = strtok(line, " \t\r"); p && nt < 8; p = strtok(NULL, " \t\r")) tok[nt++] = p;
@@ -1375,6 +1392,7 @@ OskRouteState osk_route_tick(const OskAppFrame *prev, OskInput *in, f32 *dt) {
             continue;
         }
         R.phase = PH_SETTLE;
+        R.con_done = 0;
     }
 
     const Route *r = &R.routes[R.cur];
@@ -1414,6 +1432,10 @@ OskRouteState osk_route_tick(const OskAppFrame *prev, OskInput *in, f32 *dt) {
         path_look(r, 0, &ty, &tp);
         if (have) { f32 ny, np; steer_look(in, step, yaw, pitch, ty, r->free_cam ? 0 : tp, &ny, &np); }
         f32 hold = r->free_cam ? 1.0f : r->warmup;
+        for (; R.con_done < r->con_n && R.t >= r->con[R.con_done].t; R.con_done++) { /* (mages to fight, ...) */
+            const int ok = osk_console_exec(r->con[R.con_done].line);
+            OSK_LOGI("route: %s: console \"%s\" %s", r->name, r->con[R.con_done].line, ok ? "done" : "failed");
+        }
         /* Also wait (up to 30 s more) until the arrival is ready: no loading transition and the static
          * collision around the player resident. The warm-up is sim time; with slow storage (hwsim,
          * a real memory card) the IO may not have caught up yet and the player would start frozen or
