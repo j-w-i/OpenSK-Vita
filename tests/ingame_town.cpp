@@ -535,6 +535,7 @@ static void law() {
     IG_CHECK(g, "a guard is about (%08X %s)", g, g ? osk_quest_ref_name(ig_qs(), g) : "");
     if (!g) return;
     need(GOLD, 2000);
+    if (!bounty()) osk_app_item_acquired(DAGGER, 40, 0, 1), ig_idle(10);
     u32 owed = bounty();
     if (owed && owed < 40) {
         IG_GAP("small-bounty", arrested(g), "a guard stops whoever owes anything (DialogueCrimeGuards, topic 000267DE, asks GetCrimeGold > 0). Seen: with a bounty of %u, under the 40 of an assault, guards do nothing: osk_crime_guard_check says OSK_GUARD_WARN and app.c acts on ARREST and ATTACK only", (unsigned)owed);
@@ -721,6 +722,8 @@ static void console() {
 
 void ig_town(const std::string &data) {
     if (!ig_boot(data, IG_TAMRIEL, {23260.f, -44476.f, -8.f}, 2.3f, 12.f)) { IG_CHECK(false, "the game starts in Riverwood"); return; }
+    if (const char *only = std::getenv("OSK_INGAME_ONLY")) // one part by itself, while working on it
+        if (!std::strcmp(only, "law")) { law(); ig_shutdown(); return; }
     street_and_doors();
     if (ig_frame()->location_form == INN) {
         talk();
