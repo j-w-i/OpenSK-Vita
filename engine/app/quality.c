@@ -106,7 +106,11 @@ void osk_quality_preset(OskQuality *q, OskQualityId id) {
         q->tree_lod_cells = 9.0f;       /* 1.20x farther full-density 4x4 pine forests (up from 7.5) */
         q->tree_far_cells = 20.0f;      /* merged 16x16 far forest super-blocks out to 20 cells (was off!) */
         q->tree_far_density = 0.16f;
-        q->fade_range_mult = 5.8f;      /* +16% farther static props/rocks/clutter fade-out (up from 5.0) */
+        /* C2 pop-in: Skyrim's fade ranges as the reference SkyrimPrefs.ini draws them (fLODFadeOutMultObjects 10,
+         * fLODFadeOutMultItems 11; was 5.8 and the world's items 3 / 5 of it: clutter went at ~4900 u, a plate or a
+         * coin purse at ~3000 u, where Skyrim keeps them to ~8500 / ~9300 u) */
+        q->fade_range_mult = 10.0f;
+        q->fade_items_rel = 1.1f;
         q->min_screen_px = 1.9f;        /* 1.26x smaller/farther objects drawn (down from 2.4 px) */
         q->z_far = 262144.f;            /* 2.0x far clip plane so distant mountain peaks never clip */
         q->grass_radius = 864.f;        /* +12.5% farther grass reach (up from 768 u) */
@@ -157,6 +161,8 @@ static int apply_kv(OskQuality *q, const char *k, const char *v) {
     }
     if (!strcmp(k, "treelod")) { q->tree_lod_cells = f; return 1; }
     if (!strcmp(k, "minpx")) { q->min_screen_px = f; return 1; }
+    if (!strcmp(k, "fade")) { q->fade_range_mult = f; return 1; }
+    if (!strcmp(k, "fade_items")) { q->fade_items_rel = f; return 1; }
     if (!strcmp(k, "grass")) { q->grass_radius = f; return 1; }
     if (!strcmp(k, "grass_density")) { q->grass_density = f; return 1; }
     if (!strcmp(k, "grass_tris")) { q->grass_max_tris = u; return 1; }
@@ -277,7 +283,7 @@ void osk_quality_apply_drawdist(OskQuality *q, f32 mult) {
 
 void osk_quality_log(const OskQuality *q, const char *source) {
     OSK_LOGI("quality: profile %s (%s): %s, budget %.1f ms, dt %.4f, render %ux%u, detail %u terrain %u, LOD switch "
-             "%.1f %.1f %.1f radius %.1f obj_rad %.1f, tree LOD %.1f far %.1f (x%.2f), min %.2f px, fade x%.1f, zfar %.0f, "
+             "%.1f %.1f %.1f radius %.1f obj_rad %.1f, tree LOD %.1f far %.1f (x%.2f), min %.2f px, fade x%.1f items x%.2f, zfar %.0f, "
              "grass r %.0f x%.2f far %.2f cap %u, point lights %u, mesh LOD %.1f px, NM LOD %.0f px, at_solid %u at_order %u, "
              "governor %.1f ms (base %.1f, <= %.1f px, LOD x%.2f)",
              q->name, source ? source : "default",
@@ -286,7 +292,7 @@ void osk_quality_log(const OskQuality *q, const char *source) {
              (unsigned)q->detail_radius, (unsigned)q->terrain_radius, (double)q->lod_switch_cells[0],
              (double)q->lod_switch_cells[1], (double)q->lod_switch_cells[2], (double)q->lod_radius_cells,
              (double)q->lod_obj_radius_cells, (double)q->tree_lod_cells, (double)q->tree_far_cells,
-             (double)q->tree_far_density, (double)q->min_screen_px, (double)q->fade_range_mult, (double)q->z_far,
+             (double)q->tree_far_density, (double)q->min_screen_px, (double)q->fade_range_mult, (double)q->fade_items_rel, (double)q->z_far,
              (double)q->grass_radius, (double)q->grass_density, (double)q->grass_far_density,
              (unsigned)q->grass_max_tris, (unsigned)q->point_lights_max, (double)q->mesh_lod_px, (double)q->nm_lod_px,
              (unsigned)q->at_solid, (unsigned)q->at_order, (double)q->gov_budget_ms, (double)q->gov_base_ms,

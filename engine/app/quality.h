@@ -47,6 +47,7 @@ typedef struct OskQuality {
     f32 tree_far_cells;       /* > tree_lod_cells: merged thinned 16x16 far tree super-blocks (cells); 0 = off */
     f32 tree_far_density;     /* far tree super-block density fraction (0.25..0.30) */
     f32 fade_range_mult;      /* static ref fade range multiplier (5.0) */
+    f32 fade_items_rel;       /* pickable items' fade multiplier over fade_range_mult (Skyrim Items / Objects); 0 = world 3/5 */
     f32 min_screen_px;        /* world size culling: projected radius threshold (1.0) */
     f32 z_far;                /* camera far clip plane (131072) */
     /* grass (engine/grass OskGrassConfig) */

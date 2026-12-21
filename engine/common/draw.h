@@ -167,6 +167,7 @@ typedef struct OskFrameView {
     f32 cloud_uv[4];          /* layer 0 xy, layer 1 zw scroll */
     f32 cloud_color[2][4];    /* rgb, alpha */
     f32 water_mult[3];        /* WTHR water multiplier: the weather's tint on every water colour (env_valid only) */
+    f32 effect_light[3];      /* WTHR effect lighting: what Effect_Lighting effects are lit by (1 indoors; env_valid only) */
     /* Up to 4 point lights for the frame (nearest/brightest chosen by the producer; shader_abi
      * OSK_F_POINT_LIGHT): world position + radius, linear rgb colour * fade. */
     u32 interior;             /* 1 = interior cell: no sky pass (engine/env sky_visible == 0 or app XCLL path) */
@@ -179,6 +180,10 @@ typedef struct OskFrameView {
      * OSK_LSET_CAP_VERTEX = none). */
     u32 light_sets, light_set_count, light_set_cap;
     f32 light_set[OSK_VIEW_LIGHTS][9];
+    /* C2: 0..1, how long ago (in OSK_LSLOT_FADE_S) the light came into or how soon it leaves the view; NOT in rgb (its
+     * own light changes where nobody sees it). A draw that more than 4 lights reach hands a slot to or from such a light
+     * by this ramp (gfx_lightset.h osk_lset_pick), so the light it displaces does not go out at once. 1 = settled. */
+    f32 light_set_age[OSK_VIEW_LIGHTS];
     u32 local_map;            /* 1 = the local map: straight down on the loaded cells, nothing hidden, no distant land */
     u32 world_map;            /* 1 = the map screen's picture (world_map.c), 2 = with its own land textures */
     f32 tree_lod_light[3];    /* T-LODLIGHT: light of the tree LOD billboards (env_valid; weather NAM0 ambient + sunlight) */

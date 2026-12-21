@@ -122,7 +122,11 @@
 #define OSK_F_SUNMAP_PARAMS 61 /* x macro sun-visibility strength (0..1), y / z near shadows' distance fade: sat(y - view depth * z), w reserved */
 #define OSK_F_GRASS_WIND 62    /* grass_v sway (Skyrim's grass wind): xy unit direction the wind blows towards, z amplitude
                                 * (world units), w phase (cycles); offset = sin(((x + y) / 128 + w) 2 pi) z vc.a^2 along xy */
-#define OSK_F_LAST 62          /* the last row any program reads */
+/* C2: Skyrim's effect PS lights an Effect_Lighting draw with one per-draw colour (PropertyColor: colour *= lerp(1, rgb,
+ * LightingInfluence), shaders001 effect family [DIS]), not with N.L: the weather's NAM0 "effect lighting" row; 1 indoors
+ * (engine/env eval: no weather indoors). */
+#define OSK_F_EFFECT_LIGHT 63  /* rgb the weather's effect lighting colour (OskFrameView.effect_light), w 0 */
+#define OSK_F_LAST 63          /* the last row any program reads */
 #define OSK_F_COUNT 64         /* reserved size (1 KiB) */
 
 /* ---- T-V3 per-draw block uDraw[] float4 slots (vertex default buffer), see PER-DRAW BLOCK above ---- */

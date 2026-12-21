@@ -53,6 +53,10 @@ f32 osk_sunmap_sample(f32 wx, f32 wy);
 /* Internal hooks called by engine/world/world.c to feed coarse terrain + building canopy heights. */
 void w_sunmap_fill_heights(f32 origin_x, f32 origin_y, f32 step, u32 size, f32 *h_terr, f32 *h_canopy);
 
+/* Tests: fill the heightfield with this instead of the loaded world (NULL = the world). */
+typedef void (*OskSunMapFillFn)(f32 origin_x, f32 origin_y, f32 step, u32 size, f32 *h_terr, f32 *h_canopy);
+void osk_sunmap_set_fill_override(OskSunMapFillFn fn);
+
 #ifdef __cplusplus
 }
 #endif

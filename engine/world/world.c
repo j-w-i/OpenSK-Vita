@@ -4504,7 +4504,10 @@ u32 osk_world_light_candidates(const f32 cam[3], f32 range_pad, const f32 *view_
         if (!s->used || s->cstate != C_READY || !s->info.light_count) continue;
         const OskWorldCell *c = &s->info;
         for (u32 k = 0; k < c->light_count; k++) {
-            if (rooms_on && s->light_room && s->light_room[k] && !(s->light_room[k] & W.room_visible)) continue;
+            /* C2: a light none of whose rooms is seen stays a candidate at a quarter of its score. Dropping it made the
+             * lamps of a room the portal scissor lets in and out light the walls of the seen room on and off as the
+             * camera moved (Helgen Keep's hearth light on the stones round the fireplace: 19.6 -> 5.4 in one frame). */
+            const int unseen_room = rooms_on && s->light_room && s->light_room[k] && !(s->light_room[k] & W.room_visible);
             const OskCellLight *l = &c->lights[k];
             /* negative / off by default (exterior cells have no ext table: the low byte of the LIGH flags) */
             if ((l->color[3] | (c->light_ext ? c->light_ext[k].flags : 0)) & (0x4u | 0x20u)) continue;
@@ -4528,6 +4531,7 @@ u32 osk_world_light_candidates(const f32 cam[3], f32 range_pad, const f32 *view_
                 for (int a = 0; a < 3; a++) rgb[a] *= (f32)em[a] * (1.f / 255.f);
             f32 lum = 0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2];
             f32 sc = lum * l->radius / (dist + 0.25f * l->radius + 1.f);
+            if (unseen_room) sc *= 0.25f;
             if (!(sc > 0.f) || !max) continue;
             if (n == max && sc <= out[n - 1].score) continue;
             if (l->color[3] & 0xC8u) { /* flicker, slow flicker, pulse */

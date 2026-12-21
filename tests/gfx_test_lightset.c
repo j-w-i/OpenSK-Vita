@@ -11,6 +11,7 @@ static f32 rnd(f32 a, f32 b) {
     return a + (b - a) * (f32)(g_rng >> 8) / 16777216.0f;
 }
 static void light(OskFrameView *v, f32 x, f32 y, f32 r, f32 c, f32 fade) {
+    v->light_set_age[v->light_set_count] = 1.0f;
     f32 *L = v->light_set[v->light_set_count++];
     L[0] = x; L[1] = y; L[2] = 0; L[3] = r;
     L[4] = L[5] = L[6] = c * (fade > 0.0f ? fade : 1.0f);
@@ -386,6 +387,38 @@ static void test_mode(void) {
     CHECK(sp[0] == -1024.0f && sp[1] == 2 * 4096 + 3072.0f && sp[2] == 100.0f && sp[3] > 1448.0f && sp[3] < 1470.0f);
 }
 
+/* C2: a draw more than 4 lights reach. A fifth light comes into the view (age ramps 0 -> 1, colour full at once): the
+ * light it displaces from the draw's 4 hands its slot over by crossfade, never at once; the same on the way out. */
+static void test_age(void) {
+    OskFrameView v;
+    OskLightSets s;
+    memset(&v, 0, sizeof v);
+    for (int i = 0; i < 4; i++) light(&v, -300.0f + 200.0f * (f32)i, 0, 500, 1.0f, 1.0f);
+    light(&v, 0, 50, 300, 6.0f, 1.0f); /* the bright hearth */
+    const f32 c[3] = {0, 0, 0};
+    const u32 hearth = 4; /* canonical order: radius first, so the 300 one is last */
+    u32 prev_total = 0, steps = 0;
+    int first = 1;
+    for (int f = 0; f <= 40; f++) { /* entering: age 0 .. 1 */
+        v.light_set_age[4] = (f32)f / 40.0f;
+        osk_lset_begin(&s, &v, 4);
+        const u32 k = osk_lset_pick(&s, c, 400, 0, NULL);
+        CHECK(osk_lset_count(k) <= 4);
+        u32 total = 0, hw = weight(k, hearth);
+        for (u32 l = 0; l < 4; l++) total += weight(k, l);
+        if (f == 0) CHECK(hw == 0 && total == 4u * 15u); /* not yet: the four keep the draw */
+        if (f == 40) CHECK(hw == 15);                     /* settled: the brightest four */
+        if (!first) {
+            const u32 d = total > prev_total ? total - prev_total : prev_total - total;
+            CHECK(d <= 8u); /* the displaced light goes out over the ramp, not at once */
+            steps += d;
+        }
+        prev_total = total;
+        first = 0;
+    }
+    CHECK(steps >= 15u);
+}
+
 int main(void) {
     test_sets();
     test_mode();
@@ -393,6 +426,7 @@ int main(void) {
     test_cap();
     test_boxes();
     test_lbox_stage();
+    test_age();
     if (!fails) printf("lightset: ok\n");
     return fails != 0;
 }

@@ -557,7 +557,39 @@ static void test_interior(OskEnv &e) {
     std::memset(&v, 0, sizeof v);
     osk_env_apply_frame_view(&s, &v);
     CHECK(v.fog_far == 2222.0f && v.time_of_day == 12.0f && v.sun_color[0] == s.sun_color[0]);
+    CHECK(v.effect_light[0] == 1.0f && v.effect_light[1] == 1.0f && v.effect_light[2] == 1.0f); // effects lit as they are indoors
     CHECK(s.sun_color[0] == s.sunlight[0]); // the test cell has no imagespace: sunlight scale 1
+}
+
+/* Skyrim's eye adaptation (env.c adapt_from_raw): k = Avg.y / Avg.x, both chasing the measured luminance; steady k = 1
+ * (no lasting normalisation), a step up flashes bright then settles, a step down starts dark then opens up. */
+static void test_eye_adaptation(OskEnv &e) {
+    CHECK(osk_env_force_weather(&e, ID_CLEAR, 1) == OSK_OK);
+    OskEnvState s = at(e, 12.0f);
+    static const f32 w[3] = {0.2125f, 0.7154f, 0.0721f};
+    f32 gain = 0, add = 0;
+    for (int r = 0; r < 3; r++) {
+        gain += w[r] * (s.grade[r][0] + s.grade[r][1] + s.grade[r][2]);
+        add += w[r] * s.grade[r][3];
+    }
+    CHECK(gain > 0.05f);
+    const f32 dt = 1.0f / 60.0f;
+    for (int i = 0; i < 600; i++) osk_env_measured(&e, &s, add + gain * 0.10f, dt); /* a dark cave */
+    CHECK_NEAR(e.exposure_scale, 1.0, 1e-3);
+    osk_env_measured(&e, &s, add + gain * 0.40f, dt); /* out into the day */
+    for (int i = 0; i < 10; i++) osk_env_measured(&e, &s, add + gain * 0.40f, dt);
+    CHECK(e.exposure_scale > 1.3f);
+    for (int i = 0; i < 60 * 30; i++) osk_env_measured(&e, &s, add + gain * 0.40f, dt);
+    CHECK_NEAR(e.exposure_scale, 1.0, 1e-3); /* settled: the day is not normalised back to the cave */
+    for (int i = 0; i < 10; i++) osk_env_measured(&e, &s, add + gain * 0.10f, dt); /* back into the dark */
+    CHECK(e.exposure_scale < 0.8f);
+    for (int i = 0; i < 60 * 30; i++) osk_env_measured(&e, &s, add + gain * 0.10f, dt);
+    CHECK_NEAR(e.exposure_scale, 1.0, 1e-3);
+    /* a hitch is not a long look: one 2 s frame moves no further than a 0.25 s one */
+    OskEnv e2 = e;
+    osk_env_measured(&e, &s, add + gain * 0.40f, 2.0f);
+    osk_env_measured(&e2, &s, add + gain * 0.40f, 0.25f);
+    CHECK_NEAR(e.exposure_scale, e2.exposure_scale, 1e-6);
 }
 
 int main() {
@@ -585,6 +617,7 @@ int main() {
     test_selection(p);
     test_moons(e);
     test_interior(e);
+    test_eye_adaptation(e);
     std::printf("%d checks, %d failed\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

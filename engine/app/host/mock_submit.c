@@ -402,10 +402,11 @@ static u8 mock_point_lit(const OskDrawItem *it, const OskMeshHeader *h, const Os
  * outside the view before or is after lights nothing on screen: not counted. per-pixel = draws with a _pl2 program; cover
  * = their projected front-facing triangles as a share of the screen (OSK_PL_AREA=1; overdraw counted, so an upper bound). */
 #define MS_POP_SET 65536u
-static struct { const f32 *world; u32 ms, frame; f32 lamp, lp[4][4]; u8 on; } g_pop[MS_POP_SET];
+static struct { const f32 *world; u32 ms, frame; f32 lamp, lp[4][4], top; OskLsetKey key; u8 on, plv; } g_pop[MS_POP_SET];
+static u8 g_pl_plv; /* the draw mock_pl_draw is given is lit per vertex */
 static OskFrustum g_fr, g_fr_prev;
 static struct {
-    unsigned long long frames, lit, lit_static, lit_actor, sets, blocks, switches, sw_dist[3], lights, shed, ppx, plv, terr;
+    unsigned long long frames, lit, lit_static, lit_actor, sets, blocks, switches, jumps, sw_dist[3], lights, shed, ppx, plv, terr;
     u32 frame, from, lit_max, sets_max, blocks_max, init;
     double px, area;
 } g_plr;
@@ -415,11 +416,11 @@ static void pl_report(void) {
     fprintf(stderr,
             "T-LIGHTSETS (HOST, %llu frames, light_sets %d): lights %.1f, point-lit draws %.1f/f (max %u; static %.1f actor %.1f), "
             "per pixel %.1f cover %.3f, per vertex %.1f + terrain %.1f, unlit by governor %.1f, cap px %.0f, sets %.1f (max %u), frame copies %.1f (max %u) | still draws: lamp light "
-            "switched %llu (lamp nearer than 1500: %llu, 1500-2500: %llu, farther: %llu) | more than 4 lights: %.2f%% of lit draws, max %u\n",
+            "switched %llu, jumped %llu (lamp nearer than 1500: %llu, 1500-2500: %llu, farther: %llu) | more than 4 lights: %.2f%% of lit draws, max %u\n",
             (unsigned long long)g_plr.frames, g_view ? (int)g_view->light_sets : 0, g_plr.lights / f, g_plr.lit / f, g_plr.lit_max,
             g_plr.lit_static / f, g_plr.lit_actor / f, g_plr.ppx / f, g_plr.area / f, (g_plr.lit - g_plr.ppx) / f, g_plr.terr / f,
             g_plr.shed / f, g_plr.px / f, g_plr.sets / f, g_plr.sets_max,
-            g_plr.blocks / f, g_plr.blocks_max, g_plr.switches, g_plr.sw_dist[0], g_plr.sw_dist[1], g_plr.sw_dist[2],
+            g_plr.blocks / f, g_plr.blocks_max, g_plr.switches, g_plr.jumps, g_plr.sw_dist[0], g_plr.sw_dist[1], g_plr.sw_dist[2],
             g_l4.draws ? 100.0 * (double)g_l4.over / (double)g_l4.draws : 0.0, g_l4.most);
 }
 
@@ -520,12 +521,38 @@ static void mock_pl_draw(const OskDrawItem *it, const OskMeshHeader *h, u8 mask,
                 if (b < 3u) g_plr.sw_dist[b]++;
             }
             g_pop[s].on = on;
+            /* jump: the lamp light of a still draw changed by more than 0.1 from one frame to the next */
+            if (fabsf(top - g_pop[s].top) > 0.1f && !pop_unseen(lp, g_pop[s].lp)) {
+                static int log = -1;
+                if (log < 0) log = getenv("OSK_PL_POP_LOG") != NULL;
+                g_plr.jumps++;
+                if (log)
+                    fprintf(stderr, "PLJUMP f%u mesh %u/%u %.2f -> %.2f key %08x -> %08x plv %u -> %u cam %.0f %.0f %.0f\n",
+                            g_plr.frame, it->mesh, it->submesh, (double)g_pop[s].top, (double)top, (unsigned)g_pop[s].key,
+                            (unsigned)key, g_pop[s].plv, g_pl_plv, (double)g_view->cam_pos[0], (double)g_view->cam_pos[1],
+                            (double)g_view->cam_pos[2]);
+                if (log)
+                    for (int q = 0; q < 4; q++)
+                        fprintf(stderr, "   slot %d was %.0f %.0f %.0f r%.0f  now %.0f %.0f %.0f r%.0f\n", q, (double)g_pop[s].lp[q][0],
+                                (double)g_pop[s].lp[q][1], (double)g_pop[s].lp[q][2], (double)g_pop[s].lp[q][3], (double)lp[q][0],
+                                (double)lp[q][1], (double)lp[q][2], (double)lp[q][3]);
+                if (log) {
+                    fprintf(stderr, "   lights:");
+                    for (u32 q = 0; q < g_ls.n; q++)
+                        fprintf(stderr, " [%u %.0f %.0f %.0f r%.0f p%.2f fade%.2f age%.2f]", q, (double)g_ls.x[q], (double)g_ls.y[q], (double)g_ls.z[q],
+                                (double)g_ls.r[q], (double)g_ls.peak[q], (double)g_ls.fade[q], (double)g_ls.age[q]);
+                    fprintf(stderr, "\n");
+                }
+            }
         } else {
             g_pop[s].on = top > 0.15f;
         }
         g_pop[s].world = it->world;
         g_pop[s].ms = ms;
         g_pop[s].lamp = lamp;
+        g_pop[s].top = top;
+        g_pop[s].key = key;
+        g_pop[s].plv = g_pl_plv;
         memcpy(g_pop[s].lp, lp, sizeof lp);
         g_pop[s].frame = g_plr.frame;
         return;
@@ -1045,7 +1072,7 @@ void mock_submit_frame(const OskDrawList *list, MockSubmitStats *out) {
                         *seen = 1;
                     }
                 }
-                if (mock_pl_program(h, mt)) mock_pl_draw(it, h, s_pl[li], s_lkey[li]);
+                if (mock_pl_program(h, mt)) { g_pl_plv = s_plv[li]; mock_pl_draw(it, h, s_pl[li], s_lkey[li]); }
             }
             /* T-NEON / T-NEON2 host simulation: exercise NEON skinning & count toggle hits */
             if (g_tneon.actor_pl_cull || g_tneon.cpu_skin || g_tneon.fast_frag || g_tneon.pl1_spec ||

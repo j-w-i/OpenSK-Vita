@@ -774,31 +774,134 @@ static void menu_script_frame(OskInput *in, f32 dt) {
 
 /* ------------------------------------------------------------------ capture mode (W2) */
 static struct { int on; f32 pos[3], yaw, pitch, hour; unsigned weather; u32 settled, cell, world, travel; int play; } CAP;
+/* Capture tour (C2): capture.txt with more than one line (or a shots= token) visits every line in turn in one run. Each
+ * line is a stop "X Y Z YAW PITCH HOUR [WEATHER] [cell=HEX | world=HEX] [shots=A,B,...] [name=TEXT]" (Z "~N": N above the
+ * ground); a Tamriel exterior
+ * stop needs no world= (it travels there from an interior, or moves the player under the camera). The pictures of stop S
+ * are taken A, B, ... frames after it settled (default 90) as shot_7SSKK.bmp (S from 0, K the picture), and the log says
+ * "capture tour: stop S (NAME) shot K -> FILE". The run ends after the last stop. */
+#define CAP_STOPS_MAX 48
+#define CAP_SHOTS_MAX 6
+typedef struct { f32 pos[3], yaw, pitch, hour; unsigned weather; u32 cell, world; u16 shots[CAP_SHOTS_MAX]; u8 nshots, zrel; char name[24]; } CapStop;
+static struct { CapStop s[CAP_STOPS_MAX]; u32 n, at, start, done; } CAPT;
+
+static int capture_parse_line(const char *line, CapStop *st, int *play) {
+    memset(st, 0, sizeof *st);
+    char buf[256];
+    snprintf(buf, sizeof buf, "%s", line);
+    int nf = 0;
+    f32 v[6];
+    char *save = NULL;
+    for (char *tok = strtok_r(buf, " \t\r\n", &save); tok; tok = strtok_r(NULL, " \t\r\n", &save)) {
+        if (nf < 6) {
+            if (nf == 2 && tok[0] == '~') st->zrel = 1, tok++; /* Z "~N": N above the ground under the camera */
+            v[nf++] = (f32)atof(tok);
+            continue;
+        }
+        if (!strncmp(tok, "cell=", 5)) st->cell = (u32)strtoul(tok + 5, NULL, 16);
+        else if (!strncmp(tok, "world=", 6)) st->world = (u32)strtoul(tok + 6, NULL, 16);
+        else if (!strncmp(tok, "name=", 5)) snprintf(st->name, sizeof st->name, "%s", tok + 5);
+        else if (!strncmp(tok, "shots=", 6)) {
+            for (const char *q = tok + 6; *q && st->nshots < CAP_SHOTS_MAX;) {
+                st->shots[st->nshots++] = (u16)strtoul(q, (char **)&q, 10);
+                if (*q == ',') q++; else break;
+            }
+        } else if (!strcmp(tok, "play")) { if (play) *play = 1; }
+        else if (strspn(tok, "0123456789abcdefABCDEFxX") == strlen(tok)) st->weather = (unsigned)strtoul(tok, NULL, 16);
+    }
+    if (nf < 6) return 0;
+    st->pos[0] = v[0], st->pos[1] = v[1], st->pos[2] = v[2], st->yaw = v[3], st->pitch = v[4], st->hour = v[5];
+    return 1;
+}
+
+/* makes stop CAPT.at the current capture view */
+static void capture_tour_begin(u32 frame) {
+    const CapStop *st = &CAPT.s[CAPT.at];
+    memcpy(CAP.pos, st->pos, sizeof CAP.pos);
+    CAP.yaw = st->yaw * (3.14159265f / 180.f);
+    CAP.pitch = st->pitch * (3.14159265f / 180.f);
+    CAP.hour = st->hour;
+    CAP.weather = st->weather;
+    CAP.cell = st->cell;
+    CAP.world = st->cell ? 0 : (st->world ? st->world : 0x3Cu); /* Tamriel */
+    CAP.travel = 0;
+    CAP.settled = 0;
+    CAPT.start = frame;
+    if (CAP.weather) osk_app_force_weather_now(CAP.weather);
+    OSK_LOGI("capture tour: stop %u/%u (%s) %.0f %.0f %.0f yaw %.1f pitch %.1f hour %.2f weather %08x cell %08x world %08x",
+             (unsigned)CAPT.at, (unsigned)CAPT.n, st->name[0] ? st->name : "-", (double)st->pos[0], (double)st->pos[1],
+             (double)st->pos[2], (double)st->yaw, (double)st->pitch, (double)st->hour, st->weather, (unsigned)CAP.cell,
+             (unsigned)CAP.world);
+}
 
 static void capture_load(void) {
     char path[256];
     snprintf(path, sizeof path, "%scapture.txt", osk_data_root());
     FILE *f = fopen(path, "rb");
     if (!f) return;
-    CAP.weather = 0;
-    int n = fscanf(f, "%f %f %f %f %f %f", &CAP.pos[0], &CAP.pos[1], &CAP.pos[2], &CAP.yaw, &CAP.pitch, &CAP.hour);
-    char tok[32];
-    CAP.cell = CAP.world = CAP.travel = 0;
-    while (n >= 6 && fscanf(f, "%31s", tok) == 1) { /* T-PARTICLES: [cell=CELL | world=WRLD] */
-        if (!strncmp(tok, "cell=", 5)) CAP.cell = (u32)strtoul(tok + 5, NULL, 16);
-        else if (!strncmp(tok, "world=", 6)) CAP.world = (u32)strtoul(tok + 6, NULL, 16);
-        else if (!strchr(tok, '=') && strspn(tok, "0123456789abcdefABCDEFxX") == strlen(tok)) CAP.weather = (unsigned)strtoul(tok, NULL, 16);
-        else if (!strcmp(tok, "play")) CAP.play = 1; /* the player stands there and the game goes on: fights, HUD */
+    char line[256];
+    int tour = 0;
+    CAPT.n = 0;
+    while (fgets(line, sizeof line, f) && CAPT.n < CAP_STOPS_MAX) {
+        if (line[0] == '#') continue;
+        if (capture_parse_line(line, &CAPT.s[CAPT.n], &CAP.play)) {
+            if (CAPT.s[CAPT.n].nshots) tour = 1;
+            CAPT.n++;
+        }
     }
     fclose(f);
-    if (n < 6) { OSK_LOGW("capture.txt: expected 'x y z yaw pitch hour [weather]'"); return; }
+    if (CAPT.n == 0) { OSK_LOGW("capture.txt: expected 'x y z yaw pitch hour [weather]'"); return; }
     CAP.on = 1;
+    if (CAPT.n > 1 || tour) { /* capture tour */
+        for (u32 i = 0; i < CAPT.n; i++)
+            if (!CAPT.s[i].nshots) CAPT.s[i].shots[0] = 90, CAPT.s[i].nshots = 1;
+        CAP.play = 0;
+        OSK_LOGI("capture tour: %u stops", (unsigned)CAPT.n);
+        capture_tour_begin(0);
+        return;
+    }
+    CAPT.n = 0; /* one line: the classic capture (shots.txt frames) */
+    const CapStop *st = &CAPT.s[0];
+    memcpy(CAP.pos, st->pos, sizeof CAP.pos);
+    CAP.yaw = st->yaw, CAP.pitch = st->pitch, CAP.hour = st->hour, CAP.weather = st->weather;
+    CAP.cell = st->cell, CAP.world = st->world, CAP.travel = 0;
     OSK_LOGI("capture: %.0f %.0f %.0f yaw %.1f pitch %.1f hour %.2f weather %08x cell %08x world %08x", (double)CAP.pos[0],
              (double)CAP.pos[1], (double)CAP.pos[2], (double)CAP.yaw, (double)CAP.pitch, (double)CAP.hour, CAP.weather,
              (unsigned)CAP.cell, (unsigned)CAP.world);
     CAP.yaw *= 3.14159265f / 180.f;
     CAP.pitch *= 3.14159265f / 180.f;
     if (CAP.weather) osk_app_force_weather_now(CAP.weather); /* T-SKY: instant, shots show the forced weather only */
+}
+
+/* capture tour: a stop with Z "~N" keeps the camera N above the player, whom the travel put on the ground under it */
+static void capture_tour_height(const OskAppFrame *F) {
+    if (!CAPT.n || CAPT.done || !F || CAP.travel != 2 || !CAPT.s[CAPT.at].zrel || osk_app_ground_pending()) return;
+    CAP.pos[2] = F->player_pos[2] + CAPT.s[CAPT.at].pos[2];
+}
+
+/* capture tour: the pictures of the current stop, then the next stop; CAPT.done after the last */
+static void capture_tour_frame(u32 frame) {
+    if (!CAPT.n || CAPT.done || !CAP.settled) return;
+    const CapStop *st = &CAPT.s[CAPT.at];
+    u32 last = 0;
+    for (u32 k = 0; k < st->nshots; k++) {
+        if (st->shots[k] > last) last = st->shots[k];
+        if (frame == CAP.settled + st->shots[k]) {
+            char shot[96];
+            snprintf(shot, sizeof shot, "ux0:data/opensk/shot_%05u.bmp", 70000u + (unsigned)CAPT.at * 100u + (unsigned)k);
+            osk_gfx_rt_sync();
+            const int ok = gfx_bench_screenshot(shot) == 0;
+            OSK_LOGI("capture tour: stop %u (%s) shot %u -> %s %s", (unsigned)CAPT.at, st->name[0] ? st->name : "-", (unsigned)k,
+                     shot, ok ? "ok" : "failed");
+        }
+    }
+    if (frame < CAP.settled + last + 1) return;
+    if (++CAPT.at >= CAPT.n) {
+        CAPT.done = 1;
+        OSK_LOGI("capture tour: done");
+        return;
+    }
+    capture_tour_begin(frame);
 }
 
 /* T-PARTICLES: capture.txt cell= / world=: travel once the app is idle, done (travel 2) when the app is there */
@@ -1035,7 +1138,7 @@ static void auto_run_check(OskRouteState route, int gm) {
     if (MS.on && !MS.done) return;
     if (AUTO.intro && !AUTO.intro_done) return;
     /* capture mode is finished once streaming settled and the last screenshot frame has passed */
-    if (CAP.on && !(CAP.settled && g_wd_frame > s_shot_frames[s_shot_count ? s_shot_count - 1 : 0])) return;
+    if (CAP.on && (CAPT.n ? !CAPT.done : !(CAP.settled && g_wd_frame > s_shot_frames[s_shot_count ? s_shot_count - 1 : 0]))) return;
     if (route == OSK_ROUTE_FINISHED) AUTO.routes_done = 1;
     if (AUTO.had_route && !AUTO.routes_done) return;
     if (gm && !osk_gpu_matrix_done()) return;
@@ -1607,6 +1710,7 @@ int main(void) {
         const int quiet = (CAP.on && !CAP.play) || osk_gpu_matrix_running();                  /* no HUD / prompts / subtitles */
         if (CAP.on) { /* pinned camera, no input, held time of day */
             capture_travel(F);
+            capture_tour_height(F);
             memset(&in, 0, sizeof in);
             if (!CAP.play) osk_app_set_camera(CAP.pos, CAP.yaw, CAP.pitch);
             osk_app_set_time(CAP.hour);
@@ -1982,13 +2086,14 @@ int main(void) {
 
         if (CAP.on && !CAP.settled) {
             const OskWorldStats *ws = osk_world_stats();
-            if (frame > 60 && (!(CAP.cell || CAP.world) || CAP.travel == 2) && ws->res && !ws->res->pending && !ws->res->in_flight && !ws->pending_cell_requests &&
+            if (frame > 60 && (!CAPT.n || (frame > CAPT.start + 30 && (!osk_app_ground_pending() || frame > CAPT.start + 600))) && (!(CAP.cell || CAP.world) || CAP.travel == 2) && ws->res && !ws->res->pending && !ws->res->in_flight && !ws->pending_cell_requests &&
                 !ws->cells_detail_queued) {
                 CAP.settled = frame;
                 OSK_LOGI("capture: settled at frame %u", (unsigned)frame);
                 OSK_LOGI("%s", osk_app_hud_text());
             }
         }
+        capture_tour_frame(frame);
         osk_log_tick();
         g_wd_frame++;
         loadsave_frame(F, dt);
@@ -2006,7 +2111,7 @@ int main(void) {
                 OSK_LOGI("route screenshot %s: %s", shot, gfx_bench_screenshot(shot) == 0 ? "ok" : "failed");
             }
         }
-        if (route != OSK_ROUTE_RUNNING && !gm && (shot_frame_due(frame) || osk_app_watch_due())) { /* verification captures (front buffer) */
+        if (route != OSK_ROUTE_RUNNING && !gm && ((!CAPT.n && shot_frame_due(frame)) || osk_app_watch_due())) { /* verification captures (front buffer) */
             char shot[96];
             snprintf(shot, sizeof shot, "ux0:data/opensk/shot_%04u.bmp", (unsigned)frame);
             OSK_LOGI("screenshot %s: %s", shot, gfx_bench_screenshot(shot) == 0 ? "ok" : "failed");

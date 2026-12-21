@@ -1,0 +1,9 @@
+# C2 picture sweep, part B
+19487 -7458 -3519 96 0 12.0 0010A240 world=1A26F shots=30,240 name=whiterun_gate
+-448 -128 -200 90 0 12.0 cell=165A3 shots=30,240 name=dragonsreach
+-264 -340 120 0 0 20.0 cell=133C6 shots=30,240 name=sleeping_giant
+-7411 1082 699 90 0 12.0 cell=371DE shots=30,240 name=bleakfalls_int
+-545 -2562 -872 0 0 12.0 cell=87764 shots=30,240 name=high_hrothgar_int
+52070 -36267 ~170 0 0 12.0 000C8221 shots=30,240 name=high_hrothgar_snowstorm
+52070 -36267 ~170 180 -5 14.0 0010A244 shots=30,240 name=high_hrothgar_clear
+-64481 104738 -8305 262 0 12.0 0010A234 world=37EDF shots=30,240 name=solitude

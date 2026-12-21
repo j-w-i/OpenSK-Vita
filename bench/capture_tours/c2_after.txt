@@ -1,0 +1,25 @@
+# C2 after: every stop of c2_a / c2_b, the forges, the effects (capture tour format: see c2_a.txt)
+17224.8 -47204.5 64.1 58.7 0 8.0 0010A23B shots=30,240 name=riverwood_coc
+20750 -45750 ~150 331 -8 13.0 0010A23B shots=30,240 name=riverwood_forge
+22528 -38912 ~150 200 -4 12.0 0010A23B shots=30,240 name=riverwood_bridge
+17224.8 -47204.5 64.1 240 -3 15.0 0010A23B shots=30,240 name=forest_foliage
+17224.8 -47204.5 64.1 58.7 0 19.5 0010A23B shots=30,240 name=riverwood_dusk
+17224.8 -47204.5 64.1 58.7 0 23.5 0010A23B shots=30,240 name=riverwood_night
+17224.8 -47204.5 64.1 58.7 0 12.0 0010A23D shots=30,240 name=riverwood_rain
+16500 -13000 ~200 40 1 12.0 0010A240 shots=30,240 name=whiterun_approach
+18350 -79481 ~150 0 -5 10.0 0010A23B shots=30,240 name=helgen
+1482 -41162 ~170 0 0 11.0 0010A244 shots=30,240 name=bleakfalls_ext_n
+1482 -41162 ~170 180 -5 11.0 0010A244 shots=30,240 name=bleakfalls_ext_s
+19487 -7458 -3519 96 0 12.0 0010A240 world=1A26F shots=30,240 name=whiterun_gate
+-448 -128 -200 90 0 12.0 cell=165A3 shots=30,240 name=dragonsreach
+-264 -340 120 0 0 20.0 cell=133C6 shots=30,240 name=sleeping_giant
+-7411 1082 699 90 0 12.0 cell=371DE shots=30,240 name=bleakfalls_int
+-545 -2562 -872 0 0 12.0 cell=87764 shots=30,240 name=high_hrothgar_int
+52070 -36267 ~170 0 0 12.0 000C8221 shots=30,240 name=high_hrothgar_snowstorm
+52070 -36267 ~170 180 -5 14.0 0010A244 shots=30,240 name=high_hrothgar_clear
+-64481 104738 -8305 262 0 12.0 0010A234 world=37EDF shots=30,240 name=solitude
+19487 -7458 -3519 134 -8 12.0 0010A240 world=1A26F shots=30,240 name=whiterun_warmaidens
+28675 -2605 -1934 45 -12 12.0 0010A240 world=1A26F shots=30,240 name=whiterun_skyforge
+-7300 900 800 32 12 12.0 cell=371DE shots=30,240 name=bfb_beams
+-513 -350 140 0 -10 20.0 cell=133C6 shots=30,240 name=sg_firepit
+1955 4000 0 0 -5 12.0 cell=5DE24 shots=30,240 name=helgen_keep_fire

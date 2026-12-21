@@ -865,6 +865,8 @@ static void build_frame_block(OskShFrame *f, const OskFrameView *v) {
     grade_fold(f);
     lod_light(f, v);
     for (int i = 0; i < 3; i++) f->v[OSK_F_WATER][i] = v->env_valid ? v->water_mult[i] : 1.0f;
+    for (int i = 0; i < 3; i++) f->v[OSK_F_EFFECT_LIGHT][i] = v->env_valid ? v->effect_light[i] : 1.0f;
+    f->v[OSK_F_EFFECT_LIGHT][3] = 0.0f;
     { /* where the light is between the places the vertices' shares were made for */
         static const f32 kx[OSK_SUNVERT_KNOTS] = OSK_SUNVERT_X;
         const f32 x = v->sun_dir[2] > 0.05f ? v->sun_dir[0] / v->sun_dir[2] * 150.0f : 0.0f;
@@ -2121,13 +2123,12 @@ static int prep_a_item(const PrepCtx *c, u32 i, int lazy, int guess, PrepWorldCa
         s_pi[i].pl = 0;
         s_pi[i].pl_shed = 1;
     }
-    /* Route interiors, night, distant LOD, and tall exterior alpha-tested foliage/trees (excluding vertex-shadowed
-     * shrubs `is_shv`, decals `is_decal_at`, and low/flat alpha-tested props like rugs/pelts/curtains `mh < 160 u`
-     * which MUST receive roof/wall shadows!) to *_nosh. Keep foreground & mid-ground NPCs (>= 75 px) on real-time
-     * shadows so courtyard NPCs never pop between shadow-map and sun-probe modes. */
-    const int is_shv = d->program >= 0 && gfx_program(d->program)->is_shv;
-    const int is_decal_at = (d->state & GFX_ST_DECAL) != 0;
-    const f32 obj_h = m->bmax[2] - m->bmin[2];
+    /* Route interiors, night (no live shadow box) and distant LOD to *_nosh. Keep foreground & mid-ground NPCs (>= 75 px) on
+     * real-time shadows so courtyard NPCs never pop between shadow-map and sun-probe modes.
+     * C2: alpha-tested statics of any height receive shadows, as in Skyrim (only TREE refs do not: bTreesReceiveShadows 0,
+     * and the tree programs, foliage_*_v, never sample the map). The 60 fps pass (2b3d0b55) had sent every alpha-tested
+     * draw 160+ units tall to *_nosh: ferns and plant statics, hanging moss, fences, thatch stood lit in tree and house
+     * shadow. */
     if (is_skinned_item(it, m)) {
         if (!c->sh_active || (128.0f * ak_act) < 50.0f) {
             /* Out-of-shadow-box, interior, night, or very far actors (<50 px, >~1100 u): use shadow-free vertex+frag
@@ -2148,7 +2149,7 @@ static int prep_a_item(const PrepCtx *c, u32 i, int lazy, int guess, PrepWorldCa
         /* Outside the 8x8-cell sunmap: 3 drops uSunMap vertex fetch (lodmsn/treelod); 4 (L8+) also drops per-pixel snow. */
         const int far_nosm = !s_pi[i].cut_item && !wc->sun_in;
         s_pi[i].nosh = far_nosm ? (it->lod >= 8u ? 4u : 3u) : 1u;
-    } else if (!c->sh_active || (pass == OSK_PASS_ALPHA_TEST && !is_shv && !is_decal_at && obj_h >= 160.0f)) {
+    } else if (!c->sh_active) {
         s_pi[i].nosh = 1;
     } else if (d->vb2) {
         if (d->sphere[3] > 0.0f) {

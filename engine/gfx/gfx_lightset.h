@@ -59,6 +59,7 @@ typedef struct OskLightSets {
     f32 rgb[OSK_VIEW_LIGHTS][3];
     f32 lo[3], hi[3];            /* box around all the light spheres */
     f32 fade[OSK_VIEW_LIGHTS];   /* 1 still and full, 0..1 fading (already in rgb), -1 moving (magic) */
+    f32 age[OSK_VIEW_LIGHTS];    /* OskFrameView.light_set_age: 0..1 entering or leaving the view unseen (not in rgb) */
     f32 full[OSK_VIEW_LIGHTS];   /* peak without the fade */
     f32 cone[OSK_VIEW_LIGHTS];   /* draw.h point_lights */
     u32 n, k;                    /* lights, slots per draw (<= 4) */
@@ -116,6 +117,7 @@ static inline void osk_lset_begin(OskLightSets *s, const OskFrameView *v, u32 k)
         }
         s->peak[i] = p;
         s->fade[i] = L[7];
+        s->age[i] = v->light_set_age[ord[i]] < 1.0f ? v->light_set_age[ord[i]] : 1.0f;
         s->cone[i] = L[8];
         s->full[i] = L[7] > 0.0f && L[7] < 1.0f ? p / L[7] : p;
     }
@@ -165,6 +167,8 @@ static inline u32 osk_lset_count(OskLsetKey key) {
     return n;
 }
 
+static inline int osk_lset_settled_(const OskLightSets *s, u32 i) { return s->fade[i] >= 1.0f && s->age[i] >= 1.0f; }
+
 /* The set (key) of a draw with world bounding sphere (c, r); 0 = no point light reaches it. moving = its sphere changes
  * from frame to frame (actors). bx = the boxes around its triangles (a still draw; NULL = only the sphere is known). */
 static inline OskLsetKey osk_lset_pick(const OskLightSets *s, const f32 c[3], f32 r, int moving, const OskLightBoxDraw *bx) {
@@ -185,7 +189,7 @@ static inline OskLsetKey osk_lset_pick(const OskLightSets *s, const f32 c[3], f3
         /* rank: distance to the centre, so the lamps in the middle of a large draw come first. A still draw ranks a
          * fading light at its full brightness (its fade crossfades the swap below). */
         d = dc / (r + s->r[i]);
-        f32 v = (moving ? s->peak[i] : s->full[i]) * (1.0f - d * d);
+        f32 v = (moving ? s->peak[i] * s->age[i] : s->full[i]) * (1.0f - d * d);
         if (!moving && s->fade[i] < 0.0f) v += 1e6f;
         u32 j = n++;
         for (; j > 0 && rv[j - 1] < v; j--) { rv[j] = rv[j - 1]; w[j] = w[j - 1]; l[j] = l[j - 1]; }
@@ -200,14 +204,16 @@ static inline OskLsetKey osk_lset_pick(const OskLightSets *s, const f32 c[3], f3
         f32 a = 1.0f;
         if (n > k && moving) { /* lead over the best dropped light: the two swap at 0 */
             a = (rv[i] - rv[k]) / (0.25f * rv[i]);
-        } else if (n > k && s->fade[l[i]] < 1.0f) {
+        } else if (n > k && (s->fade[l[i]] < 1.0f || s->age[l[i]] < 1.0f)) {
             f32 f = s->fade[l[i]];
             if (f < 0.0f) { /* moving light: takes the slot as its contribution passes the light it displaces */
-                while (spare < n && s->fade[l[spare]] < 1.0f) spare++;
+                while (spare < n && !osk_lset_settled_(s, l[spare])) spare++;
                 f = spare < n ? w[i] / (w[spare] + w[i]) : 1.0f;
                 f = f < 1.0f / 3.0f ? 0.0f : (f - 1.0f / 3.0f) * 3.0f;
+            } else if (s->age[l[i]] < f) {
+                f = s->age[l[i]]; /* came into or leaves the view: the slot changes hands over its ramp */
             }
-            while (spare < n && s->fade[l[spare]] < 1.0f) spare++;
+            while (spare < n && !osk_lset_settled_(s, l[spare])) spare++;
             if (spare < n) { /* crossfade: the dropped light leaves in the first half, the entering one comes in the second */
                 if (f < 0.5f) { pick = spare; a = 1.0f - 2.0f * f; }
                 else a = 2.0f * f - 1.0f;

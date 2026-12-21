@@ -93,8 +93,8 @@ enum {
                                            reconstructions of Skyrim's effect shader, not verified on LE binaries.) */
     OSK_MAT_SOFT_EFFECT = 1u << 19,     /* EFFECT, SLSF1 Soft_Effect: soft-particle depth fade,
                                            alpha *= sat((scene_depth - frag_depth) / param_h[0]) (units) */
-    OSK_MAT_EFFECT_LIT = 1u << 20,      /* EFFECT, SLSF2 Effect_Lighting: colour *= lerp(1, scene light (ambient + sun),
-                                           effect_lighting / 255) */
+    OSK_MAT_EFFECT_LIT = 1u << 20,      /* EFFECT, SLSF2 Effect_Lighting: colour *= lerp(1, the weather's effect lighting
+                                           (1 indoors), effect_lighting / 255) (Skyrim's PropertyColor) */
     OSK_MAT_PALETTE_COLOR = 1u << 21,   /* EFFECT, greyscale-to-palette colour: rgb comes from the palette texture
                                            (key in env_mask_key) indexed by the source texture's grey value (u);
                                            v = base colour red (vertex colour x BaseColor x scale; community

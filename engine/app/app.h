@@ -120,8 +120,12 @@ const struct OskUiLocalMap *osk_app_local_map(void);
 OskResult osk_app_fast_travel(u32 world_form_id, const f32 pos[3], f32 heading);
 /* Teleport (feet position); z <= -1e9 snaps to terrain once it is loaded. */
 void osk_app_teleport(const f32 pos[3], f32 heading);
+/* 1 while a teleport's ground snap (z <= -1e9) has not found the ground yet */
+int osk_app_ground_pending(void);
 void osk_app_set_free_camera(int on);
 void osk_app_set_route_active(int on); /* suppresses background quest player MoveTo during benchmark routes */
+/* C2: out = eye adaptation exposure k, the last measured screen luma (-1 = none: the host estimates), point lights in view */
+void osk_app_exposure_probe(f32 out[3]);
 /* Fixed free camera at an eye position (capture mode, W2): yaw/pitch in radians, osk-view convention. */
 void osk_app_set_camera(const f32 pos[3], f32 yaw, f32 pitch);
 /* T-CHARGEN: the player's look (race, sex, face, name; engine/chargen). Set = morph + upload the head and race skin

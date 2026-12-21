@@ -38,7 +38,16 @@ static struct {
         f32 h_canopy[N * N];
         u8 vis[N * N];
     } bank[2];
+    /* C2: what the renderer and osk_sunmap_sample see. A new map (sun drift sweep, recentre) is blended into it over
+     * BLEND_FRAMES; it used to replace it in one frame: at dawn on the Throat of the World a 0.6 deg sweep moved a
+     * ridge's shadow by up to 75/255 over ~80 texels (1.3 cells of slope) at once, every few seconds (HOST, the
+     * descent from High Hrothgar: the user's "periodic screen flickering"). A load, teleport or time skip still snaps. */
+    u8 shown[N * N];
+    u8 from[N * N];
+    u32 blend;           /* frames of the blend done; BLEND_FRAMES = none running */
+    int next_snap;       /* the rebuild in flight is for a load / teleport / time skip: commit without a blend */
 } SM;
+#define BLEND_FRAMES 40u
 
 /* Commits are a pointer swap of the two banks (was 3 memcpy = 144 KiB per recenter). */
 static void bind_banks(void) {
@@ -49,6 +58,36 @@ static void bind_banks(void) {
     SM.next_h_terr = SM.bank[b].h_terr;
     SM.next_h_canopy = SM.bank[b].h_canopy;
     SM.next_vis = SM.bank[b].vis;
+}
+
+/* The shown map becomes vis at once. */
+static void show_snap(void) {
+    memcpy(SM.shown, SM.vis, N * N);
+    SM.blend = BLEND_FRAMES;
+}
+
+/* vis (origin ox, oy) changed: blend the shown map (origin old_ox, old_oy: a whole number of texels away) into it. */
+static void show_blend(f32 old_ox, f32 old_oy) {
+    const int sx = (int)lrintf((SM.ox - old_ox) / STEP), sy = (int)lrintf((SM.oy - old_oy) / STEP);
+    for (u32 y = 0; y < N; y++) {
+        const int py = (int)y + sy;
+        for (u32 x = 0; x < N; x++) {
+            const int px = (int)x + sx;
+            const int in = px >= 0 && py >= 0 && px < (int)N && py < (int)N;
+            SM.from[y * N + x] = in ? SM.shown[py * N + px] : SM.vis[y * N + x]; /* new ground: no history, as it is */
+        }
+    }
+    memcpy(SM.shown, SM.from, N * N);
+    SM.blend = 0;
+}
+
+/* One frame of the blend (the renderer re-uploads the map on each generation). */
+static void show_step(void) {
+    if (SM.blend >= BLEND_FRAMES) return;
+    SM.blend++;
+    const u32 t = (SM.blend * 256u + BLEND_FRAMES / 2u) / BLEND_FRAMES; /* 0..256 */
+    for (u32 i = 0; i < N * N; i++) SM.shown[i] = (u8)(((u32)SM.from[i] * (256u - t) + (u32)SM.vis[i] * t + 128u) >> 8);
+    SM.generation++;
 }
 
 /* 24 accelerating raymarch steps in texels starting at 2.5 texels (640 u..33,280 u) so local terrain
@@ -63,6 +102,7 @@ void osk_sunmap_init(void) {
     memset(&SM, 0, sizeof SM);
     bind_banks();
     memset(SM.vis, 255, N * N);
+    show_snap();
     SM.init = 1;
     SM.height_dirty = 1;
     SM.generation = 1;
@@ -83,6 +123,8 @@ void osk_sunmap_reset(void) {
     SM.sweep_dirty = 0;
     SM.strength = 0.0f;
     memset(SM.vis, 255, N * N);
+    show_snap();
+    SM.next_snap = 1;
     SM.generation++;
 }
 
@@ -96,9 +138,12 @@ void osk_sunmap_mark_dirty(void) {
     SM.height_dirty = 1;
 }
 
+static OskSunMapFillFn s_fill_override;
+void osk_sunmap_set_fill_override(OskSunMapFillFn fn) { s_fill_override = fn; }
+
 static void fill_heights_buf(f32 ox, f32 oy, f32 *h_terr, f32 *h_canopy) {
     /* Fill coarse terrain + colossal landmark canopy directly from engine/world 5x5 cell tables (< 0.8 ms). */
-    w_sunmap_fill_heights(ox, oy, STEP, N, h_terr, h_canopy);
+    (s_fill_override ? s_fill_override : w_sunmap_fill_heights)(ox, oy, STEP, N, h_terr, h_canopy);
 }
 
 static void march_rows_buf(const f32 *h_terr, const f32 *h_canopy, u8 *vis_out, u32 y0, u32 count, const f32 sun_dir[3]) {
@@ -176,6 +221,7 @@ static void march_rows_buf(const f32 *h_terr, const f32 *h_canopy, u8 *vis_out, 
 
 void osk_sunmap_update(const f32 cam_pos[3], const f32 sun_dir[3], int interior) {
     if (!SM.init) osk_sunmap_init();
+    show_step();
     if (interior || !sun_dir || sun_dir[2] <= 0.03f) {
         if (SM.strength > 0.0f) {
             SM.strength = 0.0f;
@@ -218,9 +264,11 @@ void osk_sunmap_update(const f32 cam_pos[3], const f32 sun_dir[3], int interior)
             SM.oy = want_oy;
             memcpy(SM.sun, sun_dir, sizeof SM.sun);
             memset(SM.vis, 255, N * N);
+            show_snap();
             SM.valid = 1;
             SM.generation++;
         }
+        SM.next_snap = 1;
         SM.next_ox = want_ox;
         SM.next_oy = want_oy;
         memcpy(SM.next_sun, sun_dir, sizeof SM.next_sun);
@@ -231,6 +279,7 @@ void osk_sunmap_update(const f32 cam_pos[3], const f32 sun_dir[3], int interior)
 
     /* Amortized background recenter into double-buffered staging arrays (< 0.8 ms peak, ZERO 38 ms hitches!). */
     if (SM.stage == 0 && need_recenter) {
+        SM.next_snap = 0;
         SM.next_ox = want_ox;
         SM.next_oy = want_oy;
         memcpy(SM.next_sun, sun_dir, sizeof SM.next_sun);
@@ -248,11 +297,15 @@ void osk_sunmap_update(const f32 cam_pos[3], const f32 sun_dir[3], int interior)
         march_rows_buf(SM.next_h_terr, SM.next_h_canopy, SM.next_vis, SM.stage_row, ROWS_PER_FRAME, SM.next_sun);
         SM.stage_row += ROWS_PER_FRAME;
         if (SM.stage_row >= N) {
+            const f32 old_ox = SM.ox, old_oy = SM.oy;
             SM.ox = SM.next_ox;
             SM.oy = SM.next_oy;
             memcpy(SM.sun, SM.next_sun, sizeof SM.sun);
             SM.cur ^= 1u; /* swap banks: the staged map becomes active, the old one is the next staging area */
             bind_banks();
+            if (SM.next_snap) show_snap();
+            else show_blend(old_ox, old_oy);
+            SM.next_snap = 0;
             SM.stage = 0;
             SM.stage_row = 0;
             SM.row_cursor = 0;
@@ -276,16 +329,15 @@ void osk_sunmap_update(const f32 cam_pos[3], const f32 sun_dir[3], int interior)
     const u32 y0 = SM.row_cursor;
     const u32 cnt = (y0 + ROWS_PER_FRAME <= N) ? ROWS_PER_FRAME : (N - y0);
     march_rows_buf(SM.h_terr, SM.h_canopy, SM.next_vis, y0, cnt, SM.sun);
-    for (u32 y = y0; y < y0 + cnt; y++) {
-        if (memcmp(SM.vis + y * N, SM.next_vis + y * N, N) != 0) {
-            memcpy(SM.vis + y * N, SM.next_vis + y * N, N);
-            SM.sweep_dirty = 1;
-        }
-    }
+    for (u32 y = y0; y < y0 + cnt && !SM.sweep_dirty; y++) SM.sweep_dirty = memcmp(SM.vis + y * N, SM.next_vis + y * N, N) != 0;
     SM.row_cursor += ROWS_PER_FRAME;
-    if (SM.row_cursor >= N) {
+    if (SM.row_cursor >= N) { /* the whole new map at once, blended in (vis is what a blend runs towards: never half-swept) */
         SM.row_cursor = 0;
-        if (SM.sweep_dirty) SM.generation++;
+        if (SM.sweep_dirty) {
+            memcpy(SM.vis, SM.next_vis, N * N);
+            show_blend(SM.ox, SM.oy);
+            SM.generation++;
+        }
         SM.sweep_dirty = 0;
     }
 }
@@ -293,7 +345,7 @@ void osk_sunmap_update(const f32 cam_pos[3], const f32 sun_dir[3], int interior)
 void osk_sunmap_get_view(OskSunMapView *out) {
     if (!out) return;
     if (!SM.init) osk_sunmap_init();
-    out->pixels = SM.vis;
+    out->pixels = SM.shown;
     out->width = N;
     out->height = N;
     out->origin_x = SM.ox;
@@ -310,10 +362,10 @@ f32 osk_sunmap_sample(f32 wx, f32 wy) {
     if (fx < 0.0f || fy < 0.0f || fx >= (f32)(N - 1u) || fy >= (f32)(N - 1u)) return 1.0f;
     const u32 x0 = (u32)fx, y0 = (u32)fy;
     const f32 tx = fx - (f32)x0, ty = fy - (f32)y0;
-    const f32 v00 = (f32)SM.vis[y0 * N + x0];
-    const f32 v10 = (f32)SM.vis[y0 * N + x0 + 1u];
-    const f32 v01 = (f32)SM.vis[(y0 + 1u) * N + x0];
-    const f32 v11 = (f32)SM.vis[(y0 + 1u) * N + x0 + 1u];
+    const f32 v00 = (f32)SM.shown[y0 * N + x0];
+    const f32 v10 = (f32)SM.shown[y0 * N + x0 + 1u];
+    const f32 v01 = (f32)SM.shown[(y0 + 1u) * N + x0];
+    const f32 v11 = (f32)SM.shown[(y0 + 1u) * N + x0 + 1u];
     const f32 vx0 = v00 + (v10 - v00) * tx;
     const f32 vx1 = v01 + (v11 - v01) * tx;
     const f32 v = (vx0 + (vx1 - vx0) * ty) * (1.0f / 255.0f);

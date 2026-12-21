@@ -36,6 +36,6 @@ void main(float3 aPos, float4 iPos, half4 iColor, float2 iRot, float4 iUV,
     vColor.a *= (half)saturate(1.25 - 0.85 * dot(k, k)); /* radial corner feather on 3x3 billboard grid -> zero quad corners */
     vFog = osk_fog(cpos);
     float3 nn = -c * rsqrt(max(dot(c, c), 1e-8));
-    float3 lit = osk_ambient(nn) + uFrame[OSK_F_SUN_COLOR].rgb * abs(dot(nn, uFrame[OSK_F_SUN_DIR].xyz));
+    float3 lit = uFrame[OSK_F_EFFECT_LIGHT].rgb; /* Skyrim PropertyColor: the weather's effect lighting */
     vLight = half4((half3)lerp(float3(1.0, 1.0, 1.0), lit, uMat[OSK_M_PARAMS].z), 1.0);
 }

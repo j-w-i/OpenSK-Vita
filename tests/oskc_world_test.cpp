@@ -449,9 +449,11 @@ static void test_convert(const std::string &tmpdir) {
     CHECK_NEAR(r601->sphere[3], opt.placeholder_radius * 2, 1e-3);
     const u64 *mk = (const u64 *)(cell->data() + ch->mesh_offset);
     CHECK(mk[r601->mesh_index] == osk_path_key("meshes/architecture/test/house2.nif"));
-    CHECK(ch->mesh_count == 3);  // house2 + pine + cwmapmarkers02
+    // house2 + pine + cwmapmarkers02 + wallleanmarker: a model named *marker.nif outside markers/ is judged by its shapes
+    // (Furniture\BlacksmithForgeMarker.nif is the whole Riverwood forge); with no meshes_nonrender.txt it is drawn
+    CHECK(ch->mesh_count == 4);
     const OskCellRef *r606 = find_ref(*cell, 0x606), *r607 = find_ref(*cell, 0x607);
-    CHECK(r606 && (r606->flags & OSK_REFF_MARKER) && r606->mesh_index == 0xFFFF);
+    CHECK(r606 && !(r606->flags & OSK_REFF_MARKER) && r606->mesh_index != 0xFFFF);
     CHECK(r607 && !(r607->flags & OSK_REFF_MARKER) && r607->mesh_index != 0xFFFF);
     // light
     CHECK(ch->light_count == 1);
@@ -510,7 +512,7 @@ static void test_convert(const std::string &tmpdir) {
     CHECK_NEAR(wh->default_water_height, -100, 0);
     const OskWorldCellEntry *ce = (const OskWorldCellEntry *)(windex->data() + wh->cell_offset);
     CHECK(ce[0].grid_y == -1 && ce[0].grid_x == 1 && ce[1].grid_y == 0);
-    CHECK(ce[0].ref_count == 4);  // 0x500, 0x601, 0x607, 0x01000001 render
+    CHECK(ce[0].ref_count == 5);  // 0x500, 0x601, 0x606, 0x607, 0x01000001 render
     CHECK(wh->lod_count == 3);    // L4 btr + bto near region, L32 always; L4 at (100,100) out of margin
     const OskWorldLodEntry *le = (const OskWorldLodEntry *)(windex->data() + wh->lod_offset);
     CHECK(le[0].kind == 0 && le[0].level == 4 && le[0].grid_x == 0 && le[0].grid_y == -4 &&
@@ -535,6 +537,9 @@ static void test_convert(const std::string &tmpdir) {
         pw.add(osk_path_key("meshes/architecture/test/house2.nif"), OSK_ASSET_MESH, &mh, sizeof mh, "meshes/architecture/test/house2.nif");
         CHECK(pw.finish());
     }
+    // osk-mesh's list of models whose every shape is editor-only, next to the pak: their refs are markers
+    std::string nr = tmpdir + "/meshes_nonrender.txt";
+    if (FILE *f = std::fopen(nr.c_str(), "wb")) { std::fputs("meshes/furniture/wallleanmarker.nif\n", f); std::fclose(f); }
     opt.mesh_pak = mp;
     world::Result res2;
     CHECK(world::convert_world(*lo, opt, res2, &err));
@@ -549,8 +554,11 @@ static void test_convert(const std::string &tmpdir) {
         }
         const OskCellRef *t = find_ref(pl.bytes, 0x01000001);  // pine not in pak -> still estimated
         CHECK(t && (t->flags & OSK_REFF_SPHERE_ESTIMATED));
+        const OskCellRef *lean = find_ref(pl.bytes, 0x606);  // listed in meshes_nonrender.txt
+        CHECK(lean && (lean->flags & OSK_REFF_MARKER) && lean->mesh_index == 0xFFFF);
     }
     std::remove(mp.c_str());
+    std::remove(nr.c_str());
 
     // Without the patch, 0x603 exists (disabled + visible distant) and 0x601 sits at the original position
     std::unique_ptr<esm::LoadOrder> lob(make_load_order(false));

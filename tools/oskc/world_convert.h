@@ -81,6 +81,7 @@ std::vector<WorldInfo> list_worlds(const esm::LoadOrder &lo);
 // Bounding spheres from a meshes.osk (OSKP of OSKM payloads).
 class MeshPakBounds {
 public:
+    // `path` may list several paks, comma-separated, in mount order; each pak's dir/meshes_nonrender.txt is read
     bool open(const std::string &path, std::string *err = nullptr);
     bool loaded() const { return !spheres_.empty(); }
     bool sphere(u64 key, f32 out[4]) const;

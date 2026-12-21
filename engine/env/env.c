@@ -355,19 +355,25 @@ static void finish_grade(OskEnvState *s, int legacy, f32 scale, f32 exp_scale)
         if (s->interior) pivot = 0.35f * (luma(s->ambient) + 0.35f * luma(s->sun_color));
         else pivot = 0.26f * luma(s->ambient) + 0.33f * luma(s->fog_far_color) + 0.06f * luma(s->sun_color);
         /* Reinhard with a white point: the tonemap's constant is white squared (docs/visual/SKYRIM_RENDERING.md 8) */
-        if (p->white > 0.05f) tone = (1.0f + pivot / (p->white * p->white)) / (1.0f + pivot);
     }
     if (scale > 0.0f) pivot *= scale;
     s->grade_avg_luma = pivot;
+    /* exposure k (eye adaptation) then Reinhard with a white point, taken at the pivot: Ld(kp) / p */
     const f32 exp_k = (exp_scale > 0.0f && !legacy) ? exp_scale : 1.0f;
-    s->grade_tone = tone * exp_k;
+    if (!legacy && p->white > 0.05f) {
+        const f32 kp = exp_k * pivot;
+        tone = kp * (1.0f + kp / (p->white * p->white)) / (1.0f + kp) / fmaxf(pivot, 1e-4f);
+    } else {
+        tone = exp_k;
+    }
+    s->grade_tone = tone;
     f32 sat[3][3], tint[3][3];
     for (int r = 0; r < 3; r++)
         for (int c = 0; c < 3; c++) {
             sat[r][c] = (r == c ? p->saturation : 0.0f) + (1.0f - p->saturation) * w[c];
             tint[r][c] = (r == c ? 1.0f - p->tint_amount : 0.0f) + p->tint_amount * p->tint[r] * w[c];
         }
-    const f32 gain = p->contrast * p->brightness * tone * exp_k;
+    const f32 gain = p->contrast * p->brightness * tone;
     for (int r = 0; r < 3; r++) {
         for (int c = 0; c < 3; c++)
             s->grade[r][c] = gain * (tint[r][0] * sat[0][c] + tint[r][1] * sat[1][c] + tint[r][2] * sat[2][c]);
@@ -744,6 +750,7 @@ void osk_env_apply_frame_view(const OskEnvState *s, OskFrameView *v)
     for (int i = 0; i < 3; i++) {
         v->fog_near_color[i] = s->fog_near_color[i];
         v->water_mult[i] = s->colors[OSK_WC_WATER_MULT][i];
+        v->effect_light[i] = s->colors[OSK_WC_EFFECT_LIGHTING][i];
         v->sky_color[0][i] = s->colors[OSK_WC_SKY_UPPER][i];
         v->sky_color[1][i] = s->colors[OSK_WC_HORIZON][i];
         v->sky_color[2][i] = s->colors[OSK_WC_SKY_LOWER][i];
@@ -928,42 +935,49 @@ void osk_env_set_time(OskEnv *env, f32 hour, u32 day)
 
 void osk_env_set_legacy_lighting(OskEnv *env, int legacy) { env->legacy_lighting = legacy ? 1 : 0; }
 
-/* Physically accurate Skyrim HDR Eye Adaptation (matching imagespace002 PS #14/#19 and Skyrim.app measurements):
- *   - adapt_luma smoothly chases un-graded scene luminance `raw_luma` at eye-iris speed (~0.75s time constant,
- *     scaled from IMGS eye_adapt_speed).
- *   - Anchored to the weather's own steady-state reference luminance `base_ref` (so level viewing sits cleanly
- *     at 1.00x and never permanently darkens the scene):
- *       * Looking UP at bright roof/sky: starts bright, smoothly closes down (~0.83x) over ~0.8s and holds.
- *       * Looking back DOWN at shaded wall/ground/Hadvar: starts dark & high-contrast (iris still closed),
- *         then smoothly opens back up (~1.04x) over ~0.8s as eyes adapt to shadow.
- *       * Exiting a dark cave outdoors: flashes bright (~1.22x), then smoothly settles to ~1.00x.
- *   - Contrast pivot tracks adapt_luma within safe bounds [0.13, 0.38] so shadows stay rich and readable. */
+/* Skyrim's eye adaptation (docs/env/LIGHTING.md section 1, the adapt pass and imagespace002 PS #15): the adapt texture's two
+ * channels both chase the measured scene luminance L, Avg.y fast and Avg.x slowly, each by `d * rate` a frame but at least
+ * 1/256; the tonemap scales the scene by k = Avg.y / Avg.x and the contrast turns about Avg.x. When the scene is steady
+ * k = 1 (no lasting normalisation: nights stay dark); when it changes, k carries the change through for a moment: out of a
+ * cave into the day the picture flashes bright and settles, into a dark room it starts dark and opens up.
+ * Rates (Param.zw of the adapt pass): Avg.y from IMGS eye adapt speed, Avg.x from eye adapt strength, both read as
+ * percent a 60 Hz frame [INF] (speed 15..50, strength 1.5 in fog and snow storms, 5 by day, 20..25 at night, 40 in dark
+ * dungeons: the darker the place, the shorter the flash). The previous model normalised the steady state by up to
+ * 0.92..1.18 towards the weather's reference, which Skyrim does not do. */
+static f32 adapt_step(f32 at, f32 to, f32 rate, f32 frames)
+{
+    const f32 d = to - at;
+    f32 step = d * (1.0f - powf(1.0f - rate, frames));
+    const f32 least = frames / 256.0f;
+    if (fabsf(step) < least) step = d > 0.0f ? fminf(d, least) : fmaxf(d, -least);
+    return at + step;
+}
+
 static void adapt_from_raw(OskEnv *env, const OskEnvState *drawn, f32 raw_luma, f32 dt)
 {
     if (dt <= 0.0f || !drawn) return;
-    if (raw_luma < 0.07f) raw_luma = 0.07f;
-    if (raw_luma > 0.62f) raw_luma = 0.62f;
+    if (dt > 0.25f) dt = 0.25f; /* a hitch is not a long look */
+    if (raw_luma < 0.02f) raw_luma = 0.02f;
+    if (raw_luma > 1.50f) raw_luma = 1.50f;
 
     const f32 was = env->pivot_scale > 0.0f ? env->pivot_scale : 1.0f;
     const f32 base_est = drawn->grade_avg_luma > 0.01f ? (drawn->grade_avg_luma / was) : 0.28f;
 
-    /* Skyrim IMGS eye_adapt_speed is stored in percent (e.g. 20..45 -> ~0.75..1.55 / s eye iris rate). */
-    f32 spd = drawn->image.eye_adapt_speed;
-    f32 rate = (spd > 5.0f) ? (spd * 0.032f) : (spd > 0.1f ? spd * 0.90f : 1.10f);
-    if (rate < 0.75f) rate = 0.75f;
-    if (rate > 1.80f) rate = 1.80f;
-
-    const f32 k = 1.0f - expf(-dt * rate);
-    if (env->adapt_luma <= 0.001f) {
+    const f32 frames = dt * 60.0f;
+    f32 ry = drawn->image.eye_adapt_speed * 0.01f, rx = drawn->image.eye_adapt_strength * 0.01f;
+    if (!(ry > 0.02f)) ry = 0.35f;
+    if (ry > 0.90f) ry = 0.90f;
+    if (!(rx > 0.005f)) rx = 0.07f;
+    if (rx > ry) rx = ry; /* Avg.x is never the faster channel */
+    if (env->adapt_luma <= 0.001f) { /* first measurement: adapted already */
         env->adapt_luma = raw_luma;
         env->fast_luma = raw_luma;
     } else {
-        env->adapt_luma += (raw_luma - env->adapt_luma) * k;
-        env->fast_luma = raw_luma;
+        env->fast_luma = adapt_step(env->fast_luma, raw_luma, ry, frames);
+        env->adapt_luma = adapt_step(env->adapt_luma, raw_luma, rx, frames);
     }
 
-    /* Contrast pivot tracks slow-adapted luminance within safe Skyrim bounds [0.13, 0.27] so high-contrast
-     * weathers never subtract -0.14+ from shaded NPC faces and crush them to black. */
+    /* the contrast pivot follows Avg.x, within the bounds that keep shaded faces readable (a94a02c0) */
     f32 target_pivot = env->adapt_luma;
     if (target_pivot < 0.13f) target_pivot = 0.13f;
     if (target_pivot > 0.27f) target_pivot = 0.27f;
@@ -972,19 +986,10 @@ static void adapt_from_raw(OskEnv *env, const OskEnvState *drawn, f32 raw_luma, 
     if (pto > 1.15f) pto = 1.15f;
     env->pivot_scale = pto;
 
-    /* Gentle iris exposure gain relative to the weather's steady-state reference luminance: keeps bright sky
-     * framing from slamming exposure down to 0.80x and darkening the entire map / NPC faces. */
-    f32 base_ref = base_est;
-    if (base_ref < 0.16f) base_ref = 0.16f;
-    if (base_ref > 0.32f) base_ref = 0.32f;
-    f32 str = drawn->image.eye_adapt_strength;
-    f32 gamma = (str > 1.5f) ? (str * 0.050f) : (str > 0.05f ? str * 0.30f : 0.22f);
-    if (gamma < 0.16f) gamma = 0.16f;
-    if (gamma > 0.28f) gamma = 0.28f;
-    f32 k_exp = powf(base_ref / fmaxf(env->adapt_luma, 0.08f), gamma);
-    if (k_exp < 0.92f) k_exp = 0.92f;
-    if (k_exp > 1.18f) k_exp = 1.18f;
-    env->exposure_scale = k_exp;
+    f32 k = env->fast_luma / fmaxf(env->adapt_luma, 0.02f);
+    if (k < 0.35f) k = 0.35f;
+    if (k > 3.0f) k = 3.0f;
+    env->exposure_scale = k;
 }
 
 void osk_env_measured(OskEnv *env, const OskEnvState *drawn, f32 shown, f32 dt)

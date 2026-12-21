@@ -589,6 +589,8 @@ typedef struct GfxState {
     /* published at the T-RT sync point (gfx_publish_frame): what the game thread reads while the next frame renders */
     u32 pub_front, pub_w, pub_h, pub_stride;
     u32 pub_frame;       /* frame whose picture is in pub_front (its GPU fence: notify[pub_frame % GFX_NOTIFY_SLOTS]) */
+    /* the picture published before it (finished by now, as a rule): its buffer is not drawn into again for two frames */
+    u32 pub_prev_front, pub_prev_w, pub_prev_h, pub_prev_stride, pub_prev_frame;
 
     /* frame ring */
     GfxMem ring_mem;

@@ -101,6 +101,9 @@ enum {
     C_PTC_MS, C_PTC_EMITTERS, C_PTC_VISIBLE, C_PTC_LIVE, C_PTC_DRAWN, C_PTC_DRAWS, C_PTC_PX, C_PTC_GFX_DRAWS,
     C_PTC_RING_FAIL,
     C_GOV_PL_PX, C_GOV_PL_SHED, C_FLIPS_MISSED, C_FLIP_LATE, C_GOV_BUDGET,
+    /* C2 (additive): eye adaptation exposure k x 1000, the measured screen luma x 1000 (Vita; -1000 on the host, which
+     * estimates it from the view) and the point lights in view (OskFrameView.light_set_count): pumping shows here */
+    C_EXP_X1000, C_LUMA_X1000, C_VIEW_LIGHTS,
     C_COUNT
 };
 static const char *const COLS[C_COUNT] = {
@@ -123,7 +126,8 @@ static const char *const COLS[C_COUNT] = {
     "lod_hidden", "lod_partial", "lod_cut_draws", "lod_cut_gfx", "lod_cut_tris", "lod_cells_covered",
     "lod_cells_streaming", "lod_hole_cells", "lod_range_draws", "lod_range_tris_skipped",
     "particles_ms", "ptc_emitters", "ptc_visible", "ptc_live", "ptc_drawn", "ptc_draws", "ptc_est_px",
-    "ptc_gfx_draws", "ptc_ring_fail", "gov_pl_px", "gov_pl_shed", "flips_missed", "flip_late_us", "gov_budget_ms"};
+    "ptc_gfx_draws", "ptc_ring_fail", "gov_pl_px", "gov_pl_shed", "flips_missed", "flip_late_us", "gov_budget_ms",
+    "exposure_x1000", "screen_luma_x1000", "view_lights"};
 /* columns written with 3 decimals (times in ms) */
 static int col_is_ms(u32 c) {
     return (c <= C_GFX_SUBMIT && c != C_HITCH) || (c >= C_ACTORS && c <= C_UNTRACKED) || c == C_GFX_WAIT ||
@@ -647,6 +651,13 @@ static void record(const OskAppFrame *prev, f32 track_err) {
     const OskStreamStats *st = w ? w->stream : NULL;
     const OskResStats *rs = w ? w->res : NULL;
     row[C_FRAME_MS] = osk_prof_last_frame_ms();
+    {
+        f32 ex[3];
+        osk_app_exposure_probe(ex);
+        row[C_EXP_X1000] = ex[0] * 1000.f;
+        row[C_LUMA_X1000] = ex[1] * 1000.f;
+        row[C_VIEW_LIGHTS] = ex[2];
+    }
     row[C_HITCH] = (f32)osk_prof_last_was_hitch();
     row[C_STREAM] = zone("stream");
     if (st) { /* T-P4: what a stream-zone spike was (one slow callback or a lock wait) */

@@ -1200,3 +1200,49 @@ If the session dies: each agent's worktree branch holds its commits (`git worktr
       - CR01's alias fills cost 1.3 s of game thread on the Vita (spread now, but still work); the steady save's 19.5 ms
         quest chunk (VM instances write every variable's name) could shrink with a name table in the save format.
       - test_bleak_falls_live stays flaky (arvel / Ansilvund draugr), the same on a2628523 before these changes.
+
+  - Task C2, visual parity: forge, eye adaptation, lights, shadows, pop-in (branch t3/1819eb83, 2026-12-21; HOST + EMULATOR +
+    HARDWARE). Pictures: ~/OpenSK-Vita-shots/engine_20261221_2008_d550faa8_c2_after/cmp_k1_*.png (before | after per stop),
+    c2_emulator_20261221/.
+    - Forge: cell_build.cpp dropped every ref whose model name contains "marker". Furniture\BlacksmithForgeMarker.nif is the whole
+      Riverwood forge, and the Whiterun forges, the Skyforge, smelters, tanning racks and shackles use *marker.nif models too. Such
+      models are now drawn unless osk-mesh lists them in meshes_nonrender.txt. HARDWARE: the Riverwood forge, Warmaiden's and the
+      Skyforge are drawn.
+    - Paks to rebuild (STAGE_FORMAT does it): world 3, world2 3, meshes 4, collision 4. For a card whose meshes differ from the
+      install, scripts/build_furniture_fix.sh builds a meshes_fix.osk overlay plus world paks in the card's own payload order
+      (scripts/pak_merge.py --like). The test card got world_tamriel, worlds, interiors (its own interiors plus the 30 fixed entries)
+      and meshes_fix.osk; its old copies are in ~/OpenSK-Vita-card-backup-20261221-t3-1819eb83/.
+    - Eye adaptation is Skyrim's adapt pass (docs/visual/SKYRIM_RENDERING.md section 8): Avg.y and Avg.x both chase the measured
+      luminance at the IMGS eye adapt speed and strength, the picture is scaled by Avg.y / Avg.x. A steady scene gets 1, so nights
+      and dark rooms stay as dark as Skyrim draws them. The old model pulled every steady scene 0.92..1.18 towards a reference.
+    - It was hardly adapting on the Vita: osk_gfx_screen_luma only read the newest picture once the GPU had finished it, and the game
+      thread almost always asked before that (HARDWARE: one luma value for a whole 20 s walk). It now reads the picture before it
+      when the newest isn't finished. With that, 32 random pixels a measurement made a still view pump (+-10%, d550faa8, seen by
+      the user: 0.90..1.13 with 384 reversals in 30 s of a still view); it now reads a fixed 32 x 18 grid over the whole picture.
+      HARDWARE, 4af957c2: Riverwood still 1.000, a slow 180 degree pan 0.996..1.010 (at most 0.010 a frame); Helgen Keep still and
+      panning 0.997..1.003; the descent from High Hrothgar at dawn 1.000..1.096, smooth.
+    - Point lights no longer pop on surfaces as the camera moves (the Helgen Keep hearth):
+      - lights of a room the portal pass didn't see stay candidates at a quarter score;
+      - a light entering or leaving the view ramps its slot in (OskFrameView.light_set_age) instead of switching at once;
+      - the scan keeps 48 lights, not 24.
+      HOST: one-frame jumps over 30% of a still draw's lamp light 32 -> 2. HARDWARE cost, Helgen Keep and Whiterun at night: +0.02 ms
+      mean.
+    - Periodic outdoor flicker (Throat of the World, Ivarstead): the macro sun map (mountain shadows) swapped in a new map in one
+      frame after each 0.6 degree sweep, moving a ridge's shadow edge by up to 75/255 at once. It now blends over 40 frames.
+      HOST, dawn descent from High Hrothgar: worst one-frame texel change 75 -> 3.
+    - Alpha-tested statics (ferns, plants, moss, fences, thatch) receive sun shadows at any height, as in Skyrim; only trees don't.
+    - Effects with Effect_Lighting use the weather's effect lighting colour, as Skyrim's effect PS does: the Bleak Falls light beams
+      and indoor mist and smoke were drawn at a fraction of their brightness.
+    - Pop-in, m3: Skyrim's fade ranges (objects 10, items 11). Clutter used to vanish at ~4900 units and items at ~3000.
+    - HARDWARE, all 7 standard routes, a55993ca -> d550faa8 (m3, the card's default): frame times the same except Whiterun city,
+      mean 17.63 -> 17.90 ms, CPU p50 11.1 -> 12.1 ms, frames over 16.7 ms 78 -> 103 of 1441.
+    - Open, the user's call:
+      - m3 detail=2 (5 x 5 full-detail cells, Skyrim's uGridsToLoad 5): HARDWARE Whiterun city 103 -> 194 slow frames, Riverwood
+        approach 3 -> 56. Left at 1.
+      - Grass radius 864 against Skyrim's ~5000-7000 fade: grass still appears close.
+      - Sun shadows reach 2350 units against Skyrim's 8000 (Ultra); a second cascade is the cost.
+    - Open: the shadow map's static layer is redrawn when the sun moves (SH_SUN_STEP) and swapped in at once, a small periodic shift
+      of shadow edges. Skyrim glides it over fSunShadowUpdateTime 1 s; that needs a crossfade where shadows are received. Effects
+      don't take point lights (Skyrim's PLight term).
+    - Tests: ctest --preset host as on main (test_ingame_2_riverwood 7, test_ingame_3_whiterun 12, quest_50_full; test_bleak_falls_live
+      flaky). check_no_gl OK, test_suite --visual-host PASS.

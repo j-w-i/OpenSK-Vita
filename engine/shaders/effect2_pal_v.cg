@@ -21,6 +21,6 @@ void main(float4 aPos, float3 aNormal, float2 aUV, half4 aColor,
     half4 col = aColor * (half4)uMat[OSK_M_EMIT];
     col.a *= (half)fade;
     float3 nn = n * rsqrt(max(dot(n, n), 1e-8));
-    float3 el = osk_ambient(nn) + uFrame[OSK_F_SUN_COLOR].rgb * abs(dot(nn, uFrame[OSK_F_SUN_DIR].xyz));
+    float3 el = uFrame[OSK_F_EFFECT_LIGHT].rgb; /* Skyrim PropertyColor: the weather's effect lighting */
     osk_effect2_pal(col, el, cpos, vMul, vAdd);
 }

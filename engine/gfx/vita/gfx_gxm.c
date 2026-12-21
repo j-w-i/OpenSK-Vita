@@ -1035,6 +1035,13 @@ void gfx_publish_frame(void) {
     g_gfx.stats_pub = g_gfx.stats;
     g_gfx_extra_pub = g_gfx_extra;
     const u32 b = g_gfx.front;
+    if (g_gfx.pub_frame != g_gfx.frame - 1u && g_gfx.pub_w) {
+        g_gfx.pub_prev_front = g_gfx.pub_front;
+        g_gfx.pub_prev_w = g_gfx.pub_w;
+        g_gfx.pub_prev_h = g_gfx.pub_h;
+        g_gfx.pub_prev_stride = g_gfx.pub_stride;
+        g_gfx.pub_prev_frame = g_gfx.pub_frame;
+    }
     g_gfx.pub_front = b;
     g_gfx.pub_w = g_gfx.disp_w[b];
     g_gfx.pub_h = g_gfx.disp_h[b];
@@ -1044,27 +1051,36 @@ void gfx_publish_frame(void) {
 
 f32 osk_gfx_screen_luma(void) {
     /* the published front buffer: end_frame on the render thread changes g_gfx.front meanwhile */
-    const u32 b = g_gfx.pub_front, w = g_gfx.pub_w, h = g_gfx.pub_h, stride = g_gfx.pub_stride, f = g_gfx.pub_frame;
-    const u32 *px = (const u32 *)g_gfx.disp_mem[b].ptr;
-    if (!px || !w || !h) return -1.f;
+    u32 b = g_gfx.pub_front, w = g_gfx.pub_w, h = g_gfx.pub_h, stride = g_gfx.pub_stride, f = g_gfx.pub_frame;
     /* Only a picture the GPU has finished: the published buffer was queued by the last end_frame and the SGX may still be
-     * writing it (sampling it then read half-rendered tiles). Until its fence passes, answer with the last measurement. */
+     * writing it (sampling it then read half-rendered tiles). It nearly always is when the game thread asks (C2, HARDWARE:
+     * one luma value for a whole 20 s walk through Helgen Keep, the eye never adapted), so then the picture before it is
+     * measured: finished, and with 3 display buffers not drawn into again until two frames on. */
     static f32 last = -1.f;
     const u32 done = __atomic_load_n(&g_gfx.completed, __ATOMIC_RELAXED);
-    if ((s32)(done - f) < 0 && g_gfx.notify[f % GFX_NOTIFY_SLOTS] != f) return last;
-    static u32 at;
+    if ((s32)(done - f) < 0 && g_gfx.notify[f % GFX_NOTIFY_SLOTS] != f) {
+        b = g_gfx.pub_prev_front, w = g_gfx.pub_prev_w, h = g_gfx.pub_prev_h, stride = g_gfx.pub_prev_stride, f = g_gfx.pub_prev_frame;
+        if (!w || ((s32)(done - f) < 0 && g_gfx.notify[f % GFX_NOTIFY_SLOTS] != f)) return last;
+    }
+    const u32 *px = (const u32 *)g_gfx.disp_mem[b].ptr;
+    if (!px || !w || !h) return -1.f;
+    /* The same 32 x 18 grid of points every time, over the whole picture: a still view measures the same luma each
+     * time. 32 points at new random places each call measured a still view at 0.25..0.35 by turns (HARDWARE, d550faa8,
+     * riverwood_bridge_idle), which the eye adaptation followed: the whole screen pumped. */
+    enum { GX = 32, GY = 18, N = GX * GY };
     u32 r = 0, g = 0, bl = 0, full = 0;
-    enum { N = 32 };
-    for (u32 i = 0; i < N; i++) { /* spread over the picture, elsewhere each frame */
-        at++;
-        const u32 x = (u32)(((u64)(at * 2654435769u) * w) >> 32), y = (u32)(((u64)(at * 1640531527u) * h) >> 32);
-        const u32 c = px[y * stride + x];
-        r += c & 0xFFu, g += (c >> 8) & 0xFFu, bl += (c >> 16) & 0xFFu;
-        full += ((c >> 8) & 0xFFu) > 250u;
+    for (u32 j = 0; j < GY; j++) {
+        const u32 y = (2u * j + 1u) * h / (2u * GY);
+        const u32 *row = px + y * stride;
+        for (u32 i = 0; i < GX; i++) {
+            const u32 c = row[(2u * i + 1u) * w / (2u * GX)];
+            r += c & 0xFFu, g += (c >> 8) & 0xFFu, bl += (c >> 16) & 0xFFu;
+            full += ((c >> 8) & 0xFFu) > 250u;
+        }
     }
     if (!(r | g | bl)) return last = -1.f; /* black, or the emulator, which does not show the CPU its pictures */
     /* Mild clipped-sky headroom estimate (0.12 prevents bright sky patches from inflating luma to 0.65 and darkening faces). */
-    return last = (0.2125f * (f32)r + 0.7154f * (f32)g + 0.0721f * (f32)bl) / (255.f * N) + 0.12f * (f32)full / N;
+    return last = (0.2125f * (f32)r + 0.7154f * (f32)g + 0.0721f * (f32)bl) / (255.f * (f32)N) + 0.12f * (f32)full / (f32)N;
 }
 
 const OskRenderStats *osk_gfx_stats(void) { return &g_gfx.stats_pub; }

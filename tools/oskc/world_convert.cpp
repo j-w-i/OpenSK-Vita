@@ -78,6 +78,16 @@ struct CellInfo {
 
 // ---------------------------------------------------------------------------------------------
 bool MeshPakBounds::open(const std::string &path, std::string *err) {
+    if (path.find(',') != std::string::npos) { // several paks in mount order: a later one's sphere wins (meshes_fix.osk)
+        size_t at = 0;
+        while (at <= path.size()) {
+            size_t c = path.find(',', at);
+            if (c == std::string::npos) c = path.size();
+            if (c > at && !open(path.substr(at, c - at), err)) return false;
+            at = c + 1;
+        }
+        return true;
+    }
     FILE *f = std::fopen(path.c_str(), "rb");
     if (!f) { if (err) *err = "cannot open mesh pak " + path; return false; }
     OskPakHeader h{};

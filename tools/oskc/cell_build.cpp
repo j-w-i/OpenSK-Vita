@@ -49,10 +49,11 @@ bool model_looks_like_marker(const std::string &m) {
     // meshes/marker_*.nif, meshes/markers/..., meshes/editor/... (all editor-only geometry)
     size_t s = m.find_last_of('/');
     std::string file = s == std::string::npos ? m : m.substr(s + 1);
-    // Furniture/idle/critter markers (e.g. furniture/wallleanmarker.nif, critters/crittermarkersmall.nif,
-    // autoloadmarker01.nif) are invisible in game. Visible clutter such as clutter/civilwar/cwmapmarkers02.nif
-    // (war-table pieces) is excluded by the clutter/ folder test.
-    if (file.find("marker") != std::string::npos && m.find("/clutter/") == std::string::npos) return true;
+    // A model elsewhere with "marker" in its name is judged by its shapes, not its name: osk-mesh lists the ones whose
+    // every shape is editor-only (furniture/wallleanmarker.nif, critters/crittermarkersmall.nif, autoloadmarker01.nif)
+    // in meshes_nonrender.txt, and their refs become markers there (build_cell_payload). Furniture whose model is named
+    // a marker is often the visible thing: furniture/blacksmithforgemarker.nif is the whole forge, and the smelter,
+    // tanning rack and wall shackles are drawn from their *marker.nif too (STAGE_FORMAT world 3).
     return file.compare(0, 6, "marker") == 0 || file.compare(0, 7, "xmarker") == 0 ||
            m.find("/markers/") != std::string::npos || m.compare(0, 14, "meshes/marker/") == 0 ||
            m.compare(0, 15, "meshes/markers/") == 0 || m.compare(0, 14, "meshes/editor/") == 0;

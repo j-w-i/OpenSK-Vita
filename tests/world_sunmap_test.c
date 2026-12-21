@@ -145,7 +145,93 @@ static void drift_publishes_once_per_sweep(void) {
     osk_sunmap_shutdown();
 }
 
+/* Hills: ridges along Y every 4096 units, 1500 high. */
+static void hills(f32 ox, f32 oy, f32 step, u32 size, f32 *h_terr, f32 *h_canopy) {
+    (void)oy;
+    for (u32 y = 0; y < size; y++)
+        for (u32 x = 0; x < size; x++) {
+            const f32 wx = ox + ((f32)x + 0.5f) * step;
+            h_terr[y * size + x] = h_canopy[y * size + x] = 750.0f + 750.0f * sinf(wx * (6.2831853f / 4096.0f));
+        }
+}
+
+/* Largest change of any texel between two views, matching texels by world position (a recentre moves the origin). */
+static u32 max_step(const u8 *prev, f32 pox, f32 poy, const OskSunMapView *v) {
+    const int sx = (int)lrintf((v->origin_x - pox) / OSK_SUNMAP_STEP), sy = (int)lrintf((v->origin_y - poy) / OSK_SUNMAP_STEP);
+    u32 mx = 0;
+    for (int y = 0; y < (int)OSK_SUNMAP_SIZE; y++)
+        for (int x = 0; x < (int)OSK_SUNMAP_SIZE; x++) {
+            const int px = x + sx, py = y + sy;
+            if (px < 0 || py < 0 || px >= (int)OSK_SUNMAP_SIZE || py >= (int)OSK_SUNMAP_SIZE) continue;
+            const int d = (int)v->pixels[y * OSK_SUNMAP_SIZE + x] - (int)prev[py * OSK_SUNMAP_SIZE + px];
+            const u32 a = (u32)(d < 0 ? -d : d);
+            if (a > mx) mx = a;
+        }
+    return mx;
+}
+
+/* A low sun over hills: a drift sweep and a recentre change shadows, and the shown map must glide to the new one (no
+ * texel moving more than ~1/40 of the range a frame), reaching it exactly and then going quiet. A teleport snaps. */
+static void shadows_glide(void) {
+    static u8 prev[OSK_SUNMAP_SIZE * OSK_SUNMAP_SIZE];
+    osk_sunmap_set_fill_override(hills);
+    osk_sunmap_init();
+    f32 sun[3] = {0.97f, 0.0f, 0.24f};
+    norm(sun);
+    f32 cam[3] = {1000.0f, 1000.0f, 0.0f};
+    settle(cam, sun);
+    OskSunMapView v;
+    osk_sunmap_get_view(&v);
+    u32 shaded = 0;
+    for (u32 i = 0; i < OSK_SUNMAP_SIZE * OSK_SUNMAP_SIZE; i++) shaded += v.pixels[i] < 128;
+    CHECK(shaded > 1000u); /* the hills do shade */
+
+    u32 worst = 0, changes = 0;
+    f32 a = 0.0f;
+    for (u32 f = 0; f < 600u; f++) {
+        memcpy(prev, v.pixels, sizeof prev);
+        const f32 pox = v.origin_x, poy = v.origin_y;
+        const u32 g = v.generation;
+        a += 0.0025f; /* sun climbs ~0.14 deg a frame: a sweep every few frames' worth of drift */
+        f32 s[3] = {0.97f * cosf(a), 0.0f, 0.24f + 0.97f * sinf(a)};
+        norm(s);
+        cam[0] += (f >= 300u && f < 340u) ? 150.0f : 0.0f; /* 6000 units: a recentre */
+        osk_sunmap_update(cam, s, 0);
+        osk_sunmap_get_view(&v);
+        if (v.generation == g) continue;
+        changes++;
+        const u32 m = max_step(prev, pox, poy, &v);
+        if (m > worst) worst = m;
+    }
+    CHECK(changes > 40u);
+    CHECK(worst <= 255u / 40u + 2u);
+    if (worst > 255u / 40u + 2u) fprintf(stderr, "  worst per-frame texel step %u\n", worst);
+
+    /* Held still, the blend ends on the map itself and the generation stops. */
+    f32 s[3] = {0.97f * cosf(a), 0.0f, 0.24f + 0.97f * sinf(a)};
+    norm(s);
+    for (u32 f = 0; f < 4u * REBUILD_FRAMES; f++) osk_sunmap_update(cam, s, 0);
+    OskSunMapView q0, q1;
+    osk_sunmap_get_view(&q0);
+    for (u32 f = 0; f < REBUILD_FRAMES; f++) osk_sunmap_update(cam, s, 0);
+    osk_sunmap_get_view(&q1);
+    CHECK(q0.generation == q1.generation);
+
+    /* A teleport snaps: the map that comes up is the finished one (no glide from another place's shadows). */
+    const f32 far[3] = {200000.0f, 1000.0f, 0.0f};
+    u32 gens = 0, last = q1.generation;
+    for (u32 f = 0; f < 4u * REBUILD_FRAMES; f++) {
+        osk_sunmap_update(far, s, 0);
+        osk_sunmap_get_view(&v);
+        if (v.generation != last) gens++, last = v.generation;
+    }
+    CHECK(gens <= 2u);
+    osk_sunmap_shutdown();
+    osk_sunmap_set_fill_override(NULL);
+}
+
 int main(void) {
+    shadows_glide();
     teleport_completes();
     sun_jump_completes();
     retarget_mid_rebuild();
