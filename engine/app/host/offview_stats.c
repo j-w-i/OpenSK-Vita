@@ -7,15 +7,18 @@
 #include <string.h>
 
 #include <osk/mesh.h>
+#include <osk/skin.h>
 
 #include "gfx/gfx_meshlod.h"
 
-enum { K_REF, K_BLOCK, K_CATS };
+enum { K_REF, K_BLOCK, K_SKIN, K_CATS };
+static const char *const k_name[K_CATS] = {"ref", "block", "skinned"};
 enum { N_SIZES = 3 };
 static const u32 k_size[N_SIZES] = {64, 128, 256};
 
 typedef struct Row {
     u32 draws, tris, off, back;        /* off: all three corners beyond one plane; back: of the rest, facing away */
+    u32 whole;                         /* triangles of draws that lie outside as a whole */
     u32 skip[N_SIZES], runs[N_SIZES];  /* triangles skipped, draw calls added */
 } Row;
 
@@ -32,14 +35,14 @@ void offview_frame(const OskFrameView *v) {
         O.init = 1;
         const char *p = getenv("OSK_OFFVIEW");
         O.f = p && *p ? fopen(p, "w") : NULL;
-        if (O.f) fprintf(O.f, "frame,cat,draws,tris,off,back,skip64,runs64,skip128,runs128,skip256,runs256\n");
+        if (O.f) fprintf(O.f, "frame,cat,draws,tris,off,back,skip64,runs64,skip128,runs128,skip256,runs256,whole\n");
     }
     if (!O.f) return;
     if (O.live)
         for (int k = 0; k < K_CATS; k++) {
             const Row *r = &O.row[k];
-            fprintf(O.f, "%u,%s,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n", (unsigned)O.frame, k == K_REF ? "ref" : "block", r->draws, r->tris,
-                    r->off, r->back, r->skip[0], r->runs[0], r->skip[1], r->runs[1], r->skip[2], r->runs[2]);
+            fprintf(O.f, "%u,%s,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n", (unsigned)O.frame, k_name[k], r->draws, r->tris,
+                    r->off, r->back, r->skip[0], r->runs[0], r->skip[1], r->runs[1], r->skip[2], r->runs[2], r->whole);
         }
     fflush(O.f);
     memset(O.row, 0, sizeof O.row);
@@ -70,7 +73,8 @@ void offview_draw(const void *payload, const OskDrawItem *it, u32 lv) {
     if (!O.live) return;
     const u8 *base = (const u8 *)payload;
     const OskMeshHeader *h = (const OskMeshHeader *)payload;
-    if ((h->vertex_format != OSK_VF_STATIC && h->vertex_format != OSK_VF_STATIC_NM) || it->submesh >= h->submesh_count) return;
+    const int skin = h->vertex_format == OSK_VF_SKINNED && it->bones;
+    if ((h->vertex_format != OSK_VF_STATIC && h->vertex_format != OSK_VF_STATIC_NM && !skin) || it->submesh >= h->submesh_count) return;
     const OskSubmesh *sm = (const OskSubmesh *)(base + h->submesh_offset) + it->submesh;
     u32 first = sm->index_first, count = sm->index_count;
     const OskMeshLodTable *lt = osk_meshlod_table(h, 0xFFFFFFF0u);
@@ -80,7 +84,7 @@ void offview_draw(const void *payload, const OskDrawItem *it, u32 lv) {
     }
     const u16 *ix = (const u16 *)(base + h->index_offset) + first;
     const u8 *vb = base + h->vertex_offset + (size_t)sm->vertex_first * h->vertex_stride;
-    Row *row = &O.row[it->lod ? K_BLOCK : K_REF];
+    Row *row = &O.row[skin ? K_SKIN : it->lod ? K_BLOCK : K_REF];
     const u32 nt = count / 3;
     row->draws++, row->tris += nt;
     f32(*w)[3] = (f32(*)[3])malloc(sizeof(f32[3]) * count + 4);
@@ -90,9 +94,22 @@ void offview_draw(const void *payload, const OskDrawItem *it, u32 lv) {
         memcpy(q, vb + (size_t)ix[i] * h->vertex_stride, sizeof q);
         f32 p[3];
         for (int a = 0; a < 3; a++) p[a] = (f32)q[a] * h->pos_scale[a] + h->pos_bias[a];
+        if (skin) {
+            u8 bi[8];
+            memcpy(bi, vb + (size_t)ix[i] * h->vertex_stride + 24, sizeof bi);
+            f32 o[3] = {0, 0, 0};
+            for (int k = 0; k < 4; k++) {
+                const f32 *b = it->bones + bi[k] * 12u, wt = (f32)bi[4 + k] / 255.f;
+                for (int a = 0; a < 3 && bi[4 + k]; a++) o[a] += wt * (b[a * 4] * p[0] + b[a * 4 + 1] * p[1] + b[a * 4 + 2] * p[2] + b[a * 4 + 3]);
+            }
+            memcpy(p, o, sizeof p);
+        }
         for (int a = 0; a < 3; a++)
             w[i][a] = it->world ? it->world[a * 4] * p[0] + it->world[a * 4 + 1] * p[1] + it->world[a * 4 + 2] * p[2] + it->world[a * 4 + 3] : p[a];
     }
+    u32 all = 31;
+    for (u32 i = 0; i < count; i++) all &= outside(w[i], 0);
+    if (all) row->whole += nt;
     for (u32 t = 0; t < nt; t++) {
         const f32 *a = w[t * 3], *b = w[t * 3 + 1], *c = w[t * 3 + 2];
         if (outside(a, 0) & outside(b, 0) & outside(c, 0)) { row->off++; continue; }

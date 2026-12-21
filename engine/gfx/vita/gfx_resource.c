@@ -1029,6 +1029,10 @@ static OskGpuMesh api_mesh_create(void *user, void *cookie, const OskMaterialTex
         }
     }
     const OskResMeshIoHint *io_hint = osk_res_mesh_io_hint();
+    if (io_hint && io_hint->runs_ptr) { /* the lists in the payload are in runs already */
+        m->runs = *io_hint->runs_ptr;
+        *io_hint->runs_ptr = NULL;
+    }
     if (ct && subs && cell_levels) {
         OskMeshCellRange *cpu = (OskMeshCellRange *)((u8 *)(subs + h->submesh_count) + lod_bytes + anim_bytes);
         memcpy(cpu, ct, cell_bytes);
@@ -1345,6 +1349,7 @@ static void api_mesh_destroy(void *user, OskGpuMesh mesh) { osk_gfx_rt_sync();
     GfxMeshObj *m = &s_mesh[i];
     if (m->subs) subs_release_blocks(m->subs, m->sub_count); /* recycled after this frame retires */
     if (m->subs_node != GFX_NONE) gfx_range_free(&s_cpu_range, m->subs_node); /* CPU-only */
+    free(m->runs);
     if (m->cpu_skin_vb) {
         free(m->cpu_skin_vb);
         g_gfx.cskin_bind_bytes -= m->cpu_skin_vb_bytes;

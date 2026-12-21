@@ -1,0 +1,19 @@
+# Where the 60 fps routes (bench/routes_perf60) lose time: which part of the frame the GPU spends it on, and pictures with
+# and without what only saves work (runs_off): baseline_end against baseline shows what moves by itself.
+shots 1
+passes 1
+samples 10
+warmup 6
+pose riverwood_village 22172 -44490 140 30 -5 12.0 81A
+pose whiterun_market 23300 -7900 -3180 200 -6 11.0 81A world=1A26F
+pose whiterun_overlook 26400 -1700 -1950 210 -10 14.5 81A world=1A26F
+pose solitude_plaza -60325 108388 -7482 63 -5 13.5 81A world=37EDF
+pose karthspire_camp 134304 -2569 2635 274 -5 13.0 106635 world=35699
+pose forest 16277 -51407 920 20 -8 16.0 81A
+pose blackreach -1360 -3725 1900 45 -5 12.0 81A world=1EE62
+pose high_hrothgar_hall -692 -487 -763 90 -4 12.0 81A cell=87764
+pose sky_haven_wall 3592 3152 8420 338 -4 12.0 81A cell=161EB
+pose blue_palace_hall -1178 -703 412 1 -4 12.0 81A cell=16A04
+pose bleak_falls_hall -5132 1224 655 110 -5 12.0 81A cell=371DE
+pose dragonsreach_hall -13 2500 100 129 -6 12.0 81A cell=165A3
+variants runs_off flat_frag half_res_viewport no_normalmap no_point_lights statics_off actors_off blended_off baseline_end

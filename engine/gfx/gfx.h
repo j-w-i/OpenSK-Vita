@@ -157,6 +157,7 @@ typedef struct OskGfxExtraStats {
     u32 par_prep;            /* T-CPU60: submit prep path this frame: 0 serial, 1 job workers, 2 workers + serial check */
     u32 par_mismatch;        /* T-CPU60: cumulative frames where the check found parallel != serial (must stay 0) */
     u32 lod_range_draws, lod_range_tris_skipped; /* v1.9: actual ranges and covered triangles omitted */
+    u32 run_draws, run_out_draws, run_tris_skipped; /* asset/mesh_runs.h: draw calls added / dropped, triangles outside the view */
     u32 lod_cut_draws;       /* T-LODHOLE: object LOD draws with the cell-cut program twin (OskDrawItem.lod_cut) */
     u32 particle_draws;      /* T-PARTICLES: instanced particle draws (one per emitter batch, OskDrawItem.particles) */
     u32 particles_drawn;     /* T-PARTICLES: particle instances drawn */
@@ -453,6 +454,8 @@ void osk_gfx_set_fast_frag(int on);
 void osk_gfx_set_pl1_spec(int on);
 void osk_gfx_set_foliage_nosoft(int on);
 void osk_gfx_set_inst_merge(int on);
+/* asset/mesh_runs.h: 0 = large meshes are drawn whole when any of them is in the view (mesh_runs.txt, default on). */
+void osk_gfx_set_mesh_runs(int on);
 void osk_gfx_set_spec_dist(f32 dist);
 /* T-LIGHTSETS (gfx/gfx_lightset.h): 0 = ignore OskFrameView.light_sets and bind the frame-wide point lights (gpu_matrix). */
 void osk_gfx_set_light_sets(int on);

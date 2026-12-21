@@ -744,6 +744,7 @@ OskResult osk_gfx_init(const OskGfxConfig *cfg) {
         }
         /* T-M2: static instancing for the run, max triangles per instance ("0" = off; default GFX_INST_DEFAULT_TRIS) */
         g_gfx.inst_merge = diag_toggle("inst_merge.txt", "OSK_INST_MERGE", 1, NULL, NULL);
+        g_gfx.mesh_runs = diag_toggle("mesh_runs.txt", "OSK_MESH_RUNS", 1, NULL, NULL);
         g_gfx.inst_max_tris = g_gfx.inst_merge ? 2048u : GFX_INST_DEFAULT_TRIS;
         {
             SceUID fd = sceIoOpen("ux0:data/opensk/gfx_inst.txt", SCE_O_RDONLY, 0);

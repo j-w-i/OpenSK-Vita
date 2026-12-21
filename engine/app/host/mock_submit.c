@@ -1,6 +1,8 @@
 #include "core/fidelity.h"
 #include "mock_submit.h"
 #include "vcache_stats.h"
+#include "asset/mesh_runs.h"
+#include "asset/resource.h"
 #include "offview_stats.h"
 #include "gfx/gfx_actorshade.h"
 #include "gfx/gfx_cpuskin.h"
@@ -29,9 +31,14 @@ typedef struct MsObj {
     OskMaterialTextures *tex; /* material_count entries (mesh) */
     OskGpuTexture terr[4][5];
     u8 kind;                  /* 0 none, 1 mesh, 2 terrain */
+    OskMeshRuns *runs;        /* asset/mesh_runs.h */
 } MsObj;
 
 static MsObj g_obj[MS_MAX];
+
+static int s_runs_on = -1; /* OSK_MESH_RUNS=0: whole lists */
+/* Draw calls the visible runs of a draw take, and the triangles left out. */
+static u32 mock_runs(const MsObj *o, const OskDrawItem *it, u32 lv, u32 tris, u32 *skipped);
 
 static void set_tex(MsObj *o, const OskMaterialTextures *tex) {
     const OskMeshHeader *h = (const OskMeshHeader *)o->payload;
@@ -48,6 +55,11 @@ void mock_submit_mesh(u32 h, const void *payload, const OskMaterialTextures *tex
     g_obj[h].payload = (const u8 *)payload;
     g_obj[h].kind = 1;
     set_tex(&g_obj[h], tex);
+    const OskResMeshIoHint *hint = osk_res_mesh_io_hint();
+    if (hint && hint->runs_ptr) {
+        g_obj[h].runs = *hint->runs_ptr;
+        *hint->runs_ptr = NULL;
+    }
 }
 
 void mock_submit_mesh_textures(u32 h, const OskMaterialTextures *tex) {
@@ -66,6 +78,7 @@ void mock_submit_forget(u32 h) {
     if (h >= MS_MAX) return;
     vcs_forget(h);
     free(g_obj[h].tex);
+    free(g_obj[h].runs);
     memset(&g_obj[h], 0, sizeof g_obj[h]);
 }
 
@@ -119,6 +132,26 @@ static int mock_lodblk_off(void) {
     if (v < 0) { const char *e = getenv("OSK_LODBLK_OFF"); v = e && *e == '1'; }
     return v;
 }
+static u32 mock_runs(const MsObj *o, const OskDrawItem *it, u32 lv, u32 tris, u32 *skipped) {
+    if (s_runs_on < 0) {
+        const char *e = getenv("OSK_MESH_RUNS");
+        s_runs_on = !e || *e != '0';
+    }
+    const OskMeshRuns *r = o->runs;
+    const OskMeshHeader *h = (const OskMeshHeader *)o->payload;
+    if (!r || !s_runs_on || !g_view || lv >= r->levels || it->lod_cell_mask * (it->lod != 0)) return 1;
+    const u32 k = lv * r->submeshes + it->submesh, a = osk_mesh_runs_first(r)[k], n = osk_mesh_runs_first(r)[k + 1u] - a;
+    if (!n) return 1;
+    OskRunView v;
+    OskRunSpan sp[16];
+    osk_run_view(&v, g_view->view_proj, it->world, h->pos_scale, h->pos_bias);
+    const u32 ns = osk_mesh_runs_visible(&v, osk_mesh_runs_run(r) + a, n, tris * 3u, sp, 16);
+    u32 drawn = 0;
+    for (u32 i = 0; i < ns; i++) drawn += sp[i].count / 3u;
+    *skipped = tris - drawn;
+    return ns;
+}
+
 static f32 mock_proj_scale(void) { return 272.0f / tanf(0.5f * (g_view->fov_y > 0.01f ? g_view->fov_y : 1.134f)); }
 static u32 mock_mesh_lod_px(const OskDrawItem *it, const OskMeshHeader *h, const OskMeshLodTable *lt, f32 px) {
     if (!g_view || !lt || px <= 0.f) return 0;
@@ -1287,7 +1320,16 @@ void mock_submit_frame(const OskDrawList *list, MockSubmitStats *out) {
         }
         if (!it->bones && rec[k].idx < s_drawn_cap) s_drawn[rec[k].idx] = 1; /* T-V3b block-run estimate */
         vcs_draw(it->mesh, o->kind, o->payload, it, lv);
-        if (o->kind == 1 && !it->bones) offview_draw(o->payload, it, lv);
+        if (o->kind == 1) offview_draw(o->payload, it, lv);
+        if (o->kind == 1 && !it->bones) {
+            u32 skipped = 0;
+            const u32 nr = mock_runs(o, it, lv, tris, &skipped);
+            tris -= skipped;
+            out->run_tris_skipped += skipped;
+            out->run_draws += nr > 1 ? nr - 1 : 0;
+            if (nr != 1) range_count = nr;
+            if (!nr) continue;
+        }
         if (o->kind == 2) out->terrain_draws++;
         else if (it->lod) {
             out->lod_draws += range_count ? range_count : 1;
