@@ -571,6 +571,7 @@ struct OskQuestSys {
     u8 invfilt_flst_dirty, invfilt_flst_full;
     u8 sm_quest_start;      /* the story tree has an event node for quest starts ('QSTR') */
     u8 sm_quest_busy;
+    u32 dropped_ref[16], ndropped_ref; /* references the player dropped as plain piles (osk_quest_item_left) */
     u32 talking; /* who the player talks to */
     struct { u32 actor; s16 type, value; } emotion[8]; /* TRDT emotion of the lines being said (osk_quest_set_line_emotion) */
     struct { u32 stack, actor, target; f32 left; } paths[OSK_Q_PATHS]; /* Actor.PathToReference nobody walks: there after the time it takes */

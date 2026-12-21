@@ -788,6 +788,13 @@ u32 osk_quest_item_taken(OskQuestSys *qs, u32 ref, u32 base, s32 count, u32 cont
 /* T-QUEST8: the player puts `count` of `base` into `container` (a chest, or an actor: planted in a pocket, handed over).
  * Moves the item (inventories and the quest reference of it the player carries) and sends the events of the move. */
 void osk_quest_item_given(OskQuestSys *qs, u32 base, s32 count, u32 container);
+/* The same when the caller has moved the item already (the container screen: stored, planted in a pocket, sold), or it was
+ * dropped (container 0): OnContainerChanged, OnItemRemoved, OnItemAdded, the 'REMP' story event (remove_type: 4 = dropped,
+ * as WIRemoveItem01 asks for). The reference a dropped item was is found again when osk_quest_item_taken picks it up. */
+void osk_quest_item_left(OskQuestSys *qs, u32 base, s32 count, u32 container, s32 remove_type);
+/* Does `container` hold a quest object of a running quest (an alias with the Quest Object flag) whose base is `base`? Such
+ * an item can't be dropped, stored, sold or given away. */
+int osk_quest_item_is_quest_object(OskQuestSys *qs, u32 container, u32 base);
 
 /* An actor died in the world (combat): marks it dead (GetDead / IsDead), counts it for GetDeadCount, sends OnDeath
  * (akKiller) to its scripts and to the alias scripts holding it, then the story manager 'KILL' event (R1 victim,

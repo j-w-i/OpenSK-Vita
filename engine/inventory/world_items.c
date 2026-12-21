@@ -352,7 +352,7 @@ s32 osk_witems_drop(u32 idx, s32 count) {
                   W.player_pos[2]};
     if (idx >= inv->n || count <= 0) return 0;
     OskInvStack s = inv->s[idx];
-    if (s.flags & OSK_INVF_QUEST) return 0;
+    if (osk_inv_quest_item(&s)) return 0;
     if (count > s.count) count = s.count;
     const u16 drop_flags = (u16)(s.flags & OSK_INVF_STOLEN);
     const u32 own = inv_xid(&s);

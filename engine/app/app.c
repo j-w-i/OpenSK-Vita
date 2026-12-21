@@ -9963,7 +9963,8 @@ static void script_state_reset(void) { /* a new game or a loaded one: nothing wa
 }
 
 static void script_gift_given(void *user, u32 target, u32 item, s32 count, s32 value) {
-    (void)user; (void)target; (void)item; (void)count;
+    (void)user;
+    osk_app_item_left(item, count, target);
     s_gift.value += value;
 }
 static int script_gift_menu(u32 ref, u32 filter, u32 bits, const f32 *f, u32 nf) {
@@ -11020,7 +11021,7 @@ static int items_q_remove_all(void *u, u32 container, u32 transfer_to, int remov
     OskInventory *to = tb && osk_items_is_container(tb) ? osk_loot_open(transfer_to, tb, OSK_CONT_KIND_CONTAINER) : NULL;
     u32 removed = 0, kept = 0;
     for (int i = (int)inv->n - 1; i >= 0; i--) {
-        if ((inv->s[i].flags & OSK_INVF_QUEST) && !remove_quest) continue;
+        if (!remove_quest && osk_inv_quest_item(&inv->s[i])) continue;
         const s32 n = inv->s[i].count;
         const s32 moved = to ? osk_inv_transfer(inv, (u32)i, n, to, 0) : 0;
         kept += (u32)(moved > 0 ? moved : 0);
@@ -11359,11 +11360,14 @@ static void app_on_pickpocket(u32 target_ref, int success, u32 item_form, s32 co
     if (tc && !(tc->flags & OSK_CBT_F_DEAD)) cb_angers(tc);
 }
 
+static int app_quest_item(u32 base) { return osk_quest_item_is_quest_object(osk_quest_app_sys(), OSK_FORM_PLAYER, base); }
+
 static void items_init(void) {
     memset(&IT, 0, sizeof IT);
     osk_loot_set_extra(loot_extra);
     osk_loot_set_global_fn(app_loot_global);
     osk_inv_set_perk_fn(osk_app_has_perk);
+    osk_inv_set_quest_item_fn(app_quest_item);
     osk_inv_set_skill_fn(app_skill_value);
     osk_inv_set_charge_fn(osk_quest_app_enchant_amount);
     app_magic_set_soul_capture_fn(osk_inv_soul_trap_capture);
@@ -11489,8 +11493,8 @@ static int take_item(const OskWorldItemTarget *t, const char *name) {
             app_crime_report_witnessed(app_current_hold(), OSK_CRIME_THEFT, val, 0u);
         }
     }
-    if (t->type == OSK_WTARGET_ITEM && osk_quest_app_sys())
-        started = osk_quest_item_taken(osk_quest_app_sys(), t->ref, t->base, n, 0, t->owned ? 1 : 4); /* T-QUEST2: + OnContainerChanged / OnItemAdded */
+    if (osk_quest_app_sys()) /* (a dropped pile too: ref 0) */
+        started = osk_quest_item_taken(osk_quest_app_sys(), t->type == OSK_WTARGET_ITEM ? t->ref : 0, t->base, n, 0, t->owned ? 1 : 4); /* T-QUEST2: + OnContainerChanged / OnItemAdded */
     OSK_LOGI("items: took %s x%d (ref %08x base %08x) in %u us, %u quests started; carrying %u stacks %.1f weight",
              name, (int)n, (unsigned)t->ref, (unsigned)t->base, us, started, (unsigned)osk_inv_player()->n,
              (double)osk_inv_weight(osk_inv_player()));
@@ -11627,6 +11631,11 @@ void osk_app_item_acquired(u32 form, s32 count, u32 container_ref, int stolen) {
     OSK_LOGI("items: transfer %s x%d from %08x%s, %u quests started; carrying %u stacks %.1f weight", it.name, (int)count,
              (unsigned)container_ref, stolen ? " (stolen)" : "", started, (unsigned)osk_inv_player()->n,
              (double)osk_inv_weight(osk_inv_player()));
+}
+
+void osk_app_item_left(u32 form, s32 count, u32 container_ref) {
+    osk_quest_item_left(osk_quest_app_sys(), osk_item_base(form), count, container_ref, container_ref ? 0 : 4);
+    OSK_LOGI("items: %08x x%d left the player, to %08x", (unsigned)form, (int)count, (unsigned)container_ref);
 }
 
 const OskAppItemInfo *osk_app_item_info(void) { return &IT.info; }

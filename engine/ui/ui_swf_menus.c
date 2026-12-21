@@ -253,7 +253,7 @@ int osk_ui_pickpocket_chance(const OskItemInfo *item, s32 count, int target_skil
     return item ? (int)floorf(pick_chance(item, count > 1 ? count : 1, 0, 0, target_skill, target_sleeping, player_detected) + 0.5f) : 0;
 }
 static int row_chance(const OskInvStack *s, const OskItemInfo *it, int cont) { /* in %, as the list and the card show it */
-    if (s->flags & OSK_INVF_QUEST) return 0;
+    if (!cont && osk_inv_quest_item(s)) return 0;
     return (int)floorf(pick_chance(it, s->count, s->flags, !cont, V.pp_target_skill, V.pp_sleeping, V.pp_detected) + 0.5f);
 }
 
@@ -289,7 +289,7 @@ static int traded(const OskInvStack *s, int cont) { /* merchants show neither th
     const int stolen = (s->flags & OSK_INVF_STOLEN) != 0;
     const int invested = b->invested || (W.ctx && W.ctx->barter_invested && W.ctx->barter_invested(b->chest));
     const int can_fence = ui_has_perk_cb(NULL, OSK_PERK_FENCE) && invested;
-    if ((s->flags & OSK_INVF_QUEST) || it.value <= 0) return 0;
+    if (osk_inv_quest_item(s) || it.value <= 0) return 0;
     if (stolen && !b->only_stolen && !can_fence) return 0;
     if (!stolen && b->only_stolen) return 0;
     if (!b->list || ui_has_perk_cb(NULL, OSK_PERK_MERCHANT)) return 1;
@@ -361,7 +361,7 @@ static void fill_list(void) {
         swfm_setn(e, "equipState", eq_state);
         const int fav = !V.cont && osk_favorite(s->form);
         swfm_setn(e, "filterFlag", (item_flag(it.kind) | (fav ? F_FAV : 0)) << (V.cont && !cont ? PLAYER_SHIFT : 0));
-        swfm_setb(e, "enabled", cont || !V.cont || !(s->flags & OSK_INVF_QUEST));
+        swfm_setb(e, "enabled", cont || !V.cont || !osk_inv_quest_item(s));
         swfm_setb(e, "favorite", fav);
         swfm_setb(e, "bestInClass", !cont && best(inv, V.row[i].idx));
         swfm_setb(e, "isStealing", (cont && !V.barter && (ui_inv_container_owned() || V.pickpocket)) || (!cont && (s->flags & OSK_INVF_STOLEN)));

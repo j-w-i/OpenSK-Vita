@@ -394,6 +394,11 @@ typedef struct WeapCharge {
 
 static int (*s_perk_fn)(u32 perk);
 void osk_inv_set_perk_fn(int (*fn)(u32 perk)) { s_perk_fn = fn; }
+static int (*s_quest_item_fn)(u32 base);
+void osk_inv_set_quest_item_fn(int (*fn)(u32 base)) { s_quest_item_fn = fn; }
+int osk_inv_quest_item(const OskInvStack *s) {
+    return s && (s->flags & OSK_INVF_QUEST || (s_quest_item_fn && s_quest_item_fn(osk_item_base(s->form))));
+}
 static int player_has_perk(u32 perk) { return s_perk_fn ? s_perk_fn(perk) : 0; }
 int inv_perk(u32 perk) { return player_has_perk(perk); }
 

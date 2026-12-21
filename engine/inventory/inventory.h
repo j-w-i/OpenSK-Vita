@@ -271,6 +271,10 @@ OskInventory *osk_inv_player(void);
 void osk_inv_player_reset(void);
 /* Optional perk predicate for inventory runtime (Experimenter, Concentrated Poison, etc.). */
 void osk_inv_set_perk_fn(int (*fn)(u32 perk));
+/* Is a thing the player carries (base form) a quest's own item? The quest system knows; not kept in the stack, as the item
+ * is free again when the quest ends. osk_inv_quest_item: can't be dropped, stored, sold or given away. */
+void osk_inv_set_quest_item_fn(int (*fn)(u32 base));
+int osk_inv_quest_item(const OskInvStack *s);
 /* The player's perk entries (game/perk_engine.h; NULL = none, the perk_fn is asked instead). They decide how much a worn
  * piece of armour weighs, how many hits a poison lasts, what eating an ingredient teaches and what a soul gem puts back. `o`
  * stays the caller's. */

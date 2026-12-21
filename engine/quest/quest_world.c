@@ -286,12 +286,41 @@ void osk_q_item_move(OskQuestSys *qs, u32 item, s32 count, u32 from, u32 to) {
 void osk_quest_item_given(OskQuestSys *qs, u32 base, s32 count, u32 container) {
     if (qs && base && container && count > 0) osk_q_item_move(qs, base, count, OSK_PLAYER_REF, container);
 }
+void osk_quest_item_left(OskQuestSys *qs, u32 base, s32 count, u32 container, s32 remove_type) {
+    if (!qs || !base || count <= 0) return;
+    const u32 ref = carried_ref(qs, OSK_PLAYER_REF, base);
+    if (ref) osk_q_ref_set_container(qs, ref, container);
+    if (ref && !container) qs->dropped_ref[qs->ndropped_ref++ % OSK_ARRAY_COUNT(qs->dropped_ref)] = ref;
+    item_moved_events(qs, ref, base, count, OSK_PLAYER_REF, container);
+    osk_quest_story_item_removed(qs, OSK_PLAYER_REF, ref, 0, base, remove_type);
+}
+int osk_quest_item_is_quest_object(OskQuestSys *qs, u32 container, u32 base) {
+    for (u32 qi = 0; qs && container && base && qi < qs->nquest; qi++) {
+        if (!(qs->qstate[qi].flags & QS_RUNNING)) continue;
+        const OskRecQust *q = &qs->qrows[qi];
+        const OskRecQuestAlias *al = (const OskRecQuestAlias *)osk_q_list(qs->t.qust, q->aliases, 16);
+        for (u32 i = 0; al && i < q->aliases.count; i++) {
+            const u32 ref = al[i].kind == OSK_QALIAS_REF && al[i].flags & OSK_QALIAS_F_QUEST_OBJECT ? qs->alias_fill[q->aliases.first + i] : 0;
+            if (ref && osk_q_ref_container(qs, ref) == container && osk_q_ref_base(qs, ref) == base) return 1;
+        }
+    }
+    return 0;
+}
+static u32 dropped_ref(OskQuestSys *qs, u32 base) { /* the reference the player dropped as a plain pile */
+    for (u32 i = 0; i < OSK_ARRAY_COUNT(qs->dropped_ref); i++) {
+        const u32 ref = qs->dropped_ref[i];
+        if (!ref || osk_q_ref_base(qs, ref) != base) continue;
+        qs->dropped_ref[i] = 0;
+        return ref;
+    }
+    return 0;
+}
 u32 osk_quest_item_taken(OskQuestSys *qs, u32 ref, u32 base, s32 count, u32 container, s32 acquire_type) {
     if (!qs || !base) return 0;
     /* T-QUEST8: taken out of a container by its base form (the loot screen knows no references). A quest's own item in
      * there (an alias created in it, an item a script put there) is that reference. Any other item whose base has scripts
      * gets a reference now, as the game gives scripted items one: OnContainerChanged runs (the Glenmoril witches' heads). */
-    if (!ref && container) ref = carried_ref(qs, container, base);
+    if (!ref) ref = container ? carried_ref(qs, container, base) : dropped_ref(qs, base);
     if (!ref && qs->bind && base != 0xFu) {
         const OskScrBindForm *bf = osk_script_bindings_find(qs->bind, base);
         if (bf && bf->attach_count) ref = osk_q_place(qs, base, OSK_PLAYER_REF);

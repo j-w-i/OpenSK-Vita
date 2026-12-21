@@ -304,6 +304,8 @@ void osk_app_hour_passes(int sleeping, int first, int last);
 /* The transfer screen moved an item from a container/corpse into the player inventory: fires the quest 'AIPL'
  * story event (acquire type 1 steal / 0 container) and logs it. */
 void osk_app_item_acquired(u32 form, s32 count, u32 container_ref, int stolen);
+/* It left the player's: stored, planted, sold (container_ref), or dropped (0). The quests hear of it. */
+void osk_app_item_left(u32 form, s32 count, u32 container_ref);
 /* Turns the autoloot capture script on (as <data_root>autoloot.txt does; osk-sim --autoloot). */
 void osk_app_items_autoloot(int on);
 typedef struct OskAppItemInfo {

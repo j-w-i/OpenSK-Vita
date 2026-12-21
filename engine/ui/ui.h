@@ -342,6 +342,8 @@ typedef struct OskUiItemListener {
     /* item moved from a container/corpse into the player inventory (quest 'AIPL' story event, ...) */
     void (*acquired)(void *user, u32 form, s32 count, u32 container_ref, int stolen);
     void *user;
+    /* item moved out of the player inventory: stored, planted, sold (container_ref), or dropped (0) */
+    void (*left)(void *user, u32 form, s32 count, u32 container_ref);
 } OskUiItemListener;
 void osk_ui_set_item_listener(const OskUiItemListener *l);
 enum { OSK_UI_HOUR_ASLEEP = 1, OSK_UI_HOUR_FIRST = 2, OSK_UI_HOUR_LAST = 4 };
