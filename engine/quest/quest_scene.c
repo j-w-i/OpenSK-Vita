@@ -413,12 +413,26 @@ static int scene_actor_talking(const OskQuestSys *qs, const OskRecScen *s) {
 
 /* T-QUEST7: the phase completes on quest stages alone (GetStage / GetStageDone of running quests). Such a phase waits
  * for the player to get there (never times out). */
-static int phase_waits_on_stage(const OskQuestSys *qs, const OskRecScenePhase *p) {
+static int phase_waits_on_stage(const OskQuestSys *qs, u32 quest, const OskRecScenePhase *p) {
     const OskRecCond *c = p->done.count ? osk_quest_cond_at(qs, p->done.first) : NULL;
     if (!c) return 0;
-    for (u32 i = 0; i < p->done.count; i++)
-        if ((c[i].func != OSK_CF_GET_STAGE && c[i].func != OSK_CF_GET_STAGE_DONE && c[i].func != OSK_CF_GET_VM_QUEST_VARIABLE) ||
-            !osk_quest_is_running(qs, c[i].param1)) return 0;
+    for (u32 i = 0; i < p->done.count; i++) {
+        if (c[i].func == OSK_CF_GET_STAGE || c[i].func == OSK_CF_GET_STAGE_DONE || c[i].func == OSK_CF_GET_VM_QUEST_VARIABLE) {
+            if (!osk_quest_is_running(qs, c[i].param1)) return 0;
+            continue;
+        }
+        if (c[i].func == OSK_CF_GET_CURRENT_TIME || c[i].func == OSK_CF_GET_GLOBAL_VALUE) continue; /* the lecture at two o'clock */
+        /* where the player is and what he does: the Augur of Dunlain speaks as he comes along the Midden, Tolfdir goes on
+         * once a ward is up. The game waits for him without end; after 20 s these scenes played to nobody */
+        const int on_player = c[i].run_on == OSK_COND_RUN_REFERENCE && c[i].reference == OSK_PLAYER_REF;
+        const int to_player = !(c[i].flags & OSK_COND_F_USE_ALIASES) && c[i].param1 == OSK_PLAYER_REF &&
+                              (c[i].func == OSK_CF_GET_DISTANCE || c[i].func == OSK_CF_GET_IN_SAME_CELL);
+        if (!on_player && !to_player) return 0;
+        if (to_player && c[i].run_on == OSK_COND_RUN_ALIAS &&
+            (c[i].param3 < 0 || !osk_quest_alias_ref((OskQuestSys *)qs, quest, (u32)c[i].param3))) return 0; /* nobody to come to */
+        for (u32 k = 0; k < OSK_ARRAY_COUNT(qs->unknown_funcs); k++)
+            if (qs->unknown_funcs[k] == c[i].func) return 0;
+    }
     return 1;
 }
 
@@ -565,13 +579,13 @@ static void step_scene(OskQuestSys *qs, SceneRun *r, f32 dt) {
          * up to OSK_Q_SCENE_TRAVEL_CAP x the timeout */
         int travelling = !done && !busy_timed && qs->cfg.scene_phase_timeout > 0 &&
                          r->phase_time >= qs->cfg.scene_phase_timeout &&
-                         (phase_waits_on_stage(qs, p) /* on the player, as long as he likes */ ||
+                         (phase_waits_on_stage(qs, s->quest, p) /* on the player, as long as he likes */ ||
                           (r->phase_time < qs->cfg.scene_phase_timeout * OSK_Q_SCENE_TRAVEL_CAP &&
                            (greeting || busy_pkg || phase_waits_on_player(qs, s, p) || osk_q_ai_quest_travelling(qs, s->quest))) ||
                           (walking_far && r->phase_time < qs->cfg.scene_phase_timeout * OSK_Q_SCENE_WALK_CAP));
-        if (travelling && !phase_waits_on_stage(qs, p) && (int)(r->phase_time / 120.f) != (int)((r->phase_time - dt0) / 120.f)) { /* what a long phase waits on (logs) */
+        if (travelling && !phase_waits_on_stage(qs, s->quest, p) && (int)(r->phase_time / 120.f) != (int)((r->phase_time - dt0) / 120.f)) { /* what a long phase waits on (logs) */
             OSK_LOGI("quest: scene %08X phase %d waits %.0f s: stage %d pkg %d greet %d player %d travel %d far %d",
-                     (unsigned)r->scene, (int)r->phase, (double)r->phase_time, phase_waits_on_stage(qs, p), busy_pkg, greeting,
+                     (unsigned)r->scene, (int)r->phase, (double)r->phase_time, phase_waits_on_stage(qs, s->quest, p), busy_pkg, greeting,
                      phase_waits_on_player(qs, s, p), osk_q_ai_quest_travelling(qs, s->quest), walking_far);
             for (u32 i = 0; i < s->actions.count && i < OSK_Q_SCENE_ACTIONS; i++)
                 if (r->act[i] == SA_RUNNING && a[i].end_phase == (u32)r->phase)
