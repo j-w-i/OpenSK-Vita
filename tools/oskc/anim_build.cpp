@@ -7,6 +7,7 @@
 #include "nif.h"
 #include "pak_read.h"
 
+#include <osk/anim_moves.h>
 #include <osk/anim_sets.h>
 #include "../../engine/world/world_prop_ambush.h" // the creatures' waits: their clips are converted with the sets
 
@@ -775,6 +776,9 @@ std::vector<std::string> anim_builtin_lines(const std::string &which) {
     };
     for (unsigned i = 0; i < OSK_PROP_AMBUSH_ROWS; i++) wait(kOskPropAmbush[i].actor, kOskPropAmbush[i].in), wait(kOskPropAmbush[i].actor, kOskPropAmbush[i].out);
     for (unsigned i = 0; i < OSK_PROP_AMBUSH_MORE; i++) wait(kOskPropAmbushMore[i].actor, kOskPropAmbushMore[i].clip);
+    // every attack and the fighting stance of each creature (osk/anim_moves.h)
+    for (const OskAnimMoveSet &m : kOskMoveSets)
+        for (unsigned i = 0; i < m.n; i++) wait(m.dir, m.mv[i].clip);
     for (auto *v : {&sk, &pr, &an}) out.insert(out.end(), v->begin(), v->end());
     return out;
 }

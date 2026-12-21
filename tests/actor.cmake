@@ -30,5 +30,6 @@ endif()
 # Issue #16: AnimObjects in an actor's hands, sneaking, what a helmet hides (engine/actor/actor.c included by the test).
 if(TARGET osk_actor)
   osk_add_test(test_actor_props ${CMAKE_CURRENT_SOURCE_DIR}/actor_props_test.c LIBS osk_actor)
+  osk_add_test(test_actor_moves ${CMAKE_CURRENT_SOURCE_DIR}/actor_moves_test.c LIBS osk_actor)
   osk_add_test(test_actor_shutdown ${CMAKE_CURRENT_SOURCE_DIR}/actor_shutdown_test.cpp LIBS osk_actor osk_game osk_asset osk_platform osk_core)
 endif()

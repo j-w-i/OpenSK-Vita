@@ -467,6 +467,17 @@ typedef struct OskActorCombatInfo {
 } OskActorCombatInfo;
 int osk_actors_combat_info(u32 ref_id, OskActorCombatInfo *out);
 int osk_actors_is_blocking(u32 ref_id);
+/* The attack `ref_id` is in the middle of, as its race's 'ATKD' has it. 0 = none known (then its weapon alone counts). */
+typedef struct OskActorAttack {
+    f32 damage_mult, stagger, knockdown;
+    u32 spell; /* SPEL on who is hit, 0 none */
+    u32 flags; /* OSK_ATK_* */
+} OskActorAttack;
+int osk_actors_attack_now(u32 ref_id, OskActorAttack *out);
+int osk_actors_attack_reaches(u32 ref_id, const f32 at[3]); /* 0: who is at `at` stands beside the arc of that attack */
+int osk_actors_stagger(u32 ref_id, f32 size, const f32 from[3]); /* size 0..1; from: where the blow came from, or NULL */
+int osk_actors_recoil(u32 ref_id);     /* its blow bounces off a guard */
+void osk_actors_guard_hit(u32 ref_id); /* a blow landed on its guard */
 /* `attacker` (feet at attacker_pos) swings at actor `ref_id`: it may raise its guard (its style's block chance, facing
  * the blow, a weapon in hand). Returns 1 when it blocks. */
 int osk_actors_incoming_attack(u32 ref_id, u32 attacker, const f32 attacker_pos[3]);

@@ -5018,7 +5018,7 @@ static void cb_npc_hit_npc(OskCombatant *c, u32 i) {
     const f32 dx = q[0] - p[0], dy = q[1] - p[1], d2 = dx * dx + dy * dy;
     if (c->ranged && osk_actors_has_bow(c->ref_id)) { cb_npc_looses(c, i, q, CB.caps[j].height * 0.6f); return; }
     const f32 rr = c->reach + CB.caps[i].radius + CB.caps[j].radius;
-    if (d2 > rr * rr || fabsf(q[2] - p[2]) > 160.f) return;
+    if (d2 > rr * rr || fabsf(q[2] - p[2]) > 160.f || !osk_actors_attack_reaches(c->ref_id, q)) return;
     cb_npc_strikes(c, t);
 }
 /* issue #4: actors the quest has in bleedout go down (osk_actors_set_bleedout) and get up when it ends. Work only while
@@ -5076,9 +5076,18 @@ static OskHit cb_npc_blow(const OskCombatant *c, f32 mass, int at_player) {
     OskHit h = c->attack;
     OskActorCombatInfo ci;
     OskRecWeap w;
-    if (CB.by_arrow || !osk_actors_combat_info(c->ref_id, &ci) || ci.tactic != OSK_TACTIC_POWER_ATTACK) return h;
+    OskActorAttack k;
+    if (CB.by_arrow) return h;
+    const int known = osk_actors_attack_now(c->ref_id, &k); /* what its race's attack data says of this very attack */
+    if (!known && (!osk_actors_combat_info(c->ref_id, &ci) || ci.tactic != OSK_TACTIC_POWER_ATTACK)) return h;
     const u32 form = cb_weapon_of(c->ref_id);
     const f32 ws = !form ? 1.f : osk_rec_lookup_row(&CB.weap, form, &w, sizeof w) ? w.stagger : 1.f; /* teeth and claws [ASSUMED] */
+    if (known) {
+        h.weapon_damage *= k.damage_mult;
+        h.stagger = k.stagger > 0.f ? osk_combat_stagger(ws, k.stagger, mass, at_player, 0.f, &CB.gmst) : 0.f;
+        h.power = (k.flags & OSK_ATK_POWER) != 0 && h.stagger > 0.f, h.power_mult = 1.f;
+        return h;
+    }
     h.stagger = osk_combat_stagger(ws, 1.f, mass, at_player, 0.f, &CB.gmst);
     if (h.stagger > 0.f && h.power_mult <= 0.f) h.power_mult = 1.f;
     h.power = h.stagger > 0.f;
@@ -5095,6 +5104,23 @@ static f32 cb_reflects(u32 actor) {
     OskQuestSys *qs = osk_quest_app_sys();
     return qs && osk_quest_actor_value(qs, actor, OSK_AV_REFLECT_DAMAGE, 0, &v) ? v : 0.f;
 }
+/* It reels: by how hard it was hit and from where, or as it always did when its kind has no such clips. */
+static void cb_staggers(u32 ref, f32 size, const f32 *from) {
+    if (!osk_actors_stagger(ref, size, from)) osk_actors_command(ref, OSK_ACTOR_CMD_STAGGER);
+}
+/* The spell of the attack that landed: a spider's poison, a giant's stomp. Diseases have a chance of their own. */
+static void cb_attack_spell(const OskCombatant *c, u32 target) {
+    OskActorAttack k;
+    if (CB.by_arrow || !osk_actors_attack_now(c->ref_id, &k) || !k.spell || osk_blessings_disease_from_form(k.spell) != OSK_DISEASE_COUNT) return;
+    s_script_caster = c->ref_id;
+    app_magic_script_cast(c->ref_id, k.spell, target, script_spell_hit);
+}
+/* A blow met a guard: the guard gives, and who struck bounces off it. */
+static void cb_guarded(const OskCombatant *c, u32 target, const OskHit *h, const OskHitResult *r) {
+    if (!r->block_hit || r->guard_break || CB.by_arrow) return;
+    if (target != 0x14u) osk_actors_guard_hit(target);
+    if (!h->power) osk_actors_recoil(c->ref_id);
+}
 static void cb_npc_strikes(OskCombatant *c, OskCombatant *t) {
     OskQuestSys *qs = osk_quest_app_sys();
     if (qs && osk_quest_actor_bleeding(qs, t->ref_id)) return; /* issue #4: down in bleedout: left alone, as in Skyrim */
@@ -5103,7 +5129,8 @@ static void cb_npc_strikes(OskCombatant *c, OskCombatant *t) {
     OskDefense d = t->def;
     d.blocking = (u8)osk_actors_is_blocking(t->ref_id);
     d.reflect_damage = cb_reflects(t->ref_id);
-    const OskHitResult r = osk_combat_resolve(&h, &d, &t->av, &CB.gmst);
+    OskHitResult r = osk_combat_resolve(&h, &d, &t->av, &CB.gmst);
+    if (!r.block_hit && h.stagger > 0.f && !CB.by_arrow) r.stagger = 1;
     if (r.reflected && r.reflect_damage > 0.f) {
         c->av.cur[0] = fmaxf(0.f, c->av.cur[0] - r.reflect_damage);
         cb_dies_of_reflection(c);
@@ -5135,7 +5162,9 @@ static void cb_npc_strikes(OskCombatant *c, OskCombatant *t) {
         cb_foe_end(c);
     } else {
         cb_shout(t->ref_id, OSK_FOURCC('H', 'I', 'T', '_'));
-        if (r.stagger) osk_actors_command(t->ref_id, OSK_ACTOR_CMD_STAGGER);
+        if (r.stagger) cb_staggers(t->ref_id, r.guard_break ? 1.f : h.stagger, ac >= 0 ? CB.caps[ac].feet : NULL);
+        cb_guarded(c, t->ref_id, &h, &r);
+        if (!r.block_hit) cb_attack_spell(c, t->ref_id);
         if (!t->foe) t->foe = c->ref_id, quest_npc_combat(t->ref_id, c->ref_id, 1); /* struck: it strikes back */
     }
 }
@@ -5211,7 +5240,7 @@ static void cb_npc_hit_player(void *user, u32 ref) {
         f32 dx = A.player.pos[0] - p[0], dy = A.player.pos[1] - p[1];
         f32 rr = c->reach + CB.caps[i].radius + 60.f; /* T-CHARS4: from the body surface (a dragon's root is mid-body) */
         if (c->ranged && osk_actors_has_bow(ref)) { cb_npc_looses(c, i, A.player.pos, 80.f); return; }
-        if (dx * dx + dy * dy > rr * rr || fabsf(A.player.pos[2] - p[2]) > 160.f) return;
+        if (dx * dx + dy * dy > rr * rr || fabsf(A.player.pos[2] - p[2]) > 160.f || !osk_actors_attack_reaches(ref, A.player.pos)) return;
         cb_npc_strikes_player(c, p);
         return;
     }
@@ -5238,6 +5267,8 @@ static void cb_npc_strikes_player(OskCombatant *c, const f32 p[3]) {
         osk_camera_shake_add(&A.camera, k, 0.2f + 0.35f * k);
     }
     cb_blow_sound(c->ref_id, 0x14u, r.blocked > 0.f, A.player.pos, 128.f);
+    cb_guarded(c, 0x14u, &h, &r);
+    if (!r.block_hit && !r.dodged && !CB.pc.dead) cb_attack_spell(c, 0x14u);
     if (r.damage > 0.f && A.camera.mode != OSK_CAMERA_FIRST) fxe_blood(A.player.pos, 128.f, 24.f, p, 0x14u); /* seen from behind */
     if (r.damage > 0.f && !CB.by_arrow) osk_actors_weapon_blood(c->ref_id); /* issue #4: the blade that cut the player */
     /* Disease contraction on melee hit from creatures/vampires (Skyrim LE creature chance gated by AV 45 DiseaseResist). */
@@ -5648,7 +5679,8 @@ static int cb_player_strikes(u32 i, OskHit h, int power) {
         quest_on_kill(c->ref_id, 0x14u); /* Q3: dead flag, OnDeath, story manager KILL event */
     } else {
         cb_shout(c->ref_id, OSK_FOURCC('H', 'I', 'T', '_'));
-        if (r.stagger) osk_actors_command(c->ref_id, OSK_ACTOR_CMD_STAGGER);
+        if (r.stagger) cb_staggers(c->ref_id, r.guard_break ? 1.f : fmaxf(moved, sp.stagger), A.player.pos);
+        if (r.block_hit && !r.guard_break) osk_actors_guard_hit(c->ref_id);
     }
     if (power && !CB.by_arrow) osk_camera_shake_add(&A.camera, 0.35f, 0.3f); /* his own arm's jolt */
     CB.enemy_ref = c->ref_id;
