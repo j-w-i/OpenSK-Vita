@@ -9027,6 +9027,7 @@ static void qg_directives(f32 dt) {
         ad.fly = (u8)d[i].fly;
         ad.fly_t = d[i].fly_t;
         ad.fights = (u8)(d[i].fights != 0);
+        ad.stays_down = (u8)(d[i].stays_down != 0);
         if (d[i].perch && ad.kind == 1) {
             ad.perch = (u8)d[i].perch;
             memcpy(ad.anchor, d[i].perch_pos, sizeof ad.anchor);
@@ -13093,6 +13094,11 @@ static u32 mq_current(const OskQuestSys *qs) {
         if (osk_quest_is_running(qs, k_mq[i]) && !osk_quest_is_completed(qs, k_mq[i])) return k_mq[i];
     return 0;
 }
+int osk_app_mq_stage(void) { /* of that quest */
+    const OskQuestSys *qs = osk_quest_app_sys();
+    const u32 q = qs && MQ.on ? mq_current(qs) : 0;
+    return q ? osk_quest_get_stage(qs, q) : -1;
+}
 const char *osk_app_mq_quest(void) {
     const OskQuestSys *qs = osk_quest_app_sys();
     const u32 q = qs && MQ.on ? mq_current(qs) : 0;
@@ -13273,6 +13279,12 @@ static void mq_frame(f32 dt) {
             if (gx * gx + gy * gy + gz * gz > 800.f * 800.f) s_mq_nearer_t = 0.f;
             went_t = 0.f, memcpy(went_at, A.player.pos, 12);
         }
+    }
+    { /* travelled past Riften's gate guard: he would have opened the north gate. Locked, the only way out was by the jail's drain. */
+        static u32 was;
+        const u32 w = DR.interior ? 0 : DR.cur_world;
+        if (w == 0x00016BB4u && was != w) osk_quest_ref_set_locked(qs, 0x00042284u, 0);
+        was = w;
     }
     { /* a scene of the main quest waits on someone walking to it from far off: the run waits, as a player would, 20
        * minutes at most (Esbern from Riverwood to Karthspire's seal, MQ203 140) */

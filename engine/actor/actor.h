@@ -816,6 +816,7 @@ typedef struct OskActorDirective {
     u8 perch, act, act_n, act_fire;
     u8 fly; /* a dragon in the air: 1 flies, 2 comes down on the perch, 3 sits on it, 4 leaves it, for fly_t seconds */
     f32 fly_t;
+    u8 stays_down; /* a dragon on the ground does not take off while this runs */
     u8 fights; /* issue #18: with someone to fight it leaves this flight and fights; 0: it flies on as it is told */
     u8 act_aim; /* issue #4: the shout is aimed at `act_at` (its package's ShoutTarget); 0 = straight ahead */
     f32 act_at[3];
