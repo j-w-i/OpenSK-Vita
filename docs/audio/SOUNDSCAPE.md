@@ -11,20 +11,22 @@ osk-soundscape --data "<Skyrim>/Data" [--out ~/OpenSK-Vita-data] [--music music.
 ```
 Runtime: `engine/audio/soundscape.{h,c}` (part of the audio module, main thread). App call site:
 `osk_soundscape_update()` in `engine/app/app.c` `audio_frame()`; the first call mounts `soundscape.osk`
-through the audio pak mount (4th of `OSK_AUDIO_MAX_PAKS`) and reads the table into the audio heap (276 KB).
+through the audio pak mount (4th of `OSK_AUDIO_MAX_PAKS`) and reads the table into the audio heap (about 800 KB).
 
-Format: `shared/include/osk/soundscape.h` (proposal, v1).
+Format: `shared/include/osk/soundscape.h` (v1 with the extension blocks OSX1: rooms, water, categories; OSX2: cue points
+and finales, music of whole worlds). A table without OSX2 still loads: no finales, one world default.
 
 ## Converted data (full run, HOST)
 
 | Item | Count |
 |---|---|
 | music types (MUSC) / tracks (MUST) | 50 / 258 (9 ANAM files not in music.osk: dread tests, lute, Night05b) |
-| tracks with conditions other than GetCurrentTime (ignored, counted true) | 10 |
+| tracks chosen by the opponent (GetIsCreatureType dragon on the target) | flags DRAGON / NO_DRAGON |
+| worlds / with music of their own (WRLD ZNAM) | 37 / 27 |
 | regions with RDAT type 7 (sound) data / RDSA entries | 60 / 687 |
 | WTHR SNAM weather sounds | 30 |
-| cells (Tamriel x0..11 y-13..0, WhiterunWorld, interiors with data) | 842 (583 with music, 31 by the town policy) |
-| positional emitters | 8306 (SOUN markers 2347, MSTT 5906, ACTI 36, LIGH 17) |
+| cells (all exterior cells with music, regions, sounds or a location, and interiors) | 8611 (708 with music, 7 of them by location) |
+| positional emitters | 14447 |
 | footstep rows (Havok material CRC -> walk/run/sneak SNDR) | 39 (3 materials fall back to dirt) |
 
 ## Record facts used [D]
@@ -50,17 +52,23 @@ Format: `shared/include/osk/soundscape.h` (proposal, v1).
 
 ## Runtime models
 
-Music [M where noted]
-- Wanted type: combat flag -> MUSCombat; else cell XCMO; else **town policy** [M]: exterior cells whose XLCN
-  location has LocTypeTown/LocTypeCity use MUSTownTest (flag `OSK_SSC_CELL_MUSIC_INFERRED`); else the cell's
-  highest-priority region with RDMO; else the world default (Tamriel: MUSExploreTundra).
-- Selection: cycle types pick a random usable entry, never the previous one; "keep order" walks the list;
-  non-cycle types (dungeons) play one entry then a 20-60 s gap [M]. Usable = hour mask matches and the file
-  exists. Palettes play their children in order until `FLTV` elapses.
-- Pauses: silent tracks from the data; types without any silent entry (MUSTownTest, taverns) get a 10-30 s
-  gap after each track [M].
-- Type change: equal-power crossfade over the new type's `WNAM` (3 s if 0, 0.5 s if abrupt).
-- Not modelled: priorities/ducking between stacked types, finales (`BNAM`), cue points, "plays one" return.
+Music (`engine/audio/music.{h,c}`, checked against the original's own rules [D])
+- What a place wants: cell XCMO; else its location's NAM1, up through the parent locations (resolved by the converter);
+  indoors that is all; outdoors else the highest-priority region with RDMO; else the world's ZNAM. Tamriel's is
+  `_NONE`: silence where no region has music.
+- Wanted types are a list by priority (lower number first, the newest first among equals): the place, MUSCombat while
+  the player fights, what scripts add (`MusicType.Add/Remove`, saved in the `MUSC` chunk), and the game's own events
+  (`engine/app/app_sound.c`: places found, words of power, a new level, the skills menu, death).
+- A type that ducks starts at once and lowers the one under it by its PNAM over 6 s; that one plays on and comes back over
+  8 s. Others replace it: a track without cue points fades out over its type's WNAM under the new one; a combat track
+  goes on to its next cue point (FNAM), then its finale (BNAM, 3 s in, 6 s out); a palette ends in silence for the rest
+  of its FLTV.
+- Combat tracks are chosen by the opponent: dragon or not. MUSCombatBoss and MUSCombatCivilWar come from scripts only.
+- Tracks: "cycle" goes round a shuffled list ("keep order": unshuffled), others pick at random, not the same twice; the
+  next one follows without a gap (pauses are silent tracks in the list); "plays one" leaves the list after one.
+  Usable = the hour fits and the file exists. A palette plays up to three layers at once, each from its own list (SNAM,
+  split at the empty entries), and starts over after FLTV.
+- Menus stop the game but not its sound: music and fades run on real time.
 
 Ambience
 - Regions of the listener's cell (XCLR). RDSA entries filtered by the weather class bits (from the env weather
@@ -106,6 +114,5 @@ music `MUSTownTest / MUSTownDay05` at 12:00, 2 region beds, 12 region one-shots,
 includes the first-frame table read); no emitter within range of the spawn point, no footsteps (idle).
 
 ## Known limits
-- Combat flag has no producer yet (no AI); interiors need `interior_cell` or the cell-attach hook.
-- SNDR conditions other than time, LCTN-based music for interiors, acoustic spaces (ASPC) and reverb: not done.
+- SNDR conditions other than time are not looked at.
 - Footstep set is fixed (light armour); the player's equipped ARMA `SNDD` set is not resolved.

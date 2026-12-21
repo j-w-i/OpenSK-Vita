@@ -549,9 +549,11 @@ u32 osk_soundscape_script_music(u32 *forms, u32 cap)
     return n;
 }
 
-void osk_soundscape_music_event(const char *edid)
+void osk_soundscape_music_event(const char *edid, int on)
 {
-    if (S.enabled) osk_music_add(find_music_by_name(edid));
+    if (!S.enabled) return;
+    if (on) osk_music_add(find_music_by_name(edid));
+    else osk_music_remove(find_music_by_name(edid));
 }
 
 int osk_soundscape_in_combat_music(void)
@@ -658,8 +660,9 @@ static void ambience_update(const OskSoundscapeInput *in, const OskSscCell *cell
     for (u32 i = 0; i < SS_MAX_BEDS; i++)
         S.beds[i].keep = 0;
 
-    S.roll_timer -= in->dt;
-    const int roll = S.roll_timer <= 0.0f;
+    if (!in->paused)
+        S.roll_timer -= in->dt;
+    const int roll = !in->paused && S.roll_timer <= 0.0f;
     if (roll)
         S.roll_timer += SS_ROLL_PERIOD;
     S.st.region_count = 0;
@@ -732,7 +735,8 @@ static void ambience_update(const OskSoundscapeInput *in, const OskSscCell *cell
         }
         /* thunder [M]: Poisson rate grows with activity and frequency */
         if (env->thunder > 0.05f) {
-            S.thunder_timer -= in->dt;
+            if (!in->paused)
+                S.thunder_timer -= in->dt;
             if (S.thunder_timer <= 0.0f) {
                 const f32 rate = env->thunder * (0.03f + 0.2f * env->thunder_frequency); /* per second */
                 S.thunder_timer = -logf(fmaxf(rnd(), 1e-4f)) / fmaxf(rate, 1e-3f);

@@ -402,38 +402,31 @@ static void test_soundscape_musc_aspc_water_and_snct(void) {
     CHECK(cur_rev.wet > 0.10f);
     CHECK_NEAR(cur_rev.delay_ms, 18.0f + 36.0f * 0.65f, 1.0f);
 
-    /* Combat variants via MUSC stack */
+    /* A fight has MUSCombat, whatever the opponent; the other combat types come from scripts only */
     in.in_combat = 1;
-    in.combat_music_kind = OSK_COMBAT_MUS_NORMAL;
     osk_soundscape_update(&in);
+    osk_soundscape_update(&in); /* the old type ends first */
     osk_soundscape_get_stats(&st);
     CHECK(strcmp(st.music_type, "MUSCombat") == 0);
+    CHECK(osk_soundscape_in_combat_music());
+    static const char *const scripted[4] = {"MUSCombatCivilWar", "MUSCombatBoss", "MUSCombatDragon", "MUSSpecialQuest"};
+    static const u32 forms[4] = {0x2004u, 0x2002u, 0x2003u, 0x2005u}; /* each above the last by its priority */
+    for (u32 i = 0; i < 4; i++) {
+        osk_soundscape_music(forms[i], 1);
+        osk_soundscape_update(&in);
+        osk_soundscape_update(&in);
+        osk_soundscape_get_stats(&st);
+        CHECK(strcmp(st.music_type, scripted[i]) == 0);
+    }
+    u32 saved[OSK_SOUNDSCAPE_SCRIPT_MUSIC];
+    CHECK(osk_soundscape_script_music(saved, OSK_SOUNDSCAPE_SCRIPT_MUSIC) == 4 && saved[0] == 0x2004u && saved[3] == 0x2005u);
 
-    in.combat_music_kind = OSK_COMBAT_MUS_BOSS;
-    osk_soundscape_update(&in);
-    osk_soundscape_get_stats(&st);
-    CHECK(strcmp(st.music_type, "MUSCombatBoss") == 0);
-
-    in.combat_music_kind = OSK_COMBAT_MUS_DRAGON;
-    osk_soundscape_update(&in);
-    osk_soundscape_get_stats(&st);
-    CHECK(strcmp(st.music_type, "MUSCombatDragon") == 0);
-
-    in.combat_music_kind = OSK_COMBAT_MUS_CIVILWAR;
-    osk_soundscape_update(&in);
-    osk_soundscape_get_stats(&st);
-    CHECK(strcmp(st.music_type, "MUSCombatCivilWar") == 0);
-
-    /* Scripted push (priority 10 beats Dragon priority 20) & pop */
-    osk_soundscape_music_push(0x2005u); /* MUSSpecialQuest */
-    osk_soundscape_update(&in);
-    osk_soundscape_get_stats(&st);
-    CHECK(strcmp(st.music_type, "MUSSpecialQuest") == 0);
-
-    osk_soundscape_music_pop(0x2005u);
+    osk_soundscape_music(0x2005u, 0);
+    CHECK(osk_soundscape_script_music(saved, OSK_SOUNDSCAPE_SCRIPT_MUSIC) == 3);
+    osk_soundscape_music(0, 0);
+    CHECK(osk_soundscape_script_music(saved, OSK_SOUNDSCAPE_SCRIPT_MUSIC) == 0);
     in.in_combat = 0;
-    in.combat_music_kind = OSK_COMBAT_MUS_NONE;
-    osk_soundscape_update(&in);
+    for (int i = 0; i < 40; i++) osk_soundscape_update(&in); /* 2 s: the old type's fade */
     osk_soundscape_get_stats(&st);
     CHECK(strcmp(st.music_type, "MUSExplore") == 0);
 

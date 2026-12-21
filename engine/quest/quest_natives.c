@@ -1678,7 +1678,12 @@ static int g_inc_stat(OskScriptCall *c, void *u) {
     return done(c);
 }
 static int g_query_stat(OskScriptCall *c, void *u) { (void)u; return ret_i(c, osk_stat_get(av_name_arg(c))); }
-static int g_teach_word(OskScriptCall *c, void *u) { osk_quest_set_word_state(QS(u), aform(c, 0), OSK_QWORD_LEARNED); return done(c); }
+static int g_teach_word(OskScriptCall *c, void *u) {
+    const u32 word = aform(c, 0);
+    if (word && !osk_quest_word_state(QS(u), word)) osk_stat_add("Words Of Power Learned", 1);
+    osk_quest_set_word_state(QS(u), word, OSK_QWORD_LEARNED);
+    return done(c);
+}
 static int g_unlock_word(OskScriptCall *c, void *u) {
     osk_quest_set_word_state(QS(u), aform(c, 0), OSK_QWORD_LEARNED | OSK_QWORD_UNLOCKED);
     return done(c);

@@ -94,6 +94,7 @@
 #endif
 #include "app/app_chargen.h"
 #include "app/app_skills.h"
+#include "app/app_sound.h"
 #include "world/pieces.h"
 #include "world/world.h"
 #include "world/world_sunmap.h"
@@ -2647,6 +2648,7 @@ static void audio_init(void) {
 static u8 cb_armor_foot_weight(void);
 static int cb_fighting_dragon(void);
 
+static f32 s_audio_dt;   /* real seconds: menus stop the game, not its sound */
 static u32 s_ground_crc; /* what the player stands on (Havok material, 0: not known) */
 /* Listener + soundscape (engine/audio/soundscape.h). */
 static void audio_frame(const OskFrameView *v, f32 hour, int fighting) {
@@ -2656,11 +2658,12 @@ static void audio_frame(const OskFrameView *v, f32 hour, int fighting) {
     memcpy(l.pos, v->cam_pos, sizeof l.pos);
     osk_camera_basis(&A.camera, l.forward, right, l.up);
     osk_audio_update(&l);
-    OskSoundscapeInput si = {.data_root = A.cfg.data_root, .dt = A.frame.dt, .listener = &l,
+    OskSoundscapeInput si = {.data_root = A.cfg.data_root, .dt = s_audio_dt, .listener = &l,
                              .world_form_id = DR.interior ? 0u : DR.cur_world,
                              .interior_cell = DR.interior ? DR.interior_cell : 0u,
                              .env = A.env_ok ? &A.env_state : NULL,
-                             .hour = hour, .player_active = A.camera.mode != OSK_CAMERA_FREE,
+                             .hour = hour, .player_active = A.camera.mode != OSK_CAMERA_FREE && !osk_app_is_paused(),
+                             .paused = osk_app_is_paused() != 0,
                              .grounded = A.player.grounded, .sneaking = A.player.sneaking,
                              .sprinting = A.player.sprinting, .in_combat = (u8)(fighting != 0), .ground_material = s_ground_crc,
                              .armor_weight = cb_armor_foot_weight(),
@@ -2671,6 +2674,7 @@ static void audio_frame(const OskFrameView *v, f32 hour, int fighting) {
     si.against_dragon = fighting && cb_fighting_dragon();
     memcpy(si.player_pos, A.player.pos, sizeof si.player_pos);
     memcpy(si.player_vel, A.player.vel, sizeof si.player_vel);
+    app_sound_frame(osk_app_player_dead());
     osk_soundscape_update(&si); /* music, region/weather ambience, emitters, footsteps */
 }
 
@@ -8149,7 +8153,7 @@ static void qg_presentation_reset(void) {
     osk_camera_shake_stop(&A.camera);
     osk_ui_titles(0);
     qg_script_sounds_stop_all();
-    osk_soundscape_music(0, 0);
+    app_sound_reset();
     osk_app_force_weather(0);
     script_state_reset();
 }
@@ -12775,7 +12779,7 @@ const OskAppFrame *osk_app_map_frame(u32 world, const f32 eye[3], f32 yaw, f32 p
     M.draws.items = (OskDrawItem *)osk_frame_alloc(sizeof(OskDrawItem) * 512, 16);
     M.draws.capacity = M.draws.items ? 512 : 0;
     const int ready = osk_world_map_draw(world, &M.view, &M.draws);
-    audio_frame(&A.frame.view, A.frame.hour, 0);
+    audio_frame(&A.frame.view, A.frame.hour, CB.pc.in_combat);
     osk_res_update();
     return ready ? &M : NULL;
 }
@@ -12820,7 +12824,7 @@ const OskAppFrame *osk_app_local_map_frame(const f32 centre[2], f32 width) {
     M.draws.items = (OskDrawItem *)osk_frame_alloc(sizeof(OskDrawItem) * A.cfg.max_draws, 16);
     M.draws.capacity = M.draws.items ? A.cfg.max_draws : 0;
     osk_world_build_draws(v, &M.draws);
-    audio_frame(&A.frame.view, A.frame.hour, 0);
+    audio_frame(&A.frame.view, A.frame.hour, CB.pc.in_combat);
     osk_res_update();
     return &M;
 }
@@ -14620,6 +14624,7 @@ static void player_no_clip(const OskInput *in, f32 dt) {
 const OskAppFrame *osk_app_frame(const OskInput *in, f32 dt) {
     if (dt > 0.1f) dt = 0.1f;
     if (dt < 0.f) dt = 0.f;
+    s_audio_dt = dt;
     in = pause_filter(in, &dt); /* U1: paused = no input, simulation dt 0 (rendering continues) */
     { /* tests: OSK_CONSOLE_LATE="FRAMES:cmd;cmd": console commands once FRAMES frames have run in the world (after a
        * --load, which OSK_CONSOLE_RUN comes before) */
@@ -15471,6 +15476,7 @@ u32 osk_app_save_state(void *buf, u32 cap, const OskSaveMeta *meta_in, OskAppSav
     SAVE_LAP(3);
     app_magic_save(&w); /* M1: MAGC */
     SAVE_LAP(4);
+    app_sound_save(&w);
     app_chargen_save(&w); /* T-CHARGEN: CHGN (the player's look) */
     SAVE_LAP(5);
     app_skills_save(&w); /* T-SKILLS: SKIL (skills, skill XP, level) */
@@ -15643,6 +15649,7 @@ OskResult osk_app_load_state(const void *data, u32 size) {
     }
     qg_presentation_reset();
     memset(&QN, 0, sizeof QN); /* HUD quest updates: the loaded journal is not news */
+    app_sound_load(&img); /* MUSC: the music scripts asked for */
     combat_load(&img); /* A1: actors despawn now; the travel below respawns them with the saved state */
     items_load(&img);  /* I1: inventory, taken refs, opened containers (re-applies equipment) */
     app_chargen_load(&img); /* T-CHARGEN: CHGN (absent = the default body); before magic so race powers/spells match */

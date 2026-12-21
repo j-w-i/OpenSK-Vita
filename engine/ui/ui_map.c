@@ -26,6 +26,7 @@ static struct {
     f32 scan_at[2];
     u32 scan_world;
     int scan_valid;
+    int found; /* type of the place just discovered + 1, 0: none */
 } M;
 #define MOVE_RESCAN 128.f
 static void scan_dirty(void) { M.scan_valid = 0; }
@@ -88,9 +89,16 @@ void osk_ui_map_update(const f32 p[3], u32 world, int interior) {
         const f32 dx = m->at.pos[0] - p[0], dy = m->at.pos[1] - p[1];
         if (dx * dx + dy * dy < DISCOVER_RADIUS * DISCOVER_RADIUS) {
             m->discovered = 1;
+            M.found = m->at.type + 1;
             OSK_LOGI("ui: discovered %s", m->at.name);
         }
     }
+}
+
+int osk_ui_map_take_found(void) {
+    const int f = M.found;
+    M.found = 0;
+    return f - 1;
 }
 
 u32 osk_ui_map_markers(const OskUiMarker **out) {

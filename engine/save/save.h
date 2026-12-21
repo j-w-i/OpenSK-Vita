@@ -75,6 +75,7 @@ typedef struct OskSaveChunk {
 #define OSK_SAVE_CHUNK_THUMB OSK_FOURCC('T', 'H', 'M', 'B')    /* optional downsampled thumbnail (OskSaveThumbHeader + pixels) */
 #define OSK_SAVE_CHUNK_ACTORS OSK_FOURCC('A', 'C', 'T', 'R')   /* A1: osk_actors_save blob (dead refs, moved actors) */
 #define OSK_SAVE_CHUNK_COMBAT OSK_FOURCC('C', 'M', 'B', 'T')   /* A1: app: player combat state + NPC combatant registry */
+#define OSK_SAVE_CHUNK_MUSIC OSK_FOURCC('M', 'U', 'S', 'C')   /* app: music types scripts asked for (form ids) */
 #define OSK_SAVE_CHUNK_MADE OSK_FOURCC('M', 'A', 'D', 'E')
 #define OSK_SAVE_CHUNK_BOOKS OSK_FOURCC('B', 'O', 'O', 'K') /* app: skill books read */
 #define OSK_SAVE_CHUNK_INVENTORY OSK_FOURCC('I', 'N', 'V', 'T') /* I1: osk_inv_save (player inventory + effects) */

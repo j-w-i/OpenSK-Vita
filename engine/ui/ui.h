@@ -218,6 +218,7 @@ void osk_ui_init(void);
 /* Opens a screen (TITLE at boot, PAUSE on START). OSK_UI_NONE closes every menu. */
 void osk_ui_open(OskUiScreen s);
 OskUiScreen osk_ui_screen(void);
+int osk_ui_take_levelup_opened(void); /* 1 once after the question for a new level opened */
 int osk_ui_over_world(void);            /* a menu over the paused game (not the title screen or its sub-screens) */
 int osk_ui_active(void);                /* any menu open (the game should be paused) */
 OskUiEvent osk_ui_update(const OskInput *in, const OskUiContext *ctx, f32 dt);
@@ -296,6 +297,7 @@ typedef struct OskUiMarker {
 /* place: the interior cell or the world. Lifts the fog of war around the player.
  * Discovers markers within the radius (Skyrim-like: walking near a location reveals it). Cheap (call per frame). */
 void osk_ui_map_update(const f32 player_pos[3], u32 place, int interior);
+int osk_ui_map_take_found(void); /* map marker type (TNAM) of a place discovered since the last call, -1: none */
 u32 osk_ui_map_markers(const OskUiMarker **out);
 const OskUiMarker *osk_ui_map_nearest(const f32 pos[3], u32 world, int discovered_only, f32 *dist);
 void osk_ui_map_discover(u32 ref);

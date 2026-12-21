@@ -40,7 +40,7 @@ typedef struct OskSoundscapeInput {
     u8 in_combat;
     u8 armor_weight;                  /* OSK_FOOT_BARE / LIGHT / HEAVY */
     u8 against_dragon;                /* the player's opponent is a dragon: chooses among the combat tracks */
-    u8 pad;
+    u8 paused;                        /* the game stands still (menu): music and fades go on */
     u32 ground_material;              /* SkyrimHavokMaterial CRC under the feet, 0 = default (dirt) */
     /* Additive Skyrim LE landing & audio fade/ducking inputs (zero-init safe): */
     int landed;                       /* 1 if player landed this frame (OskPlayer.landed) */
@@ -80,8 +80,8 @@ void osk_soundscape_music(u32 form, int add);
 #define OSK_SOUNDSCAPE_SCRIPT_MUSIC 16u
 /* The ones scripts have added and not removed, oldest first: belongs in the save. Returns how many. */
 u32 osk_soundscape_script_music(u32 *forms, u32 cap);
-/* The game's own music events (discovery, level-up, word of power, death), by editor id: one track each. */
-void osk_soundscape_music_event(const char *edid);
+/* The game's own music events (discovery, level-up, word of power, death, skills menu), by editor id. on 0: taken back. */
+void osk_soundscape_music_event(const char *edid, int on);
 int osk_soundscape_in_combat_music(void);
 /* Active acoustic space override (0 = follow cell XCAS automatically) and reverb transition time. */
 void osk_soundscape_set_acoustic_space(u32 aspc_form_id);

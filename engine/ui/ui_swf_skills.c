@@ -607,7 +607,14 @@ static void levelup_focus(void) {
     const SwfVal v = swf_path(W.p, k[s_attribute]);
     swf_call(W.p, "Selection.setFocus", 1, &v);
 }
+static int s_levelup_opened;
+int osk_ui_take_levelup_opened(void) {
+    const int o = s_levelup_opened;
+    s_levelup_opened = 0;
+    return o;
+}
 static void levelup_open(void) {
+    s_levelup_opened = 1;
     SwfVal plat[2] = {swf_num(3), swf_bool(0)};
     s_attribute = 1;
     swfm_call("InitExtensions", 0, NULL);
