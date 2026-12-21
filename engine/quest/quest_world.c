@@ -668,3 +668,9 @@ u32 osk_quest_active_targets(OskQuestSys *qs, OskQuestTarget *out, u32 cap) {
     osk_q_route_budget(~0u);
     return n;
 }
+
+/* Item forms the scripts' own item counts name (what they moved between containers, what somebody wears). */
+void osk_quest_item_forms(OskQuestSys *qs, void (*fn)(u32 form)) {
+    for (u32 i = 0; qs && i < qs->kv_cap; i++)
+        if (qs->kv[i].kind && qs->kv[i].kind != KV_LEGACY) fn(qs->kv[i].a), fn(qs->kv[i].b), fn(qs->kv[i].val);
+}

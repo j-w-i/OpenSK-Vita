@@ -35,6 +35,10 @@ static inline u32 inv_rand(u32 *s) {
 #define INV_PUT(p, v) do { memcpy((p), &(v), sizeof(v)); (p) += sizeof(v); } while (0)
 #define INV_GET(p, v) do { memcpy(&(v), (p), sizeof(v)); (p) += sizeof(v); } while (0)
 
+void inv_loot_forms(void (*fn)(u32 form)); /* every form in the containers / lying about */
+void inv_drops_forms(void (*fn)(u32 form));
+void inv_items_changed(u32 form);          /* the item cache forgets it */
+
 /* extra data (extra_data.c): the id of a stack's entry is in its spare bits, 0 = none */
 static inline u32 inv_xid(const OskInvStack *s) { return s->pad | ((u32)s->flags >> 12) << 8; }
 static inline void inv_set_xid(OskInvStack *s, u32 id) {

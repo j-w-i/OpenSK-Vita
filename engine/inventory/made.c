@@ -2,6 +2,8 @@
 #include "inventory/inventory.h"
 #include "inventory/inv_internal.h"
 
+#include "core/log.h"
+
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -23,10 +25,29 @@ u32 osk_item_base(u32 form) {
     const OskMadeItem *m = osk_item_made(form);
     return m ? m->base : form;
 }
+static u8 s_had[OSK_MADE_MAX];
+static void (*s_uses_fn)(void (*fn)(u32 form));
+void osk_items_set_uses(void (*uses)(void (*fn)(u32 form))) { s_uses_fn = uses; }
+static void had(u32 form) {
+    if (form >= OSK_FORM_MADE && form - OSK_FORM_MADE < OSK_MADE_MAX) s_had[form - OSK_FORM_MADE] = 1;
+}
 u32 osk_items_make(const OskMadeItem *m) {
     for (u32 i = 0; i < M.n; i++)
         if (!memcmp(&M.m[i], m, sizeof *m)) return OSK_FORM_MADE + i;
-    if (M.n >= OSK_MADE_MAX) return 0;
+    if (M.n >= OSK_MADE_MAX) { /* what nobody has any more (drunk, sold and gone) makes room: base 0 = free */
+        memset(s_had, 0, sizeof s_had);
+        const OskInventory *pl = osk_inv_player();
+        for (u32 i = 0; i < pl->n; i++) had(pl->s[i].form);
+        inv_loot_forms(had);
+        inv_drops_forms(had);
+        if (s_uses_fn) s_uses_fn(had);
+        for (u32 i = 0; i < OSK_MADE_MAX; i++)
+            if (!s_had[i]) memset(&M.m[i], 0, sizeof M.m[i]);
+        for (u32 i = 0; i < OSK_MADE_MAX; i++)
+            if (!M.m[i].base) return M.m[i] = *m, inv_items_changed(OSK_FORM_MADE + i), OSK_FORM_MADE + i;
+        OSK_LOGW("items: %u made things, no room for another", OSK_MADE_MAX);
+        return 0;
+    }
     M.m[M.n] = *m;
     return OSK_FORM_MADE + M.n++;
 }

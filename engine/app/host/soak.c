@@ -209,7 +209,7 @@ static void save_and_load(const OskAppFrame *F) {
     }
     K.loads++;
     const OskInput in = {0};
-    F = osk_app_frame(&in, 1.f / 30.f);
+    for (int k = 0; k < 20; k++) F = osk_app_frame(&in, 1.f / 30.f); /* people come back a few a frame */
     live_take(&K.now, F);
     printf("soak: load %u at t=%.0f, %u bytes, transition %u, %u actors\n", K.loads, K.clock, n, trans, K.was.nactors);
     if (!trans && live_compare(&K.was, &K.now)) K.differ++;

@@ -10,6 +10,7 @@
 #include <osk/records.h>
 #include <osk/records_ext.h>
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "core/log.h"
@@ -241,11 +242,12 @@ u32 osk_loot_resolve_npc(u32 npc, u32 seed, u32 level, OskInventory *out) {
  * The stacks of all containers share one pool: a container starts with CONT_START of them, gives back what its contents
  * do not need, and gets more while things are put in (a merchant's chest can roll over 80 stacks, most have 5). Spans
  * move when the pool is packed, so a stack's address is good only until the next thing is added somewhere. */
-#define CONT_POOL (OSK_CONT_MAX * 48u)
+#define CONT_POOL 16384u
 #define CONT_START 48u
 typedef struct ContSlot {
     u32 ref, base;
-    u8 kind, modified, used, pad;
+    u8 kind, modified, used;
+    u8 safe;             /* a container that never fills up again by itself (CONT, no "respawns"): where people keep things */
     u32 lru;
     u32 level, zone;     /* rolled for */
     u32 off;             /* inv.s = C.st + off, inv.cap stacks */
@@ -255,7 +257,9 @@ typedef struct ContSlot {
 static struct {
     ContSlot s[OSK_CONT_MAX];
     OskInvStack st[CONT_POOL];
+    u32 ref[OSK_CONT_MAX]; /* s[].ref, 0 = free: what a search runs over */
     u32 clock, top;      /* st[top..] is free */
+    u8 told;
 } C;
 
 u32 inv_loot_bytes(void) { return (u32)sizeof C; }
@@ -266,6 +270,7 @@ static void free_slot(ContSlot *s) {
         if (s->off + s->inv.cap == C.top) C.top = s->off;
     }
     memset(s, 0, sizeof *s);
+    C.ref[s - C.s] = 0;
 }
 void inv_loot_reset(void) {
     for (u32 i = 0; i < OSK_CONT_MAX; i++) free_slot(&C.s[i]);
@@ -273,8 +278,8 @@ void inv_loot_reset(void) {
 }
 
 static ContSlot *find(u32 ref) {
-    for (u32 i = 0; i < OSK_CONT_MAX; i++)
-        if (C.s[i].used && C.s[i].ref == ref) return &C.s[i];
+    for (u32 i = 0; ref && i < OSK_CONT_MAX; i++)
+        if (C.ref[i] == ref) return &C.s[i];
     return NULL;
 }
 
@@ -284,31 +289,40 @@ static int slot_has_quest(const ContSlot *s) {
     return 0;
 }
 
-/* The container to give up for another one, never `keep`: an untouched one, an empty one, one without quest items. */
+/* The container to give up for another one, never `keep`: the first of these, the longest untouched among equals: one the
+ * player changed nothing in, a corpse, a container that fills up again in time anyway (the empty before the others), then
+ * those people keep things in, with quest items last. */
+static u32 worth(const ContSlot *s) {
+    if (!s->modified) return 0;
+    const u32 full = s->inv.n != 0;
+    return (slot_has_quest(s) ? 8u : 0u) + (s->safe ? 5u : s->kind == OSK_CONT_KIND_CONTAINER ? 2u : 1u) + 2u * full;
+}
 static ContSlot *victim(const ContSlot *keep) {
-    ContSlot *untouched = NULL, *empty_mod = NULL, *old_nonquest = NULL, *oldest = NULL;
+    ContSlot *best = NULL;
+    u32 bw = 0;
     for (u32 i = 0; i < OSK_CONT_MAX; i++) {
         ContSlot *s = &C.s[i];
         if (!s->used || s == keep) continue;
-        if (!s->modified && (!untouched || s->lru < untouched->lru)) untouched = s;
-        if (s->modified && s->inv.n == 0 && (!empty_mod || s->lru < empty_mod->lru)) empty_mod = s;
-        if (s->modified && !slot_has_quest(s) && (!old_nonquest || s->lru < old_nonquest->lru)) old_nonquest = s;
-        if (!oldest || s->lru < oldest->lru) oldest = s;
+        const u32 w = worth(s);
+        if (!best || w < bw || (w == bw && s->lru < best->lru)) best = s, bw = w;
     }
-    if (untouched) return untouched;
-    if (empty_mod) return empty_mod;
-    if (old_nonquest) return old_nonquest;
-    return oldest;
+    if (bw && !C.told) C.told = 1, OSK_LOGW("items: the container store is full: changed containers are forgotten");
+    return best;
 }
 
-static void pack(void) { /* spans together, in the order they are in */
-    u32 at = 0;
-    for (u32 from = 0;;) {
-        ContSlot *s = NULL;
-        for (u32 i = 0; i < OSK_CONT_MAX; i++)
-            if (C.s[i].used && C.s[i].inv.cap && C.s[i].off >= from && (!s || C.s[i].off < s->off)) s = &C.s[i];
-        if (!s) break;
-        from = s->off + s->inv.cap;
+static int by_off(const void *a, const void *b) {
+    const u32 x = C.s[*(const u16 *)a].off, y = C.s[*(const u16 *)b].off;
+    return x < y ? -1 : x > y;
+}
+static void pack(const ContSlot *keep, int tight) { /* spans together, in the order they are in; tight: without their spare stacks */
+    static u16 order[OSK_CONT_MAX];
+    u32 at = 0, n = 0;
+    for (u32 i = 0; i < OSK_CONT_MAX; i++)
+        if (C.s[i].used && C.s[i].inv.cap) order[n++] = (u16)i;
+    qsort(order, n, sizeof *order, by_off);
+    for (u32 k = 0; k < n; k++) {
+        ContSlot *s = &C.s[order[k]];
+        if (tight && s != keep) s->inv.cap = s->inv.n;
         if (s->off != at) {
             memmove(&C.st[at], s->inv.s, s->inv.n * sizeof(OskInvStack));
             s->off = at, s->inv.s = &C.st[at];
@@ -319,12 +333,13 @@ static void pack(void) { /* spans together, in the order they are in */
 }
 static int make_room(u32 n, const ContSlot *keep) {
     if (CONT_POOL - C.top >= n) return 1;
-    pack();
+    pack(keep, 0);
+    if (CONT_POOL - C.top < n) pack(keep, 1);
     while (CONT_POOL - C.top < n) {
         ContSlot *v = victim(keep);
         if (!v) return 0;
         free_slot(v);
-        pack();
+        pack(keep, 0);
     }
     return 1;
 }
@@ -346,6 +361,10 @@ int inv_loot_grow(OskInventory *inv) {
     return 1;
 }
 
+static u8 safe_cont(u32 base, u32 kind) {
+    OskRecCont c;
+    return kind == OSK_CONT_KIND_CONTAINER && inv_tab(INV_TAB_CONT) && osk_rec_lookup_row(inv_tab(INV_TAB_CONT), base, &c, sizeof c) && !(c.flags & 2u);
+}
 static ContSlot *new_slot(u32 cap) {
     ContSlot *s = NULL;
     for (u32 i = 0; i < OSK_CONT_MAX && !s; i++)
@@ -371,9 +390,10 @@ OskInventory *osk_loot_open_zone(u32 ref, u32 base, u32 kind, u32 level, u32 zon
     if (!s) {
         s = new_slot(CONT_START);
         if (!s) return NULL; /* (does not happen: containers are given up for it) */
-        s->ref = ref;
+        C.ref[s - C.s] = s->ref = ref;
         s->base = base;
         s->kind = (u8)kind;
+        s->safe = safe_cont(base, kind);
         u32 seed = inv_merchant_begin(ref, osk_loot_seed(ref));
         u32 lv = osk_zone_level_form(zone, level ? level : osk_loot_level());
         OskLootPerson who;
@@ -431,6 +451,11 @@ u32 osk_loot_unlist(void) {
     return n + inv_drops_unlist();
 }
 
+void inv_loot_forms(void (*fn)(u32 form)) {
+    for (u32 i = 0; i < OSK_CONT_MAX; i++)
+        for (u32 k = 0; C.s[i].used && k < C.s[i].inv.n; k++) fn(C.s[i].inv.s[k].form);
+}
+
 #define LOOT_MAGIC OSK_FOURCC('O', 'S', 'L', 'T')
 u32 osk_loot_save(void *dst, u32 cap) {
     u8 *p = (u8 *)dst, *end = p + cap;
@@ -480,7 +505,8 @@ OskResult osk_loot_load(const void *src, u32 size) {
         p += hs;
         ContSlot *s = new_slot(h[3]);
         if (!s) return OSK_ERR_FORMAT; /* (they were counted) */
-        s->ref = h[0], s->base = h[1], s->kind = (u8)h[2], s->level = h[4], s->zone = h[5];
+        C.ref[s - C.s] = s->ref = h[0], s->base = h[1], s->kind = (u8)h[2], s->level = h[4], s->zone = h[5];
+        s->safe = safe_cont(h[1], h[2]);
         s->modified = 1;
         memcpy(s->inv.s, p, h[3] * sizeof(OskInvStack));
         p += h[3] * sizeof(OskInvStack);
