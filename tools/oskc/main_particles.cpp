@@ -10,6 +10,7 @@
 // Event FX (furniture in use, traps, collapses, animated doors, spells; kEventFx) are left out unless --keep-event-fx.
 // Writes next to --out: particles_report.txt, particles_dump.txt, particles_textures_needed.txt (for osk-tex --list).
 #include "plugin_list.h"
+#include "behavior_rest.h"
 #include "bsa.h"
 #include "cell_build.h"
 #include "esm_reader.h"
@@ -63,6 +64,7 @@ int main(int argc, char **argv) {
     std::string menu_list; // only these models, for the menus (menu_particles.osk)
     std::vector<std::string> extra_meshes;
     std::string magic_out; // --magic-art LIST: every magic effect's art models (issue #4), written to LIST for osk-mesh
+    std::string fx_list;   // --fx-states LIST: osk-fxstates --models
     std::set<std::string> magic_art; // ... the ones that came from it (many are meshes only: no warning)
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
@@ -74,11 +76,12 @@ int main(int argc, char **argv) {
         else if (a == "--menu" && i + 1 < argc) menu_list = argv[++i];
         else if (a == "--keep-event-fx") keep_event_fx = true;
         else if (a == "--magic-art" && i + 1 < argc) magic_out = argv[++i];
+        else if (a == "--fx-states" && i + 1 < argc) fx_list = argv[++i];
         else {
             std::fprintf(stderr,
                          "usage: osk-particles --data <Skyrim Data dir> [--out particles.osk] [--plugins a,b] [--mesh m.nif]...\n"
                          "                     [--only-meshes list.txt] [--keep-event-fx] [--menu list.txt]\n"
-                         "                     [--magic-art models_out.txt]\n");
+                         "                     [--magic-art models_out.txt] [--fx-states states.txt]\n");
             return a == "-h" || a == "--help" ? 0 : 2;
         }
     }
@@ -152,6 +155,10 @@ int main(int argc, char **argv) {
         std::string err;
         NifFile nif;
     };
+    BsaSet graphs; // the behaviour graphs: which of a model's animations is its rest (behavior_rest.h)
+    if (!graphs.open_data_dir(data_dir, {"Animations"}, &err)) std::fprintf(stderr, "warning: %s (resting effects are guessed)\n", err.c_str());
+    BehaviorRest rest([&](const std::string &p, std::vector<u8> &b) { std::string e; return graphs.find(p) && graphs.extract(p, b, &e); });
+    bool played = false; // models the game starts itself (--mesh, --magic): they play, they don't rest
     std::map<std::string, Parsed> cache;
     auto parse = [&](const std::string &model) -> const Parsed & {
         auto it = cache.find(model);
@@ -161,6 +168,7 @@ int main(int argc, char **argv) {
         if (!bsa.extract(model, bytes, &p.err)) return p;
         NifParseOptions po;
         po.particles = true;
+        if (!played) po.sequences = rest.of(model, bytes);
         p.ok = nif_parse(bytes.data(), bytes.size(), po, p.nif, p.err);
         if (std::getenv("OSK_PSYS_DEBUG")) {
             std::fprintf(stderr, "[dbg] %s ok=%d psys=%zu value_nodes=%zu err=%s\n", model.c_str(), (int)p.ok, p.nif.psys.size(),
@@ -319,11 +327,63 @@ int main(int argc, char **argv) {
         std::printf("osk-particles: %zu magic effect models -> %s\n", art.size(), magic_out.c_str());
     }
     keep_event_fx = true; // --mesh is explicit (magic FX, tests): never filtered
+    played = true;
     for (std::string m : extra_meshes) {
         m = norm_path(m);
         if (m.compare(0, 7, "meshes/") != 0) m = "meshes/" + m;
+        cache.erase(m);
         mesh_has.erase(m); // a world model met above was judged with the event filter on: judge it again
         if (!build_set(m) && menu_list.empty() && !magic_art.count(m)) std::fprintf(stderr, "warning: --mesh %s has no convertible particle system\n", m.c_str());
+    }
+
+    if (!fx_list.empty()) { // what the states of a behaviour graph add (osk/fx_states.h): under the keys osk-fxstates gave them
+        FILE *f = std::fopen(fx_list.c_str(), "rb");
+        if (!f) { std::fprintf(stderr, "error: cannot read %s\n", fx_list.c_str()); return 1; }
+        char line[4096];
+        size_t n = 0;
+        while (std::fgets(line, sizeof line, f)) {
+            line[std::strcspn(line, "\r\n")] = 0;
+            std::vector<std::string> c(1);
+            for (const char *p = line; *p; p++)
+                if (*p == '\t') c.emplace_back();
+                else c.back() += *p;
+            std::vector<u8> bytes;
+            if (c.size() != 4 || !bsa.extract(c[1], bytes, &err)) continue;
+            auto systems = [&](const std::string &names) {
+                NifParseOptions po;
+                po.particles = true;
+                po.sequences.emplace_back();
+                for (char ch : names)
+                    if (ch == '|') po.sequences.emplace_back();
+                    else po.sequences.back() += ch;
+                NifFile nif;
+                std::string why;
+                SetOut r;
+                if (!nif_parse(bytes.data(), bytes.size(), po, nif, why)) return r;
+                for (const NifParticleSystem &ps : nif.psys) {
+                    PsysEmitterOut eo;
+                    if (!psys_convert(ps, kIdentity, false, eo, why, st)) continue;
+                    r.emitters.push_back(std::move(eo));
+                    r.sources.push_back(c[1] + ":" + ps.name);
+                }
+                return r;
+            };
+            SetOut now = systems(c[2]), so;
+            const SetOut before = c[3] == "-" ? SetOut() : systems(c[3]);
+            so.mesh = c[0];
+            for (size_t i = 0; i < now.emitters.size(); i++) {
+                bool same = false;
+                for (const PsysEmitterOut &b : before.emitters) same |= psys_same(now.emitters[i], b);
+                if (same) continue;
+                so.emitters.push_back(std::move(now.emitters[i]));
+                so.sources.push_back(now.sources[i]);
+            }
+            if (so.emitters.empty()) continue;
+            sets[c[0]] = std::move(so);
+            n++;
+        }
+        std::fclose(f);
+        std::printf("osk-particles: %zu effect states\n", n);
     }
 
     // ---- write ----

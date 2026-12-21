@@ -77,8 +77,8 @@ OPTIONAL_STAGES = ["pvs"]
 #   Skyforge, smelters, tanning racks, wall shackles; scripts/build_furniture_fix.sh patches a data folder without them).
 #   env v2 (skyfx.osk: the weathers' sky models, auroras and Sovngarde's sky, and the rain / snow textures).
 #   collision v5 / doors v5 / physics v5 (convex shapes: a hull of n points has at most 2n - 4 triangles; an altar had 12,444).
-STAGE_FORMAT = {"env": 2, "records": 10, "scripts": 3, "doors": 5, "questai": 5, "actors": 7, "player": 4, "meshes": 4, "world": 3,
-                "world2": 3, "lodblk": 2, "anims": 4, "collision": 5, "effects": 4, "ui": 3, "audio": 4, "voices": 3,
+STAGE_FORMAT = {"env": 2, "records": 10, "scripts": 3, "doors": 5, "questai": 5, "actors": 7, "player": 4, "meshes": 5, "world": 3,
+                "world2": 3, "lodblk": 2, "anims": 4, "collision": 5, "effects": 5, "ui": 3, "audio": 4, "voices": 3,
                 "occmesh": 2, "physics": 5}
 
 
@@ -209,7 +209,7 @@ def stage_outs(s, extra_voices=True):
         "chargen": "chargen.osk chargen_tex.osk",
         "audio": "sounds.osk music.osk voices.osk soundscape.osk",
         "doors": "doors.osk",
-        "effects": "emittance.osk snow.osk snow_tex.osk effpal.osk particles.osk particles_tex.osk magicfx.osk magicfx_tex.osk",
+        "effects": "emittance.osk snow.osk snow_tex.osk effpal.osk particles.osk particles_tex.osk magicfx.osk magicfx_tex.osk fxstates.osk fxstates_tex.osk",
         "worldmap": "worldmap.osk",
         "lodsnow": "lodsnow.osk",
         "occmesh": "occmesh.osk",
@@ -677,8 +677,13 @@ class Converter:
         fx = ["magic/magdragonfire01.nif", "magic/magdragonfrost01.nif", "effects/impacteffects/fxdragonfireimpact.nif", "effects/fxfire01new.nif",
               "effects/impacteffects/bloodsprayimpact01.nif", "effects/impacteffects/bloodsprayalduinimpact.nif",
               "effects/impacteffects/bloodspraylargeimpact01.nif", "effects/bloodspraydecap01.nif"]
+        # what forges, barriers and standing stones look like while something happens to them (shared/include/osk/fx_states.h)
+        variants = ["--variants", self.o("mesh_variants.txt")] if os.path.isfile(self.o("mesh_variants.txt")) else []
+        self.run(self.t("osk-fxstates"), "--data", D, "--out", self.o("fxstates.osk.tmp"), "--models", S + "/fxstates.txt",
+                 "--tex-list", S + "/fxstates_tex.txt", *variants, *self.th)
+        self.publish("fxstates.osk")
         self.run(self.t("osk-particles"), "--data", D, "--out", self.o("particles.osk.tmp"), "--magic-art",
-                 S + "/magic_models.txt", *[a for m in fx for a in ("--mesh", m)])
+                 S + "/magic_models.txt", "--fx-states", S + "/fxstates.txt", *[a for m in fx for a in ("--mesh", m)])
         self.publish("particles.osk")
         if not os.path.isfile(self.o("particles_textures_needed.txt")):
             self.echo("osk-particles wrote no texture list")
@@ -690,7 +695,7 @@ class Converter:
         self.write_lines(S + "/magicfx.txt", self.read_lines(S + "/magic_models.txt") + ["meshes/" + m for m in fx])
         M = S + "/magicfx"
         os.makedirs(M, exist_ok=True)
-        self.run(self.t("osk-mesh"), "--outdir", M, "--data", D, "--list", S + "/magicfx.txt", "--out",
+        self.run(self.t("osk-mesh"), "--played", "--outdir", M, "--data", D, "--list", S + "/magicfx.txt", "--out",
                  self.o("magicfx.osk.tmp"), *self.th)
         with open(M + "/tex_new.raw", "wb") as f:
             self.run(sys.executable, "-I", "-X", "utf8", ROOT + "/scripts/pak_missing.py", M + "/textures_referenced.txt",
@@ -700,6 +705,13 @@ class Converter:
                  self.o("magicfx_tex.osk.tmp"), *self.th)
         self.publish("magicfx.osk")
         self.publish("magicfx_tex.osk")
+        with open(S + "/fx_new.raw", "wb") as f:
+            self.run(sys.executable, "-I", "-X", "utf8", ROOT + "/scripts/pak_missing.py", S + "/fxstates_tex.txt",
+                     self.o("textures.osk"), self.o("particles_tex.osk"), self.o("magicfx_tex.osk"), stdout=f)
+        self.write_lines(S + "/fx_new.txt", self.read_lines(S + "/fx_new.raw"))
+        self.run(self.t("osk-tex"), "--outdir", S, "--data", D, "--list", S + "/fx_new.txt", "--out",
+                 self.o("fxstates_tex.osk.tmp"), *self.th)
+        self.publish("fxstates_tex.osk")
         self.rmtree(S)
 
     def stage_ui(self):

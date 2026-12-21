@@ -38,6 +38,9 @@ struct PsysBuildStats {
 bool psys_convert(const NifParticleSystem &ps, const f32 place[12], bool addon, PsysEmitterOut &out, std::string &why,
                   PsysBuildStats &st);
 
+// Whether two converted systems look the same.
+bool psys_same(const PsysEmitterOut &a, const PsysEmitterOut &b);
+
 // Human-readable one-line summary of an emitter (dump file).
 std::string psys_describe(const OskPsysEmitter &e, const OskMaterial &m);
 

@@ -141,6 +141,7 @@ private:
         int prio = 0;
     };
     std::map<s32, std::vector<SeqBind>> seq_binds_;
+    bool rest_found_ = false; // the file has one of NifParseOptions::sequences
 
     static int seq_priority(const std::string &lname) {
         if (lname == "idle") return 100;
@@ -191,6 +192,12 @@ private:
         auto it = seq_binds_.find(c);
         if (it == seq_binds_.end() || it->second.empty()) return nullptr;
         const auto &v = it->second;
+        if (rest_found_) { // known: a zero there is meant (the flames of a forge nobody works at)
+            for (const std::string &q : opt_.sequences)
+                for (const SeqBind &b : v)
+                    if (strcasecmp(b.name.c_str(), q.c_str()) == 0) return &b;
+            return nullptr;
+        }
         const SeqBind *best = &v[0];
         if (!prefer_nonzero_float) return best;
         if (best->interp >= 0 && float_interp_peak(best->interp) > 1e-4f) return best;
@@ -251,6 +258,7 @@ private:
                 std::string lname = sb.name;
                 for (char &ch : lname) ch = (char)std::tolower((unsigned char)ch);
                 sb.prio = seq_priority(lname);
+                for (const std::string &q : opt_.sequences) rest_found_ |= strcasecmp(lname.c_str(), q.c_str()) == 0;
                 u32 n = r.u32_();
                 if (n > 4096) continue;
                 r.u32_();  // array grow by

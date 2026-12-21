@@ -2,9 +2,10 @@
 // followed by conversion of the referenced texture closure into textures.osk.
 //   osk-mesh [--data DIR | --bsa a.bsa ...] [--list meshes_needed.txt]... [--prefix p]... [--all]
 //            [--out meshes.osk] [--report PREFIX] [--threads N] [--no-optimize]
-//            [--tangents auto|computed|source] [--skinned-node-pose] [--node-pose-list file] [--no-lod] [--lod-levels N] [--lod-blocks] [--no-lod-cell-ranges] [--no-weld] [--overdraw] [--no-matanim]
+//            [--tangents auto|computed|source] [--skinned-node-pose] [--node-pose-list file] [--no-lod] [--lod-levels N] [--lod-blocks] [--no-lod-cell-ranges] [--no-weld] [--overdraw] [--no-matanim] [--played]
 //            [--textures [--tex-out textures.osk] [--tex-list textures_needed.txt]... [--tex-bsa t.bsa]...]
 // Defaults: Skyrim LE Data dir, outputs in ~/OpenSK-Vita-data/.
+#include "behavior_rest.h"
 #include "bsa.h"
 #include "hkx.h"
 #include "hkx_bsa.h"
@@ -75,6 +76,7 @@ static bool load_pose(const std::string &archive, const std::string &skeleton, c
 }
 
 int main(int argc, char **argv) {
+    bool played = false;
     std::string data = default_skyrim_data_dir(), outdir = default_out_dir();
     std::string out, report, tex_out;
     oskv::Variants variants;
@@ -104,6 +106,7 @@ int main(int argc, char **argv) {
         else if (a == "--threads") threads = std::max(1, std::atoi(next().c_str()));
         else if (a == "--no-optimize") opt.optimize = false;
         else if (a == "--no-lod") opt.lod_levels = 0;                                    // T-E6
+        else if (a == "--played") played = true; // models the game starts itself (spell art): what they do, not how they rest
         else if (a == "--no-matanim") opt.matanim = false;                               // T-FXANIM
         else if (a == "--no-subsurface") opt.skin_subsurface = false;                    // T-CHARS2 [v1.8]
         else if (a == "--layer-parallax") opt.layer_parallax = true;                     // C6 [v1.11], opt-in
@@ -203,6 +206,9 @@ int main(int argc, char **argv) {
         u64 src = 0;
         MeshResult res;
     };
+    BsaSet graphs; // the behaviour graphs: which of a model's animations is its rest (behavior_rest.h)
+    if (!graphs.open_data_dir(data, {"Animations"}, &err)) std::fprintf(stderr, "warning: %s (resting effects are guessed)\n", err.c_str());
+    BehaviorRest rest([&](const std::string &p, std::vector<u8> &b) { std::string e; return graphs.find(p) && graphs.extract(p, b, &e); });
     const size_t kChunk = 512;
     for (size_t c0 = 0; c0 < paths.size(); c0 += kChunk) {
         size_t cn = std::min(kChunk, paths.size() - c0);
@@ -222,6 +228,7 @@ int main(int argc, char **argv) {
             std::vector<u8> d;
             if (!set.extract(model, d, &it.err)) return;
             it.src = d.size();
+            if (!played) iopt.sequences = rest.of(model, d);
             it.ok = convert_nif(d.data(), d.size(), model, iopt, it.res, it.err);
             if (it.ok) {
                 std::string v = validate_oskm(it.res.payload.data(), it.res.payload.size());

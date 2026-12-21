@@ -30,6 +30,8 @@ int osk_art_has(u64 model);
 OskArtId osk_art_start(u64 model, const f32 world[12], f32 life, const OskArtTime *time);
 void osk_art_move(OskArtId id, const f32 world[12]);
 void osk_art_stop(OskArtId id);
+void osk_art_set_age(OskArtId id, f32 age); /* what it has played already */
+int osk_art_drawn(OskArtId id); /* its mesh can be drawn (or it has none) */
 int osk_art_alive(OskArtId id); /* until it stopped (its particles and mesh may still show) */
 /* Once a frame (paused: not called) */
 void osk_art_frame(f32 dt);

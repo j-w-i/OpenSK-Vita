@@ -5,6 +5,7 @@
 #include "app/imod.h"
 #include "app/arrows.h"
 #include "app/fx_art.h"
+#include "app/fx_states.h"
 #include "app/strike_sounds.h"
 #include "app/mover_shadows.h"
 #include "app/app_magic.h" /* M1 */
@@ -2266,6 +2267,8 @@ static void menu_particles_init(void) {
 static void particles_init_from_pak(void) {
     OskPak *pak = NULL;
     const OskPakEntry *e = osk_assets_find(osk_path_key(OSK_PSYS_KEY_PATH), &pak);
+    osk_fx_states_init();
+    osk_particles_set_enable_query(osk_fx_states_particles);
     if (!e) { OSK_LOGI("app: no particles.osk, NIF particle systems off"); return; }
     s32 sw = particles_switch();
     if (sw == 0) { OSK_LOGI("app: particles off (particles.txt 0)"); return; }
@@ -4670,6 +4673,13 @@ static void cb_actor_event(void *user, u32 ref, const char *e, const f32 pos[3])
         cb_named_sound(snd, at);
         return;
     }
+    { /* what it works at does its part: the forge flames up at the bellows, sparks fly under the hammer */
+        const u32 at = osk_actors_works_at(ref);
+#ifdef OSK_HOST
+        if (getenv("OSK_EVENT_TRACE") && at) OSK_LOGI("event: %08x works at %08x: %s", (unsigned)ref, (unsigned)at, e);
+#endif
+        if (at && osk_fx_states_event(at, e) > 0.f) return;
+    }
     { /* issue #4: a dragon's shout (its words, from the dialogue's VoicePowers lines) and the bite in its tower clip */
         const int k = cb_cap(ref);
         if (k >= 0 && CB.cap_dragon[k]) {
@@ -4994,6 +5004,7 @@ static void fxe_frame_update(f32 dt, const OskFrameView *v) {
             b->fx = 0;
         }
     }
+    osk_fx_states_frame(dt, v);
     osk_art_frame(dt);
 }
 
@@ -9747,7 +9758,8 @@ static int prop_anim_play(u32 ref, f32 known, const char *s) {
     f32 sec = 0.f;
     if (cell && s_prop_fns.play && (s_prop_fns.play == app_prop_world_play || !(base && ui_row("DRAN", base, &da, sizeof da))))
         sec = s_prop_fns.play(s_prop_fns.user, ref, base, cell, idx, p->anim), p->hooked = sec > 0.f;
-    p->seconds = sec > 0.f ? sec : known > 0.f ? known : PROP_ANIM_S;
+    const f32 look = osk_fx_states_event(ref, p->anim); /* what one sees of it without anything moving */
+    p->seconds = sec > 0.f ? sec : known > 0.f ? known : look > 0.f ? look : PROP_ANIM_S;
     if (nl && nl[1]) prop_event(p, nl + 1, (u32)strlen(nl + 1));
     return (int)(p->seconds * 1000.f) + 1;
 }
@@ -9948,6 +9960,7 @@ static void prop_anims_reset(void) {
 static void script_state_reset(void) { /* a new game or a loaded one: nothing waits for an answer any more */
     prop_anims_reset();
     wprops_reset();
+    osk_fx_states_reset();
     memset(s_motion, 0, sizeof s_motion);
     memset(s_bumped, 0, sizeof s_bumped);
     memset(s_moves, 0, sizeof s_moves);
@@ -12356,8 +12369,9 @@ OskResult osk_app_init(const OskAppConfig *cfg) {
         }
 #endif
         /* + issue #4: the mesh parts of the game's effect models (spell art, dragon breath cones) and their textures */
-        static const char *const kPtc[] = {"particles.osk", "particles_tex.osk", "magicfx.osk", "magicfx_tex.osk"};
-        for (u32 k = 0; k < 4; k++) {
+        static const char *const kPtc[] = {"particles.osk", "particles_tex.osk", "magicfx.osk", "magicfx_tex.osk",
+                                           "fxstates.osk", "fxstates_tex.osk"}; /* what forges, barriers, stones do (app/fx_states.h) */
+        for (u32 k = 0; k < OSK_ARRAY_COUNT(kPtc); k++) {
             snprintf(path, sizeof path, "%s%s", dir, kPtc[k]);
             OskFile probe;
             if (osk_file_open(&probe, path) != OSK_OK) continue;
@@ -15106,6 +15120,7 @@ void osk_app_shutdown(void) {
     osk_rec_shared_reset();
     ui_data_reset();
     osk_particles_menu_shutdown();
+    osk_fx_states_shutdown();
     osk_particles_shutdown(); /* T-PARTICLES: material meshes released before the residency manager */
     free(s_ptc_payload);
     s_ptc_payload = NULL;
@@ -15483,6 +15498,13 @@ u32 osk_app_save_state(void *buf, u32 cap, const OskSaveMeta *meta_in, OskAppSav
         osk_save_put(&w, OSK_SAVE_CHUNK_MOUNT, OSK_MOUNT_SAVE_VERSION, &ms, (u32)sizeof ms);
     }
     SAVE_LAP(7);
+    {
+        u32 room = 0;
+        const u32 need = osk_fx_states_save(NULL, 0);
+        u8 *dst = need ? osk_save_begin(&w, OSK_SAVE_CHUNK_FXST, 1, &room) : NULL;
+        if (dst) osk_save_end(&w, room >= need ? osk_fx_states_save(dst, room) : 0);
+        if (need && (!dst || room < need)) w.overflow = 1;
+    }
     wsta_save(&w); /* WSTA: gates, pillars, what glides; the summoned creature; the seat */
     SAVE_LAP(8);
     if (extra) extra(user, &w);

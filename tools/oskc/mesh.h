@@ -35,6 +35,9 @@ struct MeshOptions {
     bool bake_skinned = true;
     std::map<std::string, std::array<f32, 12>> pose; // nodes' places from an animation (books: open), baked in
     std::map<std::string, bool> shown;   // what that animation shows and hides (NifParseOptions::shown)
+    std::vector<std::string> sequences;  // NifParseOptions::sequences
+    std::vector<std::string> state_of;   // not empty: a state's model (osk/fx_states.h): what `sequences` make look otherwise
+                                         // than these do, alone; the whole model when something seen at rest changes
     bool skinned_node_pose = false;  // bake with the NIF node pose instead of the bind pose (banners; --node-pose-list)
     // T-E6 vertex work (SGX543: vertex and fragment work do not overlap; cost ~ transformed vertices):
     bool weld = true;        // merge byte-identical vertices before the vertex-cache pass (lossless)
@@ -127,6 +130,7 @@ struct MeshResult {
     std::set<std::string> textures;  // normalised texture paths referenced by materials
     std::vector<OskMaterial> materials;
     std::vector<u8> sub_scabbard;    // per submesh: 1 = made of a weapon's Scb* shapes
+    bool state_whole = false;        // MeshOptions::state_of: all shapes are in it
     MeshStats stats;
 };
 

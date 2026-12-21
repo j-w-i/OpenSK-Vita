@@ -240,6 +240,8 @@ typedef struct OskActorInfo {
                                 16 flying to a perch, 17 on a perch (rooftop / word wall) */
 } OskActorInfo;
 int osk_actors_debug_info(u32 i, OskActorInfo *out);
+/* The furniture a loaded actor sits, lies or works at (getting on and off it too), 0 = none. */
+u32 osk_actors_works_at(u32 ref_id);
 
 /* Schedule state of a scheduled actor (loaded or not). Returns 0 when ref has no schedule. */
 typedef struct OskActorSimInfo {

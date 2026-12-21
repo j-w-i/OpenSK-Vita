@@ -264,6 +264,8 @@ struct NifParseOptions {
     bool moving_nearest = false; // NifGeom::moving / NifFile::moving: the nearest of `moving` above, not the topmost (parts
                                  // that move on parts that move: a bear trap's hinges on its jaws)
     bool particles = false;   // T-PARTICLES: fill NifFile::psys / value_nodes (also keeps emitter-mesh shapes)
+    std::vector<std::string> sequences; // the sequences a placed model rests in (behavior_rest.h): its controllers take
+                                        // their curves from these alone; none, or none of the file's = the best guess by name
 };
 
 struct NifFile {

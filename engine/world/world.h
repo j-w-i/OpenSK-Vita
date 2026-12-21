@@ -468,6 +468,9 @@ int osk_world_enable_gen_gate(void);
 u32 osk_world_enable_eval_count(void);
 /* 1 when the ref (cell id, OskCellRef index) is currently enabled (enable parents + state callback applied). */
 int osk_world_ref_enabled(u32 cell_id, u32 ref_index);
+/* Leaves the mesh of a loaded reference out of the picture (on = 1), for who draws it another way; it stays solid and
+ * enabled. 0 = it is not loaded, or no room. The caller takes it back (on = 0), also when its cell has gone. */
+int osk_world_ref_hide(u32 form, int on);
 /* T-INTROVIS: refs a script moved (quest tethered carts, MoveTo props) are drawn at the given transform instead of their
  * placement (rot = REFR Euler radians, the placement's scale is kept). Replaces the list (max 16); call every frame
  * while it is not empty, with count 0 to clear. Only persistent refs of the open worldspace are found. */

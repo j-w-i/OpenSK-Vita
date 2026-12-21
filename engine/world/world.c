@@ -333,6 +333,12 @@ static void ph_clear(void);
 /* props that move or stand moved (world_prop_anim.c) */
 static inline int pr_hidden(const CellSlot *s, u32 ri) { return s->prop_bits && (s->prop_bits[ri >> 5] >> (ri & 31u) & 1u); }
 static void pr_emit(const OskFrameView *v, OskDrawList *out);
+static struct { u32 n, form[64]; } HR; /* osk_world_ref_hide */
+static int hr_hidden(u32 form) {
+    for (u32 i = 0; i < HR.n; i++)
+        if (HR.form[i] == form) return 1;
+    return 0;
+}
 static void dw_emit(const OskFrameView *v, OskDrawList *out);
 static void dw_clear(void);
 
@@ -3760,6 +3766,7 @@ u32 osk_world_build_draws(const OskFrameView *v, OskDrawList *out) {
                         if (wm_hidden(ref)) continue; /* T-INTROVIS: drawn where a script moved it */
                         if (ph_hidden(s, src_i)) continue; /* drawn where the physics put it (ph_emit) */
                         if (pr_hidden(s, src_i)) continue; /* drawn where its animation has it (pr_emit) */
+                        if (HR.n && hr_hidden(ref->form_id)) continue;
                         if (rooms_on && s->ref_room && s->ref_room[i] &&
                             !room_mask_visible_sphere(s->ref_room[i], s->sx[i], s->sy[i], s->sz[i], s->sr[i] + 16.0f)) {
                             st->refs_culled_room++;
@@ -5182,6 +5189,7 @@ static void pr_emit(const OskFrameView *v, OskDrawList *out) {
     for (u32 i = 0; i < n; i++) {
         const f32 *c = d[i].sphere, rad = c[3];
         if (osk_frustum_sphere(&W.frustum, c, rad) == OSK_CULL_OUT) continue;
+        if (HR.n && hr_hidden(d[i].form)) continue;
         const f32 dx = c[0] - v->cam_pos[0], dy = c[1] - v->cam_pos[1], dz = c[2] - v->cam_pos[2], dist = sqrtf(dx * dx + dy * dy + dz * dz);
         osk_res_touch(d[i].mesh, osk_res_priority(dist, rad, W.proj_scale, 1.0f));
         if (!v->local_map) {
@@ -5234,6 +5242,19 @@ void w_ref_unbatch(u32 cell_id, u32 ri) {
             batch_fallback(s, s->ref_batch[k]);
             return;
         }
+}
+int osk_world_ref_hide(u32 form, int on) {
+    u32 i = 0, cell, ri;
+    while (i < HR.n && HR.form[i] != form) i++;
+    if (!on) {
+        if (i < HR.n) HR.form[i] = HR.form[--HR.n];
+        return 1;
+    }
+    if (i < HR.n) return 1;
+    if (HR.n == OSK_ARRAY_COUNT(HR.form) || !w_ref_find(form, &cell, &ri)) return 0;
+    w_ref_unbatch(cell, ri);
+    HR.form[HR.n++] = form;
+    return 1;
 }
 int w_script_moved(u32 form, f32 pos[3], f32 rot[3]) {
     for (u32 i = 0; i < WM.n; i++) {

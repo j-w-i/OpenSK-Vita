@@ -1021,6 +1021,11 @@ static void wsta_load(const OskSaveImage *img) {
     const u8 *p = (const u8 *)osk_save_find(img, OSK_SAVE_CHUNK_WSTA, &sz, &ver);
     SaveWsta h;
     wprops_reset();
+    {
+        u32 n = 0;
+        const void *fx = osk_save_find(img, OSK_SAVE_CHUNK_FXST, &n, NULL);
+        if (!osk_fx_states_load(fx, n)) OSK_LOGW("app: FXST chunk invalid (ignored)");
+    }
     if (!p || ver != WSTA_VERSION + 1u || sz < sizeof h) return;
     memcpy(&h, p, sizeof h);
     if ((u64)sizeof h + (u64)h.prop_count * h.prop_size + h.summon_size + h.sit_size > sz) return;

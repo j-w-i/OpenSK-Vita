@@ -505,6 +505,53 @@ void apply_variant(NifFile &nif, const oskv::Variant &v) {
     }
 }
 
+// Whether a material with these tracks is seen: ever, or (at_rest) once its clamped tracks have run out.
+static bool look_seen(const OskMaterial &m, const std::vector<MatAnimTrack> &anim, bool at_rest) {
+    f32 alpha = m.alpha, mult = m.emissive[3];
+    for (const MatAnimTrack &t : anim) {
+        f32 v = t.keys.empty() ? 0.f : t.keys.back().value[0];
+        if (!at_rest || t.t.cycle != OSK_MATANIM_CLAMP)
+            for (const OskMatAnimKey &k : t.keys) v = std::max(v, k.value[0]);
+        if (t.t.target == OSK_MATANIM_ALPHA) alpha = v;
+        if (t.t.target == OSK_MATANIM_EMISSIVE_MULT) mult = v;
+    }
+    const bool blended = (m.flags & OSK_MAT_ALPHA_BLEND) != 0;
+    if (!blended) return true;
+    return alpha > 0.004f && !((m.flags & OSK_MAT_EFFECT) && m.blend_dst == 0 && mult <= 0.004f); // (black added is nothing)
+}
+
+// MeshOptions::state_of: leaves in `nif` what the state shows and the rest does not. False = the state looks as the rest.
+static bool state_shapes(const u8 *data, size_t size, NifParseOptions po, const MeshOptions &opt, NifFile &nif, bool &whole) {
+    NifFile rest;
+    std::string err;
+    po.sequences = opt.state_of;
+    if (!nif_parse(data, size, po, rest, err) || rest.geoms.size() != nif.geoms.size()) return false;
+    std::vector<NifGeom> changed;
+    whole = false;
+    for (size_t i = 0; i < nif.geoms.size(); i++) {
+        if (classify_shape(nif.geoms[i], false) != ShapeClass::Render) continue;
+        OskMaterial m[2];
+        std::vector<MatAnimTrack> a[2];
+        for (int k = 0; k < 2; k++) {
+            const NifGeom &g = (k ? nif : rest).geoms[i];
+            std::vector<std::string> tex;
+            MeshStats st;
+            MatAnimStats as;
+            u32 fl = 0;
+            m[k] = build_material(g.mat, !g.col.empty(), false, opt, tex, st);
+            a[k] = build_matanim_tracks(g.mat, m[k], fl, as);
+            m[k].flags |= fl;
+        }
+        if (a[0] == a[1]) continue;
+        const bool before = look_seen(m[0], a[0], true), now = look_seen(m[1], a[1], false);
+        if (before) whole = true;
+        if (now) changed.push_back(nif.geoms[i]);
+        else if (!before) continue;
+    }
+    if (!whole) nif.geoms = std::move(changed);
+    return !nif.geoms.empty();
+}
+
 f32 bake_skin(NifGeom &g, bool node_pose) { return bake_skinned_static(g, node_pose); }
 
 bool convert_nif(const u8 *data, size_t size, const std::string &path, const MeshOptions &opt, MeshResult &out,
@@ -514,11 +561,17 @@ bool convert_nif(const u8 *data, size_t size, const std::string &path, const Mes
     po.skinned = opt.bake_skinned;
     if (!opt.pose.empty()) po.node_local = &opt.pose;
     if (!opt.shown.empty()) po.shown = &opt.shown;
+    po.sequences = opt.sequences;
     po.ref_root = path.rfind("meshes/sky/", 0) != 0; // T-ROOTXF: the sky is not placed by references
     if (!nif_parse(data, size, po, nif, err)) {
         if (!po.skinned) return false;
         po.skinned = false;  // unsupported skin data: retry skipping skinned shapes
         if (!nif_parse(data, size, po, nif, err)) return false;
+    }
+    bool whole = false;
+    if (!opt.state_of.empty() && !state_shapes(data, size, po, opt, nif, whole)) {
+        err = "looks as at rest";
+        return false;
     }
     if (po.skinned) {
         // Cloth banners and flags: the bind pose slants. They hang as the animation they always play starts; the few without
@@ -563,6 +616,7 @@ bool convert_nif(const u8 *data, size_t size, const std::string &path, const Mes
     if (!build_mesh(nif, path, opt, out, err)) return false;
     out.stats.skinned_baked = pre.skinned_baked;
     out.stats.skinned_pose_max_offset = pre.skinned_pose_max_offset;
+    out.state_whole = whole;
     return true;
 }
 

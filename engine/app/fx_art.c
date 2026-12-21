@@ -94,6 +94,16 @@ int osk_art_alive(OskArtId id) {
     return a && a->stopped < 0.f;
 }
 
+void osk_art_set_age(OskArtId id, f32 age) {
+    Art *a = find(id);
+    if (a) a->age = age;
+}
+
+int osk_art_drawn(OskArtId id) {
+    const Art *a = find(id);
+    return a && (!a->mesh || osk_res_mesh_draw_info(a->mesh, NULL, NULL, NULL));
+}
+
 void osk_art_frame(f32 dt) {
     for (u32 k = 0; k < ART_MAX; k++) {
         Art *a = &S.a[k];

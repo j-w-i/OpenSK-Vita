@@ -107,7 +107,7 @@ typedef struct SetRead { u8 set, slot; } SetRead;
  * skeleton's sex folder first ("female/" or "male/"), then the shared animations folder. All are in anims.osk already
  * (F2's "animations/ *" wildcard lines). */
 enum { FU_SIT_FRONT = 0, FU_SIT_LEFT, FU_SIT_RIGHT, FU_BED_LEFT, FU_BED_RIGHT, FU_BEDROLL, FU_LEAN_WALL, FU_LEAN_TABLE,
-       FU_LEAN_RAIL, FU_FORGE, FU_ANVIL, FU_GRIND, FU_CHOP, FU_TANNING, FU_COOK, FU_ALCHEMY, FU_ENCHANT, FU_COUNT };
+       FU_LEAN_RAIL, FU_FORGE, FU_ANVIL, FU_GRIND, FU_CHOP, FU_TANNING, FU_COOK, FU_ALCHEMY, FU_ENCHANT, FU_WORKBENCH, FU_COUNT };
 enum { FC_ENTER = 0, FC_LOOP, FC_EXIT, FC_COUNT };
 enum { SN_COUNT = 4 };
 /* an NPC casting: per hand (MC_HAND clips apart, left first) the magicbehavior clips of each way to cast (mcast_*) */
@@ -132,7 +132,13 @@ static const char *const kFurnClips[FU_COUNT][FC_COUNT] = {
     {"craftingcookingpotenter", "craftingcookingpotstir", "craftingcookingpotexit"},
     {"craftingalchemybenchenter", "craftingalchemybenchpoundboth", "craftingalchemybenchexit"},
     {"craftingenchantingbenchenter", "craftingenchantingbenchidle", "craftingenchantingbenchexit"},
+    {"blacksmith_enter", "blacksmith_hammering", "blacksmith_exit"},
 };
+/* A smith at a forge (mt_behavior's IdleBlacksmithForgeEnter): works the bellows until the iron glows, hammers it three to
+ * five times, then tempers it and hammers on, or drops it in the water and begins anew. FU_FORGE's loop is the hammering. */
+enum { FG_HAMMER = 0, FG_PULL, FG_TEMPER, FG_DISCARD, FG_COUNT };
+static const char *const kForgeClips[FG_COUNT] = {NULL, "blacksmithforgepull", "blacksmithforgetemper", "blacksmithforgediscard"};
+static const f32 kForgeEnd[FG_COUNT] = {0.f, 0.1f, 0.5f, 0.5f}; /* before its end the next one begins */
 
 typedef struct FurnClip {
     OskAnimClip clip;
@@ -191,6 +197,7 @@ typedef struct AnimSet {
     s16 mag_bone[2];            /* NPC L / R MagicNode (else the hand): where a spell leaves */
     u8 mcast_keys;              /* 1 = mcast[].key resolved */
     f32 sneak_speed[2];         /* ground speed of the crouched walk and run (units/s, scale 1) */
+    FurnClip forge[FG_COUNT];   /* the smith's other clips (kForgeClips), read when one works at a forge */
     u8 furn_loaded[FU_COUNT];   /* A1: 1 = the use's clips are loaded, 2 = tried and unavailable, 3 = loading (T-P3) */
     s16 chest_bone;
     s16 hand_bone, off_bone;    /* a weapon / a bow in hand */
@@ -334,6 +341,7 @@ typedef struct Actor {
     f32 furn_from[3], furn_from_h; /* enter start / exit end pose */
     f32 furn_t, furn_timer, furn_w;
     u8 furn_clip;                  /* FC_* playing */
+    u8 forge, forge_n;             /* at a forge, in FC_LOOP: FG_* playing, hammerings left */
     u8 q_place;                    /* OskActorRefState.place applied */
     u8 q_moved;                    /* Q3: quest MoveTo position applied (q_pos) */
     f32 q_pos[3];
@@ -993,6 +1001,7 @@ static void lazy_drop(FurnClip *fc) {
 }
 static void bleed_drop(AnimSet *S) {
     for (int c = 0; c < 3; c++) lazy_drop(&S->bleed[c]);
+    for (int c = 0; c < FG_COUNT; c++) lazy_drop(&S->forge[c]);
     for (int c = 0; c < SN_COUNT; c++) lazy_drop(&S->sneak[c]);
     for (int c = 0; c < MC_COUNT; c++) lazy_drop(&S->mcast[c]);
 }
@@ -2804,7 +2813,8 @@ static int furn_use_for(u8 kind, const OskNavMarker *m, int *side) {
         return FU_BED_LEFT;
     case OSK_FURN_BEDROLL: return FU_BEDROLL;
     case OSK_FURN_LEAN: return m->type == OSK_FURN_MARK_LEAN ? FU_LEAN_WALL : FU_LEAN_TABLE;
-    case OSK_FURN_FORGE: case OSK_FURN_WORKBENCH: return FU_FORGE;
+    case OSK_FURN_FORGE: return FU_FORGE;
+    case OSK_FURN_WORKBENCH: return FU_WORKBENCH;
     case OSK_FURN_ANVIL: return FU_ANVIL;
     case OSK_FURN_GRINDSTONE: return FU_GRIND;
     case OSK_FURN_CHOP: return FU_CHOP;
@@ -2820,6 +2830,7 @@ static const FurnClip *furn_clip(const Actor *a, int c) {
     const AnimSet *S = &G.sets[a->set];
     if (!S->furn || a->furn_use >= FU_COUNT) return NULL;
     const FurnClip *fc = &S->furn[a->furn_use * FC_COUNT + c];
+    if (c == FC_LOOP && a->furn_use == FU_FORGE && a->forge && S->forge[a->forge].ok) return &S->forge[a->forge];
     return fc->ok ? fc : NULL;
 }
 
@@ -2861,6 +2872,7 @@ static int furn_pick(Actor *a, const f32 around[3], f32 radius, u32 mask, const 
     a->furn_use = (u8)furn_use_for(f->kind, mk, &side);
     a->furn_kind = f->kind;
     a->furn_ref = f->ref;
+    a->forge = FG_HAMMER, a->forge_n = 0xFF;
     a->furn_marker = (u8)best_m;
     memcpy(a->furn_pos, mk->pos, sizeof a->furn_pos);
     a->furn_heading = mk->heading;
@@ -2899,6 +2911,44 @@ static int furn_pick(Actor *a, const f32 around[3], f32 radius, u32 mask, const 
     return 1;
 }
 
+static FurnClip *forge_clip(AnimSet *S, int k) {
+    FurnClip *fc = &S->forge[k];
+    char path[128];
+    snprintf(path, sizeof path, "meshes/actors/character/animations/%s.hkx", kForgeClips[k]);
+    if (!fc->key && osk_assets_find(osk_path_key(path), NULL)) fc->key = osk_path_key(path);
+    return lazy_clip(S, fc);
+}
+static void forge_play(Actor *a, int k) {
+    a->forge = (u8)k;
+    a->furn_t = 0.f;
+    if (k == FG_HAMMER) a->forge_n = (u8)(3 + (int)(rng_f(&a->rng) * 2.999f));
+    if (k == FG_PULL && G.event_fn && a->dist <= G.cfg.event_radius) G.event_fn(G.event_user, a->ref_id, "Bellows", a->pos); /* (of the graph, not the clip) */
+}
+/* The furniture's loop clip goes on by dt. */
+static void furn_loop(Actor *a, f32 dt) {
+    const FurnClip *c = furn_clip(a, FC_LOOP);
+    if (a->furn_use != FU_FORGE || !c) {
+        a->furn_t = c ? osk_anim_time(&c->clip, a->furn_t + dt, 1) : 0.f;
+        return;
+    }
+    AnimSet *S = &G.sets[a->set];
+    FurnClip *pull = forge_clip(S, FG_PULL), *temper = forge_clip(S, FG_TEMPER), *discard = forge_clip(S, FG_DISCARD); /* (all are asked for at once) */
+    if (a->forge_n == 0xFF) { /* he has just come */
+        if (pull) { forge_play(a, FG_PULL); return; }
+        if (S->forge[FG_PULL].key && S->forge[FG_PULL].pend_state != FP_FAILED) return; /* being read */
+        forge_play(a, FG_HAMMER);
+        return;
+    }
+    a->furn_t += dt;
+    if (a->furn_t < c->clip.duration - kForgeEnd[a->forge]) return;
+    if (a->forge == FG_HAMMER) {
+        const int next = rng_f(&a->rng) < 0.5f ? FG_TEMPER : FG_DISCARD;
+        if (a->forge_n > 1u || !(next == FG_TEMPER ? temper : discard)) {
+            if (a->forge_n > 1u) a->forge_n--;
+            a->furn_t = osk_anim_time(&c->clip, a->furn_t, 1);
+        } else forge_play(a, next);
+    } else forge_play(a, a->forge == FG_DISCARD && pull ? FG_PULL : FG_HAMMER);
+}
 static void furn_start_exit(Actor *a) {
     const FurnClip *xc = furn_clip(a, FC_EXIT);
     f32 dl = xc ? sqrtf(xc->dpos[0] * xc->dpos[0] + xc->dpos[1] * xc->dpos[1]) : 0.f;
@@ -2970,8 +3020,7 @@ static int furn_update(Actor *a, f32 dt) {
         a->furn_w = approach(a->furn_w, 1.f, dt * 5.f);
         memcpy(a->pos, a->furn_pos, sizeof a->pos);
         a->heading = a->furn_heading;
-        c = furn_clip(a, FC_LOOP);
-        a->furn_t = c ? osk_anim_time(&c->clip, a->furn_t + dt, 1) : 0.f;
+        furn_loop(a, dt);
         if (a->furn_timer > 0.f && (a->furn_timer -= dt) <= 0.f) furn_start_exit(a);
         return 1;
     case FS_EXIT:
@@ -5057,11 +5106,7 @@ static void anim_job(void *arg) {
         } else if (a->anim_due) {
             const int cart_full = (a->qi_slot >= 0 && a->q_dir == 2 && S->qidle[a->qi_slot].ok &&
                                    !(steps_in(a) && a->q_ease_t > 0.f));
-            const FurnClip *fc_full = NULL;
-            if (!cart_full && a->furn_w >= 1.f && S->furn && a->furn_use < FU_COUNT) {
-                const FurnClip *fc = &S->furn[a->furn_use * FC_COUNT + a->furn_clip];
-                if (fc->ok) fc_full = fc;
-            }
+            const FurnClip *fc_full = !cart_full && a->furn_w >= 1.f ? furn_clip(a, a->furn_clip) : NULL;
             if (cart_full) {
                 osk_anim_pose_bind(&S->skel, b->pa);
                 osk_anim_sample(&S->qidle[a->qi_slot].clip, a->qi_t, b->pa);
@@ -5141,8 +5186,8 @@ static void anim_job(void *arg) {
                             b->pa->qx[i] = b->pb->qx[i], b->pa->qy[i] = b->pb->qy[i], b->pa->qz[i] = b->pb->qz[i], b->pa->qw[i] = b->pb->qw[i];
                 }
                 if (a->furn_w > 0.f && S->furn && a->furn_use < FU_COUNT) { /* F5: furniture clip over the locomotion pose */
-                    const FurnClip *fc = &S->furn[a->furn_use * FC_COUNT + a->furn_clip];
-                    if (fc->ok) {
+                    const FurnClip *fc = furn_clip(a, a->furn_clip);
+                    if (fc) {
                         osk_anim_pose_bind(&S->skel, b->pb);
                         osk_anim_sample(&fc->clip, a->furn_t, b->pb);
                         osk_anim_blend(b->pa, b->pa, b->pb, a->furn_w, S->skel.bone_count);
@@ -5198,7 +5243,7 @@ static void anim_job(void *arg) {
             }
             u32 of = 0;
             if (a->qi_slot >= 0 && a->q_dir == 2) of = 1u + (u32)a->qi_slot;
-            else if (a->furn_w > 0.f && a->furn_use < FU_COUNT) of = 100u + a->furn_use * FC_COUNT + a->furn_clip;
+            else if (a->furn_w > 0.f && a->furn_use < FU_COUNT) of = 100u + a->furn_use * FC_COUNT + a->furn_clip + (a->furn_clip == FC_LOOP ? a->forge * 0x1000u : 0u);
             if (a->d_clip_w > 0.01f) of += (1u + (u32)a->d_clip) << 16;
             fade_into(a, S, b, of, a->q_once && !a->q_loop ? a->qi_t : 1e9f);
             if (a->rag_hist && S->rag_n && a->model_valid && a->model_t > 0.f) { /* the pose before: each body's speed should it go limp */
@@ -7126,6 +7171,11 @@ u32 osk_actors_build_shadow_casters(const OskFrameView *v, f32 radius, OskDrawLi
 
 const OskActorStats *osk_actors_stats(void) { return &G.stats; }
 
+u32 osk_actors_works_at(u32 ref_id) {
+    for (u32 i = 0; G.ok && i < G.cfg.max_actors; i++)
+        if (G.actors[i].active && G.actors[i].ref_id == ref_id) return G.actors[i].furn_state >= 3u ? G.actors[i].furn_ref : 0u;
+    return 0;
+}
 int osk_actors_debug_info(u32 i, OskActorInfo *o) {
     if (!G.ok || i >= G.cfg.max_actors || !G.actors[i].active) return 0;
     const Actor *a = &G.actors[i];
@@ -9560,9 +9610,8 @@ static void talk_behave(Actor *a, f32 dt) {
     f32 want_turn = 0.f;
     if (a->furn_state >= FS_ALIGN) { /* seated / working: keep the furniture pose (loop timer paused), head only */
         if (a->furn_state == FS_LOOP) {
-            const FurnClip *c = furn_clip(a, FC_LOOP);
             a->furn_w = approach(a->furn_w, 1.f, dt * 5.f);
-            a->furn_t = c ? osk_anim_time(&c->clip, a->furn_t + dt, 1) : 0.f;
+            furn_loop(a, dt);
         } else {
             furn_update(a, dt); /* finish entering / leaving */
         }

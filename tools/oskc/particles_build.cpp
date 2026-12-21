@@ -357,6 +357,11 @@ bool psys_convert(const NifParticleSystem &ps, const f32 place[12], bool addon, 
     return true;
 }
 
+bool psys_same(const PsysEmitterOut &a, const PsysEmitterOut &b) {
+    return !std::memcmp(&a.e, &b.e, sizeof a.e) && !std::memcmp(&a.mat, &b.mat, sizeof a.mat) && a.points == b.points && a.uvs == b.uvs &&
+           a.textures == b.textures;
+}
+
 std::string psys_describe(const OskPsysEmitter &e, const OskMaterial &m) {
     static const char *shapes[] = {"point", "box", "sphere", "cyl", "mesh"};
     char b[1024];
