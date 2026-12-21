@@ -340,6 +340,7 @@ f32 osk_quest_wait(OskQuestSys *qs, f32 hours);
 /* T-QUEST8: the player sleeps: OnSleepStart / OnSleepStop of the scripts registered for sleep (Form.RegisterForSleep), and the
  * hours pass (osk_quest_wait; with an external clock the caller moves that clock). */
 f32 osk_quest_sleep(OskQuestSys *qs, f32 hours);
+int osk_quest_waits_for_sleep(const OskQuestSys *qs, const u32 *quests, u32 n); /* one of them runs and has asked to hear of it (RegisterForSleep) */
 void osk_quest_sleep_event(OskQuestSys *qs, int start, f32 a0, f32 a1);
 /* Hours of game time until the earliest pending game-time script timer, < 0 = none. form != 0: only timers of that
  * object's scripts (a quest: its quest scripts and alias scripts). */

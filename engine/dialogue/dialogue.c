@@ -354,11 +354,12 @@ u32 osk_dialogue_topic_quest(u32 topic) {
     return d ? d->quest : 0;
 }
 
-/* A top-level topic of QUEST the speaker has a line for that has not been heard yet (0: none). */
+/* A top-level topic of QUEST the speaker has a line for that has not been heard yet, or one he opens with himself (a
+ * blocking branch: Brynjolf's "Running a little light in the pockets, lad?") (0: none). */
 u32 osk_dialogue_quest_topic(u32 speaker, u32 quest) {
     if (!D.ok || !speaker || !quest) return 0;
-    for (u32 i = 0; i < D.ntop; i++) {
-        const u32 f = dial_key(D.toplevel[i]);
+    for (u32 i = 0; i < D.ntop + D.nblock; i++) {
+        const u32 f = dial_key(i < D.ntop ? D.toplevel[i] : D.blocking[i - D.ntop]);
         const OskRecDial *d = dial_of(f);
         if (!d || d->quest != quest) continue;
         const u32 info = osk_dialogue_pick_info(f, speaker);

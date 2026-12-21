@@ -6182,7 +6182,8 @@ static int bot_wants_claw(void) {
     return s_bot && qs && DR.interior && DR.interior_cell == 0x000371deu && osk_quest_get_stage(qs, 0x00039645u) >= 35 &&
            osk_quest_get_stage(qs, 0x00039645u) < 40 && osk_inv_count(osk_inv_player(), 0x00039647u) == 0;
 }
-static int bot_enemy(const OskCombatant *c, u32 ref) { return (c->flags & OSK_CBT_F_HOSTILE) || (ref == 0x00039655u && bot_wants_claw()); }
+static u32 bot_victim(void); /* bot_deeds.inc.h */
+static int bot_enemy(const OskCombatant *c, u32 ref) { return (c->flags & OSK_CBT_F_HOSTILE) || (ref && ref == bot_victim()) || (ref == 0x00039655u && bot_wants_claw()); }
 /* The test player has someone to fight. */
 static u32 bot_foe(void) { /* the first hostile one near him, 0 if none */
     for (u32 i = 0; i < CB.cap_n; i++) {
@@ -13050,6 +13051,7 @@ static u32 k_mq[32] = {0x0003372Bu, 0x0004E50Du, 0x000D0800u, 0x0002610Cu, 0x000
                            0x00035D5Fu, 0x00036191u, 0x00036192u, 0x0002D515u, 0x0002D516u, 0x00036193u, 0x00044C56u,
                            0x00045923u, 0x00046EF0u, 0x00046EF1u, 0x00046EF2u};
 static u32 k_mq_n = 18;
+static u32 k_mq_side = 18; /* from here on helpers of the line ("+DBEntranceQuest", after its own): their markers count, they needn't end */
 static int s_mq_line; /* OSK_BOT=mq:C00,C01,...: another quest line instead, by editor or form ids, each started when the one before is done */
 static struct {
     int on, done, shot, shot_next;
@@ -13099,7 +13101,7 @@ static int mq_quest(const OskQuestSys *qs, u32 q) {
 }
 /* the main quest the player is on: the first that runs and is not done */
 static u32 mq_current(const OskQuestSys *qs) {
-    for (u32 i = 0; i < k_mq_n; i++)
+    for (u32 i = 0; i < k_mq_n && i < k_mq_side; i++)
         if (osk_quest_is_running(qs, k_mq[i]) && !osk_quest_is_completed(qs, k_mq[i])) return k_mq[i];
     return 0;
 }
@@ -13225,7 +13227,7 @@ static u32 mq_line_quest(OskQuestSys *qs) { /* the one that runs, or the next to
         if (run) s_line.ran |= 1u << i;
         if (osk_quest_is_completed(qs, k_mq[i]) || (!run && (s_line.ran >> i & 1u))) s_line.over |= 1u << i; /* (many small ones stop without the completed mark) */
     }
-    for (u32 i = 0; !q && i < k_mq_n; i++)
+    for (u32 i = 0; !q && i < k_mq_side; i++)
         if (!(s_line.over >> i & 1u)) return k_mq[i];
     return q;
 }
@@ -13287,8 +13289,9 @@ static void mq_frame(f32 dt) {
             char id[64];
             u32 f = 0, l = (u32)strcspn(++e, ",");
             snprintf(id, sizeof id, "%.*s", (int)l, e);
-            if (!s_mq_line) s_mq_line = 1, k_mq_n = 0;
-            if (con_quest(id, &f) && k_mq_n < OSK_ARRAY_COUNT(k_mq)) k_mq[k_mq_n++] = f, OSK_LOGI("mq: line: %s %08x", id, (unsigned)f);
+            if (!s_mq_line) s_mq_line = 1, k_mq_n = k_mq_side = 0;
+            const int help = id[0] == '+';
+            if (con_quest(id + help, &f) && k_mq_n < OSK_ARRAY_COUNT(k_mq)) k_mq[k_mq_n++] = f, k_mq_side += !help, OSK_LOGI("mq: line: %s %08x", id, (unsigned)f);
             else OSK_LOGW("mq: line: no quest %s", id);
             e += l;
         }
@@ -13297,7 +13300,7 @@ static void mq_frame(f32 dt) {
         static f32 none_t;
         none_t = mq_current(qs) ? 0.f : none_t + dt;
         mq_line_quest(qs);
-        for (u32 i = 0; i < k_mq_n && none_t > (s_line.giver ? 240.f : 45.f); i++) { /* (time to walk to who gives it) */
+        for (u32 i = 0; i < k_mq_side && none_t > (s_line.giver ? 240.f : 45.f); i++) { /* (time to walk to who gives it) */
             if (s_line.over >> i & 1u) continue;
             OSK_LOGW("mq: STARTS %s: it had not begun by itself", osk_quest_edid(qs, k_mq[i]));
             osk_quest_start(qs, k_mq[i]);
@@ -13359,7 +13362,7 @@ static void mq_frame(f32 dt) {
     }
     if (sig != MQ.sig) MQ.sig = sig, MQ.since = 0.f, MQ.best = 1e30f, MQ.shot_next = 1, MQ.shot_t = 0.f;
     int over = k_mq_n > 0;
-    for (u32 i = 0; i < k_mq_n && s_mq_line; i++) over &= (int)(s_line.over >> i & 1u);
+    for (u32 i = 0; i < k_mq_side && s_mq_line; i++) over &= (int)(s_line.over >> i & 1u);
     if (s_mq_line ? over : osk_quest_is_completed(qs, 0x00046EF2u)) { /* Dragonslayer */
         MQ.done = 1;
         OSK_LOGI("mq: MAIN QUEST COMPLETE after %.0f s: forced %u, travels %u, fight assists %u, pictures %u", (double)MQ.t,
@@ -13871,6 +13874,8 @@ static const OskCellRef *bot_door_ref(u32 form) {
             if (cells[i]->doors[k].ref_form_id == form && cells[i]->doors[k].ref_index < cells[i]->ref_count) return &cells[i]->refs[cells[i]->doors[k].ref_index];
     return NULL;
 }
+#include "app/bot_deeds.inc.h"
+static u32 bot_victim(void) { return s_bot ? deeds_victim_near() : 0; }
 static void bot_frame(f32 dt) {
     static int init;
     if (!init) {
@@ -14068,6 +14073,7 @@ static void bot_frame(f32 dt) {
                 memcpy(BOT.t.pos, gp, sizeof gp);
             }
         }
+        if (MQ.on) bot_deeds(qs, t, n);
         f32 lure[3];
         if (MQ.on && mq_lure_odahviing(lure)) { /* to the spot past the yoke, and wait there */
             memset(&BOT.t, 0, sizeof BOT.t);
@@ -14360,7 +14366,10 @@ static void bot_frame(f32 dt) {
          * (the Vita never took it in 300 s); each press looks a little lower */
         static u32 sweep_ref, sweep_k;
         if (sweep_ref != BOT.t.alias_ref) sweep_ref = BOT.t.alias_ref, sweep_k = 0;
-        const f32 dip = BOT.t.door ? 0.f : 0.09f * (f32)(sweep_k % 7);
+        f32 dip = BOT.t.door ? 0.f : 0.09f * (f32)(sweep_k % 7);
+        f32 mid[3];
+        if (MQ.on && !BOT.t.door && sweep_k % 2u && deeds_middle(BOT.t.alias_ref, mid) && mid[2] > BOT.t.pos[2] + 40.f)
+            az = fminf(mid[2], A.player.pos[2] + osk_player_eye_height(&A.player)), dip = 0.f; /* a tall thing (the Black Door): every other look at its middle */
         if (MQ.shout_hold <= 0.f) { /* (a shout held keeps its own aim) */
             A.camera.yaw = atan2f(dx, dy);
             A.camera.pitch = atan2f(az - A.player.pos[2] - osk_player_eye_height(&A.player), sqrtf(dx * dx + dy * dy) + 1.f) - dip;
@@ -14393,7 +14402,7 @@ static void bot_frame(f32 dt) {
              * selling his elixir in Riften's market stood in TG00's scene for good) */
             OskQuestAiDirective qd;
             const int scene = loaded && osk_quest_actor_in_scene(qs, BOT.t.alias_ref) && osk_quest_ai_directive(qs, BOT.t.alias_ref, &qd) && qd.walking;
-            if (loaded && !as.dead && !as.combat && !scene && osk_dialogue_begin(BOT.t.alias_ref))
+            if (loaded && !as.dead && !as.combat && !scene && BOT.t.alias_ref != s_deed_victim && osk_dialogue_begin(BOT.t.alias_ref))
                 s_bot_press = 0;
             else {
                 static f32 why_t;

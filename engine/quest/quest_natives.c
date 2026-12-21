@@ -1288,6 +1288,14 @@ f32 osk_quest_sleep(OskQuestSys *qs, f32 hours) {
     qs->sleep_stop = 2;
     return osk_quest_wait(qs, hours);
 }
+int osk_quest_waits_for_sleep(const OskQuestSys *qs, const u32 *quests, u32 n) {
+    for (u32 i = 0; qs && i < OSK_Q_SLEEP_REG; i++) {
+        const u32 *f = osk_q_kv((OskQuestSys *)qs, KV_SLEEP, i, 0, 0);
+        for (u32 k = 0; f && *f && k < n; k++)
+            if (quests[k] == *f && osk_quest_is_running(qs, *f)) return 1;
+    }
+    return 0;
+}
 void osk_quest_sleep_event(OskQuestSys *qs, int start, f32 a0, f32 a1) {
     OskScriptValue v[2] = {osk_script_float(a0), osk_script_float(a1)}, no = osk_script_bool(0);
     const u32 name = osk_script_name(qs->vm, start ? "onsleepstart" : "onsleepstop");
