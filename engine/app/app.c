@@ -1,4 +1,5 @@
 /* Integration layer, see app.h. Owner: lead. */
+#include "app/bot_lines.h"
 #include "app/people.h"
 #include "app/app.h"
 #include "core/fidelity.h"
@@ -69,6 +70,7 @@
 #include "hud/hud.h"
 #include "inventory/inventory.h"
 #include "game/favorites.h"
+#include "app/orders.h"
 #include "game/settings.h"
 #include "game/stats.h"
 #include "game/stealth.h"
@@ -9018,6 +9020,12 @@ static void qg_directives(f32 dt) {
                 memcpy(ad.goal, d[i].goal, sizeof ad.goal);
                 ad.radius = d[i].radius;
             }
+            f32 to[3], tr;
+            if (osk_orders_goal(d[i].ref, to, &tr)) { /* sent there by the player, whatever the package has them do */
+                memset(&ad, 0, sizeof ad);
+                ad.kind = 1, ad.still = 1, ad.speed = 1, ad.radius = tr;
+                memcpy(ad.goal, to, sizeof ad.goal);
+            }
         }
         ad.act = (u8)d[i].act;
         ad.act_n = (u8)d[i].act_n;
@@ -10565,6 +10573,7 @@ static f32 qcb_perk_entry(void *user, u32 actor, int entry, u32 target, f32 valu
     return target ? osk_perk_value2(&s_player_perks, entry, target, value)
                   : osk_perk_value1(&s_player_perks, entry, value);
 }
+static void orders_set(u32 who, int on);
 static void qcb_service(void *user, int service, u32 actor, s32 amount) {
     (void)user;
     if (service == OSK_QSVC_BRAWL && actor) {
@@ -10584,6 +10593,7 @@ static void qcb_service(void *user, int service, u32 actor, s32 amount) {
         osk_merchant_set_master_trader(1);
     } else if (service == OSK_QSVC_FAVOR && actor) {
         osk_actors_follower_set_doing_favor(actor, amount != 0);
+        orders_set(actor, amount != 0);
     }
 }
 
@@ -11442,7 +11452,9 @@ static void items_target(const OskFrameView *v) {
     OskActorPick pk;
     u32 ref = osk_actors_pick(eye, fwd, reach, OSK_ACTOR_PICK_DEAD, &pk);
     if (ref && osk_actors_is_dead(ref) && pk.dist <= occluder + 16.f &&
-        (IT.target.type == OSK_WTARGET_NONE || pk.dist < IT.target.dist)) {
+        (IT.target.type == OSK_WTARGET_NONE || /* (a thing looked at on a body goes first: its lap is inside the body's
+                                                * capsule, and Azura's Star was all but impossible to take) */
+         pk.dist + (IT.target.type == OSK_WTARGET_ITEM ? 48.f : 0.f) < IT.target.dist)) {
         memset(&IT.target, 0, sizeof IT.target);
         IT.target.type = OSK_WTARGET_CORPSE;
         IT.target.ref = ref;
@@ -11835,6 +11847,127 @@ static void use_frame(const OskFrameView *v) {
     IT.in.pressed &= ~(u32)OSK_BTN_CROSS;
 }
 
+/* ---- orders to a follower (app/orders.h) ---- */
+static void orders_say(u32 who, u32 sub) { osk_dialogue_bark(who, sub, 1); }
+static void orders_over(OskQuestSys *qs, u32 who, int says) {
+    osk_quest_set_actor_state(qs, who, OSK_QAS_DOING_FAVOR, 0);
+    osk_actors_follower_set_doing_favor(who, 0);
+    osk_orders_end();
+    osk_quest_ai_evaluate(qs, who);
+    if (says) orders_say(who, OSK_FOURCC('F', 'E', 'X', 'T'));
+}
+static void orders_set(u32 who, int on) {
+    OskQuestSys *qs = osk_quest_app_sys();
+    static OskRecGmstCache c[2];
+    const u32 was = osk_orders_who();
+    if (!qs || (!on && was != who)) return;
+    if (!on) { osk_orders_end(); orders_say(who, OSK_FOURCC('F', 'E', 'X', 'T')); return; }
+    if (was && was != who) orders_over(qs, was, 1); /* one at a time */
+    osk_orders_begin(who, osk_rec_gmst_f32_cached(&c[0], "fFavorRequestWaitTimer", 40.f), osk_rec_gmst_f32_cached(&c[1], "fFavorRequestRadius", 4000.f));
+    orders_say(who, OSK_FOURCC('S', 'H', 'O', 'W'));
+}
+/* They are there: what they were told to do. */
+static void orders_do(OskQuestSys *qs, u32 who, u32 npc, const OskOrder *o) {
+    OSK_LOGI("orders: %08x does %u to %08x", (unsigned)who, (unsigned)o->kind, (unsigned)o->ref);
+    if (o->kind == OSK_ORDER_USE) osk_quest_activate(qs, o->ref, who);
+    else if (o->kind == OSK_ORDER_DOOR) osk_quest_door_use(qs, o->ref, o->base, who);
+    else if (o->kind == OSK_ORDER_ATTACK) osk_quest_actor_combat_state(qs, who, o->ref, 1);
+    else if (o->kind == OSK_ORDER_TAKE || o->kind == OSK_ORDER_OPEN) {
+        OskInventory *bag = osk_loot_open(who, npc, OSK_CONT_KIND_CORPSE);
+        if (osk_witems_is_taken(o->ref) || !osk_quest_activate(qs, o->ref, who) || !bag) return;
+        if (o->kind == OSK_ORDER_TAKE) osk_inv_add(bag, o->base, 1, 0), osk_witems_set_taken(o->ref, 1);
+        else {
+            OskInventory *box = osk_loot_open(o->ref, o->base, OSK_CONT_KIND_CONTAINER);
+            for (u32 i = box ? box->n : 0; i-- > 0;) {
+                const OskInvStack s = box->s[i];
+                osk_inv_add(bag, s.form, s.count, s.flags & OSK_INVF_STOLEN), osk_inv_remove(box, s.form, s.count);
+            }
+            osk_loot_touch(o->ref);
+        }
+        osk_loot_touch(who);
+    }
+}
+/* What the crosshair is on as an order: its prompt; CROSS gives it. Returns 1 while a follower waits for orders. */
+static int orders_frame(const OskFrameView *v, f32 dt) {
+    OskQuestSys *qs = osk_quest_app_sys();
+    const u32 who = osk_orders_who();
+    OskActorState as, ts;
+    if (!who || !qs) return 0;
+    if (osk_dialogue_active() || app_paused()) return osk_dialogue_active();
+    const int cannot = DR.phase != OSK_APP_TRANSITION_NONE || !osk_actors_get(who, &as) || as.dead || as.combat ||
+                       !(osk_quest_actor_state(qs, who) & OSK_QAS_DOING_FAVOR);
+    const OskOrder now = osk_orders_current() ? *osk_orders_current() : (OskOrder){0};
+    const int st = osk_orders_step(dt, as.pos, A.player.pos, cannot);
+    if (st == OSK_ORDERS_OVER) { orders_over(qs, who, !cannot); return 0; }
+    if (st == OSK_ORDERS_THERE) orders_do(qs, who, as.npc_id, &now);
+    if (st == OSK_ORDERS_GAVE_UP) orders_say(who, OSK_FOURCC('R', 'E', 'F', 'U'));
+    memset(&IT.target, 0, sizeof IT.target), memset(&s_use, 0, sizeof s_use);
+    DR.target = NULL, DR.target_ref = DR.swing = 0;
+    IT.prompt[0] = 0;
+    if (A.camera.mode == OSK_CAMERA_FREE || (CB.ok && CB.pc.dead)) return 1;
+    OskOrder o = {0};
+    OskQuestUseRay r = {0};
+    OskRayHit hit;
+    char name[64] = "";
+    const char *verb = "Go there";
+    int theft = 0, assault = 0;
+    static OskRecGmstCache pick_c;
+    aim_ray(v, r.fwd, r.eye);
+    r.reach = osk_rec_gmst_f32_cached(&pick_c, "fFavorRequestPickDistance", 2100.f);
+    const int got = osk_collision_raycast(A.col, r.eye, r.fwd, r.reach, &hit);
+    const f32 wall = got ? hit.distance : 1e9f;
+    if (got) r.hit_ref = hit_ref(&hit, &o.base), r.hit_dist = fmaxf(hit.distance, 0.01f);
+    OskActorPick pk;
+    OskWorldItemTarget it = {0};
+    OskQuestUse u;
+    const u32 person = osk_actors_pick(r.eye, r.fwd, fminf(r.reach, wall), 0, &pk);
+    osk_witems_pick(r.eye, r.fwd, r.reach, wall, &it);
+    if (person == who) { /* speaking to them: enough of it */
+        snprintf(IT.prompt, sizeof IT.prompt, "~ Talk\n%.40s", osk_quest_ref_name(qs, who));
+        if (pk.dist > 200.f || !(IT.in.pressed & OSK_BTN_CROSS)) return 1;
+        IT.in.pressed &= ~(u32)OSK_BTN_CROSS;
+        orders_over(qs, who, 1);
+        return 1;
+    }
+    if (person && osk_actors_get(person, &ts) && !ts.dead) {
+        verb = "Attack", o.kind = OSK_ORDER_ATTACK, o.ref = person, o.reach = 600.f;
+        assault = !osk_quest_actor_hostile(qs, person);
+        memcpy(o.pos, ts.pos, 12);
+        snprintf(name, sizeof name, "%s", osk_quest_ref_name(qs, person));
+    } else if (it.type == OSK_WTARGET_ITEM || it.type == OSK_WTARGET_CONTAINER) {
+        const int item = it.type == OSK_WTARGET_ITEM;
+        theft = is_owned(it.ref, it.cell);
+        verb = item ? (theft ? "Steal" : "Take") : theft ? "Steal from" : "Open", o.kind = item ? OSK_ORDER_TAKE : OSK_ORDER_OPEN;
+        o.ref = it.ref, o.base = it.base, o.reach = 110.f;
+        memcpy(o.pos, it.pos, 12);
+        items_target_name(&it, name, sizeof name);
+    } else if (osk_quest_use_pick(qs, &r, &u)) {
+        verb = "", o.kind = OSK_ORDER_USE, o.ref = u.ref, o.base = u.base, o.reach = 130.f;
+        snprintf(name, sizeof name, "%s", u.prompt);
+        for (int k = 0; k < 3; k++) o.pos[k] = r.eye[k] + r.fwd[k] * u.dist;
+        osk_quest_ref_position(qs, u.ref, o.pos, NULL, NULL);
+    } else if (r.hit_ref && osk_quest_ref_kind(qs, r.hit_ref) == OSK_FOURCC('D', 'O', 'O', 'R') && swing_pick(&hit, r.eye, r.fwd, r.reach, r.reach)) {
+        verb = "Open", o.kind = OSK_ORDER_DOOR, o.ref = r.hit_ref, o.reach = 110.f;
+        for (int k = 0; k < 3; k++) o.pos[k] = r.eye[k] + r.fwd[k] * wall;
+    } else if (got && hit.normal[2] > 0.6f) {
+        o.kind = OSK_ORDER_GO, o.ref = 0, o.base = 0, o.reach = 70.f;
+        for (int k = 0; k < 3; k++) o.pos[k] = r.eye[k] + r.fwd[k] * wall;
+    }
+    if (!o.kind) return 1;
+    snprintf(IT.prompt, sizeof IT.prompt, "~%s %s%s%.40s", theft || assault ? "!" : "", verb, verb[0] && name[0] ? "\n" : "", name);
+    if (!(IT.in.pressed & OSK_BTN_CROSS)) return 1;
+    IT.in.pressed &= ~(u32)OSK_BTN_CROSS;
+    f32 morality = 0.f;
+    osk_quest_actor_value(qs, who, OSK_AV_MORALITY, 0, &morality);
+    if (!osk_orders_willing((int)morality, theft, assault)) orders_say(who, OSK_FOURCC('M', 'R', 'E', 'F'));
+    else if (o.ref && ((osk_quest_actor_state(qs, o.ref) & OSK_QAS_NO_FAVOR) || parent_only(o.ref) || ref_lock(o.ref))) orders_say(who, OSK_FOURCC('R', 'E', 'F', 'U'));
+    else {
+        OSK_LOGI("orders: %08x told %u at %08x", (unsigned)who, (unsigned)o.kind, (unsigned)o.ref);
+        osk_orders_give(&o), orders_say(who, OSK_FOURCC('A', 'G', 'R', 'E'));
+    }
+    return 1;
+}
+
 static const OskInput *items_frame(OskAppFrame *F, const OskInput *in, f32 dt) {
     if (!IT.ok) return in;
     u64 t0 = osk_time_us();
@@ -11865,11 +11998,13 @@ static const OskInput *items_frame(OskAppFrame *F, const OskInput *in, f32 dt) {
     if (!app_paused()) items_autoloot(&IT.in, dt);
     if (s_bot_press) s_bot_press = 0, IT.in.pressed |= OSK_BTN_CROSS;
     u64 tp = osk_time_us();
-    items_target(&F->view);
+    const int ordering = orders_frame(&F->view, dt);
+    if (!ordering) items_target(&F->view);
     u32 pick_us = (u32)(osk_time_us() - tp);
     const OskWorldItemTarget *t = &IT.target;
-    use_frame(&F->view);
-    if (t->type != OSK_WTARGET_NONE) {
+    if (!ordering) use_frame(&F->view);
+    if (ordering) {
+    } else if (t->type != OSK_WTARGET_NONE) {
         char name[48];
         items_target_name(t, name, sizeof name);
         char lock[24] = "";
@@ -13040,6 +13175,7 @@ static u32 k_mq[32] = {0x0003372Bu, 0x0004E50Du, 0x000D0800u, 0x0002610Cu, 0x000
                            0x00035D5Fu, 0x00036191u, 0x00036192u, 0x0002D515u, 0x0002D516u, 0x00036193u, 0x00044C56u,
                            0x00045923u, 0x00046EF0u, 0x00046EF1u, 0x00046EF2u};
 static u32 k_mq_n = 18;
+static u32 s_mq_help[16], s_mq_help_n; /* "+CWObj" in the line: a quest that only shows its markers: followed, not played */
 static int s_mq_line; /* OSK_BOT=mq:C00,C01,...: another quest line instead, by editor or form ids, each started when the one before is done */
 static struct {
     int on, done, shot, shot_next;
@@ -13082,6 +13218,7 @@ u32 osk_app_mq_nearly_stuck(void) { return MQ.nearly; } /* counts up 30 s before
 static int mq_quest(const OskQuestSys *qs, u32 q) {
     if (s_mq_line) {
         for (u32 i = 0; i < k_mq_n; i++) if (k_mq[i] == q) return 1;
+        for (u32 i = 0; i < s_mq_help_n; i++) if (s_mq_help[i] == q) return 1;
         return 0;
     }
     const char *e = qs ? osk_quest_edid(qs, q) : NULL;
@@ -13089,6 +13226,12 @@ static int mq_quest(const OskQuestSys *qs, u32 q) {
 }
 /* the main quest the player is on: the first that runs and is not done */
 static u32 mq_current(const OskQuestSys *qs) {
+    for (u32 i = 0; i < k_mq_n && s_mq_line; i++) /* a line: in its order, one under way before one still to begin */
+        if (osk_quest_is_running(qs, k_mq[i]) && !osk_quest_is_completed(qs, k_mq[i]) &&
+            !(osk_quest_get_stage(qs, k_mq[i]) < 10 && osk_bot_line_begins(qs, k_mq[i])))
+            return k_mq[i];
+    for (u32 i = 0; i < k_mq_n && s_mq_line; i++)
+        if (!osk_quest_is_completed(qs, k_mq[i]) && osk_bot_line_begins(qs, k_mq[i])) return k_mq[i];
     for (u32 i = 0; i < k_mq_n; i++)
         if (osk_quest_is_running(qs, k_mq[i]) && !osk_quest_is_completed(qs, k_mq[i])) return k_mq[i];
     return 0;
@@ -13156,6 +13299,11 @@ static void mq_force(OskQuestSys *qs, u32 q) {
         OSK_LOGW("mq: FORCED MQ205 80: the Elder Scroll taken from its activator 00088268");
         if (osk_quest_activate(qs, 0x00088268u, 0x14u) && osk_quest_get_stage(qs, q) != 80) { MQ.forced++; return; }
     }
+    if (s_mq_line && !osk_quest_is_running(qs, q)) { /* gone to where it begins, and it did not */
+        OSK_LOGW("mq: STARTS %s: it had not begun by itself", osk_quest_edid(qs, q));
+        osk_quest_start(qs, q);
+        return;
+    }
     const int now = osk_quest_get_stage(qs, q);
     for (u32 i = 0; rows && i < r->stages.count; i++) {
         const int st = (int)rows[i * 4u];
@@ -13174,6 +13322,7 @@ static int mq_superseded(OskQuestSys *qs, const OskQuestTarget *t, u32 n, u32 i)
  * is off inside Bleak Falls Barrow till the boss is up: he went for the exit's markers instead and back, MQ103 100). */
 static u32 mq_targets(OskQuestSys *qs, OskQuestTarget *t, u32 cap) {
     u32 n = osk_quest_active_targets(qs, t, cap);
+    if (MQ.on && s_mq_line) n = osk_bot_line_targets(qs, mq_current(qs), mq_quest, mq_has_new_line, A.player.pos, s_mq_clock, t, n, cap);
     if (!MQ.on || !DR.interior || !cap) return n;
     for (u32 i = 0; i < n; i++)
         if (mq_quest(qs, t[i].quest)) return n;
@@ -13226,11 +13375,20 @@ static void mq_frame(f32 dt) {
             u32 f = 0, l = (u32)strcspn(++e, ",");
             snprintf(id, sizeof id, "%.*s", (int)l, e);
             if (!s_mq_line) s_mq_line = 1, k_mq_n = 0;
+            if (id[0] == '+' && con_quest(id + 1, &f) && s_mq_help_n < OSK_ARRAY_COUNT(s_mq_help)) { s_mq_help[s_mq_help_n++] = f, e += l; continue; }
             if (con_quest(id, &f) && k_mq_n < OSK_ARRAY_COUNT(k_mq)) k_mq[k_mq_n++] = f, OSK_LOGI("mq: line: %s %08x", id, (unsigned)f);
             else OSK_LOGW("mq: line: no quest %s", id);
             e += l;
         }
     }
+    static int levelled;
+    if (!levelled && getenv("OSK_MQ_LEVEL")) { /* the level a player would have by then, reached as a level-up is: its
+                                                * story event starts DA02, DA06, DA09 and DA13 */
+        char c[48];
+        snprintf(c, sizeof c, "player.setlevel %d", atoi(getenv("OSK_MQ_LEVEL")));
+        OSK_LOGI("mq: %s: %s, %u quests started", c, osk_console_exec(c) ? "done" : "failed", (unsigned)osk_quest_story_level_up(qs, atoi(getenv("OSK_MQ_LEVEL"))));
+    }
+    levelled = 1;
     if (s_mq_line) { /* nothing of the line runs: the next of it */
         static f32 none_t;
         none_t = mq_current(qs) ? 0.f : none_t + dt;
@@ -13566,7 +13724,9 @@ static void mq_frame(f32 dt) {
     /* no progress for a minute: a stage trigger the quest waits for him to walk into (the foot of the 7,000 steps), or a
      * scene that waits for him to come near somebody. Carried there, as a player walking the quest's way would be. */
     static f32 hint_t;
-    if (MQ.since > 60.f && (hint_t -= dt) <= 0.f && !QG.ai_driven && DR.phase == OSK_APP_TRANSITION_NONE) {
+    /* (a line's run that still comes nearer its marker walks: carried to Rikke at Whiterun's gate he missed the triggers on
+     * the way, and the siege began over behind him) */
+    if (MQ.since > 60.f && (!s_mq_line || s_mq_nearer_t > 20.f) && (hint_t -= dt) <= 0.f && !QG.ai_driven && DR.phase == OSK_APP_TRANSITION_NONE) {
         hint_t = 30.f;
         const u32 w = DR.interior ? 0 : DR.cur_world, c = DR.interior ? DR.interior_cell : 0;
         f32 tp[3], within = 0.f;
@@ -14274,7 +14434,21 @@ static void bot_frame(f32 dt) {
     u32 autom = 0;
     const int walk_in = leads && ui_row("DAUT", leads->base_form_id, &autom, sizeof autom);
     const int at_door = by && !walk_in && (BOT.stuck_t >= 2.f || by_door_t > 4.f);
-    if (dx * dx + dy * dy < 130.f * 130.f || at_door) { /* there: a door opens */
+    { /* a thing at hand: through his own eyes. In third person the crosshair looks past his shoulder, and what he aimed at
+       * from the head it missed by that much (Azura's Star in a dead man's lap, DA01 30: 300 s beside it) */
+        static int from_third;
+        const int thing = MQ.on && !BOT.t.door && BOT.t.alias_ref && dx * dx + dy * dy < 300.f * 300.f && !osk_quest_ref_is_actor(qs, BOT.t.alias_ref);
+        if (thing && A.camera.mode == OSK_CAMERA_THIRD) from_third = 1, A.camera.mode = OSK_CAMERA_FIRST;
+        else if (!thing && from_third) from_third = 0, A.camera.mode = OSK_CAMERA_THIRD;
+    }
+    /* a thing the game offers from further off (Azura's altar: its box is wider than that, and he can't stand in it) */
+    int offered = 0;
+    if (MQ.on && !BOT.t.door && BOT.t.alias_ref && dx * dx + dy * dy < 450.f * 450.f && !osk_quest_ref_is_actor(qs, BOT.t.alias_ref)) {
+        const f32 ez = A.player.pos[2] + osk_player_eye_height(&A.player);
+        const OskQuestUseRay ray = {{A.player.pos[0], A.player.pos[1], ez}, {dx, dy, BOT.t.pos[2] + 20.f - ez}, A.settings.activate_length, 0, 0.f};
+        offered = osk_quest_use_pick(qs, &ray, NULL) == BOT.t.alias_ref;
+    }
+    if (dx * dx + dy * dy < 130.f * 130.f || at_door || offered) { /* there: a door opens */
         /* (a door overhead, the Ratway porthole over the Riften jail tunnel: at it, not 60 units past it into the ceiling) */
         const int overhead = BOT.t.door && BOT.t.pos[2] > A.player.pos[2] + osk_player_eye_height(&A.player) + 40.f;
         /* (a tall door whose origin lies below its floor or ramp, the cave exit archway 00091608: each second there looks higher) */

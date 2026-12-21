@@ -19,6 +19,7 @@
 #define BOUNTY(violent) (violent ? 2u : 1u) /* KV_GLOBAL_EXTRA second keys (0: the extra globals) */
 #define WEATHER_KEY 3u
 #define CRIME_FACTION 4u
+#define PLAYER_ENEMY 6u /* (5: OSK_Q_TRACKED_KEY) */
 
 static s32 ai(const OskScriptCall *c, u32 i, s32 def) {
     if (i >= c->argc) return def;
@@ -151,7 +152,13 @@ static int fa_player_enemy(OskScriptCall *c, void *u) {
     if (a) *a = r + 1;
     a = osk_q_kv(QS(u), KV_REACTION, OSK_PLAYER_FACTION, f, 1);
     if (a) *a = r + 1;
+    a = osk_q_kv(QS(u), KV_GLOBAL_EXTRA, f, PLAYER_ENEMY, 1);
+    if (a) *a = r;
     return done(c);
+}
+int osk_q_player_enemy(OskQuestSys *qs, u32 faction) {
+    const u32 *k = osk_q_kv(qs, KV_GLOBAL_EXTRA, faction, PLAYER_ENEMY, 0);
+    return k && *k;
 }
 
 /* ---- actors ---- */

@@ -1,5 +1,5 @@
 # Host integration test for the app layer on synthetic paks (R1: static collision, OSKX, doors, lights, rooms).
-osk_add_test(test_app_world app_world_test.cpp ${OSK_ROOT}/engine/app/app.c ${OSK_ROOT}/engine/app/quality.c ${OSK_ROOT}/engine/app/imod.c ${OSK_ROOT}/engine/app/app_magic.c ${OSK_ROOT}/engine/app/app_physics.c ${OSK_ROOT}/engine/app/app_chargen.c ${OSK_ROOT}/engine/app/app_skills.c ${OSK_ROOT}/engine/app/mover_shadows.c ${OSK_ROOT}/engine/app/arrows.c ${OSK_ROOT}/engine/app/fx_art.c ${OSK_ROOT}/engine/app/strike_sounds.c ${OSK_ROOT}/engine/app/people.c ${OSK_ROOT}/third_party/shadowforge/sf_core.c
+osk_add_test(test_app_world app_world_test.cpp ${OSK_ROOT}/engine/app/app.c ${OSK_ROOT}/engine/app/quality.c ${OSK_ROOT}/engine/app/imod.c ${OSK_ROOT}/engine/app/app_magic.c ${OSK_ROOT}/engine/app/app_physics.c ${OSK_ROOT}/engine/app/app_chargen.c ${OSK_ROOT}/engine/app/app_skills.c ${OSK_ROOT}/engine/app/mover_shadows.c ${OSK_ROOT}/engine/app/arrows.c ${OSK_ROOT}/engine/app/fx_art.c ${OSK_ROOT}/engine/app/strike_sounds.c ${OSK_ROOT}/engine/app/people.c ${OSK_ROOT}/engine/app/bot_lines.c ${OSK_ROOT}/engine/app/orders.c ${OSK_ROOT}/third_party/shadowforge/sf_core.c
   LIBS osk_ui osk_chargen osk_inventory osk_save osk_actor osk_anim osk_dialogue osk_quest osk_script osk_magic osk_game osk_combat osk_hud osk_env osk_audio osk_grass osk_fx osk_world osk_asset osk_platform osk_core)
 if(UNIX AND NOT APPLE)
   target_link_libraries(test_app_world PRIVATE m)
@@ -23,3 +23,5 @@ if(TARGET osk-sim AND Python3_Interpreter_FOUND)
 endif()
 # T-M3 quality profiles: presets (m1 = engine defaults), key=value overrides, fallbacks.
 osk_add_test(test_app_quality app_quality_test.c ${OSK_ROOT}/engine/app/quality.c ${OSK_ROOT}/engine/app/imod.c LIBS osk_grass osk_world osk_asset osk_platform osk_core)
+# Orders to a follower ("I need you to do something").
+osk_add_test(test_app_orders orders_test.c ${OSK_ROOT}/engine/app/orders.c LIBS osk_core)

@@ -1292,7 +1292,7 @@ static void test_mq101_triggers_and_scenes() {
         TRIG_192 = 0x1140, TRIG_158 = 0x1141, TRIG_ONLOAD = 0x1142,
         ACTI_TRIG = 0x1150, ACTI_TRIG_LOAD = 0x1152, STAT_M = 0x1151, WCELL_M = 0x1160,
         PK_ESCORT = 0x1170, PK_HADVAR_F = 0x1171, PK_RALOF_F = 0x1172, PK_FGRAB = 0x1173,
-        SC_DKEEP = 0x1180, SC_FGRAB = 0x1181,
+        SC_DKEEP = 0x1180, SC_FGRAB = 0x1181, SC_AWAIT = 0x1182,
         D_H4 = 0x1190, D_R5 = 0x1191, D_H6 = 0x1192, D_HLOOP = 0x1193, D_RLOOP = 0x1194,
         I_H4 = 0x11A0, I_R5 = 0x11A1, I_H6 = 0x11A2,
         I_HL1 = 0x11A3, I_HL2 = 0x11A4, I_RL1 = 0x11A5, I_RL2 = 0x11A6
@@ -1527,7 +1527,15 @@ static void test_mq101_triggers_and_scenes() {
         act_pkg(2, 1, 0, 0, PK_FGRAB),
         sub("PNAM", pod((u32)Q_DA))
     }));
-    Bytes sgroup = group(label_tag("SCEN"), 0, cat({sc_dkeep, sc_fgrab}));
+    // waits for the player next to Hadvar, or for stage 210 (CWSiegeDefenderStartingScene), and for something of its own
+    Bytes sc_await = record("SCEN", 0, SC_AWAIT, cat({
+        sub("EDID", zs("TestSceneAwaitsPlayer")), sub("FNAM", pod((u32)0)),
+        phase("P0", {}, cat({ctda(OSK_COND_LT, OSK_COND_F_OR, 1500.f, OSK_CF_GET_DISTANCE, REF_HADVAR),
+                             ctda(OSK_COND_EQ, 0, 1.f, OSK_CF_GET_STAGE_DONE, Q_DA, 210)})),
+        sub("ALID", pod((u32)0)), sub("LNAM", pod((u32)0)),
+        sub("PNAM", pod((u32)Q_DA))
+    }));
+    Bytes sgroup = group(label_tag("SCEN"), 0, cat({sc_dkeep, sc_fgrab, sc_await}));
 
     // World: exact Helgen coordinates for Hadvar failsafe, Stage 192 rotated box, Escort goal, MarkerF, Ralof!
     Bytes pcell = record("CELL", esm::REC_PERSISTENT, WCELL_M, cat({sub("DATA", pod((u16)0))}));
@@ -1772,6 +1780,20 @@ static void test_mq101_triggers_and_scenes() {
         CHECK(!osk_quest_scene_playing(qs, SC_FGRAB));
         osk_quest_q2_stats(qs, &q2_after);
         CHECK(q2_after.scene_phase_timeouts == q2_before.scene_phase_timeouts);
+    }
+
+    // a phase that waits for the player waits however long he stays away, and goes on when he comes
+    {
+        f32 hp[3];
+        CHECK(osk_quest_ref_position(qs, REF_HADVAR, hp, nullptr, nullptr));
+        osk_quest_sys_set_player(qs, (const f32[3]){hp[0] + 20000.f, hp[1], hp[2]}, 0x3C, 0);
+        CHECK(osk_quest_scene_start(qs, SC_AWAIT) == 1);
+        step(60 * 90);
+        CHECK(osk_quest_scene_playing(qs, SC_AWAIT));
+        CHECK(osk_quest_ref_position(qs, REF_HADVAR, hp, nullptr, nullptr));
+        osk_quest_sys_set_player(qs, (const f32[3]){hp[0] + 200.f, hp[1], hp[2]}, 0x3C, 0);
+        step(30);
+        CHECK(!osk_quest_scene_playing(qs, SC_AWAIT));
     }
 
     // Subtest E: Zero VM errors across the entire MQ101 sequence!
@@ -2613,6 +2635,8 @@ static void test_ghidra_audit_quest_fixes() {
     const u32 WEAP_SW  = 0x00090020u; // Weapon form
     const u32 FACT_A   = 0x00090030u; // Base NPC faction
     const u32 FACT_B   = 0x00090031u; // Dynamically added faction
+    const u32 FACT_ARMY = 0x00090032u, FACT_FOES = 0x00090033u, FACT_PALS = 0x00090034u; // its own ally; the player's enemy; a friend of the army
+    const u32 NPC_OURS = 0x00090062u, NPC_THEIRS = 0x00090063u, NPC_PAL = 0x00090064u, NPC_PLAIN = 0x00090065u; // soldiers, Aggressive
     const u32 ITEM_A   = 0x00090040u;
     const u32 ITEM_B   = 0x00090041u;
     const u32 STAT_BOX = 0x00090050u;
@@ -2840,8 +2864,12 @@ static void test_ghidra_audit_quest_fixes() {
                                                     record("LCTN", 0, LOC_B, sub("EDID", zs("LocB")))}));
     Bytes g_spel = group(label_tag("SPEL"), 0, record("SPEL", 0, SPEL_ST, sub("EDID", zs("StartSpell"))));
     Bytes g_weap = group(label_tag("WEAP"), 0, record("WEAP", 0, WEAP_SW, sub("EDID", zs("TestSword"))));
+    auto xnam = [](u32 f, u32 reaction) { Bytes b(12, 0); std::memcpy(&b[0], &f, 4); std::memcpy(&b[8], &reaction, 4); return sub("XNAM", b); };
     Bytes g_fact = group(label_tag("FACT"), 0, cat({record("FACT", 0, FACT_A, sub("EDID", zs("FactA"))),
-                                                    record("FACT", 0, FACT_B, sub("EDID", zs("FactB")))}));
+                                                    record("FACT", 0, FACT_B, sub("EDID", zs("FactB"))),
+                                                    record("FACT", 0, FACT_ARMY, cat({sub("EDID", zs("Army")), xnam(FACT_ARMY, 2)})),
+                                                    record("FACT", 0, FACT_FOES, cat({sub("EDID", zs("PlayerEnemies")), xnam(OSK_PLAYER_FACTION, 1)})),
+                                                    record("FACT", 0, FACT_PALS, cat({sub("EDID", zs("Pals")), xnam(FACT_ARMY, 3)}))}));
     Bytes g_misc = group(label_tag("MISC"), 0, cat({record("MISC", 0, ITEM_A, sub("EDID", zs("ItemA"))),
                                                     record("MISC", 0, ITEM_B, sub("EDID", zs("ItemB")))}));
     Bytes g_stat = group(label_tag("STAT"), 0, cat({record("STAT", 0, STAT_BOX, sub("EDID", zs("BoxStat"))),
@@ -2850,6 +2878,10 @@ static void test_ghidra_audit_quest_fixes() {
         record("NPC_", 0, NPC_PLR, cat({sub("EDID", zs("Player")), mk_acbs(0, 1), mk_dnam(50, 50, 50), sub("SPLO", pod(SPEL_ST))})),
         record("NPC_", 0, NPC_A, cat({sub("EDID", zs("NpcA")), mk_acbs(0, 1), mk_dnam(50, 50, 50), sub("SPLO", pod(SPEL_ST)), mk_snam(FACT_A, 0)})),
         record("NPC_", 0, NPC_B, cat({sub("EDID", zs("NpcB")), mk_acbs(0, 1), mk_dnam(50, 50, 50)})),
+        record("NPC_", 0, NPC_OURS, cat({sub("EDID", zs("Ours")), mk_snam(FACT_ARMY, 0), mk_snam(FACT_FOES, 0), sub("AIDT", Bytes{1, 3, 50, 0, 0, 1, 0, 0})})),
+        record("NPC_", 0, NPC_THEIRS, cat({sub("EDID", zs("Theirs")), mk_snam(FACT_FOES, 0), sub("AIDT", Bytes{1, 3, 50, 0, 0, 1, 0, 0})})),
+        record("NPC_", 0, NPC_PAL, cat({sub("EDID", zs("Pal")), mk_snam(FACT_FOES, 0), mk_snam(FACT_PALS, 0), sub("AIDT", Bytes{1, 3, 50, 0, 0, 1, 0, 0})})),
+        record("NPC_", 0, NPC_PLAIN, cat({sub("EDID", zs("Plain")), sub("AIDT", Bytes{1, 3, 50, 0, 0, 1, 0, 0})})),
     }));
     Bytes flst_empty = group(label_tag("FLST"), 0, record("FLST", 0, 0x00090090u, sub("EDID", zs("DummyFlst"))));
     // Hold-position package for Scene.Stop AI test
@@ -3176,6 +3208,49 @@ static void test_ghidra_audit_quest_fixes() {
         CHECK(!osk_quest_ref_dead(qs, REF_NPC2));
         CHECK(!osk_quest_actor_bleeding(qs, REF_NPC2));
         CHECK(osk_quest_actor_value(qs, REF_NPC2, OSK_AV_IDX_HEALTH, 0, &hp) && std::fabs(hp - 50.f) < 1e-3f);
+    }
+
+    // Of all the relations between two sets of factions the friendliest counts (the Civil War's battles: the soldiers of
+    // both armies are in a faction that is the player's enemy, those of his own side in his army's too)
+    {
+        const u32 r1 = 0x000AAA01u, r2 = 0x000AAA02u, r3 = 0x000AAA03u, r4 = 0x000AAA04u;
+        auto member = [&](u32 who, u32 f, int in) { u32 *v = osk_q_kv(qs, KV_FACTION, who, f, 1); CHECK(v); if (v) *v = in ? 1000u : 999u; };
+        auto reaction = [&](u32 a, u32 b, u32 re) { u32 *v = osk_q_kv(qs, KV_REACTION, a, b, 1); CHECK(v); if (v) *v = re + 1u; };
+        member(OSK_PLAYER_REF, OSK_PLAYER_FACTION, 1);
+        CHECK(osk_quest_actor_hostile_as(qs, r1, NPC_OURS) == 1);     // he has not joined yet
+        CHECK(osk_quest_actor_hostile_as(qs, r2, NPC_THEIRS) == 1);
+        member(OSK_PLAYER_REF, FACT_ARMY, 1);
+        CHECK(osk_quest_actor_hostile_as(qs, r1, NPC_OURS) == 0);     // an ally outweighs the enemy
+        CHECK(osk_quest_actor_hostile_as(qs, r3, NPC_PAL) == 0);      // so does a friend
+        CHECK(osk_quest_actor_hostile_as(qs, r2, NPC_THEIRS) == 1);
+        // somebody a script puts in the enemies' faction is one (DA02's cultists), and out of it again is none
+        CHECK(osk_quest_actor_hostile_as(qs, r4, NPC_PLAIN) == 0);
+        member(r4, FACT_FOES, 1);
+        CHECK(osk_quest_actor_hostile_as(qs, r4, NPC_PLAIN) == 1);
+        member(r4, FACT_FOES, 0);
+        CHECK(osk_quest_actor_hostile_as(qs, r4, NPC_PLAIN) == 0);
+        // two factions a script sets on each other, neither of them the player's own faction
+        member(r4, FACT_B, 1);
+        reaction(FACT_B, FACT_ARMY, 1);
+        CHECK(osk_quest_actor_hostile_as(qs, r4, NPC_PLAIN) == 1);
+        CHECK(osk_quest_actors_hostile(qs, r4, NPC_PLAIN, r1, NPC_OURS) == 1);
+        CHECK(osk_quest_actors_hostile(qs, r1, NPC_OURS, r3, NPC_PAL) == 0);
+        reaction(FACT_B, FACT_ARMY, 0);
+        CHECK(osk_quest_actor_hostile_as(qs, r4, NPC_PLAIN) == 0);
+        // Faction.SetPlayerEnemy: at odds with him whatever else binds them
+        u32 *pe = osk_q_kv(qs, KV_GLOBAL_EXTRA, FACT_ARMY, 6u, 1);
+        CHECK(pe && (*pe = 1u) && osk_q_player_enemy(qs, FACT_ARMY));
+        CHECK(osk_quest_actor_hostile_as(qs, r1, NPC_OURS) == 1);
+        if (pe) *pe = 0u;
+        CHECK(osk_quest_actor_hostile_as(qs, r1, NPC_OURS) == 0);
+        // frenzied: at friends too
+        u32 *ag = osk_q_kv(qs, KV_AV, r1, osk_rec_edid_hash("Aggression"), 1);
+        const f32 three = 3.f;
+        CHECK(ag != nullptr);
+        if (ag) std::memcpy(ag, &three, 4);
+        CHECK(osk_quest_actor_hostile_as(qs, r1, NPC_OURS) == 1);
+        CHECK(osk_quest_actors_hostile(qs, r1, NPC_OURS, r3, NPC_PAL) == 1);
+        member(OSK_PLAYER_REF, FACT_ARMY, 0);
     }
 
     // Item 7g: RemoveFromAllFactions clears dynamic KV_FACTION entries as well as base factions

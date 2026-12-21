@@ -362,6 +362,7 @@ struct OskQuestSys {
     u32 kv_legacy;          /* KV_LEGACY slots still in the table (version 1 save) */
     u32 next_dyn;
     u32 alias_gen;          /* bumped on every alias_fill change (AiActor qapk lists) */
+    u32 fac_gen;            /* bumped when a faction membership or reaction of a script's comes or goes (fac_pairs) */
     u32 run_gen;            /* bumped on every QS_RUNNING state transition (s_run_alias cache) */
     u32 scene_gen;          /* bumped on every scene start/stop/phase/action state change (s_acting cache) */
     /* condition alias fill: candidates shared by the aliases of one quest start with identical conditions
@@ -748,6 +749,7 @@ s32 osk_q_bounty(OskQuestSys *qs, u32 faction, int violent);
 u32 osk_q_crime_faction(OskQuestSys *qs, u32 actor);
 int osk_q_faction_reaction(OskQuestSys *qs, u32 a, u32 b); /* 0 neutral 1 enemy 2 ally 3 friend */
 int osk_q_actor_relation(OskQuestSys *qs, u32 a, u32 b); /* GetFactionRelation between two actors */
+int osk_q_player_enemy(OskQuestSys *qs, u32 faction);     /* Faction.SetPlayerEnemy: at odds with him whatever else binds them */
 QNearUse *osk_q_near_slot(OskQuestSys *qs, u32 ref, const f32 pos[3]); /* its entry, a new one, or NULL: full of nearer ones */
 int osk_q_near_judge(OskQuestSys *qs, u32 ref, u32 base, QNearUse *n);  /* fills base, use, breaks */
 int osk_q_use_does(const OskQuestSys *qs, u32 ref, u32 base);           /* using it does something */

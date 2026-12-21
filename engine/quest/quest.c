@@ -392,6 +392,7 @@ static u32 kv_slot_hash(const KvSlot *s) {
 static void kv_remove_at(OskQuestSys *qs, u32 i) {
     u32 m = qs->kv_cap - 1;
     if (qs->kv[i].kind == KV_LEGACY && qs->kv_legacy) qs->kv_legacy--;
+    if (qs->kv[i].kind == KV_FACTION || qs->kv[i].kind == KV_REACTION) qs->fac_gen++;
     memset(&qs->kv[i], 0, sizeof qs->kv[i]);
     qs->kv_used--;
     for (u32 j = (i + 1) & m; qs->kv[j].kind; j = (j + 1) & m) {
@@ -466,6 +467,7 @@ u32 *osk_q_kv(OskQuestSys *qs, u32 kind, u32 a, u32 b, int create) {
             ns.kind = (u16)kind, ns.a = a, ns.b = b, ns.val = old;
             KvSlot *d = had ? kv_insert_raw(qs, &ns) : s; /* the removal may have moved the chain */
             if (!had) { *s = ns; qs->kv_used++; }
+            if (kind == KV_FACTION || kind == KV_REACTION) qs->fac_gen++;
             return d ? &d->val : NULL;
         }
     }
@@ -2372,6 +2374,7 @@ OskResult osk_quest_load(OskQuestSys *qs, const void *data, u32 size) {
     qs->run_gen++;
     memset(qs->refs, 0, (size_t)qs->ref_cap * sizeof(RefState));
     memset(qs->kv, 0, (size_t)qs->kv_cap * sizeof(KvSlot));
+    qs->fac_gen++;
     qs->invfilt_flst_dirty = 1;
     qs->ref_used = qs->ref_kept = qs->kv_used = qs->kv_legacy = 0;
     osk_q_bump_enable_gen(qs);
@@ -2433,6 +2436,7 @@ OskResult osk_quest_load(OskQuestSys *qs, const void *data, u32 size) {
     }
     u32 nkv = qr32(&r);
     if (!r.bad && nkv <= OSK_Q_TABLE_MAX) kv_make_room(qs, nkv);
+    qs->fac_gen++;
     for (u32 i = 0; i < nkv && !r.bad; i++) {
         KvSlot s;
         if (version == 1) { /* packed u64 key: kept as is until its key is looked up (osk_q_kv) */

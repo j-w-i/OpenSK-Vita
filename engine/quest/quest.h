@@ -69,6 +69,8 @@ typedef struct OskQuestTables {
     /* osk/records_subrec.h: bounds of base forms ('OBND'), fields of placed references ('RSUB': XAPD, Parent Activate
      * Only). Optional; quest_app.c keeps only the rows that matter. Without them things are aimed at by what is drawn. */
     const void *obnd, *rsub;
+    /* 'FSUB' of INFO: TWAT, the topic said when the player walks away from this line (optional) */
+    const void *fsub;
     const void *clas; /* classes (records.osk 'CLAS', optional): stats by level, quest_level.c */
     const void *alvl; /* encounter zones and level modifiers of placed actors (records.osk 'ALVL', format 9, optional) */
 } OskQuestTables;
@@ -836,6 +838,8 @@ u32 osk_quest_objective_targets_hidden(OskQuestSys *qs, u32 quest, u32 objective
 u32 osk_quest_active_targets(OskQuestSys *qs, OskQuestTarget *out, u32 cap);
 /* targets (with the way there, as an objective's) for the quest's reference aliases WANT accepts (NULL: all) */
 u32 osk_quest_alias_targets(OskQuestSys *qs, u32 quest, int (*want)(void *user, u32 ref), void *user, OskQuestTarget *out, u32 cap);
+/* any reference as a target of `quest`, with the way there (the simulated player); 0 = nowhere */
+int osk_quest_ref_target(OskQuestSys *qs, u32 quest, u32 ref, OskQuestTarget *out);
 
 typedef struct OskQuestQ3Stats {
     u32 kills, kill_events, kill_quests_started;

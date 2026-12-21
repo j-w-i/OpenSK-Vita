@@ -640,6 +640,19 @@ u32 osk_quest_alias_targets(OskQuestSys *qs, u32 quest, int (*want)(void *user, 
     return n;
 }
 
+int osk_quest_ref_target(OskQuestSys *qs, u32 quest, u32 ref, OskQuestTarget *t) {
+    memset(t, 0, sizeof *t);
+    t->quest = quest, t->alias_ref = ref;
+    const int live = qs->wf.ref_position && qs->wf.ref_position(qs->wf.user, ref, t->pos, &t->world, &t->cell);
+    if (!live && !osk_q_ref_loc(qs, ref, t->pos, NULL, &t->world, &t->cell)) return 0;
+    if (t->cell) t->world = 0;
+    osk_q_route_budget(1);
+    osk_q_route(qs, 0, t); /* (no way found: the place itself) */
+    osk_q_route_budget(~0u);
+    t->in_player_space = (u8)in_player_space(qs, t->world, t->cell);
+    return 1;
+}
+
 u32 osk_quest_active_targets(OskQuestSys *qs, OskQuestTarget *out, u32 cap) {
     u32 hud_quest = 0;
     char tmp[8];

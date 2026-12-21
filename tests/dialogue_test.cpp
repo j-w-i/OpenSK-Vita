@@ -34,7 +34,8 @@ enum : u32 {
     Q_MAIN = 0xB00, Q_EVENT = 0xB01, NPC_A = 0xB10, NPC_B = 0xB11, VT_MALE = 0xB20, ACHR_A = 0xB30, ACHR_B = 0xB31,
     FAC = 0xB40, GLB = 0xB41, D_HELLO = 0xB50, D_TOPIC = 0xB51, D_SCENE = 0xB52, I_HELLO = 0xB60, I_TOPIC = 0xB61,
     I_TOPIC_LATE = 0xB62, I_SCENE = 0xB63, BR = 0xB70, SC = 0xB80, SM_EV = 0xB90, SM_Q = 0xB91, KW_EV = 0xBA0, WCELL = 0xBB0,
-    STAT = 0xBC0, FL_A = 0xBD0, D_SHOUT = 0xB53, I_SHOUT = 0xB64, SHOU_A = 0xBE0, SHOU_B = 0xBE1
+    STAT = 0xBC0, FL_A = 0xBD0, D_SHOUT = 0xB53, I_SHOUT = 0xB64, SHOU_A = 0xBE0, SHOU_B = 0xBE1,
+    D_OFFER = 0xB54, D_YES = 0xB55, D_AWAY = 0xB56, I_OFFER = 0xB65, I_YES = 0xB66, I_AWAY = 0xB67
 };
 
 static Bytes ctda(u8 op, u8 flags, f32 value, u16 func, u32 p1, u32 p2 = 0, u32 run_on = 0, u32 ref = 0, s32 p3 = -1) {
@@ -102,6 +103,15 @@ static Bytes make_plugin() {
                         group(D_SHOUT, esm::GRP_TOPIC_CHILDREN,
                               info(I_SHOUT, "Yol.", cat({ctda(OSK_COND_EQ, 0, 1.f, OSK_CF_GET_IS_VOICE_TYPE, VT_MALE),
                                                          ctda(OSK_COND_EQ, 0, 1.f, OSK_CF_GET_EQUIPPED_SHOUT, SHOU_A)}), 0)),
+                        // an offer that hides its walk-away topic from the choices (which has a text all the same)
+                        dial(D_OFFER, "TestOffer", "", "CUST", 0, OSK_DIAL_CAT_TOPIC),
+                        group(D_OFFER, esm::GRP_TOPIC_CHILDREN,
+                              info(I_OFFER, "Will you do it?", cat({sub("TCLT", pod((u32)D_AWAY)), sub("TCLT", pod((u32)D_YES)), sub("TWAT", pod((u32)D_AWAY))}),
+                                   OSK_INFO_F_WALK_AWAY | OSK_INFO_F_WALK_AWAY_INVIS)),
+                        dial(D_YES, "TestOfferYes", "I will.", "CUST", 0, OSK_DIAL_CAT_TOPIC),
+                        group(D_YES, esm::GRP_TOPIC_CHILDREN, info(I_YES, "Good.", {}, 0)),
+                        dial(D_AWAY, "TestOfferAway", "(Invisible Walk Away)", "CUST", 0, OSK_DIAL_CAT_TOPIC),
+                        group(D_AWAY, esm::GRP_TOPIC_CHILDREN, info(I_AWAY, "Come back, then.", {}, 0)),
                         dial(D_SCENE, "TestSceneTopic", "", "SCEN", 0, OSK_DIAL_CAT_SCENE),
                         group(D_SCENE, esm::GRP_TOPIC_CHILDREN, info(I_SCENE, "Scene words.", {}, 0))});
     Bytes dgroup = group(label_tag("DIAL"), 0, topics);
@@ -233,11 +243,11 @@ int main() {
     osk_quest_default_config(&qcf);
     qcf.vm = e.vm;
     qcf.instant_scenes = 0;
-    const char *names[] = {"QUST", "GLOB", "REFL", "LCTN", "FDIR", "NPC_", "FACT", "STRP", "CNDP", "QCND", "DIAL", "INFO", "SCEN", "SMND", "VTYP", "STRD", "FLST"};
+    const char *names[] = {"QUST", "GLOB", "REFL", "LCTN", "FDIR", "NPC_", "FACT", "STRP", "CNDP", "QCND", "DIAL", "INFO", "SCEN", "SMND", "VTYP", "STRD", "FLST", "FSUB"};
     const void **slots[] = {&qcf.tables.qust, &qcf.tables.glob, &qcf.tables.refl, &qcf.tables.lctn, &qcf.tables.fdir, &qcf.tables.npc,
                             &qcf.tables.fact, &qcf.tables.strp, &qcf.tables.cndp, &qcf.tables.qcnd, &qcf.tables.dial, &qcf.tables.info,
-                            &qcf.tables.scen, &qcf.tables.smnd, &qcf.tables.vtyp, &qcf.tables.strd, &qcf.tables.flst};
-    for (int i = 0; i < 17; i++) *slots[i] = table(e, names[i]);
+                            &qcf.tables.scen, &qcf.tables.smnd, &qcf.tables.vtyp, &qcf.tables.strd, &qcf.tables.flst, &qcf.tables.fsub};
+    for (int i = 0; i < 18; i++) *slots[i] = table(e, names[i]);
     qcf.max_refs = 64;
     qcf.max_values = 256;
     e.qs_mem.resize(osk_quest_sys_mem_size(&qcf));
@@ -304,6 +314,14 @@ int main() {
     CHECK(osk_dialogue_choose(0) == 1 && v->info == I_TOPIC);
     osk_dialogue_update(0.1f, &skip);
     CHECK(!osk_dialogue_active());  // goodbye flag
+    // a hidden walk-away topic is no choice; Cancel says it, and then the conversation ends
+    CHECK(osk_dialogue_begin_topic(ACHR_A, D_OFFER) == 1 && v->info == I_OFFER);
+    osk_dialogue_update(0.1f, &skip);
+    CHECK(!v->speaking && v->nchoices == 2 && std::strcmp(v->choices[0], "I will.") == 0 && std::strcmp(v->choices[1], "Any work?") == 0);
+    osk_dialogue_leave();
+    CHECK(osk_dialogue_active() && v->info == I_AWAY);
+    osk_dialogue_update(0.1f, &skip);
+    CHECK(!osk_dialogue_active());
     osk_quest_set_stage(qs, Q_MAIN, 10);
     CHECK(osk_dialogue_pick_info(D_TOPIC, ACHR_A) == I_TOPIC_LATE);
     // Sigrid has no greeting (IsID Alvor) but can be asked the topic

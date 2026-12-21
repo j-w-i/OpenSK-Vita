@@ -411,15 +411,31 @@ static int scene_actor_talking(const OskQuestSys *qs, const OskRecScen *s) {
     return 0;
 }
 
-/* T-QUEST7: the phase completes on quest stages alone (GetStage / GetStageDone of running quests). Such a phase waits
- * for the player to get there (never times out). */
-static int phase_waits_on_stage(const OskQuestSys *qs, const OskRecScenePhase *p) {
+/* What only the player brings about: a stage or a script's variable of a running quest, and where he is or what he has. */
+static int cond_on_player(const OskQuestSys *qs, const OskRecCond *c) {
+    const int of_him = c->run_on == OSK_COND_RUN_SUBJECT || (c->run_on == OSK_COND_RUN_REFERENCE && c->reference == OSK_PLAYER_REF);
+    switch (c->func) {
+    case OSK_CF_GET_STAGE: case OSK_CF_GET_STAGE_DONE: case OSK_CF_GET_VM_QUEST_VARIABLE: return osk_quest_is_running(qs, c->param1);
+    case OSK_CF_GET_DISTANCE: case OSK_CF_GET_IN_SAME_CELL: return of_him || c->param1 == OSK_PLAYER_REF;
+    case OSK_CF_GET_IN_CELL: case OSK_CF_GET_IN_CURRENT_LOC: case OSK_CF_GET_IN_CURRENT_LOC_ALIAS: case OSK_CF_IS_IN_INTERIOR:
+    case OSK_CF_GET_ITEM_COUNT: case OSK_CF_GET_EQUIPPED: return of_him;
+    default: return 0;
+    }
+}
+/* T-QUEST7: something the phase still lacks is the player's to do. Then it waits as long as he likes, as in Skyrim, whatever
+ * else it lacks and wherever he is: Rikke holds her speech at Whiterun's gate when he comes to her, not to nobody 20 s
+ * after the siege began (and the battle with her). */
+static int phase_waits_on_player_deed(OskQuestSys *qs, const OskRecScenePhase *p, const OskCondCtx *ctx) {
     const OskRecCond *c = p->done.count ? osk_quest_cond_at(qs, p->done.first) : NULL;
-    if (!c) return 0;
-    for (u32 i = 0; i < p->done.count; i++)
-        if ((c[i].func != OSK_CF_GET_STAGE && c[i].func != OSK_CF_GET_STAGE_DONE && c[i].func != OSK_CF_GET_VM_QUEST_VARIABLE) ||
-            !osk_quest_is_running(qs, c[i].param1)) return 0;
-    return 1;
+    for (u32 i = 0, k; c && i < p->done.count; i = k) { /* i .. k: conditions of which one is enough (OR) */
+        int his = 0;
+        for (k = i; k < p->done.count; k++) {
+            his |= cond_on_player(qs, &c[k]);
+            if (!(c[k].flags & OSK_COND_F_OR)) { k++; break; }
+        }
+        if (his && !osk_quest_cond_eval_list(qs, c + i, k - i, ctx)) return 1;
+    }
+    return 0;
 }
 
 /* Player-driven phase wait (GetDistance, GetInCell, GetInCurrentLoc, IsInInterior, GetItemCount, GetEquipped, GetLocked,
@@ -563,15 +579,16 @@ static void step_scene(OskQuestSys *qs, SceneRun *r, f32 dt) {
         else done = !busy;
         /* the quest's actors still travelling (the cart ride waits on its horses reaching road triggers): no timeout,
          * up to OSK_Q_SCENE_TRAVEL_CAP x the timeout */
-        int travelling = !done && !busy_timed && qs->cfg.scene_phase_timeout > 0 &&
-                         r->phase_time >= qs->cfg.scene_phase_timeout &&
-                         (phase_waits_on_stage(qs, p) /* on the player, as long as he likes */ ||
+        const int late = !done && !busy_timed && qs->cfg.scene_phase_timeout > 0 && r->phase_time >= qs->cfg.scene_phase_timeout;
+        const int deed = late && phase_waits_on_player_deed(qs, p, &ctx);
+        int travelling = late &&
+                         (deed ||
                           (r->phase_time < qs->cfg.scene_phase_timeout * OSK_Q_SCENE_TRAVEL_CAP &&
                            (greeting || busy_pkg || phase_waits_on_player(qs, s, p) || osk_q_ai_quest_travelling(qs, s->quest))) ||
                           (walking_far && r->phase_time < qs->cfg.scene_phase_timeout * OSK_Q_SCENE_WALK_CAP));
-        if (travelling && !phase_waits_on_stage(qs, p) && (int)(r->phase_time / 120.f) != (int)((r->phase_time - dt0) / 120.f)) { /* what a long phase waits on (logs) */
-            OSK_LOGI("quest: scene %08X phase %d waits %.0f s: stage %d pkg %d greet %d player %d travel %d far %d",
-                     (unsigned)r->scene, (int)r->phase, (double)r->phase_time, phase_waits_on_stage(qs, p), busy_pkg, greeting,
+        if (travelling && !deed && (int)(r->phase_time / 120.f) != (int)((r->phase_time - dt0) / 120.f)) { /* what a long phase waits on (logs) */
+            OSK_LOGI("quest: scene %08X phase %d waits %.0f s: pkg %d greet %d player %d travel %d far %d",
+                     (unsigned)r->scene, (int)r->phase, (double)r->phase_time, busy_pkg, greeting,
                      phase_waits_on_player(qs, s, p), osk_q_ai_quest_travelling(qs, s->quest), walking_far);
             for (u32 i = 0; i < s->actions.count && i < OSK_Q_SCENE_ACTIONS; i++)
                 if (r->act[i] == SA_RUNNING && a[i].end_phase == (u32)r->phase)
