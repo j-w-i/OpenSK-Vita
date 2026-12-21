@@ -14,6 +14,10 @@
 #include "asset/pak.h"
 #include "asset/stream.h"
 #include "chargen/chargen.h"
+extern "C" {
+#include "platform/file.h"
+#include "platform/thread.h"
+}
 #include "hud/hud.h"
 #include "ui/racemenu.h"
 #include <osk/hud.h>
@@ -271,6 +275,41 @@ static void test_racemenu(const std::string &dir, const char *preview) {
     osk_racemenu_destroy(rm);
 }
 
+/* The race menu streams a look's files in ahead: building it then reads nothing from the card, and makes the same meshes. */
+static void test_prefetch() {
+    osk_file_mark_game_thread();
+    const u32 none = osk_file_game_thread_stats()->reads;
+    for (u32 k = 0; k < osk_cg_race_count(); k++) {
+        OskCgLook l;
+        osk_cg_look_default(&l, k, (int)(k & 1u));
+        OskCgBuilt read{}, ahead{};
+        CHECK(osk_cg_build(&l, &read) > 0);
+        CHECK(osk_file_game_thread_stats()->reads > none);
+        int ready = osk_cg_prefetch(&l);
+        for (int i = 0; i < 5000 && !ready; i++) {
+            osk_stream_pump(1000);
+            osk_thread_sleep_us(200);
+            ready = osk_cg_prefetch(&l);
+        }
+        CHECK(ready);
+        const u32 reads = osk_file_game_thread_stats()->reads;
+        CHECK_EQ(osk_cg_build(&l, &ahead), read.count);
+        CHECK_EQ(osk_file_game_thread_stats()->reads, reads);
+        CHECK_EQ(ahead.vertices, read.vertices);
+        CHECK_EQ(ahead.bytes, read.bytes);
+        CHECK_EQ(ahead.morphs_applied, read.morphs_applied);
+        osk_cg_built_release(&read);
+        osk_cg_built_release(&ahead);
+        if (k & 1u) osk_cg_prefetch_end();
+    }
+    OskCgLook l; /* given up while its files are still being read */
+    osk_cg_look_default(&l, 0, 0);
+    osk_cg_prefetch_end();
+    osk_cg_prefetch(&l);
+    osk_cg_prefetch_end();
+    while (!osk_stream_idle()) osk_stream_pump(1000);
+}
+
 int main() {
     const char *env = std::getenv("OSK_CHARGEN_DIR");
     std::string dir = env ? env : std::string(std::getenv("HOME") ? std::getenv("HOME") : ".") + "/OpenSK-Vita-data-chargen";
@@ -293,6 +332,7 @@ int main() {
         test_index();
         test_builds();
         test_sliders_move_vertices();
+        test_prefetch();
         test_racemenu(dir, std::getenv("OSK_RM_PREVIEW"));
     }
     osk_cg_shutdown();

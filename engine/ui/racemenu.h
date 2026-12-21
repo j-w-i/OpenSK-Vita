@@ -57,6 +57,8 @@ OskRaceMenu *osk_racemenu_create(void);
 void osk_racemenu_destroy(OskRaceMenu *m);
 /* racemenu.osk (kept by the caller). image_base: added to the file's image indices in the output quads. 0 / -1. */
 int osk_racemenu_set_art(OskRaceMenu *m, const void *file, u32 size, u32 image_base);
+/* The look the menu opens with: `look`, or the default when there is none. */
+void osk_racemenu_first_look(const OskCgLook *look, OskCgLook *out);
 /* Opens with `look` (race 0 = the default: Nord male, the game's first preset). new_game: Back cannot leave. */
 void osk_racemenu_open(OskRaceMenu *m, const OskCgLook *look, int new_game);
 void osk_racemenu_close(OskRaceMenu *m);

@@ -170,6 +170,7 @@ void osk_app_race_menu_camera(int on);
 /* Race menu requests: anything (New Game, Settings > Character, a quest's Game.ShowRaceMenu) asks; the platform app
  * takes the request, shows engine/ui/racemenu and reports the close. No-ops without chargen data. */
 void osk_app_request_race_menu(int new_game);
+int osk_app_race_menu_requested(void); /* a request waits for osk_app_take_race_menu_request */
 int osk_app_take_race_menu_request(int *new_game);
 void osk_app_race_menu_closed(void);
 int osk_app_race_menu_open(void);

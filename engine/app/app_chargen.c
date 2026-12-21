@@ -271,6 +271,8 @@ void osk_app_request_race_menu(int new_game) {
     RQ.new_game = new_game;
 }
 
+int osk_app_race_menu_requested(void) { return RQ.pending; }
+
 int osk_app_take_race_menu_request(int *new_game) {
     if (!RQ.pending) return 0;
     RQ.pending = 0;

@@ -77,6 +77,10 @@ typedef struct OskCgBuilt {
     u32 morphs_applied;
 } OskCgBuilt;
 
+/* Streams in the files osk_cg_build reads for the look: call it every frame until it returns 1 (all there), then build.
+ * They are kept for the next change until osk_cg_prefetch_end. */
+int osk_cg_prefetch(const OskCgLook *l);
+void osk_cg_prefetch_end(void);
 /* Builds (or rebuilds: `out` is released first) every mesh of the look. Returns the number of meshes (0 = failed). */
 u32 osk_cg_build(const OskCgLook *l, OskCgBuilt *out);
 void osk_cg_built_release(OskCgBuilt *b);

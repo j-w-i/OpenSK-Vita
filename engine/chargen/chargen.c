@@ -10,6 +10,7 @@
 #include <osk/skin.h>
 
 #include "asset/pak.h"
+#include "asset/stream.h"
 #include "core/log.h"
 #include "core/mem.h"
 #include "core/profile.h"
@@ -34,18 +35,104 @@ static struct {
 } G;
 
 /* ------------------------------------------------------------------ pak reads */
+/* Files of the look the race menu is about to show, streamed in ahead (osk_cg_prefetch): read from the card while the
+ * menu opens or a slider moves, they held one frame for 150 ms on the Vita. */
+#define AHEAD_MAX 64u
+#define AHEAD_KEEP (3u << 20) /* files the look no longer needs stay up to this much together */
+typedef struct Ahead {
+    u64 key;
+    void *data;
+    u32 size, use;
+    OskStreamId sid; /* 0 = done */
+    u8 ok;
+} Ahead;
+static struct { Ahead e[AHEAD_MAX]; u32 use, bytes; } R;
+
+static Ahead *ahead_find(u64 key) {
+    for (u32 i = 0; i < AHEAD_MAX; i++)
+        if (R.e[i].key == key) return &R.e[i];
+    return NULL;
+}
+
+static void ahead_free(Ahead *a) {
+    if (a->data) {
+        R.bytes -= a->size;
+        osk_mem_track(OSK_MEM_ACTORS, -(ptrdiff_t)a->size);
+        free(a->data);
+    }
+    memset(a, 0, sizeof *a);
+}
+
+static void ahead_done(void *user, OskStreamId id, OskResult result, void *dst, u32 size) {
+    (void)user, (void)size;
+    for (u32 i = 0; i < AHEAD_MAX; i++)
+        if (R.e[i].key && R.e[i].sid == id) {
+            R.e[i].sid = 0;
+            R.e[i].ok = result == OSK_OK;
+            return;
+        }
+    free(dst); /* dropped while it was being read (osk_cg_prefetch_end) */
+}
+
 static void *read_key(u64 key, u32 *size) {
     OskPak *pak = NULL;
     const OskPakEntry *e = osk_assets_find(key, &pak);
     if (!e || !e->size) return NULL;
     void *p = malloc(e->size);
     if (!p) return NULL;
-    if (osk_pak_read_sync(pak, e, 0, p, e->size) != (s64)e->size) {
+    const Ahead *a = ahead_find(key);
+    if (a && a->ok && a->size == e->size) {
+        memcpy(p, a->data, e->size);
+    } else if (osk_pak_read_sync(pak, e, 0, p, e->size) != (s64)e->size) {
         free(p);
         return NULL;
     }
     *size = e->size;
     return p;
+}
+
+/* 1 = `key` needs no waiting for: read, or not to be had this way (read_key reads it itself). */
+static int ahead_want(u64 key) {
+    if (!key) return 1;
+    Ahead *a = ahead_find(key);
+    if (a) {
+        a->use = R.use;
+        return a->sid == 0;
+    }
+    OskPak *pak = NULL;
+    const OskPakEntry *e = osk_assets_find(key, &pak);
+    if (!e || !e->size || (e->flags & OSK_PAK_F_LZ4)) return 1;
+    while (R.bytes + e->size > AHEAD_KEEP) { /* the longest unused goes; what this look needs stays */
+        Ahead *old = NULL;
+        for (u32 i = 0; i < AHEAD_MAX; i++)
+            if (R.e[i].key && !R.e[i].sid && R.e[i].use != R.use && (!old || R.e[i].use < old->use)) old = &R.e[i];
+        if (!old) break;
+        ahead_free(old);
+    }
+    a = ahead_find(0);
+    void *d = a ? malloc(e->size) : NULL;
+    if (!d) return 1;
+    const OskStreamId sid = osk_stream_request_entry(pak, e, 0, d, e->size, 0x7ffffe20u, ahead_done, NULL);
+    if (!sid) {
+        free(d);
+        return 1;
+    }
+    *a = (Ahead){.key = key, .data = d, .size = e->size, .use = R.use, .sid = sid};
+    R.bytes += e->size;
+    osk_mem_track(OSK_MEM_ACTORS, (ptrdiff_t)e->size);
+    return 0;
+}
+
+void osk_cg_prefetch_end(void) {
+    for (u32 i = 0; i < AHEAD_MAX; i++) {
+        Ahead *a = &R.e[i];
+        if (a->sid && osk_stream_cancel(a->sid) == 0) { /* being read: ahead_done frees it */
+            R.bytes -= a->size;
+            osk_mem_track(OSK_MEM_ACTORS, -(ptrdiff_t)a->size);
+            a->data = NULL;
+        }
+        ahead_free(a);
+    }
 }
 
 int osk_cg_init(void) {
@@ -88,6 +175,7 @@ int osk_cg_init(void) {
 }
 
 void osk_cg_shutdown(void) {
+    osk_cg_prefetch_end();
     if (G.mem) {
         osk_mem_track(OSK_MEM_ACTORS, -(ptrdiff_t)G.size);
         free(G.mem);
@@ -1058,14 +1146,8 @@ void osk_cg_built_release(OskCgBuilt *b) {
     memset(b, 0, sizeof *b);
 }
 
-u32 osk_cg_build(const OskCgLook *l, OskCgBuilt *out) {
-    osk_cg_built_release(out);
-    int ri = osk_cg_race_find(l->race);
-    if (ri < 0) return 0;
-    const OskCgRaceSex *rs = &G.races[ri].sex[l->female];
-    u64 t0 = osk_time_us();
-    const OskCgPart *parts[OSK_CG_MAX_MESHES];
-    u32 part_biped[OSK_CG_MAX_MESHES];
+/* The head parts of a look, in the order they are built. */
+static u32 look_parts(const OskCgLook *l, const OskCgRaceSex *rs, const OskCgPart **parts, u32 *part_biped) {
     u32 np = 0;
     add_part(l, osk_cg_part_find(rs->face_part), parts, part_biped, &np, 0, 0);
     /* race defaults whose type has no slider (mouth, misc), then the slider selections */
@@ -1078,6 +1160,44 @@ u32 osk_cg_build(const OskCgLook *l, OskCgBuilt *out) {
         if (pt < 0 || l->v[s] < none) continue;
         add_part(l, part_nth(l, pt, (u32)(l->v[s] - none)), parts, part_biped, &np, 0, 0);
     }
+    return np;
+}
+
+int osk_cg_prefetch(const OskCgLook *l) {
+    const int ri = l ? osk_cg_race_find(l->race) : -1;
+    if (ri < 0 || !osk_stream_initialized()) return 1;
+    const OskCgRace *r = &G.races[ri];
+    const OskCgRaceSex *rs = &r->sex[l->female];
+    const OskCgPart *parts[OSK_CG_MAX_MESHES];
+    u32 biped[OSK_CG_MAX_MESHES];
+    const u32 np = look_parts(l, rs, parts, biped);
+    R.use++;
+    int ready = ahead_want(osk_cg_tint_key(r->form, l->female));
+    for (u32 i = 0; i < np; i++) {
+        ready &= ahead_want(osk_cg_mesh_key(parts[i]->model_id));
+        ready &= ahead_want(osk_cg_morph_key(parts[i]->model_id));
+    }
+    for (u32 i = 0; i < rs->skin_count; i++) {
+        SkinEnt e;
+        if (!skin_entry(lst(rs->skin_first + i), &e)) continue;
+        ready &= ahead_want(osk_path_key(e.path));
+        const size_t len = strlen(e.path);
+        if (len <= 6 || strcmp(e.path + len - 6, "_1.nif")) continue;
+        e.path[len - 5] = '0';
+        ready &= ahead_want(osk_path_key(e.path));
+    }
+    return ready;
+}
+
+u32 osk_cg_build(const OskCgLook *l, OskCgBuilt *out) {
+    osk_cg_built_release(out);
+    int ri = osk_cg_race_find(l->race);
+    if (ri < 0) return 0;
+    const OskCgRaceSex *rs = &G.races[ri].sex[l->female];
+    u64 t0 = osk_time_us();
+    const OskCgPart *parts[OSK_CG_MAX_MESHES];
+    u32 part_biped[OSK_CG_MAX_MESHES];
+    const u32 np = look_parts(l, rs, parts, part_biped);
     G.build_serial++;
     u32 morph_us = 0, up_us = 0;
     for (u32 i = 0; i < np && out->count < OSK_CG_MAX_MESHES; i++) {

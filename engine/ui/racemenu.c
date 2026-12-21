@@ -186,20 +186,24 @@ int osk_racemenu_set_art(OskRaceMenu *m, const void *file, u32 size, u32 image_b
     return m->art ? 0 : -1;
 }
 
+void osk_racemenu_first_look(const OskCgLook *look, OskCgLook *out) {
+    if (look && osk_cg_look_valid(look)) {
+        *out = *look;
+        return;
+    }
+    memset(out, 0, sizeof *out);
+    u32 nord = 0;
+    for (u32 i = 0; i < osk_cg_race_count(); i++)
+        if (!strcmp(osk_cg_str(osk_cg_race(i)->edid), "NordRace")) nord = i;
+    osk_cg_look_default(out, nord, 0);
+}
+
 void osk_racemenu_open(OskRaceMenu *m, const OskCgLook *look, int new_game) {
     m->state = OSK_RM_EDIT;
     m->cat = OSK_CG_CAT_RACE;
     m->new_game = new_game;
     memset(m->row, 0, sizeof m->row);
-    if (look && osk_cg_look_valid(look)) {
-        m->look = *look;
-    } else {
-        memset(&m->look, 0, sizeof m->look);
-        u32 nord = 0;
-        for (u32 i = 0; i < osk_cg_race_count(); i++)
-            if (!strcmp(osk_cg_str(osk_cg_race(i)->edid), "NordRace")) nord = i;
-        osk_cg_look_default(&m->look, nord, 0);
-    }
+    osk_racemenu_first_look(look, &m->look);
     int r = osk_cg_race_find(m->look.race);
     m->row[OSK_CG_CAT_RACE] = r < 0 ? 0 : (u32)r;
     /* the player is "Prisoner" (the Player NPC's name) until named: the bottom bar shows it from the start */

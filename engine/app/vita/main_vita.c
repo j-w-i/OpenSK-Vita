@@ -132,7 +132,16 @@ static struct {
     f32 t, dt_sum, dt_max;
     u32 frames, step, shots, drain_buttons;
     f32 next;
+    u32 wait;    /* frames the look's files have been awaited */
+    int changed; /* the look on screen is behind the menu's */
 } RM;
+
+/* 1 = the files of the look are in memory (or a second has gone by): building it does not hold the frame up. */
+static int rm_look_ready(const OskCgLook *look) {
+    if (!osk_cg_prefetch(look) && ++RM.wait < 60u) return 0;
+    RM.wait = 0;
+    return 1;
+}
 
 static void rm_art_load(const char *root) { /* the pak folder (data_root.txt) first, as hud.osk / menus.osk */
     OskFile f;
@@ -496,7 +505,10 @@ static void ib_write_json(int mq101, int mq102, f32 elapsed_s) {
 static int rm_frame(const OskInput *in, f32 dt) {
     if (!RM.open) {
         int new_game = 0;
-        if (!osk_app_take_race_menu_request(&new_game)) return 0;
+        if (!osk_app_race_menu_requested()) return 0;
+        OskCgLook first;
+        osk_racemenu_first_look((const OskCgLook *)osk_app_player_look(), &first);
+        if (!rm_look_ready(&first) || !osk_app_take_race_menu_request(&new_game)) return 0;
         if (!s_rm) s_rm = osk_racemenu_create();
         if (!s_rm) return 0;
         osk_racemenu_open(s_rm, (const OskCgLook *)osk_app_player_look(), new_game);
@@ -534,7 +546,11 @@ static int rm_frame(const OskInput *in, f32 dt) {
     }
     osk_racemenu_update(s_rm, &ri, dt > 0.1f ? 0.1f : dt);
     if (osk_racemenu_take_ime_request(s_rm)) osk_racemenu_use_osk(s_rm);
-    if (osk_racemenu_take_dirty(s_rm)) osk_app_set_player_look((const struct OskCgLook *)osk_racemenu_look(s_rm));
+    if (osk_racemenu_take_dirty(s_rm)) RM.changed = 1;
+    if (RM.changed && rm_look_ready(osk_racemenu_look(s_rm))) {
+        RM.changed = 0;
+        osk_app_set_player_look((const struct OskCgLook *)osk_racemenu_look(s_rm));
+    }
     RM.frames++;
     RM.dt_sum += dt;
     if (dt > RM.dt_max) RM.dt_max = dt;
@@ -546,6 +562,8 @@ static int rm_frame(const OskInput *in, f32 dt) {
     }
     if (osk_racemenu_state(s_rm) == OSK_RM_DONE || (s_intro_test && !RM.tour && RM.t > 5.f)) { /* intro.txt: accept after 5 s */
         osk_app_set_player_look((const struct OskCgLook *)osk_racemenu_look(s_rm));
+        RM.changed = 0;
+        osk_cg_prefetch_end();
         osk_racemenu_close(s_rm);
         osk_app_race_menu_camera(0);
         osk_app_race_menu_closed();
