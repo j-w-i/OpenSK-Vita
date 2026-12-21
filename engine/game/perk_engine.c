@@ -43,6 +43,13 @@ int osk_perk_cond_compare(const OskRecCond *c, f32 v, f32 cmp) {
 }
 
 /* ------------------------------------------------------------------ table */
+static OskPerkAsk s_ask;
+void osk_perk_ask(const OskPerkAsk *what) {
+    if (what) s_ask = *what;
+    else memset(&s_ask, 0, sizeof s_ask);
+}
+const OskPerkAsk *osk_perk_asked(void) { return &s_ask; }
+
 const void *osk_perk_table(void) {
     const OskRecLookup *t = osk_rec_shared(OSK_FOURCC('P', 'R', 'K', 'E'));
     return t && t->res && t->res_off == 0 && t->res_size >= sizeof(OskRecTableHeader) && t->hdr.row_size == sizeof(OskRecPerkEntries)

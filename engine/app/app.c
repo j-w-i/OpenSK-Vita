@@ -113,6 +113,7 @@ extern void app_magic_set_soul_capture_fn(int (*fn)(u32 soul_level, int is_black
 extern f32 app_magic_ward_absorb_dir(f32 dmg, const f32 travel_dir[3], int *broke, f32 *mp_restored);
 extern void osk_ui_lock_set_penalty(f32 penalty_pct);
 extern void osk_ui_set_blessing_mods(f32 barter_bonus_pct, f32 pp_penalty_pct, f32 carry_weight_bonus, int weightless_armor);
+extern void osk_ui_set_carry_max_fn(f32 (*fn)(void)); /* what the player can carry, for the menus */
 extern void osk_ui_set_trade_cb(void (*fn)(s32 gold_value, int is_buy));
 extern void osk_ui_set_pickpocket_cb(void (*fn)(u32 target_ref, int success, u32 item_form, s32 count, s32 item_value));
 extern void osk_ui_set_pickpocket(int active, u32 target_ref, int target_skill, int target_sleeping, int player_detected);
@@ -1566,6 +1567,8 @@ static u32 ref_lock(u32 ref) {
     return st == 1 || lv > 0 ? (u32)(lv > 0 ? lv : 50) : 0;
 }
 static int app_in_jail(void);
+static void app_perk_engine_sync(void);
+static void app_char_reset_perks(void);
 /* A load door's. Somebody inside always gets out: the bolt is on their side (issue #13: shops that shut for the night with
  * the player in them). Only a jail cell holds. */
 static u32 door_lock(const OskDoorLink *l) {
@@ -2864,7 +2867,7 @@ static struct {
     f32 raw_armor_rating; /* unscaled ARMO sum before Heavy/Light Armor skill & Juggernaut/Agile Defender perks */
     f32 base_regen[3];    /* player race base regen rates before Recovery / Wind Walker perks */
     u8 full_light;        /* full light armour on (Wind Walker) */
-    u32 skills_rev;
+    u32 skills_rev, ability_rev;
     f32 sneak_xp_t;      /* seconds sneaking unseen near an observer since the last Sneak use */
     f32 hud_fade; /* settings: 1 - HUD opacity */
     int no_crosshair, no_floats;
@@ -4184,8 +4187,8 @@ static u8 cb_armor_foot_weight(void) {
 }
 
 /* Regen (TESV.exe): per second = max * Rate% * RateMult%. Rate = the race's (RACE DATA) + abilities / effects on
- * HealRate.. (AV 27-29); RateMult = 100 + enchantments, potions, abilities (AV 155-157), stones and blessings, the
- * Recovery perks (+25 % a rank) and Wind Walker (+50 % stamina in full light armour), all added. In combat health also
+ * HealRate.. (AV 27-29); RateMult = 100 + enchantments, potions, abilities (AV 155-157: Recovery and Wind Walker are such),
+ * stones and blessings, all added. In combat health also
  * goes by CombatHealthRegenMult: the player's PCHealRateCombat (0.7) and e.g. the Argonians' Histskin. Called with the
  * skills and every few frames (potions start and run out). */
 static void cb_player_regen(const OskInvEnchBonuses *eb, const OskBlessingBonuses *bb) {
@@ -4198,8 +4201,6 @@ static void cb_player_regen(const OskInvEnchBonuses *eb, const OskBlessingBonuse
         CB.pc.av.rate[k] = fmaxf(0.f, rb + cm[k] + app_magic_player_regen_av(27 + k));
         CB.pc.av.rate_mult_add[k] = mb + cm[3 + k] + eb->regen_mult_pct[k] + bless3[k] + app_magic_player_regen_av(155 + k);
     }
-    CB.pc.av.rate_mult_add[1] += 100.f * (osk_perk_magicka_regen_mult(cb_has_perk, NULL) - 1.f);
-    if (CB.full_light && osk_app_has_perk(OSK_PERK_WIND_WALKER)) CB.pc.av.rate_mult_add[2] += 50.f;
     /* CombatHealthRegenMult: 0 at base; the player's ability PCHealRateCombat raises it to 0.7 */
     f32 chrm = app_magic_player_regen_av(134);
     if (chrm <= 0.f && !app_magic_has_ability(0x001031D3u)) chrm = 0.7f; /* (an old save without the ability) */
@@ -4232,7 +4233,7 @@ static void cb_apply_skills(void) {
     osk_blessings_compute(&s_bless, in_sun, &bbon);
     /* Raw Block skill + Shield Wall perk multiplier + Fortify Block blessings/shrines (no pre-clamp to 100). */
     CB.pc.def.block_skill = app_skill_value(OSK_AV_BLOCK);
-    CB.pc.def.shield_wall_mult = osk_perk_block_mult(cb_has_perk, NULL) * (1.f + bbon.block_pct * 0.01f);
+    CB.pc.def.shield_wall_mult = osk_perk_block_mult(cb_has_perk, NULL) * (1.f + (bbon.block_pct + eb.fortify_block) * 0.01f);
     CB.pc.def.deflect_arrows = (u8)osk_app_has_perk(OSK_PERK_DEFLECT_ARROWS);
     CB.pc.def.elem_protection = (u8)osk_app_has_perk(OSK_PERK_ELEM_PROTECT);
     CB.pc.def.shield_base_ar = 0.f;
@@ -4290,7 +4291,7 @@ static void cb_apply_skills(void) {
     aci.match_heavy = (u8)osk_app_has_perk(OSK_PERK_MATCH_HEAVY);
     aci.match_light = (u8)osk_app_has_perk(OSK_PERK_MATCH_LIGHT);
     aci.tower_of_strength = (u8)osk_app_has_perk(OSK_PERK_TOWER_STRENGTH);
-    aci.reflect_blows = (u8)osk_app_has_perk(OSK_PERK_REFLECT_BLOWS);
+    aci.reflect_blows = 0; /* its ability raises ReflectDamage for a tenth of the time */
     aci.deft_movement = (u8)osk_app_has_perk(OSK_PERK_DEFT_MOVEMENT);
     OskArmorCalcOut aco;
     osk_combat_calc_armor(pcs, pn, &aci, &aco);
@@ -4301,7 +4302,7 @@ static void cb_apply_skills(void) {
     /* Resistances from enchantments + potions + Flesh/Resist spells + racial abilities + Blessings/Stones + Magic Resistance perk.
      * Skyrim AV indices: 41=FireResist, 42=ElectricResist, 43=FrostResist, 44=MagicResist (40 is PoisonResist!).
      * Use app_magic_av_bonus_own() so standing stones / shrines / afflictions aren't double-counted with bbon. */
-    CB.pc.def.magic_resist = eb.av_mod[44] + app_magic_av_bonus_own(44) + bbon.magic_resist_pct + osk_perk_magic_resist_bonus(cb_has_perk, NULL);
+    CB.pc.def.magic_resist = eb.av_mod[44] + app_magic_av_bonus_own(44) + bbon.magic_resist_pct;
     CB.pc.def.fire_resist = eb.av_mod[41] + app_magic_av_bonus_own(41) + bbon.fire_resist_pct;
     CB.pc.def.shock_resist = eb.av_mod[42] + app_magic_av_bonus_own(42) + bbon.shock_resist_pct;
     CB.pc.def.frost_resist = eb.av_mod[43] + app_magic_av_bonus_own(43) + bbon.frost_resist_pct;
@@ -6430,7 +6431,7 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) {
         mf.swimming = A.player.swimming;
         mf.unarmored = CB.pc.def.armor_pieces == 0;
         mf.interior = DR.interior;
-        mf.absorb_chance = eb.av_mod[OSK_AV_ABSORB_CHANCE] + frame_bbon.spell_absorb_pct + (osk_app_has_perk(OSK_PERK_ATRONACH) ? 30.f : 0.f);
+        mf.absorb_chance = eb.av_mod[OSK_AV_ABSORB_CHANCE] + frame_bbon.spell_absorb_pct + app_magic_av_bonus_own(OSK_AV_ABSORB_CHANCE);
         memcpy(mf.school_cost_pct, eb.school_cost_pct, sizeof mf.school_cost_pct);
         mf.fade = DR.fade;
         memcpy(mf.feet, A.player.pos, sizeof mf.feet);
@@ -6794,7 +6795,7 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) {
         }
         si.light_level = osk_stealth_sample_light(A.player.pos, !DR.interior, si.daylight, 1.f, 0.55f, sl, nsl) * app_magic_light_mult(0);
         si.has_light_level = 1;
-        si.sneak_skill = app_skill_value(OSK_AV_SNEAK) + frame_bbon.sneak_bonus_pct; /* T-SKILLS + Blessings */
+        si.sneak_skill = app_skill_value(OSK_AV_SNEAK) * (1.f + fmaxf(-100.f, seb.fortify_sneak) * 0.01f) + frame_bbon.sneak_bonus_pct; /* T-SKILLS + Blessings */
         OskStealthObserverEx obex[64];
         u32 noex = 0;
         for (u32 i = 0; i < na && noex < 64u; i++) {
@@ -7004,7 +7005,8 @@ int osk_app_level_up(int attribute) {
 }
 int osk_app_has_perk(u32 perk) {
     if (!perk) return 0;
-    return osk_skills_has_perk(app_skills(), perk) || osk_quest_player_perk(osk_quest_app_sys(), perk, 0);
+    return osk_skills_has_perk(app_skills(), perk) || osk_quest_player_perk(osk_quest_app_sys(), perk, 0) ||
+           (s_perk_engine_ready && osk_perks_has(&s_player_perks, perk)); /* lent by a magic effect */
 }
 static void items_notice(const char *what, s32 n, const char *verb);
 void osk_app_crafted(int skill_av, f32 xp, u32 form, s32 count) {
@@ -7074,9 +7076,9 @@ int osk_app_take_perk(u32 perk) {
     if (!osk_skills_add_perk(s, perk)) return 0;
     OskQuestSys *qs = osk_quest_app_sys();
     if (qs) osk_quest_player_perk(qs, perk, 1);
-    if (s_perk_engine_ready) osk_perks_add(&s_player_perks, perk, 0);
     s->perk_points--;
     s->rev++;
+    app_perk_engine_sync();
     cb_apply_skills();
     OSK_LOGI("skills: perk %08x, %u points left", (unsigned)perk, (unsigned)s->perk_points);
     return 1;
@@ -9180,6 +9182,8 @@ void osk_app_new_game(int intro) {
         const OskCgLook *lk = osk_app_player_look();
         app_magic_new_game(lk && lk->race ? lk->race : 0x00013746u);
     }
+    app_char_reset_perks();
+    app_perk_engine_sync();
     if (intro && qs) {
         s_ng_load = 1; /* MQ101's stage-0 MoveTo is the new game's load */
         osk_quest_start(qs, 0x0003372Bu); /* MQ101 "Unbound": stage 0 fragments move the player onto the cart */
@@ -9465,6 +9469,7 @@ static u32 app_magic_guide_path(const f32 from[3], f32 (*out)[3], u32 cap) {
 static u32 app_magic_actor_flags(u32 ref) {
     return osk_quest_app_sys() && osk_quest_commander(osk_quest_app_sys(), ref) ? OSK_MTGT_SUMMONED : 0u; /* the player's or not */
 }
+#include "app/app_char.inc.h"
 static int app_perk_cond_cb(void *user, const OskRecCond *c, u32 subject) {
     (void)user;
     OskQuestSys *qs = osk_quest_app_sys();
@@ -9473,20 +9478,15 @@ static int app_perk_cond_cb(void *user, const OskRecCond *c, u32 subject) {
     OskCondEntry entry;
     memset(&entry, 0, sizeof entry);
     entry.skill = (sk && sk->using_skill) ? (s32)sk->using_skill - 1 : -1;
+    const OskPerkAsk *ask = osk_perk_asked(); /* what the entry point is worked out for */
+    entry.effect = ask->effect, entry.poison = ask->poison;
     OskCondCtx ctx = {0, subject ? subject : 0x14u, 0, NULL, 0, 0, 0, &entry};
     return osk_quest_cond_eval_list(qs, c, 1, &ctx);
 }
 static f32 app_perk_av_cb(void *user, u32 owner, int av) {
     (void)user;
     if (owner == 0 || owner == 0x14u) {
-        if (av >= 6 && av < 24) return app_skill_value(av);
-        if (av >= 24 && av <= 26 && CB.ok) return CB.pc.av.cur[av - 24];
-        if (av == 32 && CB.ok) return 300.f + fmaxf(0.f, CB.pc.av.base[2] - 100.f) * 0.5f;
-        if (av == 39 && CB.ok) return CB.pc.def.armor_rating;
-        if (av == 41 && CB.ok) return CB.pc.def.fire_resist;
-        if (av == 42 && CB.ok) return CB.pc.def.shock_resist;
-        if (av == 43 && CB.ok) return CB.pc.def.frost_resist;
-        if (av == 44 && CB.ok) return CB.pc.def.magic_resist;
+        return app_char_av_by_perk(av) ? osk_app_player_av(av) : 0.f;
     }
     return 0.f;
 }
@@ -9496,11 +9496,11 @@ static f32 app_perk_rand_cb(void *user, f32 lo, f32 hi) {
 }
 static void app_perk_add_spell_cb(void *user, u32 owner, u32 spell) {
     (void)user;
-    if ((owner == 0 || owner == 0x14u) && spell) app_magic_learn(spell);
+    if ((owner == 0 || owner == 0x14u) && spell) app_magic_perk_ability(spell, 1);
 }
 static void app_perk_rem_spell_cb(void *user, u32 owner, u32 spell) {
     (void)user;
-    if ((owner == 0 || owner == 0x14u) && spell) app_magic_unlearn(spell);
+    if ((owner == 0 || owner == 0x14u) && spell) app_magic_perk_ability(spell, 0);
 }
 static void app_perk_qstage_cb(void *user, u32 quest, u32 stage) {
     (void)user;
@@ -9511,22 +9511,25 @@ static const OskPerkFns kAppPerkFns = {
     app_perk_cond_cb, app_perk_av_cb, app_perk_rand_cb,
     app_perk_add_spell_cb, app_perk_rem_spell_cb, app_perk_qstage_cb, NULL
 };
+static int app_player_cond(const OskRecCond *c, u32 n) {
+    const OskCondCtx ctx = {0, 0x14u, 0x14u, NULL, 0, 0, 0, NULL};
+    return osk_quest_app_sys() && osk_quest_cond_eval_list(osk_quest_app_sys(), c, n, &ctx);
+}
 static void app_perk_engine_sync(void) {
     if (!s_perk_engine_ready) {
         osk_perks_init(&s_player_perks, 0x14u, osk_perk_table(), &kAppPerkFns,
                        s_player_perk_act, OSK_ARRAY_COUNT(s_player_perk_act),
                        s_player_perk_ids, OSK_ARRAY_COUNT(s_player_perk_ids));
         app_magic_set_perks(&s_player_perks);
+        app_magic_set_cond_fn(app_player_cond);
         osk_inv_set_perks(&s_player_perks);
+        osk_ui_set_carry_max_fn(osk_app_carry_max);
         s_perk_engine_ready = 1;
     }
     OskPlayerSkills *sk = app_skills();
     if (!sk) return;
     osk_skills_set_perks(sk, &s_player_perks);
-    for (u32 i = 0; i < sk->perk_count; i++) {
-        if (!osk_perks_has(&s_player_perks, sk->perks[i]))
-            osk_perks_add(&s_player_perks, sk->perks[i], 1);
-    }
+    if (!s_char.known || s_char.sk_rev != sk->rev || s_char.q_rev != osk_quest_perk_rev(osk_quest_app_sys())) app_char_sync_perks();
 }
 /* ---- what scripts ask for (OSK_QDO_*), by system ---- */
 /* Actors a script moves or holds, on top of their packages (the directives are given anew every frame). */
@@ -11596,7 +11599,7 @@ void osk_app_hour_passes(int sleeping, int first, int last) {
     world_sys_ensure();
     osk_blessings_advance_game_hours(&s_bless, 1.f);
     if (sleeping && last) {
-        osk_blessings_on_sleep(&s_bless, IT.last_bed_owned, 0);
+        /* Rested, Well Rested and Lover's Comfort are abilities the script of PlayerSleepQuest gives and takes */
         if (app_skills()) osk_blessings_sync_skills(&s_bless, app_skills());
         if (CB.ok) cb_apply_skills();
     }
@@ -14630,6 +14633,7 @@ const OskAppFrame *osk_app_frame(const OskInput *in, f32 dt) {
     in = quest_filter_input(in, &qin, &dt); /* T-QUEST: controls disabled by scripts, race menu */
     if (dt > 0.f && CB.ok) {
         world_sys_ensure();
+        app_char_tick(dt);
         const OskPlayerSkills *bsk = app_skills();
         osk_blessings_set_player(&s_bless, bsk ? bsk->level : 1u, CB.pc.in_combat, 0);
         osk_blessings_update_real_time(&s_bless, dt);
@@ -15332,18 +15336,7 @@ u64 osk_app_playtime_ms(void) { return SV.play_us / 1000u; }
 
 u32 osk_app_dragon_souls(void) { return app_skills() ? app_skills()->dragon_souls : 0u; }
 int osk_app_overencumbered(void) {
-    if (!IT.ok) return 0;
-    const OskPlayerSkills *sk = app_skills();
-    OskInvEnchBonuses eb;
-    osk_inv_total_bonuses(&eb);
-    world_sys_ensure();
-    OskBlessingBonuses bbon;
-    osk_blessings_compute(&s_bless, 0, &bbon);
-    const f32 cap = 300.f + 5.f * (f32)(sk ? sk->attribute_ups[2] : 0) +
-                    (osk_app_has_perk(OSK_PERK_EXTRA_POCKETS) ? 100.f : 0.f) + eb.av_mod[32] + bbon.carry_weight_bonus;
-    const int wl_heavy = osk_app_has_perk(OSK_PERK_CONDITIONING) || bbon.weightless_equipped_armor;
-    const int wl_light = osk_app_has_perk(OSK_PERK_UNHINDERED) || bbon.weightless_equipped_armor;
-    return osk_inv_carry_weight(osk_inv_player(), wl_heavy, wl_light) > cap;
+    return IT.ok && osk_inv_carry_weight(osk_inv_player(), 0, 0) > osk_app_carry_max(); /* (what is worn weighs nothing by perk) */
 }
 u32 osk_app_player_race(void) {
     const OskCgLook *look = osk_app_player_look();
@@ -15667,6 +15660,8 @@ OskResult osk_app_load_state(const void *data, u32 size) {
         if (sk && qs) {
             for (u32 i = 0; i < sk->perk_count; i++) osk_quest_player_perk(qs, sk->perks[i], 1);
         }
+        app_char_reset_perks();
+        app_perk_engine_sync();
         if (CB.ok && sk && !osk_save_find(&img, OSK_SAVE_CHUNK_COMBAT, NULL, NULL)) {
             for (int k = 0; k < 3; k++) CB.pc.av.base[k] = CB.pc.av.cur[k] = 100.f + 10.f * (f32)sk->attribute_ups[k];
         }
@@ -15777,6 +15772,7 @@ static int con_add_item(void *u, u32 ref, u32 form, s32 count) {
 static int con_add_spell(void *u, u32 ref, u32 form) { (void)u; return con_is_player(ref) ? app_magic_learn(form) : 0; }
 static void con_perks_changed(OskPlayerSkills *sk) {
     sk->rev++;
+    app_perk_engine_sync();
     if (CB.ok) cb_apply_skills();
 }
 static int con_add_perk(void *u, u32 ref, u32 form) {
@@ -15784,14 +15780,14 @@ static int con_add_perk(void *u, u32 ref, u32 form) {
     OskPlayerSkills *sk = app_skills();
     if (!con_is_player(ref) || !sk || !osk_skills_add_perk(sk, form)) return 0;
     if (osk_quest_app_sys()) osk_quest_player_perk(osk_quest_app_sys(), form, 1);
-    if (s_perk_engine_ready) osk_perks_add(&s_player_perks, form, 0);
     con_perks_changed(sk);
     return 1;
 }
 static int con_remove_perk(u32 form) {
     OskPlayerSkills *sk = app_skills();
-    if (!sk || !osk_skills_remove_perk(sk, form)) return 0;
-    if (s_perk_engine_ready) osk_perks_remove(&s_player_perks, form);
+    if (!sk || !osk_app_has_perk(form)) return 0;
+    osk_skills_remove_perk(sk, form);
+    if (osk_quest_app_sys()) osk_quest_player_perk(osk_quest_app_sys(), form, -1);
     con_perks_changed(sk);
     return 1;
 }
@@ -15875,6 +15871,11 @@ static int con_actor_value(void *u, u32 ref, int op, const char *name, f32 val, 
             if (i == 6) osk_av_set_combat_health_regen(av, av->combat_health_regen_mult);
         }
         if (out) *out = i < 3 ? av->rate[k] : i < 6 ? 100.f + av->rate_mult_add[k] : av->combat_health_regen_mult;
+        return 1;
+    }
+    for (int i = 0; pc && !op && i < OSK_AV_NAMED_COUNT; i++) { /* getav of anything else */
+        if (!osk_av_names[i] || strcasecmp(name, osk_av_names[i])) continue;
+        if (out) *out = osk_app_player_av(i);
         return 1;
     }
     return 0;

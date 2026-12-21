@@ -274,7 +274,9 @@ bool convert_records(const esm::LoadOrder &lo, const esm::StringTables *st, cons
                                    "SCRL", "LVSP", "CSTY", "ECZN", "SPGD", "ASPC", "REVB", "EQUP", "PERK",
                                    // records contract v1.7 (osk/records_parity.h)
                                    "RELA", "ASTP", "LCRT", "AACT", "BPTD", "DUAL", "EFSH", "RFCT", "ANIO", "CAMS", "CPTH",
-                                   "FSTP", "FSTS", "EYES", "SPEL"};
+                                   "FSTP", "FSTS", "EYES", "SPEL",
+                                   // (their conditions: FXCN)
+                                   "ENCH", "MGEF"};
     std::unordered_map<u32, std::vector<const Record *>> by_type;
     for (const char *t : kTypes) by_type[tag(*(const char(*)[5])t)];
     int deleted = 0;
@@ -1020,6 +1022,39 @@ bool convert_records(const esm::LoadOrder &lo, const esm::StringTables *st, cons
         prke_entries += (int)ents.size();
         prke_conds += (int)conds.size();
     });
+    // conditions of magic effects ('FXCN'): those of a spell's, enchantment's ... own effects (CTDA after an effect's EFIT) and
+    // those an MGEF itself has (tab 0). cond_mask / OskRecMgef.conditions only tell that there are some.
+    Table<OskRecFxConds> fxcn(fourcc("FXCN"));
+    int fxcn_conds = 0;
+    auto fx_conds = [&](const Record &r, const RecordData &d, const std::string &) {
+        const bool own = r.type == tag("MGEF");
+        std::vector<OskRecPerkCond> v;
+        u32 n = 0;
+        bool in_eff = own;
+        for (const auto &s : d.subs()) {
+            if (s.type == tag("EFID")) in_eff = false;
+            else if (s.type == tag("EFIT")) { n++; in_eff = true; }
+            else if (s.type == tag("CTDA") && in_eff) {
+                OskRecPerkCond pc{};
+                pc.tab = own ? 0u : n - 1u;
+                if (ctda_to_cond(lo, r, s, pc.cond)) v.push_back(pc);
+            }
+        }
+        if (v.empty()) return;
+        std::vector<u32> flat(v.size() * 9);
+        std::memcpy(flat.data(), v.data(), flat.size() * 4);
+        OskRecFxConds x{};
+        x.conds = fxcn.list(flat, 9);
+        fxcn.add(r.form_id, x);
+        fxcn_conds += (int)v.size();
+    };
+    each("SPEL", fx_conds);
+    each("ENCH", fx_conds);
+    each("ALCH", fx_conds);
+    each("SCRL", fx_conds);
+    each("INGR", fx_conds);
+    each("MGEF", fx_conds);
+    appendf(rep, "\nFXCN: %zu spells and effects with conditions (%d)\n", fxcn.rows.size(), fxcn_conds);
     appendf(rep, "\nrecords v1.6: SCRL %zu, LVSP %zu, CSTY %zu, ECZN %zu, SPGD %zu, ASPC %zu, REVB %zu, EQUP %zu, PRKE %zu perks "
                  "(%d entries, %d entry conditions)\n",
             scrl.rows.size(), lvsp.rows.size(), csty.rows.size(), eczn.rows.size(), spgd.rows.size(), aspc.rows.size(),
@@ -1506,6 +1541,7 @@ bool convert_records(const esm::LoadOrder &lo, const esm::StringTables *st, cons
     push(revb.payload("records:REVB"), "REVB", revb.rows.size());
     push(equp.payload("records:EQUP"), "EQUP", equp.rows.size());
     push(prke.payload("records:PRKE"), "PRKE", prke.rows.size());
+    push(fxcn.payload("records:FXCN"), "FXCN", fxcn.rows.size());
     push(rela.payload("records:RELA"), "RELA", rela.rows.size());
     push(relx.payload("records:RELX"), "RELX", relx.rows.size());
     push(astp.payload("records:ASTP"), "ASTP", astp.rows.size());

@@ -41,7 +41,8 @@ static SkillRow skill_row(const OskUiContext *c, int i) {
     f32 v = osk_skills_value(s, i);
     r.level = (int)floorf(v + 1e-3f);
     r.progress = osk_skills_progress(s, i);
-    r.mod_sign = s->mod[i] > 0.f ? 1 : s->mod[i] < 0.f ? -1 : 0;
+    const f32 mod = s->mod[i] + s->bless_mod[i] + s->fx_mod[i];
+    r.mod_sign = mod > 0.f ? 1 : mod < 0.f ? -1 : 0;
     return r;
 }
 static u32 ui_char_level(const OskUiContext *c) { return c && c->skills ? c->skills->level : 1u; }

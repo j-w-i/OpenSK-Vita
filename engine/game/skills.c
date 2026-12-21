@@ -172,7 +172,8 @@ void osk_skills_set_xp_mult(OskPlayerSkills *s, int skill, f32 mult) {
 
 void osk_skills_set_perks(OskPlayerSkills *s, const OskPerkOwner *o) { if (s) s->perk_owner = o; }
 
-static int use_by_perks(const OskPlayerSkills *s) { return s->perk_owner && osk_perks_entry_count(s->perk_owner, OSK_EP_MODIFY_SKILL_USE); }
+/* With the perks' records the stones, Rested and the rest come as perks (entry point 22), and nothing is added to them. */
+static int use_by_perks(const OskPlayerSkills *s) { return s->perk_owner && s->perk_owner->table; }
 
 f32 osk_skills_xp_mult(const OskPlayerSkills *s, int skill) {
     if (!s || bad(skill)) return 1.f;
@@ -279,7 +280,7 @@ void osk_skills_mod(OskPlayerSkills *s, int skill, f32 delta) {
 
 f32 osk_skills_value(const OskPlayerSkills *s, int skill) {
     if (bad(skill)) return 0.f;
-    f32 v = s->base[skill] + s->mod[skill] + s->bless_mod[skill];
+    f32 v = s->base[skill] + s->mod[skill] + s->bless_mod[skill] + s->fx_mod[skill];
     return v > 0.f ? v : 0.f;
 }
 

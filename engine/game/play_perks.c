@@ -139,9 +139,13 @@ u32 osk_pperk_max_mines(const OskPerkOwner *o) { /* 0x59c0f7 */
 }
 
 /* ------------------------------------------------------------------ crafting */
-f32 osk_pperk_alchemy_power(const OskPerkOwner *o, f32 skill) { /* 0x59b6f0, 0x853eb7 */
+f32 osk_pperk_alchemy_power(const OskPerkOwner *o, f32 skill, u32 effect, int poison) { /* 0x59b6f0, 0x853eb7 */
     const f32 v = (skill * 0.01f * (gs(G_fAlchemySkillFactor) - 1.f) + 1.f) * gs(G_fAlchemyIngredientInitMult);
-    return at_least_0(ask1(o, OSK_EP_MODIFY_ALCHEMY_EFFECTIVENESS, v));
+    const OskPerkAsk what = {effect, (u8)(poison != 0), {0}};
+    osk_perk_ask(&what);
+    const f32 p = at_least_0(ask1(o, OSK_EP_MODIFY_ALCHEMY_EFFECTIVENESS, v));
+    osk_perk_ask(NULL);
+    return p;
 }
 int osk_pperk_purifies(const OskPerkOwner *o) { return ask1(o, OSK_EP_PURIFY_ALCHEMY_INGREDIENTS, 0.f) > 0.f; } /* 0x85399f */
 u32 osk_pperk_potions_made(const OskPerkOwner *o, u32 potion) { return whole(ask2(o, OSK_EP_MODIFY_POTIONS_CREATED, potion, 1.f)); } /* 0x85539c */

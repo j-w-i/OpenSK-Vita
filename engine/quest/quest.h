@@ -1178,9 +1178,13 @@ u32 osk_quest_word_state(OskQuestSys *qs, u32 word);
 void osk_quest_set_word_state(OskQuestSys *qs, u32 word, u32 bits);
 /* AddSpell / AddShout state of `actor` (1 known). */
 int osk_quest_has_spell(OskQuestSys *qs, u32 actor, u32 spell_or_shout);
-/* 1 = the player has it. give: they have it now, and the quest stages it sets (PRKE quest entries: Investor's shops,
+/* 1 = the player has it. give < 0: taken away. give > 0: they have it now, and the quest stages it sets (PRKE quest entries: Investor's shops,
  * Persuasion's easier lines, Master Trader's gold, Golden Touch, Treasure Hunter) are set unless they are done. */
 int osk_quest_player_perk(OskQuestSys *qs, u32 perk, int give);
+/* Every perk the player has: those of NPC_ Player, those bought and those scripts gave, without what was taken away again;
+ * _rev changes with it. */
+u32 osk_quest_player_perks(const OskQuestSys *qs, u32 *out, u32 cap);
+u32 osk_quest_perk_rev(const OskQuestSys *qs);
 void osk_quest_add_spell(OskQuestSys *qs, u32 actor, u32 spell_or_shout, int add);
 u32 osk_quest_equipped_shout(OskQuestSys *qs, u32 actor);
 /* T-CHARS4: same with the NPC_ the actor actually is (a levelled creature's pick; 0 = the ref's base). */

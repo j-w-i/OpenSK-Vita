@@ -24,6 +24,8 @@
 #include "platform/input.h"
 #include "save/save.h"
 
+#include <osk/records_dialogue.h>
+
 struct OskCollisionWorld;
 
 /* NPC hit by a player spell (after the magic module applied damage): hostility, stagger / death reactions, quest
@@ -113,6 +115,16 @@ int app_magic_npc_cast(u32 ref, u32 ev, u32 form, const f32 at[3]);
 void app_magic_init(const AppMagicInit *init);
 void app_magic_shutdown(void);
 int app_magic_cast_now(u32 spell, const f32 pos[3]); /* the player's spell takes effect at pos (tests, console): effects applied */
+/* The player's abilities (race, perks, stones, diseases ...): an effect with conditions counts only while they hold (fn: a run
+ * of conditions asked of the player); _tick asks again every fActiveEffectConditionUpdateInterval seconds, _rev changes with
+ * what they add up to. A perk's ability comes and goes with app_magic_perk_ability and is not in saves (the perk is). */
+void app_magic_set_cond_fn(int (*fn)(const OskRecCond *c, u32 n));
+void app_magic_ability_tick(f32 dt);
+u32 app_magic_ability_rev(void);
+int app_magic_perk_ability(u32 spell, int on);
+/* The perks that come with what acts on the player now ("perk to apply" of the MGEF): the standing stones, Rested, Berserker
+ * Rage, Dragonhide ... May name one twice. Worn enchantments and food: osk_inv_effect_perks. */
+u32 app_magic_effect_perks(u32 *out, u32 cap);
 int app_magic_learn(u32 spell);   /* T-QUEST8: a script taught the player a spell: it joins the magic menu */
 int app_magic_unlearn(u32 spell); /* Actor.RemoveSpell / chargen race change: removes a known spell */
 int app_magic_equip_shout(u32 shout); /* into the voice slot when the player can shout it (tests: the main-quest run); 1 = it is there */

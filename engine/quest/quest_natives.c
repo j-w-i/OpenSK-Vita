@@ -975,19 +975,37 @@ static int a_bribe_amount(OskScriptCall *c, void *u) { return ret_i(c, osk_q_bri
 int osk_q_has_perk(OskQuestSys *qs, u32 actor, u32 perk) {
     const u32 *v = actor && perk ? osk_q_kv(qs, KV_PERK, actor, perk, 0) : NULL;
     if (v) return *v != 0;
-    const OskRecNpc *n = qs->t.npc && actor != OSK_PLAYER_REF ? (const OskRecNpc *)osk_rec_find(qs->t.npc, osk_q_ref_base(qs, actor)) : NULL;
+    const OskRecNpc *n = qs->t.npc ? (const OskRecNpc *)osk_rec_find(qs->t.npc, osk_q_ref_base(qs, actor)) : NULL;
     const u32 *p = n ? osk_rec_list(qs->t.npc, n->perks, 2) : NULL;
     for (u32 i = 0; n && i < n->perks.count; i++) if (p[2 * i] == perk) return 1;
     return 0;
 }
 int osk_quest_player_perk(OskQuestSys *qs, u32 perk, int give) {
     u32 *v = qs && perk && give ? osk_q_kv(qs, KV_PERK, OSK_PLAYER_REF, perk, 1) : NULL;
-    if (v) *v = 1, osk_q_perk_quests(qs, perk);
+    if (v) *v = give > 0, qs->perk_rev++;
+    if (v && give > 0) osk_q_perk_quests(qs, perk);
     return qs && osk_q_has_perk(qs, OSK_PLAYER_REF, perk);
 }
+u32 osk_quest_player_perks(const OskQuestSys *qs, u32 *out, u32 cap) {
+    u32 n = 0, b;
+    if (!qs) return 0;
+    const OskRecNpc *pc = qs->t.npc ? (const OskRecNpc *)osk_rec_find(qs->t.npc, osk_q_ref_base(qs, OSK_PLAYER_REF)) : NULL;
+    const u32 *p = pc ? osk_rec_list(qs->t.npc, pc->perks, 2) : NULL;
+    for (u32 i = 0; p && i < pc->perks.count; i++) /* what the player starts with, unless a script took it away */
+        if (osk_q_has_perk((OskQuestSys *)qs, OSK_PLAYER_REF, p[2 * i]) && n < cap) out[n++] = p[2 * i];
+    for (u32 i = 0; i < qs->kv_cap; i++) {
+        if (!osk_q_kv_slot_ab(&qs->kv[i], KV_PERK, OSK_PLAYER_REF, &b) || !b || !qs->kv[i].val) continue;
+        u32 k = 0;
+        while (k < n && out[k] != b) k++;
+        if (k == n && n < cap) out[n++] = b;
+    }
+    return n;
+}
+u32 osk_quest_perk_rev(const OskQuestSys *qs) { return qs ? qs->perk_rev : 0; }
 static int a_perk(OskScriptCall *c, void *u, u32 on) {
     u32 *v = aform(c, 0) ? osk_q_kv(QS(u), KV_PERK, sref(QS(u), c), aform(c, 0), 1) : NULL;
     if (v) *v = on;
+    if (v && sref(QS(u), c) == OSK_PLAYER_REF) QS(u)->perk_rev++;
     if (v && on && sref(QS(u), c) == OSK_PLAYER_REF) osk_q_perk_quests(QS(u), aform(c, 0));
     return done(c);
 }

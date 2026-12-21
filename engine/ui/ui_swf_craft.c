@@ -101,7 +101,7 @@ void craft_list(const char *title, const CraftPart *p, u32 n, int counts) {
 }
 void craft_card(SwfVal info) { swf_set(W.p, swf_path(W.p, "Menu.ItemInfo"), "itemInfo", info); }
 static void buttons(void) {
-    const char *const t[] = {s_select ? s_select : craft.mode->select, "Exit", s_clear ? "Clear Selections" : "", s_ready ? "Craft" : ""};
+    const char *const t[] = {s_select ? s_select : craft.mode->select, "Exit", s_clear && craft.mode->clear_text ? craft.mode->clear_text : "", s_ready ? "Craft" : ""};
     SwfVal a = swf_array(W.p);
     for (int i = 0; i < 4; i++) swf_push(W.p, a, swfm_str(t[i]));
     swf_set(W.p, swf_path(W.p, "Menu"), "ButtonText", a);
@@ -174,6 +174,7 @@ static void craft_open(void) {
 }
 static void craft_request(const char *n, SwfVal id, int argc, const SwfVal *argv) {
     const int at = argc ? (int)swf_tonum(W.p, argv[0]) : -1;
+    if (craft_enchant_request(n, argc, argv)) return;
     if (!strcmp(n, "SetSelectedItem")) select_row(at);
     else if (!strcmp(n, "ChooseItem") || !strcmp(n, "CraftSelectedItem")) {
         craft.sel = at;
@@ -186,23 +187,11 @@ static void craft_request(const char *n, SwfVal id, int argc, const SwfVal *argv
     } else if (!strcmp(n, "CanFadeItemInfo")) { /* what is in the making stays up */
         SwfVal yes = swf_bool(!(s_ready && craft.mode->clear) && !craft.item);
         swf_respond(W.p, id, 1, &yes);
-    } else if ((!strcmp(n, "SetChargeSlider") || !strcmp(n, "SliderChange") || !strcmp(n, "SetSliderValue")) && argc) {
-        craft_enchant_set_slider((f32)swf_tonum(W.p, argv[0]));
-        craft_redraw();
-    } else if (!strcmp(n, "RenameItem") || !strcmp(n, "SetItemName")) {
-        if (argc && argv[0].t == SWF_STR) {
-            craft_enchant_set_name(swf_tostr(W.p, argv[0]));
-            craft_redraw();
-        } else if (W.ctx && W.ctx->rename_item) {
-            char buf[44] = "";
-            if (W.ctx->rename_item(buf, sizeof buf)) {
-                craft_enchant_set_name(buf);
-                craft_redraw();
-            }
-        }
     } else if (!strcmp(n, "CloseMenu")) swfm_go(OSK_UI_NONE);
 }
 static int craft_buttons(u32 pressed) {
+    if (craft_enchant_buttons(pressed)) return 1;
+    if (craft_enchant_busy()) return 0; /* all for the slider */
     if (pressed & (OSK_BTN_CIRCLE | OSK_BTN_START)) {
         swfm_go(OSK_UI_NONE);
         return 1;
@@ -212,7 +201,7 @@ static int craft_buttons(u32 pressed) {
     return 0;
 }
 static void craft_tick(f32 dt) {
-    (void)dt;
+    craft_enchant_tick(dt);
     if (craft.rev == osk_inv_player()->revision) return;
     craft_refresh();
     skill_bar();

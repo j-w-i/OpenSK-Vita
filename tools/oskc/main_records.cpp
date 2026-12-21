@@ -214,6 +214,7 @@ static const std::map<u32, std::vector<Field>> &fields() {
         // v1.6 / v1.7 parity tables (osk/records_ext.h, osk/records_parity.h, osk/records_dobj.h)
         {fourcc_of("PRKE"), {FE(OskRecPerkEntries, entries, 8), FE(OskRecPerkEntries, conds, 9), FE(OskRecPerkEntries, perk_conds, 8),
                              FX(OskRecPerkEntries, next_perk), FX(OskRecPerkEntries, data)}},
+        {fourcc_of("FXCN"), {FE(OskRecFxConds, conds, 9)}},
         {fourcc_of("RELA"), {FX(OskRecRela, parent), FX(OskRecRela, child), FH(OskRecRela, rank), FB(OskRecRela, flags), FX(OskRecRela, association)}},
         {fourcc_of("RELX"), {FE(OskRecRelx, entries, 4)}},
         {fourcc_of("ASTP"), {FS(OskRecAstp, male_parent), FS(OskRecAstp, female_parent), FS(OskRecAstp, male_child),

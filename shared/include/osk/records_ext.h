@@ -15,6 +15,7 @@
  *   'DEBR' debris model sets                        OskRecDebr   (magic_records.cpp)
  *   'PRKE' perk entry points, keyed by PERK form id OskRecPerkEntries (records_convert.cpp; the 'PERK' rows of
  *          ui_records.osk are untouched)
+ *   'FXCN' conditions of magic effects, keyed by SPEL / ENCH / ALCH / SCRL / INGR / MGEF  OskRecFxConds (records_convert.cpp)
  *   'QALX' quest alias extras, keyed by QUST        OskRecQuestAliasExtras (quest_records.cpp): alias spells (ALSP),
  *          alias inventory (CNTO), alias factions (ALFC), alias packages (ALPC), alias keywords (KWDA)
  * Field offsets name the source subrecord (UESP "Skyrim Mod:Mod File Format/<TYPE>"). Strings are 'STRP' offsets. */
@@ -215,6 +216,13 @@ typedef struct OskRecPerkEntries {
     u32 data;              /* DATA bytes 0..3: trait, level, ranks, playable (hidden in byte 4 is dropped) */
 } OskRecPerkEntries;       /* 32 B */
 
+/* ---------------- FXCN: conditions of magic effects ----------------
+ * OskRecPerkCond.tab = the effect's index in the record's effect list (0 for an MGEF's own conditions). An effect acts while
+ * its own conditions and its MGEF's hold; those of a constant ability are asked again all the time. */
+typedef struct OskRecFxConds {
+    OskRecList conds;      /* OskRecPerkCond (9 u32), effect after effect */
+} OskRecFxConds;           /* 8 B */
+
 /* ---------------- QALX: quest alias extras ---------------- */
 enum { OSK_QALX_SPELL = 0, OSK_QALX_ITEM = 1, OSK_QALX_FACTION = 2, OSK_QALX_PACKAGE = 3, OSK_QALX_KEYWORD = 4 };
 typedef struct OskRecQuestAliasExtra {
@@ -229,6 +237,7 @@ typedef struct OskRecQuestAliasExtras {
 
 #if defined(__cplusplus)
 static_assert(sizeof(OskRecScrl) == 88, "OskRecScrl");
+static_assert(sizeof(OskRecFxConds) == 8, "OskRecFxConds");
 static_assert(sizeof(OskRecLvsp) == 16, "OskRecLvsp");
 static_assert(sizeof(OskRecHazd) == 64, "OskRecHazd");
 static_assert(sizeof(OskRecCsty) == 128, "OskRecCsty");

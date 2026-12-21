@@ -98,6 +98,8 @@ typedef struct OskItemInfo {
     u64 model_key;       /* world model */
     OskItemEffect effects[OSK_ITEM_EFFECTS];
     u32 enchantment;     /* WEAP/ARMO EITM or OskMadeItem.ench (0 = none) */
+    s32 base_value;      /* the record's own; value has what improving and an enchantment add as well */
+    s32 ench_value;      /* what the enchantment adds to it */
 } OskItemInfo;
 
 /* Opens the record tables from the mounted paks (records.osk, actor_records.osk). Returns OSK_OK even when tables
@@ -349,6 +351,9 @@ typedef struct OskInvEnchBonuses {
 
 void osk_inv_ench_bonuses(OskInvEnchBonuses *out);       /* worn armor enchantments only */
 void osk_inv_consumable_bonuses(OskInvEnchBonuses *out); /* active timed potion/food buffs only */
+/* The perks that come with worn enchantments and what was eaten or drunk ("perk to apply" of the MGEF): the Dark Brotherhood's
+ * gloves, the homecooked meal. May name one twice; at most cap. */
+u32 osk_inv_effect_perks(u32 *out, u32 cap);
 void osk_inv_total_bonuses(OskInvEnchBonuses *out);      /* worn armor enchantments + active consumable buffs */
 /* Reads and clears pending instant cure flags triggered by Cure Disease / Cure Poison potions. */
 void osk_inv_consume_cures(u32 *cured_disease, u32 *cured_poison);
@@ -398,6 +403,14 @@ f32 osk_ench_crafted_cost(f32 effects_cost, f32 enchanting_skill);
 /* Gold value of an enchanted item (0x59b0c0): its own + fEnchantmentPointsMult x the maximum charge +
  * fEnchantmentEffectPointsMult x the enchantment's cost. Something without a value stays without one. */
 f32 osk_ench_item_value(f32 base_value, f32 max_charge, f32 ench_cost);
+/* The cost of a magic effect in a thing (0x4032f0, 0x59bd10), and of a whole enchantment (0x406ef0): its record's where that is
+ * flagged as set by hand, else the sum of its effects'. A potion's value is its cost. */
+f32 osk_item_effect_cost(u32 mgef, f32 magnitude, u32 duration);
+f32 osk_ench_cost(u32 ench);
+/* What an enchantment adds to a value (0x475450): weapons and staves by charge and cost, what is worn by the cost alone. */
+s32 osk_ench_value_added(int worn, f32 max_charge, f32 ench_cost);
+/* The value of something improved to that health (0x59b960). */
+f32 osk_item_health_value(f32 value, f32 health);
 /* Recharges `weapon_form` using a filled soul gem `soulgem_form` from player inventory. */
 OskResult osk_inv_weapon_recharge(u32 weapon_form, u32 soulgem_form);
 /* The player killed `target_ref` (of this level) with this enchanted weapon: Soul Siphon recharges it with a share of the

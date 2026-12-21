@@ -64,8 +64,9 @@ f32 osk_pperk_mine_explodes(const OskPerkOwner *o, u32 mine);
 u32 osk_pperk_max_mines(const OskPerkOwner *o);
 
 /* ------------------------------------------------------------------ crafting */
-/* Power of a potion by Alchemy skill: fAlchemyIngredientInitMult, fAlchemySkillFactor, "Modify Alchemy Effectiveness" (66). */
-f32 osk_pperk_alchemy_power(const OskPerkOwner *o, f32 skill);
+/* Power of one effect (its MGEF) of a potion or poison by Alchemy skill: fAlchemyIngredientInitMult, fAlchemySkillFactor,
+ * "Modify Alchemy Effectiveness" (66), whose perks ask what the effect is and whether a poison is being made. */
+f32 osk_pperk_alchemy_power(const OskPerkOwner *o, f32 skill, u32 effect, int poison);
 /* "Purify Alchemy Ingredients" (73): only the good effects of a potion and the bad ones of a poison stay. */
 int osk_pperk_purifies(const OskPerkOwner *o);
 /* "Modify Potions Created" (89). `potion` = the form of what is made. */

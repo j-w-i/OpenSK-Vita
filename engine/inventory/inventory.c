@@ -400,7 +400,11 @@ int inv_perk(u32 perk) { return player_has_perk(perk); }
 static f32 (*s_skill_fn)(int av);
 void osk_inv_set_skill_fn(f32 (*fn)(int av)) { s_skill_fn = fn; }
 static u32 (*s_charge_fn)(u32 weapon_base);
-void osk_inv_set_charge_fn(u32 (*fn)(u32 weapon_base)) { s_charge_fn = fn; }
+void osk_inv_set_charge_fn(u32 (*fn)(u32 weapon_base)) {
+    s_charge_fn = fn;
+    inv_items_forget(); /* values have the charge in them */
+}
+u32 inv_weapon_eamt(u32 weapon_base) { return s_charge_fn ? s_charge_fn(weapon_base) : 0u; }
 static f32 player_skill(int av) { return s_skill_fn ? s_skill_fn(av) : 0.f; }
 
 static struct {
@@ -698,8 +702,7 @@ static void add_av_bonus(OskInvEnchBonuses *b, s32 av, f32 s) {
     case OSK_AV_BLOCK: b->fortify_block += s; break;
     case OSK_AV_SMITHING: b->fortify_smithing += s; break;
     case OSK_AV_HEAVY_ARMOR: case OSK_AV_LIGHT_ARMOR:
-        if (mod >= 0) b->av_mod[skill] += s;
-        else if (power >= 0) b->armor_taken_pct[skill - OSK_AV_HEAVY_ARMOR] += s;
+        if (power >= 0) b->armor_taken_pct[skill - OSK_AV_HEAVY_ARMOR] += s;
         break;
     case OSK_AV_PICKPOCKET: b->fortify_pickpocket += s; break;
     case OSK_AV_LOCKPICKING: b->fortify_lockpicking += s; break;
@@ -780,6 +783,31 @@ void osk_inv_consumable_bonuses(OskInvEnchBonuses *out) {
             }
         }
     }
+}
+
+static u32 effect_perk(u32 mgef, u32 *out, u32 n, u32 cap) {
+    OskRecMgef m;
+    if (mgef && n < cap && inv_read_mgef(mgef, &m) && m.perk) out[n++] = m.perk;
+    return n;
+}
+u32 osk_inv_effect_perks(u32 *out, u32 cap) {
+    player_init_once();
+    u32 n = 0;
+    for (u32 i = 0; i < P.inv.n; i++) {
+        const OskInvStack *s = &P.inv.s[i];
+        if (!(s->flags & OSK_INVF_EQUIPPED) || s->kind != OSK_ITEM_ARMOR) continue;
+        const OskMadeItem *made = osk_item_made(s->form);
+        OskItemInfo it;
+        OskItemEffect fx[OSK_ITEM_EFFECTS];
+        u32 k = 0;
+        info_of(s->form, &it);
+        if (made && made->n) for (u32 j = 0; j < made->n; j++) n = effect_perk(made->fx[j].mgef, out, n, cap);
+        else if (it.enchantment && inv_read_ench(it.enchantment, NULL, fx, OSK_ITEM_EFFECTS, &k))
+            for (u32 j = 0; j < k; j++) n = effect_perk(fx[j].mgef, out, n, cap);
+    }
+    for (u32 i = 0; i < P.nfx; i++)
+        if (P.fx[i].left > 0.f) n = effect_perk(P.fx[i].mgef, out, n, cap);
+    return n;
 }
 
 void osk_inv_total_bonuses(OskInvEnchBonuses *out) {
@@ -882,7 +910,7 @@ static void apply_consumable_effect(const OskItemEffect *ef) {
             add_vital_effect(ef->mgef, (u32)(gm.actor_value - OSK_AV_IDX_HEALTH), ef->magnitude, ef->duration, det);
             return;
         }
-        if (gm.actor_value >= 0) {
+        if (gm.actor_value >= 0 || gm.perk) { /* (av -1: only lends its perk while it lasts, a wedding's cake) */
             add_mod_effect(ef->mgef, FX_MOD, (s16)gm.actor_value, ef->magnitude, ef->duration, det);
             return;
         }
@@ -1056,7 +1084,8 @@ static u32 weapon_ench_effects(u32 weapon_form, OskItemEffect *out, u32 max_fx, 
     if (!inv_read_ench(it.enchantment, &e, out, max_fx, &nfx) || !nfx) return 0;
     const u32 eamt = s_charge_fn ? s_charge_fn(osk_item_base(weapon_form)) : 0u; /* the weapon's own (EAMT): what Skyrim fills */
     if (default_max) *default_max = eamt ? (f32)eamt : e.charge > 0 ? (f32)e.charge : 1000.f;
-    if (default_cost) *default_cost = e.cost > 0 ? (f32)e.cost : 50.f;
+    const f32 cost = osk_ench_cost(it.enchantment);
+    if (default_cost) *default_cost = cost > 0.f ? cost : 50.f;
     return nfx;
 }
 

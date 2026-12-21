@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "game/play_perks.h"
 #include "game/skills.h"
 #include "inventory/inventory.h"
 #include "ui/ui_data.h"
@@ -15,10 +16,6 @@
 #define W ui_swf
 #define LOCKPICK 0x0000000Au
 #define SKELETON_KEY 0x0003A070u
-#define PERK_QUICK_HANDS 0x00058206u
-#define PERK_WAX_KEY 0x00107830u
-#define PERK_LOCKSMITH 0x00058208u
-#define PERK_UNBREAKABLE 0x00058209u
 #define PICK_RANGE 90.f    /* degrees to each side */
 #define PICK_SPEED 90.f    /* degrees a second, the stick all the way */
 #define LOCK_TURN 0.6f     /* seconds to turn it open */
@@ -31,10 +28,9 @@ static const struct { const char *name, *set; f32 sweet, partial, breaks; } k_le
     {"Novice", "VeryEasy", 30.f, 22.f, 2.f}, {"Apprentice", "Easy", 15.f, 18.f, 1.f}, {"Adept", "Average", 7.5f, 14.f, 0.75f},
     {"Expert", "Hard", 3.75f, 10.f, 0.5f}, {"Master", "VeryHard", 1.875f, 6.f, 0.25f},
 };
-static const u32 k_perk[5] = {0xF392A, 0xBE125, 0xC3680, 0xC3681, 0xC3682};
 
-static f32 s_lock_penalty_pct;
-void osk_ui_lock_set_penalty(f32 penalty_pct) { s_lock_penalty_pct = penalty_pct > 0.f ? penalty_pct : 0.f; }
+/* (Ataxia lowers LockpickingMod, which acts through the perk entry like Fortify Lockpicking) */
+void osk_ui_lock_set_penalty(f32 penalty_pct) { (void)penalty_pct; }
 
 /* Novice <= 24, Apprentice 25..49, Adept 50..74, Expert 75..99, Master >= 100 */
 int ui_lock_tier(u32 lv) { return lv >= 100 ? 4 : lv >= 75 ? 3 : lv >= 50 ? 2 : lv >= 25 ? 1 : 0; }
@@ -61,7 +57,8 @@ UiLockTuning ui_lock_tuning(int tier, f32 skill, f32 easier, u32 broken_picks) {
 static struct {
     u32 ref, level, key;
     int diff;
-    f32 skill, easier;
+    f32 skill;
+    OskLockPerks perks;
     u32 broken_picks;
     f32 angle, spot, sweet, partial, breaks; /* the pick; where it opens, how wide, how wide around that; seconds it lasts */
     f32 turn, health, t, broken;             /* 0..1 of the way round; 1 = new; since it was put in; since it broke (0 = whole) */
@@ -70,15 +67,14 @@ static struct {
 } V;
 
 static void tune(void) {
-    const UiLockTuning u = ui_lock_tuning(V.diff, V.skill, V.easier, V.broken_picks);
+    const UiLockTuning u = ui_lock_tuning(V.diff, V.skill, V.perks.sweet_spot_mult, V.broken_picks);
     V.sweet = u.sweet;
     V.partial = u.partial;
     V.breaks = u.breaks;
 }
 
-static int has_perk(u32 p) { return W.ctx && W.ctx->has_perk ? W.ctx->has_perk(p) : 0; }
 static int unbreakable(void) {
-    return has_perk(PERK_UNBREAKABLE) || osk_inv_count(osk_inv_player(), SKELETON_KEY) > 0;
+    return V.perks.unbreakable || osk_inv_count(osk_inv_player(), SKELETON_KEY) > 0;
 }
 static int lives(void) { return osk_inv_count(osk_inv_player(), LOCKPICK); }
 static void info(void) {
@@ -92,32 +88,24 @@ static void info(void) {
 static void new_pick(void) {
     V.health = 1;
     V.t = V.turn = V.broken = 0;
-    if (has_perk(PERK_LOCKSMITH)) {
-        /* Locksmith: pick starts close to the opening sweet spot */
-        const f32 jitter = V.sweet * 0.5f + V.partial * 0.2f;
-        const f32 off = ((f32)rand() / (f32)RAND_MAX * 2.f - 1.f) * jitter;
-        V.angle = V.spot + off;
-        if (V.angle < -PICK_RANGE) V.angle = -PICK_RANGE;
-        if (V.angle > PICK_RANGE) V.angle = PICK_RANGE;
-    } else {
-        V.angle = 0;
-    }
+    V.angle = 0;
+}
+/* Locksmith: the first pick goes in at most 45 degrees from where it opens (TESV.exe 0x870560). */
+static void first_pick(void) {
+    new_pick();
+    if (V.perks.start_arc_deg <= 0.f) return;
+    const f32 end = PICK_RANGE - V.sweet * 0.5f, lo = fmaxf(V.spot - V.perks.start_arc_deg, -end), hi = fminf(V.spot + V.perks.start_arc_deg, end);
+    V.angle = lo + (f32)rand() / (f32)RAND_MAX * (hi - lo);
 }
 static void lock_open(void) {
     ui_swf_sound("UILockpickingEnter");
     const int k = OSK_AV_LOCKPICKING - OSK_AV_FIRST_SKILL;
-    OskInvEnchBonuses eb;
-    osk_inv_total_bonuses(&eb);
-    const f32 base_skill = W.ctx->skills ? osk_skills_value(W.ctx->skills, k) : 15.f;
-    /* Apply Fortify Lockpicking and Ataxia lockpicking penalty from blessings. */
-    f32 skill = base_skill * (1.f + (eb.fortify_lockpicking - s_lock_penalty_pct) * 0.01f);
-    if (skill < 0.f) skill = 0.f;
     SwfVal plat[2] = {swf_num(3), swf_bool(0)};
     swfm_call("LockpickingMenu_mc.InitExtensions", 0, NULL);
     swfm_call("LockpickingMenu_mc.SetPlatform", 2, plat);
     V.diff = ui_lock_tier(V.level);
-    V.skill = skill;
-    V.easier = has_perk(k_perk[V.diff]) ? 2.f : 1.f;
+    V.skill = W.ctx->skills ? osk_skills_value(W.ctx->skills, k) : 15.f;
+    osk_pperk_lock(W.ctx->perks, V.ref, &V.perks);
     V.broken_picks = 0;
     tune();
     V.spot = ((f32)rand() / (f32)RAND_MAX * 2.f - 1.f) * (PICK_RANGE - V.sweet * 0.5f);
@@ -128,10 +116,10 @@ static void lock_open(void) {
             V.key = ulck.key;
         }
     }
-    if (W.ctx && W.ctx->lock_quick_hands) W.ctx->lock_quick_hands(V.ref, has_perk(PERK_QUICK_HANDS));
+    if (W.ctx && W.ctx->lock_quick_hands) W.ctx->lock_quick_hands(V.ref, V.perks.crime_chance <= 0.f);
     V.open = 0;
     V.held = 0;
-    new_pick();
+    first_pick();
     info();
 }
 
@@ -145,7 +133,7 @@ static void lock_tick(f32 dt) {
     if (dt > 0.1f) dt = 0.1f;
     if (V.open > 0) {
         if ((V.open += dt) < OPEN_WAIT) return;
-        if (V.key && has_perk(PERK_WAX_KEY) && osk_inv_count(osk_inv_player(), V.key) <= 0) {
+        if (V.key && V.perks.key_chance > 0.f && (f32)rand() / (f32)RAND_MAX < V.perks.key_chance && osk_inv_count(osk_inv_player(), V.key) <= 0) {
             OskItemInfo kit;
             osk_inv_add(osk_inv_player(), V.key, 1, 0);
             if (osk_items_get(V.key, &kit)) {

@@ -1183,6 +1183,7 @@ int main(int argc, char **argv) {
             c.level_up = osk_app_level_up;
             c.take_perk = osk_app_take_perk;
             c.has_perk = osk_app_has_perk;
+            c.perks = osk_app_player_perks();
             c.train = osk_app_train;
             c.crafted = osk_app_crafted;
             c.picked = osk_app_lock_picked;

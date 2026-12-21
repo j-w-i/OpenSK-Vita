@@ -175,6 +175,16 @@ int osk_perk_def(const void *table, u32 perk, OskPerkDef *out); /* 0 = not in th
 /* The perk's own requirements (skill level, the perk before it) for `subject`. 1 when it has none. */
 int osk_perk_available(const OskPerkDef *d, const OskPerkFns *fns, u32 subject);
 
+/* What an entry point is worked out for, beyond its tabs: the EP* conditions read it. Set around a query, zeroes otherwise;
+ * the owner's cond callback hands it on (osk_perk_asked, never NULL). */
+typedef struct OskPerkAsk {
+    u32 effect;                 /* EPAlchemyEffectHasKeyword: the MGEF of what is being mixed */
+    u8 poison;                  /* EPAlchemyGetMakingPoison */
+    u8 pad[3];
+} OskPerkAsk;
+void osk_perk_ask(const OskPerkAsk *what); /* NULL = nothing */
+const OskPerkAsk *osk_perk_asked(void);
+
 typedef struct OskPerkActive {
     const OskRecPerkEntry *entry;
     const OskRecPerkCond *conds; /* entry->cond_count of them */

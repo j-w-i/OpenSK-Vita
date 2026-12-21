@@ -83,6 +83,7 @@ typedef struct OskPlayerSkills {
     u8 xp_pad[2];
     u32 dragon_souls;             /* absorbed and not spent yet (SKIL v4) */
     f32 bless_mod[OSK_SKILL_COUNT]; /* transient skill bonuses from blessings/shrines (rebuilt from BLES; not saved in SKIL) */
+    f32 fx_mod[OSK_SKILL_COUNT];    /* the same from worn enchantments, potions and abilities on the skill itself; not saved */
     const struct OskPerkOwner *perk_owner; /* osk_skills_set_perks; not saved */
     u8 using_skill;               /* 1 + the skill osk_skills_use is asking the perks about, else 0: the answer to condition
                                    * function 681 (EPModSkillUsage_IsAdvanceSkill), whose parameter is actor value 6 + skill */

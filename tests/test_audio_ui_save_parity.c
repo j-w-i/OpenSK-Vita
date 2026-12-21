@@ -23,6 +23,7 @@
 #include "audio/soundscape.h"
 #include "chargen/chargen.h"
 #include "core/profile.h"
+#include "game/play_perks.h"
 #include "game/settings.h"
 #include "inventory/inventory.h"
 #include "platform/thread.h"
@@ -956,21 +957,19 @@ static void test_menu_formulas(void) {
     CHECK_NEAR(ui_smith_make_xp(10, 10), 84.858f, 0.01f);
     CHECK_NEAR(ui_smith_improve_xp(100, 1.f, 1.2f), 30.358f, 0.01f);
     CHECK(ui_smith_improve_xp(100, 1.2f, 1.1f) == 0.f);
-    /* Alchemy: 4, half as much again at skill 100; perks and Fortify Alchemy multiply */
-    CHECK_NEAR(ui_alchemy_power(15.f, 1.f, 0.f), 4.3f, 1e-4f);
-    CHECK_NEAR(ui_alchemy_power(100.f, 1.f, 0.f), 6.f, 1e-4f);
-    CHECK_NEAR(ui_alchemy_power(100.f, 2.f, 50.f), 18.f, 1e-4f);
+    /* Alchemy: 4, half as much again at skill 100; perks and Fortify Alchemy: ingame_character.cpp */
+    CHECK_NEAR(osk_pperk_alchemy_power(NULL, 15.f, 0, 0), 4.3f, 1e-4f);
+    CHECK_NEAR(osk_pperk_alchemy_power(NULL, 100.f, 0, 0), 6.f, 1e-4f);
     /* Enchanting: magnitude a quarter more at 100, next to nothing before; the soul is the charge; skill halves and more what a hit takes */
-    CHECK_NEAR(ui_enchant_strength(15.f, 0.f, 1.f), 1.00044f, 1e-4f);
-    CHECK_NEAR(ui_enchant_strength(50.f, 0.f, 1.f), 1.05294f, 1e-4f);
-    CHECK_NEAR(ui_enchant_strength(99.f, 0.f, 2.f), 2.495f, 1e-4f);
-    CHECK_NEAR(ui_enchant_strength(50.f, 98.f, 1.f), 1.2475f, 1e-4f);
+    CHECK_NEAR(osk_pperk_enchant_power(NULL, 0, 0, 15.f, 1.f), 1.00044f, 1e-4f);
+    CHECK_NEAR(osk_pperk_enchant_power(NULL, 0, 0, 50.f, 1.f), 1.05294f, 1e-4f);
+    CHECK_NEAR(osk_pperk_enchant_power(NULL, 0, 0, 99.f, 2.f), 2.495f, 1e-4f);
     static const f32 charge[6] = {0, 250, 500, 1000, 2000, 3000};
     for (u32 i = 1; i < 6; i++) CHECK(ui_enchant_max_charge(i) == charge[i]);
-    CHECK_NEAR(ui_enchant_strike_cost(10.f, 0.f), 37.768f, 0.01f);
-    CHECK_NEAR(ui_enchant_strike_cost(10.f, 50.f), 18.884f, 0.01f);
-    CHECK_NEAR(ui_enchant_strike_cost(10.f, 100.f), 11.062f, 0.01f);
-    CHECK(ui_enchant_strike_cost(0.f, 50.f) == 0.f);
+    CHECK_NEAR(osk_ench_crafted_cost(10.f, 0.f), 37.768f, 0.01f);
+    CHECK_NEAR(osk_ench_crafted_cost(10.f, 50.f), 18.884f, 0.01f);
+    CHECK_NEAR(osk_ench_crafted_cost(10.f, 100.f), 11.062f, 0.01f);
+    CHECK(osk_ench_crafted_cost(0.f, 50.f) == 0.f);
 }
 
 static void test_racemenu_chargen_ime(void) {

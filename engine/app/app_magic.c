@@ -17,6 +17,7 @@
 #include "core/profile.h"
 #include "game/collision.h"
 #include "game/player_body.h"
+#include "game/fx_conds.h"
 #include "game/perks.h"
 #include "game/rec_lookup.h"
 #include "game/blessings.h"
@@ -66,7 +67,8 @@ static const u32 kShouts[] = {SHO_UNRELENTING_FORCE, SHO_WHIRLWIND_SPRINT, SHO_D
 static const u32 kPlayerFallback[] = {SPL_FLAMES, SPL_HEALING};
 #define MAX_SPELLS 128
 #define MAX_POWERS 16
-#define MAX_ABILITIES 32
+#define MAX_ABILITIES 64
+#define SAVED_ABILITIES 32 /* in a save; those of perks come back with the perks */
 #define MAX_SOUL_TRAPPED 16
 #define ABILITY_AV_MAX OSK_AV_NAMED_COUNT
 #define APP_MAGIC_CHUNK_ABLP OSK_FOURCC('A', 'B', 'L', 'P')
@@ -79,7 +81,7 @@ typedef struct AppMagicAblpSave {
     u32 ability_count;
     u32 power_count;
     u32 reserved;
-    u32 abilities[MAX_ABILITIES];
+    u32 abilities[SAVED_ABILITIES];
     u32 powers[MAX_POWERS];
 } AppMagicAblpSave;
 
@@ -102,6 +104,7 @@ static struct {
     u32 abilities[MAX_ABILITIES], ability_n; /* SPEL forms: race + Standing Stones + shrines + diseases */
     u32 race_powers[8], race_power_n;      /* subset granted by the current RACE */
     u32 race_abilities[8], race_ability_n; /* subset granted by the current RACE */
+    u32 perk_abilities[MAX_ABILITIES], perk_ability_n; /* subset given by perks */
     u32 player_race, race_spell; /* active RACE form and racial bonus starting spell (if any) */
     OskMagicShout power;     /* the one in the voice slot: a shout of one word, ready again after a day */
     f32 other_cooldown;      /* of shouts while a power is in the slot, and the other way round */
@@ -194,8 +197,12 @@ static struct {
     u32 (*actor_flags)(u32 ref);
     void (*on_blast)(const f32 pos[3], int area);
     /* effects and keywords of the player's abilities (constant effects live outside the magic module's active list) */
-    struct { u32 spell, mgef; f32 mag; } ab_fx[64];
-    u32 ab_fx_n, ab_kw[64], ab_kw_n;
+    struct { u32 spell, mgef; f32 mag; } ab_fx[128];
+    u32 ab_fx_n, ab_kw[128], ab_kw_n;
+    int (*cond)(const OskRecCond *c, u32 n); /* conditions asked of the player (app_magic_set_cond_fn) */
+    f32 ab_cond_t;           /* seconds till the conditions of the abilities are asked again */
+    u32 ab_on[MAX_ABILITIES / 4u]; /* 8 bits an ability: which of its effects act */
+    u32 ability_rev;
     u32 affliction[5];       /* powers granted by the vampire stage: sight, servant, seduction, embrace, drain */
     u8 vampire;              /* undead for Necromage */
     u8 bless_known;          /* app_magic_sync_afflictions ran: bless_res replaces shared_res */
@@ -843,45 +850,68 @@ static void h_sound_stop(void *user, u32 voice) {
 }
 
 /* ------------------------------------------------------------------ spells */
+static int player_cond(void *user, const OskRecCond *c, u32 n) {
+    (void)user;
+    return M.cond && M.cond(c, n);
+}
+/* Does effect j (of 8) of the player's ability i act now? What the abilities add up from; asked again every second. */
+static int ability_effect_on(u32 spell, u32 j, u32 mgef, u32 cond_mask, u32 mgef_conds) {
+    if (!(cond_mask >> j & 1u) && !mgef_conds) return 1;
+    return osk_fx_conds_known() && osk_fx_conds_hold(spell, j, mgef, player_cond, NULL);
+}
+static void ability_bits(u32 on[MAX_ABILITIES / 4u]) {
+    memset(on, 0, sizeof M.ab_on);
+    for (u32 i = 0; M.data.ok && i < M.ability_n; i++) {
+        OskRecSpel s;
+        if (!M.abilities[i] || !osk_rec_lookup_row(&M.data.spel, M.abilities[i], &s, sizeof s)) continue;
+        u32 e[8 * 4];
+        const u32 k = osk_rec_lookup_list(&M.data.spel, s.effects, 4, e, 8);
+        for (u32 j = 0; j < k; j++) {
+            OskRecMgef m;
+            if (osk_rec_lookup_row(&M.data.mgef, e[j * 4], &m, sizeof m) && ability_effect_on(M.abilities[i], j, e[j * 4], s.cond_mask, m.conditions))
+                on[i / 4u] |= 1u << ((i & 3u) * 8u + j);
+        }
+    }
+}
 static void recompute_player_abilities(void) {
     memset(M.player_res, 0, sizeof M.player_res);
     memset(M.ability_av, 0, sizeof M.ability_av);
     memset(M.shared_av, 0, sizeof M.shared_av);
     memset(M.shared_res, 0, sizeof M.shared_res);
     M.ab_fx_n = M.ab_kw_n = 0;
-    if (M.data.ok && M.ability_n) {
-        /* stones, shrines, the base diseases and the vampire / werewolf abilities act through OskBlessings too: their share
-         * is kept apart (app_magic_av_bonus_own) */
-        u32 theirs[MAX_ABILITIES], tn = 0;
-        for (u32 i = 0; i < M.ability_n; i++)
-            if (osk_blessings_owns_spell(M.abilities[i])) theirs[tn++] = M.abilities[i];
-        osk_magic_resist_from_spells(&M.data, M.abilities, M.ability_n, M.player_res);
-        osk_magic_resist_from_spells(&M.data, theirs, tn, M.shared_res);
-        for (u32 i = 0; i < M.ability_n; i++) {
-            OskRecSpel s;
-            const int shared = osk_blessings_owns_spell(M.abilities[i]);
-            if (!M.abilities[i] || !osk_rec_lookup_row(&M.data.spel, M.abilities[i], &s, sizeof s)) continue;
-            if (s.type != OSK_SPEL_ABILITY && s.type != OSK_SPEL_DISEASE && s.type != OSK_SPEL_ADDICTION) continue;
-            u32 e[8 * 4];
-            u32 k = osk_rec_lookup_list(&M.data.spel, s.effects, 4, e, 8);
-            for (u32 j = 0; j < k; j++) {
-                OskRecMgef m;
-                if (!osk_rec_lookup_row(&M.data.mgef, e[j * 4], &m, sizeof m)) continue;
-                if (M.ab_fx_n < OSK_ARRAY_COUNT(M.ab_fx)) {
-                    M.ab_fx[M.ab_fx_n].spell = M.abilities[i], M.ab_fx[M.ab_fx_n].mgef = e[j * 4];
-                    memcpy(&M.ab_fx[M.ab_fx_n++].mag, &e[j * 4 + 1], 4);
-                }
-                if (M.ab_kw_n < OSK_ARRAY_COUNT(M.ab_kw))
-                    M.ab_kw_n += osk_rec_lookup_list(&M.data.mgef, m.keywords, 1, M.ab_kw + M.ab_kw_n, OSK_ARRAY_COUNT(M.ab_kw) - M.ab_kw_n);
-                if (m.conditions) continue;
-                if (m.archetype != OSK_MGEF_ARCH_VALUE_MOD && m.archetype != OSK_MGEF_ARCH_PEAK_VALUE_MOD) continue;
-                if (m.actor_value < 0 || m.actor_value >= ABILITY_AV_MAX) continue;
-                f32 mag = 0.f;
-                memcpy(&mag, &e[j * 4 + 1], 4);
-                if (m.flags & OSK_MGEF_F_DETRIMENTAL) mag = -mag;
-                M.ability_av[m.actor_value] += mag;
-                if (shared) M.shared_av[m.actor_value] += mag;
+    M.ability_rev++;
+    ability_bits(M.ab_on);
+    /* stones, shrines, the base diseases and the vampire / werewolf abilities act through OskBlessings too: their share
+     * is kept apart (app_magic_av_bonus_own) */
+    for (u32 i = 0; M.data.ok && i < M.ability_n; i++) {
+        OskRecSpel s;
+        const int shared = osk_blessings_owns_spell(M.abilities[i]);
+        if (!M.abilities[i] || !osk_rec_lookup_row(&M.data.spel, M.abilities[i], &s, sizeof s)) continue;
+        if (s.type != OSK_SPEL_ABILITY && s.type != OSK_SPEL_DISEASE && s.type != OSK_SPEL_ADDICTION) continue;
+        u32 e[8 * 4];
+        u32 k = osk_rec_lookup_list(&M.data.spel, s.effects, 4, e, 8);
+        for (u32 j = 0; j < k; j++) {
+            OskRecMgef m;
+            if (!osk_rec_lookup_row(&M.data.mgef, e[j * 4], &m, sizeof m)) continue;
+            if (M.ab_fx_n < OSK_ARRAY_COUNT(M.ab_fx)) {
+                M.ab_fx[M.ab_fx_n].spell = M.abilities[i], M.ab_fx[M.ab_fx_n].mgef = e[j * 4];
+                memcpy(&M.ab_fx[M.ab_fx_n++].mag, &e[j * 4 + 1], 4);
             }
+            if (M.ab_kw_n < OSK_ARRAY_COUNT(M.ab_kw))
+                M.ab_kw_n += osk_rec_lookup_list(&M.data.mgef, m.keywords, 1, M.ab_kw + M.ab_kw_n, OSK_ARRAY_COUNT(M.ab_kw) - M.ab_kw_n);
+            if (!(M.ab_on[i / 4u] >> ((i & 3u) * 8u + j) & 1u)) continue;
+            if (m.archetype != OSK_MGEF_ARCH_VALUE_MOD && m.archetype != OSK_MGEF_ARCH_PEAK_VALUE_MOD) continue;
+            if (m.actor_value < 0 || m.actor_value >= ABILITY_AV_MAX) continue;
+            f32 mag = 0.f;
+            memcpy(&mag, &e[j * 4 + 1], 4);
+            const int r = osk_magic_resist_index(m.actor_value);
+            if (r >= 0 && s.type == OSK_SPEL_ABILITY && !(m.flags & OSK_MGEF_F_DETRIMENTAL)) {
+                M.player_res[r] += mag;
+                if (shared) M.shared_res[r] += mag;
+            }
+            if (m.flags & OSK_MGEF_F_DETRIMENTAL) mag = -mag;
+            M.ability_av[m.actor_value] += mag;
+            if (shared) M.shared_av[m.actor_value] += mag;
         }
     }
     /* Fallback to Skyrim LE racial passive table only when RACE records are absent (no chargen link dep). */
@@ -1024,6 +1054,48 @@ int app_magic_unlearn(u32 spell) {
         return 1;
     }
     return 0;
+}
+
+void app_magic_set_cond_fn(int (*fn)(const OskRecCond *c, u32 n)) { M.cond = fn; }
+u32 app_magic_ability_rev(void) { return M.ability_rev; }
+void app_magic_ability_tick(f32 dt) {
+    if (!M.ok || !M.ability_n || (M.ab_cond_t -= dt) > 0.f) return;
+    static OskRecGmstCache c;
+    const f32 every = osk_rec_gmst_f32_cached(&c, "fActiveEffectConditionUpdateInterval", 1.f);
+    M.ab_cond_t = every > 0.1f ? every : 0.1f;
+    u32 on[MAX_ABILITIES / 4u];
+    ability_bits(on);
+    if (memcmp(on, M.ab_on, sizeof on)) recompute_player_abilities();
+}
+static u32 effect_perk(u32 mgef, u32 *out, u32 n, u32 cap) {
+    OskRecMgef m;
+    if (mgef && n < cap && osk_rec_lookup_row(&M.data.mgef, mgef, &m, sizeof m) && m.perk) out[n++] = m.perk;
+    return n;
+}
+u32 app_magic_effect_perks(u32 *out, u32 cap) {
+    u32 n = 0;
+    if (!M.ok) return 0;
+    for (u32 i = 0; i < M.ability_n; i++) {
+        OskRecSpel s;
+        if (!osk_rec_lookup_row(&M.data.spel, M.abilities[i], &s, sizeof s)) continue;
+        u32 e[8 * 4];
+        const u32 k = osk_rec_lookup_list(&M.data.spel, s.effects, 4, e, 8);
+        for (u32 j = 0; j < k; j++)
+            if (M.ab_on[i / 4u] >> ((i & 3u) * 8u + j) & 1u) n = effect_perk(e[j * 4], out, n, cap);
+    }
+    for (u32 i = 0; i < OSK_MAGIC_MAX_ACTIVE; i++)
+        if (M.m.active[i].remaining > 0.f && !M.m.active[i].target) n = effect_perk(M.m.active[i].mgef, out, n, cap);
+    return n;
+}
+int app_magic_perk_ability(u32 spell, int on) {
+    if (!on) {
+        u32_remove(M.perk_abilities, &M.perk_ability_n, spell);
+        return app_magic_unlearn(spell);
+    }
+    int known = 0;
+    for (u32 i = 0; i < M.perk_ability_n; i++) known |= M.perk_abilities[i] == spell;
+    if (!known && M.perk_ability_n < MAX_ABILITIES) M.perk_abilities[M.perk_ability_n++] = spell;
+    return app_magic_learn(spell);
 }
 
 int app_magic_has_ability(u32 form) {
@@ -2901,9 +2973,12 @@ void app_magic_save(OskSaveWriter *w) {
     AppMagicAblpSave ab;
     memset(&ab, 0, sizeof ab);
     ab.version = APP_MAGIC_ABLP_VER;
-    ab.ability_count = M.ability_n < MAX_ABILITIES ? M.ability_n : MAX_ABILITIES;
+    for (u32 i = 0; i < M.ability_n && ab.ability_count < SAVED_ABILITIES; i++) {
+        int perk = 0;
+        for (u32 j = 0; j < M.perk_ability_n; j++) perk |= M.perk_abilities[j] == M.abilities[i];
+        if (!perk) ab.abilities[ab.ability_count++] = M.abilities[i];
+    }
     ab.power_count = M.power_n < MAX_POWERS ? M.power_n : MAX_POWERS;
-    if (ab.ability_count) memcpy(ab.abilities, M.abilities, ab.ability_count * sizeof(u32));
     if (ab.power_count) memcpy(ab.powers, M.powers, ab.power_count * sizeof(u32));
     osk_save_put(w, APP_MAGIC_CHUNK_ABLP, APP_MAGIC_ABLP_VER, &ab, (u32)sizeof ab);
 }
@@ -2931,9 +3006,9 @@ void app_magic_load(const OskSaveImage *img) {
         if (ap && aver == APP_MAGIC_ABLP_VER && asz >= sizeof(AppMagicAblpSave)) {
             AppMagicAblpSave ab;
             memcpy(&ab, ap, sizeof ab);
-            const u32 an = ab.ability_count < MAX_ABILITIES ? ab.ability_count : MAX_ABILITIES;
+            const u32 an = ab.ability_count < SAVED_ABILITIES ? ab.ability_count : SAVED_ABILITIES;
             const u32 pn = ab.power_count < MAX_POWERS ? ab.power_count : MAX_POWERS;
-            u32 restored[MAX_ABILITIES], added_ab = 0;
+            u32 restored[SAVED_ABILITIES], added_ab = 0;
             for (u32 i = 0; i < an; i++) {
                 OskRecSpel sp;
                 if (!ab.abilities[i] || !osk_rec_lookup_row(&M.data.spel, ab.abilities[i], &sp, sizeof sp)) continue;

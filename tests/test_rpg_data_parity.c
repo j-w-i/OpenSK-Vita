@@ -1334,7 +1334,7 @@ static void test_play_perks(void) {
     EP(OSK_EP_MODIFY_MAX_PLACEABLE_MINES, osk_pperk_max_mines(o), 1, 3);
 
     /* crafting: 4 x (1 + 0.5 x 0.5) */
-    EP(OSK_EP_MODIFY_ALCHEMY_EFFECTIVENESS, osk_pperk_alchemy_power(o, 50.f), 5.f, 6.f);
+    EP(OSK_EP_MODIFY_ALCHEMY_EFFECTIVENESS, osk_pperk_alchemy_power(o, 50.f, 0, 0), 5.f, 6.f);
     EP(OSK_EP_PURIFY_ALCHEMY_INGREDIENTS, osk_pperk_purifies(o), 0, 1);
     EP(OSK_EP_MODIFY_POTIONS_CREATED, osk_pperk_potions_made(o, ITEM), 1, 2);
     CHECK_EQ(osk_pperk_potions_made(me, OTHER), 1);
@@ -1471,7 +1471,7 @@ static void test_play_perks(void) {
     osk_rec_shared_reset();
     CHECK_F(osk_lock_sweet_spot(10.f, 50.f, 3, NULL), 0.5f * (10.f * 1.5f + 3.f * 2.f));
     CHECK_EQ(osk_pperk_max_mines(NULL), 4);
-    CHECK_F(osk_pperk_alchemy_power(NULL, 50.f), 4.5f);
+    CHECK_F(osk_pperk_alchemy_power(NULL, 50.f, 0, 0), 4.5f);
     CHECK_F(osk_pperk_enchant_power(NULL, 1, 2, 99.f, 10.f), 19.9f);
     CHECK_EQ(osk_pperk_temper(NULL, 1, 100.f, 0), 5);
     for (u32 i = 1; i <= 5; i++) CHECK_F(osk_soul_charge(i), i);

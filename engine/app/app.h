@@ -244,6 +244,8 @@ OskResult osk_app_load_state(const void *data, u32 size);
 void osk_app_load_check(int on);
 struct OskPerkOwner;
 const struct OskPerkOwner *osk_app_player_perks(void);
+f32 osk_app_player_av(int av);  /* the player's actor value, everything that raises or lowers it added up */
+f32 osk_app_carry_max(void);    /* CarryWeight through the perks */
 typedef struct OskAppOptions {
     f32 timescale;     /* game seconds per real second (< 0 = unchanged) */
     int invert_y;      /* right stick look */

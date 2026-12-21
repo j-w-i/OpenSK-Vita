@@ -25,7 +25,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 STEAM = Path.home() / "Library/Application Support/Steam/steamapps/common/Skyrim/Data"
-NAMES = {1: "Bleak Falls Barrow", 2: "Riverwood", 3: "Whiterun, shops at night", 4: "quest lines", 5: "mages"}
+NAMES = {1: "Bleak Falls Barrow", 2: "Riverwood", 3: "Whiterun, shops at night", 4: "quest lines", 5: "mages", 6: "the character"}
 NEEDED = ("records.osk", "interiors.osk", "world_tamriel.osk", "scripts.osk")
 # what is converted again: file (and what comes with it), tool, its arguments
 TABLES = (

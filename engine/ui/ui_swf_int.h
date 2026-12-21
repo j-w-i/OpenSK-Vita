@@ -99,9 +99,6 @@ s32 ui_train_cost(f32 level);
 f32 ui_smith_make_xp(s32 value, u32 count);
 f32 ui_smith_improve_xp(s32 value, f32 h0, f32 h1);
 /* ui_craft_magic.c */
-f32 ui_alchemy_power(f32 skill, f32 perks, f32 fortify_pct);  /* what an ingredient's magnitude or duration is multiplied by */
-f32 ui_enchant_strength(f32 skill, f32 fortify_pct, f32 perks);
-f32 ui_enchant_strike_cost(f32 cost_sum, f32 skill);          /* charge one hit takes; cost_sum of all its effects */
 f32 ui_enchant_max_charge(u32 soul);                          /* 1 petty .. 5 grand */
 
 #endif

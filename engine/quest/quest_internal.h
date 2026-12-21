@@ -358,6 +358,7 @@ struct OskQuestSys {
     u8 ref_full_told;
     u8 refs_own, kv_own; /* the table outgrew the state block and is on the heap (refs_make_room, kv_make_room) */
     KvSlot *kv;
+    u32 perk_rev; /* the perks of the player changed (osk_quest_perk_rev) */
     u32 kv_cap, kv_used;
     u32 kv_legacy;          /* KV_LEGACY slots still in the table (version 1 save) */
     u32 next_dyn;

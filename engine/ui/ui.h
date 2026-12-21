@@ -205,7 +205,6 @@ typedef struct OskUiContext {
     void (*barter_refresh)(u32 chest, u32 base, f32 game_hours); /* 48h merchant gold/stock refresh */
     int (*lock_has_key)(u32 ref, u32 *key_form); /* Wax Key: 1 + key form if lock has a key */
     void (*lock_quick_hands)(u32 ref, int has_perk); /* Quick Hands lockpicking hook */
-    int (*rename_item)(char *buf, u32 cap); /* Enchanting custom item rename hook (1 = renamed) */
     const struct OskPerkOwner *perks; /* the player's perk entries (game/perk_engine.h): prices; NULL = by has_perk */
 } OskUiContext;
 

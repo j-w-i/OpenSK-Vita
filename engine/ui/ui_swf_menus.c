@@ -154,6 +154,8 @@ static f32 s_ui_bless_barter_bonus;
 static f32 s_ui_bless_pp_penalty;
 static f32 s_ui_bless_carry_bonus;
 static int s_ui_bless_weightless_armor;
+static f32 (*s_ui_carry_max)(void);
+void osk_ui_set_carry_max_fn(f32 (*fn)(void)) { s_ui_carry_max = fn; }
 static void (*s_ui_trade_cb)(s32 gold_value, int is_buy);
 static void (*s_ui_pickpocket_cb)(u32 target_ref, int success, u32 item_form, s32 count, s32 item_value);
 
@@ -195,7 +197,8 @@ void ui_swf_player_info(void) {
     OskInvEnchBonuses eb;
     osk_inv_total_bonuses(&eb);
     const int extra_pockets = ui_has_perk_cb(NULL, OSK_PERK_EXTRA_POCKETS) ? 100 : 0;
-    swfm_setn(o, "maxEncumbrance", 300 + 5 * (W.ctx->skills ? (int)W.ctx->skills->attribute_ups[2] : 0) + extra_pockets +
+    if (s_ui_carry_max) swfm_setn(o, "maxEncumbrance", floorf(s_ui_carry_max() + 0.5f));
+    else swfm_setn(o, "maxEncumbrance", 300 + 5 * (W.ctx->skills ? (int)W.ctx->skills->attribute_ups[2] : 0) + extra_pockets +
               (int)floorf(eb.av_mod[32] + s_ui_bless_carry_bonus + 0.5f));
     swfm_setn(o, "armor", armor + eb.av_mod[39]);
     swfm_setn(o, "damage", damage);
@@ -235,7 +238,8 @@ static f32 pick_chance(const OskItemInfo *it, s32 count, u32 flags, int placing,
     OskPickpocketParams pp;
     memset(&pp, 0, sizeof pp);
     osk_crime_pickpocket_fill_perks(&pp, ui_has_perk_cb, NULL);
-    pp.player_skill = skill(OSK_AV_PICKPOCKET) * (1.f + (eb.fortify_pickpocket > 0.f ? eb.fortify_pickpocket : 0.f) * 0.01f);
+    const int by_entry = W.ctx && W.ctx->perks; /* PickpocketMod acts through the perks' entries then, on the chance */
+    pp.player_skill = skill(OSK_AV_PICKPOCKET) * (1.f + (!by_entry && eb.fortify_pickpocket > 0.f ? eb.fortify_pickpocket : 0.f) * 0.01f);
     pp.target_skill = target_skill > 0 ? (f32)target_skill : 15.f;
     pp.item_value = (f32)(it->value > 0 ? it->value : 0) * (f32)count;
     pp.item_weight = (it->weight > 0.f ? it->weight : 0.f) * (f32)count;
@@ -246,7 +250,7 @@ static f32 pick_chance(const OskItemInfo *it, s32 count, u32 flags, int placing,
     pp.is_poison_plant = (u8)(placing && it->kind == OSK_ITEM_POISON);
     pp.target_sleeping = (u8)(sleeping != 0);
     pp.target_detected = (u8)(detected != 0);
-    pp.disease_penalty_pct = s_ui_bless_pp_penalty;
+    pp.disease_penalty_pct = by_entry ? 0.f : s_ui_bless_pp_penalty;
     return osk_crime_pickpocket_chance_ex(&pp, NULL, W.ctx ? W.ctx->perks : NULL, V.pp_target_ref, it->form);
 }
 int osk_ui_pickpocket_chance(const OskItemInfo *item, s32 count, int target_skill, int target_sleeping, int player_detected) {
@@ -724,7 +728,8 @@ static void barter_prices(const OskUiBarter *b, f32 *buy, f32 *sell) {
         if ((b->opposite_sex || (W.ctx && W.ctx->barter_opposite_sex && W.ctx->barter_opposite_sex())) && ui_has_perk_cb(NULL, OSK_PERK_ALLURE))
             *buy *= OSK_PERK_ALLURE_BUY_MULT, *sell *= OSK_PERK_ALLURE_SELL_MULT;
     }
-    const f32 boost = (eb.fortify_barter + s_ui_bless_barter_bonus) * 0.01f;
+    /* with the perks the values act through their entries, in osk_merchant_prices */
+    const f32 boost = perks ? 0.f : (eb.fortify_barter + s_ui_bless_barter_bonus) * 0.01f;
     *buy = fmaxf(*buy * (1.f - boost), fmaxf(osk_rec_gmst_f32_cached(&c[0], "fMinBuyMult", 1.05f), 1.f));
     *sell = fminf(*sell * (1.f + boost), fminf(osk_rec_gmst_f32_cached(&c[1], "fMaxSellMult", 1.f), 1.f));
 }

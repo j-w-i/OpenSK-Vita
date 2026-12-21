@@ -1132,8 +1132,8 @@ static void items() {
             CHECK(osk_ench_charge_drain(10, b, c) >= 0 && osk_ench_charge_drain(10, b, c) <= 10);
             CHECK(osk_ench_crafted_cost(10, b) >= 0 && sane(osk_ench_crafted_cost(10, b)));
         }
-        (void)ui_alchemy_power(b, b, b), (void)ui_enchant_strength(b, b, b), (void)ui_enchant_strike_cost(b, b);
-        (void)osk_pperk_alchemy_power(nullptr, b), (void)osk_lock_sweet_spot(b, b, 3, nullptr);
+        (void)osk_pperk_enchant_power(nullptr, 0, 0, b, b), (void)osk_item_health_value(100, b), (void)osk_ench_value_added(0, b, b);
+        (void)osk_pperk_alchemy_power(nullptr, b, 0, 1), (void)osk_lock_sweet_spot(b, b, 3, nullptr);
         f32 buy = 0, sell = 0;
         osk_merchant_prices(b, nullptr, 0, &buy, &sell);
         CHECK(buy >= 1.05f - 1e-4f && sell <= 1 && sell > 0 && sane(buy));
@@ -1460,7 +1460,7 @@ static void perk_records() {
     NEAR(osk_stealth_sneak_attack_mult_perks(&o, BOW, VICTIM, 7, 1), 2, 1e-3);
     // crafting: what each perk is worth in the records
     only({});
-    NEAR(osk_pperk_alchemy_power(&o, 15), 4 * (1 + .5 * .15), 1e-3);
+    NEAR(osk_pperk_alchemy_power(&o, 15, 0x3EB15, 0), 4 * (1 + .5 * .15), 1e-3);
     CHECK(!osk_pperk_purifies(&o) && osk_pperk_enchantments_allowed(&o) == 1 && osk_pperk_poison_doses(&o, SWORD, 0x3A5A4) == 1);
     only({0x5821D}); // Purity
     CHECK(osk_pperk_purifies(&o));

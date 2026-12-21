@@ -19,6 +19,8 @@ int inv_read_ench(u32 ench_form, OskRecEnch *out, OskItemEffect *fx, u32 max_fx,
 int inv_read_mgef(u32 mgef_form, OskRecMgef *out);
 int inv_read_slgm(u32 form, OskRecSlgm *out);
 int inv_read_glob(u32 form, f32 *out);
+void inv_items_forget(void);           /* what osk_items_get remembers */
+u32 inv_weapon_eamt(u32 weapon_base);  /* WEAP EAMT, 0 unknown */
 static inline u64 inv_path_key(const char *p) { return osk_path_key(p); }
 
 /* xorshift32 */

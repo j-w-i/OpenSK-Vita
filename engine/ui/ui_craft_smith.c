@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "game/play_perks.h"
 #include "quest/quest.h"
 #include "ui/ui_internal.h"
 #include "ui/ui_swf_craft.h"
@@ -115,25 +116,25 @@ static int allowed(const OskRecCobj *r, int enchanted, u32 item_form) {
 }
 
 /* ---- categories: what things are made of ---- */
-static const struct { const char *name; u32 perk, keyword[4]; } k_metal[] = {
-    {"HIDE", 0, {0x6BBDD}},
-    {"IRON", 0, {0x6BBE3, 0x6BBE4, 0x1E718}},
-    {"STUDDED", 0, {0x6BBDF}},
-    {"IMPERIAL", 0xCB40D, {0x6BBE2, 0x6BBE1, 0x6BBE0, 0xC5C00}},
-    {"STEEL", 0xCB40D, {0x6BBE6, 0x6BBE7, 0x1E719}},
-    {"ADVANCED", 0xCB414, {0x6BBDE, 0x6BBE8}},
-    {"LEATHER", 0, {0x6BBDB}},
-    {"DRAUGR", 0xCB40D, {0xC5C01, 0xC5C02}},
-    {"DWARVEN", 0xCB40E, {0x6BBD7, 0x1E71A}},
-    {"ELVEN", 0xCB40F, {0x6BBD9, 0x6BBDA, 0x1E71B}},
-    {"FALMER", 0xCB40F, {0xC5C03, 0xC5C04}},
-    {"ORCISH", 0xCB410, {0x6BBE5, 0x1E71C}},
-    {"EBONY", 0xCB412, {0x6BBD8, 0x1E71E}},
-    {"GLASS", 0xCB411, {0x6BBDC, 0x1E71D}},
-    {"DRAGON", 0x52190, {0x6BBD5, 0x6BBD6}},
-    {"DAEDRIC", 0xCB413, {0x6BBD4, 0x1E71F}},
-    {"WOOD", 0, {0x1E717}},
-    {"JEWELRY", 0, {0x6BBE9, 0x8F95A}},
+static const struct { const char *name; u32 keyword[4]; } k_metal[] = {
+    {"HIDE", {0x6BBDD}},
+    {"IRON", {0x6BBE3, 0x6BBE4, 0x1E718}},
+    {"STUDDED", {0x6BBDF}},
+    {"IMPERIAL", {0x6BBE2, 0x6BBE1, 0x6BBE0, 0xC5C00}},
+    {"STEEL", {0x6BBE6, 0x6BBE7, 0x1E719}},
+    {"ADVANCED", {0x6BBDE, 0x6BBE8}},
+    {"LEATHER", {0x6BBDB}},
+    {"DRAUGR", {0xC5C01, 0xC5C02}},
+    {"DWARVEN", {0x6BBD7, 0x1E71A}},
+    {"ELVEN", {0x6BBD9, 0x6BBDA, 0x1E71B}},
+    {"FALMER", {0xC5C03, 0xC5C04}},
+    {"ORCISH", {0x6BBE5, 0x1E71C}},
+    {"EBONY", {0x6BBD8, 0x1E71E}},
+    {"GLASS", {0x6BBDC, 0x1E71D}},
+    {"DRAGON", {0x6BBD5, 0x6BBD6}},
+    {"DAEDRIC", {0x6BBD4, 0x1E71F}},
+    {"WOOD", {0x1E717}},
+    {"JEWELRY", {0x6BBE9, 0x8F95A}},
 };
 #define METALS OSK_ARRAY_COUNT(k_metal)
 #define FLAG_FOOD (1u << (METALS + 1))
@@ -195,7 +196,7 @@ f32 ui_smith_improve_xp(s32 value, f32 h0, f32 h1) {
 static f32 make_xp(u32 form, u32 count) {
     OskItemInfo it;
     osk_items_get(form, &it);
-    return ui_smith_make_xp(it.value, count);
+    return ui_smith_make_xp(it.base_value, count);
 }
 static void make(void *user, int button) {
     (void)user, (void)button;
@@ -216,7 +217,7 @@ static void make_choose(CraftRow *r) {
     if (r->ok) craft_ask("Do you want to create this item?", make);
     else osk_ui_notice("You lack the required components to create this item");
 }
-const CraftMode craft_mode_make = {"ConstructibleObject", "Choose an item to create", "Create", 0, NULL, categories, make_rows, make_show, make_choose, NULL, NULL};
+const CraftMode craft_mode_make = {"ConstructibleObject", "Choose an item to create", "Create", 0, NULL, categories, make_rows, make_show, make_choose, NULL, NULL, NULL};
 
 /* ---- improving ---- */
 enum { FLAG_WEAPON = 1, FLAG_ARMOR = 2 };
@@ -228,21 +229,20 @@ static u32 quality_of(const OskInvStack *s) { /* made by the player, or found so
     const u32 q = m ? m->quality : 0, h = osk_inv_stack_extra(s, &x) & OSK_XD_HEALTH ? osk_item_health_quality(x.health) : 0;
     return h > q ? h : q;
 }
-static u32 reachable(u32 form) {
-    const u32 m = metal_of(form);
-    OskInvEnchBonuses eb;
-    osk_inv_total_bonuses(&eb);
-    const f32 eff_skill = craft_skill() * (1.f + eb.fortify_smithing * 0.01f);
-    return osk_item_quality(eff_skill, m < METALS && k_metal[m].perk && craft_perk(k_metal[m].perk));
-}
-static OskMadeItem improved(u32 form) {
+/* How good the player can make it (0x856490): the skill, then the metals' perks and Fortify Smithing on what it gains. */
+static u32 reachable(u32 form, u32 now) { return osk_pperk_temper(W.ctx->perks, osk_item_base(form), craft_skill(), now); }
+static OskMadeItem improved(u32 form, u32 now) {
     const OskMadeItem *was = osk_item_made(form);
     OskMadeItem m;
     memset(&m, 0, sizeof m);
     if (was) m = *was;
     m.base = osk_item_base(form);
-    m.quality = (u8)reachable(form);
+    m.quality = (u8)reachable(form, now);
     return m;
+}
+static u32 quality_at(const CraftRow *r) {
+    const OskInventory *inv = osk_inv_player();
+    return r->stack < inv->n && inv->s[r->stack].form == r->form ? quality_of(&inv->s[r->stack]) : 0;
 }
 static void improve_rows(void) {
     const OskInventory *inv = osk_inv_player();
@@ -252,7 +252,7 @@ static void improve_rows(void) {
         if (!osk_rec_lookup_row_at(t, k, &c, sizeof c) || c.bench != craft.f.keyword) continue;
         for (u32 i = 0; i < inv->n; i++) {
             const u32 form = inv->s[i].form;
-            if (osk_item_base(form) != c.created || reachable(form) <= quality_of(&inv->s[i])) continue;
+            if (osk_item_base(form) != c.created || reachable(form, quality_of(&inv->s[i])) <= quality_of(&inv->s[i])) continue;
             CraftRow *r = craft_add(form, (u32)inv->s[i].count, osk_items_kind(form) == OSK_ITEM_WEAPON ? FLAG_WEAPON : FLAG_ARMOR);
             if (!r) break;
             r->rec = k;
@@ -280,7 +280,7 @@ static void improve_show(const CraftRow *r) {
     if (!r) return;
     if (r->on) { /* what it will be */
         OskItemInfo it;
-        const OskMadeItem m = improved(r->form);
+        const OskMadeItem m = improved(r->form, quality_at(r));
         osk_item_preview(&m, &it);
         craft_card(ui_swf_item_card(&it, 1, osk_inv_is_equipped(r->form) ? OSK_INVF_EQUIPPED : 0));
     } else show_item(r->form, r->count);
@@ -295,7 +295,7 @@ static void improve(void *user, int button) {
     OskInventory *inv = osk_inv_player();
     if (r.stack >= inv->n || inv->s[r.stack].form != r.form) return;
     const u32 old_q = quality_of(&inv->s[r.stack]);
-    const OskMadeItem m = improved(r.form);
+    const OskMadeItem m = improved(r.form, old_q);
     const u32 form = osk_items_make(&m);
     OskItemInfo base_it;
     osk_items_get(osk_item_base(r.form), &base_it);
@@ -304,7 +304,7 @@ static void improve(void *user, int button) {
         return;
     }
     use_parts(r.rec);
-    craft_done(ui_smith_improve_xp(base_it.value, osk_item_quality_health(old_q), osk_item_quality_health(m.quality)), 0, 0);
+    craft_done(ui_smith_improve_xp(base_it.base_value, osk_item_quality_health(old_q), osk_item_quality_health(m.quality)), 0, 0);
 }
 static void improve_choose(CraftRow *r) {
     static const char *const no[] = {"", "You lack the required components to improve this item", "You lack the required skill to improve this item",
@@ -317,7 +317,7 @@ static void improve_choose(CraftRow *r) {
     if (was) was->on = 0, was->name[0] = 0;
     if (was != r) {
         OskItemInfo it;
-        const OskMadeItem m = improved(r->form);
+        const OskMadeItem m = improved(r->form, quality_at(r));
         osk_item_preview(&m, &it);
         snprintf(r->name, sizeof r->name, "%s", it.name);
         r->on = 1;
@@ -326,4 +326,4 @@ static void improve_choose(CraftRow *r) {
     craft_redraw();
 }
 static void improve_craft(void) { craft_ask("Do you want to improve this item?", improve); }
-const CraftMode craft_mode_improve = {"Smithing", "Choose an item to improve", "Select", 0, NULL, improve_categories, improve_rows, improve_show, improve_choose, improve_craft, NULL};
+const CraftMode craft_mode_improve = {"Smithing", "Choose an item to improve", "Select", 0, NULL, improve_categories, improve_rows, improve_show, improve_choose, improve_craft, NULL, NULL};
