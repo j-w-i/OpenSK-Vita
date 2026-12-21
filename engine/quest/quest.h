@@ -1241,6 +1241,8 @@ void osk_quest_update(f32 dt, const f32 player_pos[3], u32 budget_us);
 void osk_quest_set_player_space(u32 world, u32 interior_cell);
 const char *osk_quest_hud_text(void); /* one line ("" when nothing to show) */
 OskQuestSys *osk_quest_app_sys(void);
+/* The charge an enchanted weapon or staff holds when full (WEAP EAMT, read once with the init), 0 unknown. */
+u32 osk_quest_app_enchant_amount(u32 form);
 /* A records.osk table payload by fourcc (NULL when absent or the quest system is off). */
 const void *osk_quest_app_table(u32 fourcc);
 OskScriptVM *osk_quest_app_vm(void);

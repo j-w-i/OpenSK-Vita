@@ -6211,7 +6211,6 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) {
     if (open) {
         if (!CB.window_open) {
             CB.swing_n = 0, CB.swing_power = power;
-            if (CB.staff_ench) quest_on_cast(CB.staff_ench); /* T-QUEST8: the Staff of Magnus on the Eye (MG08) */
             if (bf.first_person) {
                 /* Immediate 3D pitch-aware 1st-person hit registration (eliminates +120 ms window-close latency). */
                 u8 hit[64] = {0};
@@ -10702,6 +10701,14 @@ static void items_apply_equipment(void) {
     }
     CB.weapon_anim = es.weapon ? es.weapon_anim : 0;
     CB.weapon_form = es.weapon, CB.shield_form = es.shield;
+    { /* a staff casts its enchantment from its charge (OnSpellCast as it does: the Staff of Magnus on the Eye, MG08) */
+        u32 left = 0;
+        OskRecWeap ow;
+        if (es.offhand_weapon && CB.weap.ok && osk_rec_lookup_row(&CB.weap, osk_item_base(es.offhand_weapon), &ow, sizeof ow) && ow.anim_type == 8)
+            left = ow.enchantment;
+        app_magic_set_staff(1, CB.staff_ench ? es.weapon : 0u, CB.staff_ench);
+        app_magic_set_staff(0, left ? es.offhand_weapon : 0u, left);
+    }
     /* Wire dual-wielding offhand weapon state into OskPlayerCombat. */
     CB.offhand_form = es.dual_wield ? es.offhand_weapon : 0u;
     CB.offhand_anim = es.dual_wield ? es.offhand_anim : 0u;
@@ -10840,6 +10847,7 @@ static void items_init(void) {
     osk_loot_set_global_fn(app_loot_global);
     osk_inv_set_perk_fn(osk_app_has_perk);
     osk_inv_set_skill_fn(app_skill_value);
+    osk_inv_set_charge_fn(osk_quest_app_enchant_amount);
     app_magic_set_soul_capture_fn(osk_inv_soul_trap_capture);
     osk_ui_set_trade_cb(app_on_trade);
     osk_ui_set_pickpocket_cb(app_on_pickpocket);

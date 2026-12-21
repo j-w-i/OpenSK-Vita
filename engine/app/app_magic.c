@@ -108,6 +108,8 @@ static struct {
     u32 shouts_seen;         /* OskMagic.shouts already reported to on_shout */
     u32 (*on_shout)(u32 shout, u32 level, u32 spell, const f32 dir[3], u32 *reached, u32 cap);
     int equipped[OSK_MAGIC_HANDS]; /* index into spells, -1 = weapon / shield */
+    u32 staff_weap[OSK_MAGIC_HANDS], staff_ench[OSK_MAGIC_HANDS]; /* a staff in the hand (WEAP, its ENCH), 0 none */
+    OskMagicSpell staff_spell[OSK_MAGIC_HANDS]; /* what it casts (osk_magic_load_ench) */
     OskActorValues *pav;
     f32 skill_acc[5];        /* T-SKILLS: base XP of the five schools not yet reported (concentration casts) */
     f32 skill_acc_t;
@@ -1195,8 +1197,8 @@ static void body_hands(void) {
     memset(hands, 0, sizeof hands);
     for (int h = 0; h < OSK_MAGIC_HANDS; h++) {
         const OskMagicCaster *c = &M.m.hand[h];
-        if (M.equipped[h] < 0 || !c->spell) continue;
-        hands[h].kind = spell_body_kind(c->spell);
+        if ((M.equipped[h] < 0 && !M.staff_ench[h]) || !c->spell) continue;
+        hands[h].kind = spell_body_kind(c->spell); /* (a staff: as the spell it casts; the player has no staff clips) */
         hands[h].dual = c->dual;
         switch (c->state) {
         case OSK_MAGIC_ST_CHARGING: hands[h].state = OSK_BODY_MAG_CHARGING; break;
@@ -1216,7 +1218,7 @@ static void equip(int hand, int idx) {
         OSK_LOGW("magic: %s cannot go in the %s hand", M.spells[idx].name, hand ? "right" : "left");
         return;
     }
-    if (idx < 0) osk_magic_equip(&M.m, hand, NULL);
+    if (idx < 0) osk_magic_equip(&M.m, hand, M.staff_ench[hand] ? &M.staff_spell[hand] : NULL); /* (back to the staff) */
     M.equipped[hand] = idx;
     body_hands();
     OSK_LOGI("magic: %s hand = %s", hand ? "right" : "left", idx >= 0 ? M.spells[idx].name : (hand ? "sword" : "shield"));
@@ -1877,8 +1879,9 @@ void app_magic_filter_input(OskInput *in, const OskGameSettings *s, f32 dt, int 
     u32 mask = 0;
     for (int h = 0; h < OSK_MAGIC_HANDS; h++) {
         u32 b = h ? s->btn_attack : s->btn_block;
-        M.held[h] = M.equipped[h] >= 0 && (in->buttons & b);
-        if (M.equipped[h] >= 0) {
+        const int casts = M.equipped[h] >= 0 || M.staff_ench[h]; /* a spell, or a staff: it casts, it never swings */
+        M.held[h] = casts && (in->buttons & b);
+        if (casts) {
             if ((in->pressed & b) && !ready) in->pressed |= s->btn_ready;
             mask |= b;
         }
@@ -2549,6 +2552,45 @@ static void npc_magic_frame(f32 dt) {
     }
 }
 
+/* A staff in hand: its charge pays for its casts (osk_inv_weapon_charge_hand). Before the update the hand learns what the
+ * staff has and what a cast takes: the enchantment's cost, less as the school's skill grows and by Fortify <School>, as a
+ * weapon's (osk_ench_charge_drain); after it, what casting took comes off the staff. */
+static void staff_charge_frame(int after) {
+    for (int h = 0; h < OSK_MAGIC_HANDS; h++) {
+        OskMagicCaster *c = &M.m.hand[h];
+        if (!M.staff_ench[h] || c->spell != &M.staff_spell[h]) continue;
+        const int ih = h == OSK_MAGIC_HAND_RIGHT ? 0 : 1; /* (the inventory's hands: 0 right, 1 left) */
+        f32 cur = 0.f, mx = 0.f, cost = 0.f;
+        if (after) {
+            if (c->staff_spent > 0.f) osk_inv_weapon_charge_hand(M.staff_weap[h], ih, c->staff_spent, &cur, &mx, &cost);
+            c->staff_spent = 0.f;
+            continue;
+        }
+        if (!osk_inv_weapon_charge_hand(M.staff_weap[h], ih, 0.f, &cur, &mx, &cost)) cur = 0.f;
+        const int si = M.staff_spell[h].skill - OSK_AVI_ALTERATION;
+        const f32 skill = si >= 0 && si < 5 ? app_skill_value(M.staff_spell[h].skill) : 0.f;
+        const f32 fort = si >= 0 && si < 5 ? M.school_cost_pct[si] * 0.01f : 0.f;
+        c->staff_charge = cur;
+        c->staff_cost = osk_ench_charge_drain(M.staff_spell[h].base_cost > 0.f ? M.staff_spell[h].base_cost : cost, skill, fort);
+    }
+}
+int app_magic_set_staff(int hand, u32 weapon, u32 ench) {
+    if (!M.ok || hand < 0 || hand >= OSK_MAGIC_HANDS) return 0;
+    if (!weapon || !ench) weapon = ench = 0;
+    if (weapon == M.staff_weap[hand] && ench == M.staff_ench[hand]) return ench != 0;
+    if (ench && !osk_magic_load_ench(&M.data, ench, &M.staff_spell[hand])) {
+        OSK_LOGW("magic: the staff %08x's enchantment %08x does not load", (unsigned)weapon, (unsigned)ench);
+        weapon = ench = 0;
+    }
+    M.staff_weap[hand] = weapon, M.staff_ench[hand] = ench;
+    if (M.equipped[hand] < 0) { /* (a spell in that hand comes first) */
+        osk_magic_equip(&M.m, hand, ench ? &M.staff_spell[hand] : NULL);
+        body_hands();
+    }
+    if (ench) OSK_LOGI("magic: %s hand holds the staff %08x: %s", hand ? "right" : "left", (unsigned)weapon, M.staff_spell[hand].name);
+    return ench != 0;
+}
+
 void app_magic_pre_body(const AppMagicFrame *f) {
     if (!M.ok) return;
     OSK_ZONE_BEGIN("magic");
@@ -2630,7 +2672,9 @@ void app_magic_pre_body(const AppMagicFrame *f) {
     in.restoration_mag_pct = M.rest_mag_pct;
     in.illusion_mag_pct = M.ill_mag_pct;
     npc_magic_frame(in.dt);
+    staff_charge_frame(0);
     osk_magic_update(&M.m, &in);
+    staff_charge_frame(1);
     body_hands();
     OSK_ZONE_END();
 }

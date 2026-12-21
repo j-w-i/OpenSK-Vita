@@ -399,6 +399,8 @@ int inv_perk(u32 perk) { return player_has_perk(perk); }
 
 static f32 (*s_skill_fn)(int av);
 void osk_inv_set_skill_fn(f32 (*fn)(int av)) { s_skill_fn = fn; }
+static u32 (*s_charge_fn)(u32 weapon_base);
+void osk_inv_set_charge_fn(u32 (*fn)(u32 weapon_base)) { s_charge_fn = fn; }
 static f32 player_skill(int av) { return s_skill_fn ? s_skill_fn(av) : 0.f; }
 
 static struct {
@@ -1052,7 +1054,8 @@ static u32 weapon_ench_effects(u32 weapon_form, OskItemEffect *out, u32 max_fx, 
     OskRecEnch e;
     u32 nfx = 0;
     if (!inv_read_ench(it.enchantment, &e, out, max_fx, &nfx) || !nfx) return 0;
-    if (default_max) *default_max = e.charge > 0 ? (f32)e.charge : 1000.f;
+    const u32 eamt = s_charge_fn ? s_charge_fn(osk_item_base(weapon_form)) : 0u; /* the weapon's own (EAMT): what Skyrim fills */
+    if (default_max) *default_max = eamt ? (f32)eamt : e.charge > 0 ? (f32)e.charge : 1000.f;
     if (default_cost) *default_cost = e.cost > 0 ? (f32)e.cost : 50.f;
     return nfx;
 }
@@ -1109,6 +1112,22 @@ int osk_inv_weapon_charge(u32 weapon_form, f32 *cur, f32 *max_charge, f32 *cost_
     f32 mx, cost;
     if (!weapon_form || !charge_limits(weapon_form, &mx, &cost)) return 0;
     if (cur) *cur = charge_left(weapon_form, weapon_stack(weapon_form, -1), mx);
+    if (max_charge) *max_charge = mx;
+    if (cost_per_use) *cost_per_use = cost;
+    return 1;
+}
+
+int osk_inv_weapon_charge_hand(u32 weapon_form, int hand, f32 spend, f32 *cur, f32 *max_charge, f32 *cost_per_use) {
+    player_init_once();
+    f32 mx, cost;
+    if (!weapon_form || !charge_limits(weapon_form, &mx, &cost)) return 0;
+    const int at = weapon_stack(weapon_form, hand);
+    f32 c = charge_left(weapon_form, at, mx);
+    if (spend > 0.f) {
+        c = c > spend ? c - spend : 0.f;
+        set_charge(weapon_form, at, hand, c, mx);
+    }
+    if (cur) *cur = c;
     if (max_charge) *max_charge = mx;
     if (cost_per_use) *cost_per_use = cost;
     return 1;

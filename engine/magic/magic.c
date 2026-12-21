@@ -1637,6 +1637,14 @@ static void drain(OskActorValues *av, f32 amount, const OskMagicGmst *g) {
     if (av->delay[OSK_AV_MAGICKA] < g->magicka_regen_delay) av->delay[OSK_AV_MAGICKA] = g->magicka_regen_delay;
 }
 
+/* What a cast takes from the caster: the staff's charge for a staff, else magicka. */
+static void pay(OskMagic *m, OskMagicCaster *c, const OskMagicFrameIn *in, f32 amount) {
+    if (c->spell && c->spell->staff) {
+        c->staff_charge = c->staff_charge > amount ? c->staff_charge - amount : 0.f;
+        c->staff_spent += amount;
+    } else if (in->caster_av) drain(in->caster_av, amount, &m->gmst);
+}
+
 static f32 skill_of(const OskMagicSpell *s, const OskMagicFrameIn *in) {
     int i = s->skill - OSK_AVI_ALTERATION;
     return i >= 0 && i < 5 ? in->skill[i] : 0.f;
@@ -1723,6 +1731,7 @@ static void spawn_projectile(OskMagic *m, const OskMagicSpell *s, const f32 o[3]
 }
 
 f32 osk_magic_spellfire_delay(const OskMagicSpell *s) {
+    if (s && s->staff) return OSK_MAGIC_SPELLFIRE_STAFF;
     return s && s->delivery == OSK_DELIVERY_SELF ? OSK_MAGIC_SPELLFIRE_SELF : OSK_MAGIC_SPELLFIRE_AIMED;
 }
 
@@ -1762,8 +1771,8 @@ static void cast_release_ex(OskMagic *m, OskMagicCaster *c, const OskMagicFrameI
                             const f32 dir[3], int dual) {
     const OskMagicSpell *s = c->spell;
     const f32 xp_mult = dual ? dual_cost_mult(m) : 1.f;
-    const f32 cost = osk_magic_spell_cost(m, s, skill_of(s, in)) * xp_mult + (dual ? m->gmst.dual_cost_base : 0.f);
-    if (in->caster_av) drain(in->caster_av, cost, &m->gmst);
+    const f32 cost = s->staff ? c->staff_cost : osk_magic_spell_cost(m, s, skill_of(s, in)) * xp_mult + (dual ? m->gmst.dual_cost_base : 0.f);
+    pay(m, c, in, cost);
     play(m, s->sounds[OSK_MGEF_SND_RELEASE], origin, 0);
     c->casts++;
     m->st.casts++;
@@ -1876,7 +1885,7 @@ static void aim_from(const f32 origin[3], const OskMagicFrameIn *in, f32 out_dir
 int osk_magic_can_dual_cast(const OskMagic *m) {
     if (!m) return 0;
     const OskMagicSpell *s0 = m->hand[0].spell, *s1 = m->hand[1].spell;
-    if (!s0 || !s1 || s0->form_id != s1->form_id || (s0->flags & OSK_SPEL_F_NO_DUAL_MOD)) return 0;
+    if (!s0 || !s1 || s0->form_id != s1->form_id || (s0->flags & OSK_SPEL_F_NO_DUAL_MOD) || s0->staff) return 0; /* (no staff is dual cast) */
     if (m->perks) return osk_perk_value2(m->perks, OSK_EP_CAN_DUAL_CAST_SPELL, s0->form_id, 0.f) != 0.f; /* TESV.exe 0x6ea1b7 */
     const u32 perk = osk_perk_dual_cast_for_skill(s0->skill);
     return perk && has_perk(m, perk);
@@ -2017,8 +2026,9 @@ static void update_hand(OskMagic *m, int h, const OskMagicFrameIn *in) {
     memcpy(c->dir, in->aim_dir, sizeof c->dir);
     if (!s) { c->state = OSK_MAGIC_ST_IDLE; c->want_cast = 0; return; }
     if (s->delivery != OSK_DELIVERY_SELF) aim_from(c->origin, in, c->dir);
-    f32 cost = osk_magic_spell_cost(m, s, skill_of(s, in));
-    f32 mp = in->caster_av ? in->caster_av->cur[OSK_AV_MAGICKA] : 1e9f;
+    f32 cost = s->staff ? c->staff_cost : osk_magic_spell_cost(m, s, skill_of(s, in));
+    f32 mp = s->staff ? c->staff_charge : in->caster_av ? in->caster_av->cur[OSK_AV_MAGICKA] : 1e9f;
+    if (s->staff && !(cost > 0.f)) cost = 1e-3f; /* (a staff with nothing left does nothing, whatever its cost) */
     int conc = s->cast_type == OSK_CAST_CONCENTRATION;
     c->t += in->dt;
     switch (c->state) {
@@ -2074,7 +2084,7 @@ static void update_hand(OskMagic *m, int h, const OskMagicFrameIn *in) {
             c->last_target = 0;
             break;
         }
-        if (in->caster_av) drain(in->caster_av, cost * in->dt, &m->gmst);
+        pay(m, c, in, cost * in->dt);
         c->cast_t += in->dt;
         cast_concentrate_ex(m, c, in, c->origin, c->dir, 0);
         break;

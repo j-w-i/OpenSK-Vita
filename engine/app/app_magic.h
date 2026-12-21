@@ -104,6 +104,9 @@ typedef struct AppMagicFrame {
  * NPC_ and race spell lists, leveled lists at its level, the staff in its hand), its combat style (CSTY) and its health
  * and magicka (av). Returns how near a caster comes to cast (its spell's optimal range), 0: to its reach. app_magic_npc_cast: the actor combat event of a spell leaving its hand (OSK_ACTOR_CEV_CAST / HEAL /
  * STAFF, at = the target's feet): cast through engine/magic. */
+/* The player's staff (WEAP animation type 8) in a hand (0 left, 1 right): its enchantment (ENCH) casts with that hand's
+ * button instead of a swing, paid from the staff's charge. weapon 0 = none. Returns 1 when the hand holds it. */
+int app_magic_set_staff(int hand, u32 weapon, u32 ench);
 f32 app_magic_npc_combat(u32 ref, u32 npc, const OskActorValues *av);
 int app_magic_npc_cast(u32 ref, u32 ev, u32 form, const f32 at[3]);
 void app_magic_init(const AppMagicInit *init);

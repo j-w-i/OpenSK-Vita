@@ -280,7 +280,7 @@ static void build_magic_index(void **kw_out, void **summ_out, void **sfx_out) {
 /* Two tables of records.osk of which the game needs a few rows all the time (the bounds of what can be used or broken,
  * the references only their activate parent may use) and the rest never: read once, kept as small tables of the same
  * layout. kept over a New Game, like the magic index. */
-static void *g_small[2];
+static void *g_small[3]; /* OBND, RSUB (XAPD), FSUB (EAMT) */
 static void *small_table(const u8 *t, const void *const *any, u32 nany, const void *bind, u32 tag) {
     if (!t) return NULL;
     const OskRecTableHeader *h = (const OskRecTableHeader *)t;
@@ -307,7 +307,7 @@ static void *small_table(const u8 *t, const void *const *any, u32 nany, const vo
             const u8 *r = t + h->rows_offset + (size_t)i * row;
             if (tag) { /* 'RSUB': the rows with that field set, and of them only it */
                 const u32 *v = osk_rec_fsub(t, keys[i], tag, OSK_FSUB_NO_SCOPE, 0);
-                if (!v || !(*v & 1u)) continue;
+                if (!v || !(tag == OSK_FOURCC('X', 'A', 'P', 'D') ? *v & 1u : *v)) continue; /* (XAPD: its flag) */
                 if (pass) {
                     const OskRecFsubEntry e = {tag, OSK_FSUB_NO_SCOPE, 0, *v};
                     const OskRecFsub f = {{n, 1}};
@@ -585,6 +585,11 @@ OskResult osk_quest_init(const OskQuestAppConfig *cfg) {
         qc.tables.summ = g_magic[1];
         qc.tables.sfx = g_magic[2]; /* T-QUEST8 */
     }
+    if (!g_small[2]) { /* the charge enchanted weapons and staves hold (WEAP EAMT): the inventory's (osk_inv_set_charge_fn) */
+        u8 *t = read_temp(OSK_FOURCC('F', 'S', 'U', 'B'));
+        if (t && ((const OskRecTableHeader *)t)->row_size == sizeof(OskRecFsub)) g_small[2] = small_table(t, NULL, 0, NULL, OSK_FOURCC('E', 'A', 'M', 'T'));
+        free(t);
+    }
     if (!qc.tables.qust) { OSK_LOGW("quest: records.osk has no QUST table (re-run osk-records)"); return OSK_ERR_FORMAT; }
     /* T-QUEST: AI packages, triggers, doors (osk-questai). Absent: packages do not run (Q2 behaviour). */
     snprintf(path, sizeof path, "%squest_ai.osk", cfg->data_root);
@@ -717,6 +722,10 @@ const char *osk_quest_hud_text(void) {
 }
 
 OskQuestSys *osk_quest_app_sys(void) { return G.ok ? G.qs : NULL; }
+u32 osk_quest_app_enchant_amount(u32 form) {
+    const u32 *v = g_small[2] && form ? osk_rec_fsub(g_small[2], form, OSK_FOURCC('E', 'A', 'M', 'T'), OSK_FSUB_NO_SCOPE, 0) : NULL;
+    return v ? *v : 0u;
+}
 OskScriptVM *osk_quest_app_vm(void) { return G.ok ? G.vm : NULL; }
 
 void osk_quest_shutdown(void) {

@@ -381,6 +381,9 @@ typedef struct OskMagicCaster {
     u8 fire_pending, pad_f[3];
     f32 fire_at;
     u32 fired;
+    /* appended: a staff in this hand (spell->staff) is paid from its charge: what it has and what a cast (a second, held)
+     * takes, both the app's to set; staff_spent adds up what casting took, for the app to take off the staff. */
+    f32 staff_charge, staff_cost, staff_spent;
 } OskMagicCaster;
 
 enum {

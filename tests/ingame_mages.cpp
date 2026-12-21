@@ -5,6 +5,8 @@
 //   - hurt below fCombatRestoreHealthPercentMax (0.5) it heals itself
 //   - when the player readies a Firebolt at it, it raises its ward
 //   - it fights another NPC with spells: the bandit's health goes down from them
+// and the player's staff (StaffFrostbite): attacking with it casts its enchantment at a bandit, from its charge, not magicka,
+// and it does not swing.
 #include "ingame_harness.h"
 
 extern "C" {
@@ -14,6 +16,7 @@ extern "C" {
 static const u32 WARLOCK = 0x00045C69u; // EncWarlockFire02ImperialM
 static const u32 BANDIT = 0x0001BCD8u;  // EncBandit01Melee1HNordM
 static const u32 FIREBOLT = 0x00012FD0u;
+static const u32 STAFF = 0x0004DEE1u;   // StaffFrostbite
 
 static u32 npc_casts() { const OskMagic *m = app_magic_state(); return m ? m->npc_casts : 0u; }
 static u32 spell_hits() { const OskMagic *m = app_magic_state(); return m ? m->npc_hits_player : 0u; }
@@ -147,6 +150,47 @@ void ig_mages(const std::string &data) {
     IG_CHECK(at_b, "the warlock goes for the bandit");
     IG_CHECK(npc_casts() > c2 || held_by(w), "it casts at the bandit");
     IG_CHECK(ig_health(b) < bhp - 5.f || (bc->flags & OSK_CBT_F_DEAD), "the bandit is hurt by its spells: %.0f -> %.0f", (double)bhp, (double)ig_health(b));
+
+    // 6. the player's staff: its enchantment, from its charge
+    {
+        OskInventory *inv = osk_inv_player();
+        ig_lower();
+        if (!osk_inv_count(inv, STAFF)) osk_inv_add(inv, STAFF, 1, 0);
+        osk_inv_equip(STAFF, 1);
+        app_magic_weapon_taken();
+        ig_idle(10);
+        for (int i = 0; i < 3 && !osk_app_combat_info()->weapon_drawn; i++) ig_press(OSK_BTN_SQUARE, 45);
+        const IgV3 p = ig_player(); // (the bandit on the side away from the warlock: only the staff's frost reaches it)
+        const u32 t = spawn(BANDIT, {p.x - 350.f * std::sin(hd), p.y - 350.f * std::cos(hd), p.z + 10.f}, hd);
+        OskCombatant *tc = osk_combatant_get(t);
+        IG_CHECK(tc != nullptr, "a bandit %08X to try the staff on", (unsigned)t);
+        f32 c0 = 0.f, mx = 0.f, cost = 0.f;
+        IG_CHECK(osk_inv_weapon_charge(STAFF, &c0, &mx, &cost) && c0 > 0.f, "the staff has a charge (%.0f of %.0f, %.0f a use)", (double)c0,
+                 (double)mx, (double)cost);
+        if (tc) {
+            ig_console("player.setav magicka 100");
+            const f32 mp0 = osk_app_combat_info()->av[1], th0 = ig_health(t);
+            OskInput atk{};
+            atk.buttons = OSK_BTN_R;
+            ig_until(30 * 6, [&] {
+                OskActorState s;
+                if (osk_actors_get_loaded(t, &s)) ig_aim({s.pos[0], s.pos[1], s.pos[2] + 0.6f * (s.cap_height > 0.f ? s.cap_height : 100.f)}, 1);
+                heal_player();
+                return ig_health(t) < th0 - 5.f || (tc->flags & OSK_CBT_F_DEAD);
+            }, atk);
+            ig_step(OskInput{});
+            ig_idle(20);
+            f32 c1 = 0.f;
+            osk_inv_weapon_charge(STAFF, &c1, nullptr, nullptr);
+            ig_note("staff: bandit %.0f -> %.0f, charge %.0f -> %.0f, magicka %.0f -> %.0f", (double)th0, (double)ig_health(t), (double)c0, (double)c1,
+                    (double)mp0, (double)osk_app_combat_info()->av[1]);
+            IG_CHECK(ig_health(t) < th0 - 5.f || (tc->flags & OSK_CBT_F_DEAD), "the staff's frost hurts the bandit: %.0f -> %.0f", (double)th0,
+                     (double)ig_health(t));
+            IG_CHECK(c1 < c0, "and uses the staff's charge: %.0f -> %.0f", (double)c0, (double)c1);
+            IG_CHECK(osk_app_combat_info()->av[1] >= mp0 - 0.5f, "not the player's magicka (%.0f -> %.0f)", (double)mp0,
+                     (double)osk_app_combat_info()->av[1]);
+        }
+    }
     ig_budget("the mage fight");
     ig_shutdown();
 }

@@ -336,6 +336,64 @@ static void test_firebolt(void) {
     CHECK(g_kills[1] == 1 && g_av[1].cur[0] == 0.f);
 }
 
+/* A staff (its enchantment as the spell): paid from the hand's staff charge, never magicka; it leaves at the staff release
+ * clip's SpellFire_Event; empty, it does nothing. NPC casts: an NPC's Firebolt reaches the player capsule and another
+ * NPC, its magicka pays (Skyrim's NPC cost), and without the magicka it is not cast. */
+static void test_staff_and_npc_casts(void) {
+    OskMagicSpell s;
+    make_firebolt(&s);
+    s.staff = 1;
+    setup();
+    osk_magic_equip(&g_m, OSK_MAGIC_HAND_RIGHT, &s);
+    CHECK(!osk_magic_can_dual_cast(&g_m));
+    g_m.hand[1].staff_charge = 50.f, g_m.hand[1].staff_cost = 20.f;
+    for (int k = 0; k < 2; k++) {
+        g_in.held[1] = 1;
+        run(0.6f);
+        g_in.held[1] = 0;
+        run(OSK_MAGIC_SPELLFIRE_AIMED + 1.f / 30.f);
+        CHECK(g_m.hand[1].fired == (u32)k); /* (not yet: the staff's release is slower) */
+        run(OSK_MAGIC_SPELLFIRE_STAFF - OSK_MAGIC_SPELLFIRE_AIMED + 2.f / 30.f);
+        CHECK(g_m.hand[1].fired == (u32)k + 1);
+    }
+    NEAR(g_m.hand[1].staff_charge, 10.f, 0.01f);
+    NEAR(g_m.hand[1].staff_spent, 40.f, 0.01f);
+    CHECK(g_av[0].cur[1] == 100.f);
+    g_in.held[1] = 1; /* 10 left, 20 a cast: nothing */
+    run(0.2f);
+    CHECK(g_m.st.fizzles == 1 && g_m.hand[1].state == OSK_MAGIC_ST_IDLE);
+    g_in.held[1] = 0;
+    run(0.1f);
+
+    /* NPC 0x2000 at (400, 900) casts at the player (feet at the origin) */
+    make_firebolt(&s);
+    setup();
+    const OskCombatCapsule pc = {{0.f, 0.f, 0.f}, 22.f, 128.f, 0x14};
+    osk_magic_set_player_capsule(&g_m, &pc);
+    f32 o[3] = {400.f, 870.f, 100.f}, d[3] = {-400.f, -870.f, -10.f};
+    f32 l = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    for (int k = 0; k < 3; k++) d[k] /= l;
+    const f32 cost = osk_magic_npc_cost(&g_m, &s, 15.f);
+    CHECK(cost > 0.f && cost < s.base_cost);
+    CHECK(osk_magic_npc_cast(&g_m, &s, 0x2000, 1, 15.f, o, d, 0.f));
+    NEAR(100.f - g_av[2].cur[1], cost, 0.01f);
+    CHECK(g_m.npc_casts == 1);
+    run(1.f);
+    CHECK(g_m.npc_hits_player == 1 && g_first[0] == 1 && g_av[0].cur[0] < 80.f);
+    CHECK(g_hits[2] == 0); /* never its caster */
+    /* at the other NPC (0x1000 at (0, 300)) */
+    d[0] = -400.f, d[1] = -570.f, d[2] = 0.f;
+    l = sqrtf(d[0] * d[0] + d[1] * d[1]);
+    d[0] /= l, d[1] /= l;
+    CHECK(osk_magic_npc_cast(&g_m, &s, 0x2000, 1, 15.f, o, d, 0.f));
+    run(1.f);
+    CHECK(g_first[1] == 1 && g_av[1].cur[0] < 80.f);
+    /* no magicka: no spell */
+    g_av[2].cur[1] = cost * 0.5f;
+    CHECK(!osk_magic_npc_cast(&g_m, &s, 0x2000, 1, 15.f, o, d, 0.f));
+    CHECK(g_m.npc_casts == 2);
+}
+
 static void test_healing_light(void) {
     OskMagicSpell h, c;
     make_healing(&h);
@@ -1006,6 +1064,7 @@ int main(void) {
     test_dual_cast_and_new_spells();
     test_parity_archetypes_and_save();
     test_summon_lifecycle();
+    test_staff_and_npc_casts();
     bench();
     printf("test_magic: OK\n");
     return 0;
