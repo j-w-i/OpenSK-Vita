@@ -15,6 +15,7 @@
 #include "app/strike_sounds.h"
 #include "game/physics.h"
 #include "inventory/inventory.h"
+#include "save/save.h"
 #include "world/world.h"
 
 #define CAND_MAX 3072u    /* loose things in the loaded cells */
@@ -47,6 +48,7 @@ typedef struct Moved {
     f32 world[12];        /* object -> world, scale included */
     u8 off;               /* left its placement (drawn at `world`) */
     u8 was_awake;         /* its body was awake after the last step (the step that puts it to sleep moves it too) */
+    u8 wake;              /* loaded from a save made while it moved: gets an awake body when the player is near */
 } Moved;
 
 static struct {
@@ -163,6 +165,15 @@ static void moved_drop(u32 i) {
     }
 }
 
+static f32 lies_at(const Cand *k, f32 c[3]);
+/* A moved thing whose cell has come in (again): it is picked up where it lies, not where it was placed. */
+static void pick_where_it_lies(const Cand *k) {
+    f32 c[3];
+    if (!M.mv[k->moved].off) return;
+    lies_at(k, c);
+    osk_witems_move_ref(k->cell_id, k->ref_index, c);
+}
+
 void app_phys_cell_event(int event, const OskWorldCell *c) {
     if (!M.ok || !c) return;
     /* the cell's entries go (also on READY: the id may be reused) */
@@ -214,7 +225,69 @@ void app_phys_cell_event(int event, const OskWorldCell *c) {
         k->r = r->sphere[3];
         cand_compute_local_c(k, r->world);
         k->moved = moved_find(r->form_id);
-        if (k->moved >= 0) M.mv[k->moved].cand = M.ncand;
+        if (k->moved >= 0) M.mv[k->moved].cand = M.ncand, pick_where_it_lies(k);
+    }
+}
+
+/* ------------------------------------------------------------------ in a save */
+#define PHYS_VERSION 2u /* (1 was osk_save_put_phys's, never written by the game) */
+#define PHYS_F_AWAKE 1u
+typedef struct PhysHead { u32 moved, moved_size, motion, pad; } PhysHead;
+typedef struct PhysMoved { u32 ref, cell, flags; f32 world[12]; } PhysMoved;
+typedef struct PhysMotion { u32 ref, dynamic; } PhysMotion;
+OSK_STATIC_ASSERT(sizeof(PhysHead) == 16 && sizeof(PhysMoved) == 60 && sizeof(PhysMotion) == 8, "PHYS layout");
+
+void app_phys_save(OskSaveWriter *w) {
+    PhysHead h = {0, sizeof(PhysMoved), M.nmotion_ov, 0};
+    for (u32 i = 0; i < M.nmv; i++) h.moved += M.mv[i].off;
+    if (!h.moved && !h.motion) return;
+    u32 room = 0;
+    const u32 need = (u32)sizeof h + h.moved * (u32)sizeof(PhysMoved) + h.motion * (u32)sizeof(PhysMotion);
+    u8 *p = osk_save_begin(w, OSK_SAVE_CHUNK_PHYS, PHYS_VERSION, &room);
+    if (!p || room < need) {
+        if (p) osk_save_end(w, 0);
+        w->overflow = 1;
+        return;
+    }
+    memcpy(p, &h, sizeof h), p += sizeof h;
+    for (u32 i = 0; i < M.nmv; i++) {
+        const Moved *m = &M.mv[i];
+        if (!m->off) continue;
+        PhysMoved o = {m->ref_form, m->cell_form, m->wake || (m->body && m->was_awake) ? PHYS_F_AWAKE : 0u, {0}};
+        memcpy(o.world, m->world, sizeof o.world);
+        memcpy(p, &o, sizeof o), p += sizeof o;
+    }
+    for (u32 i = 0; i < M.nmotion_ov; i++) {
+        const PhysMotion o = {M.motion_ov[i].ref_form, M.motion_ov[i].dynamic};
+        memcpy(p, &o, sizeof o), p += sizeof o;
+    }
+    osk_save_end(w, need);
+}
+
+void app_phys_load(const OskSaveImage *img) {
+    u32 size = 0, ver = 0;
+    const u8 *p = (const u8 *)osk_save_find(img, OSK_SAVE_CHUNK_PHYS, &size, &ver);
+    PhysHead h;
+    if (!M.ok || !p || ver != PHYS_VERSION || size < sizeof h) return;
+    memcpy(&h, p, sizeof h), p += sizeof h;
+    if (h.moved_size < sizeof(PhysMoved) || (u64)sizeof h + (u64)h.moved * h.moved_size + (u64)h.motion * sizeof(PhysMotion) > size) return;
+    for (u32 i = 0; i < h.moved; i++, p += h.moved_size) {
+        PhysMoved o;
+        memcpy(&o, p, sizeof o);
+        int ok = o.ref != 0 && M.nmv < MOVED_MAX && moved_find(o.ref) < 0;
+        for (int k = 0; k < 12 && ok; k++) ok = isfinite(o.world[k]);
+        if (!ok) continue;
+        Moved *m = &M.mv[M.nmv++];
+        memset(m, 0, sizeof *m);
+        m->ref_form = o.ref, m->cell_form = o.cell, m->off = 1, m->wake = (o.flags & PHYS_F_AWAKE) != 0;
+        memcpy(m->world, o.world, sizeof m->world);
+        const s32 ci = cand_find(o.ref); /* (its cell can be loaded already) */
+        if (ci >= 0) m->cand = (u32)ci + 1u, M.cand[ci].moved = (s32)(M.nmv - 1u), pick_where_it_lies(&M.cand[ci]);
+    }
+    for (u32 i = 0; i < h.motion && i < MOTION_OV_MAX; i++, p += sizeof(PhysMotion)) {
+        PhysMotion o;
+        memcpy(&o, p, sizeof o);
+        if (o.ref) M.motion_ov[M.nmotion_ov++] = (MotionOv){o.ref, o.dynamic != 0};
     }
 }
 
@@ -333,8 +406,6 @@ void app_phys_char(const f32 feet[3], f32 radius, f32 height, const f32 vel[3]) 
     memcpy(c->vel, vel, 12);
 }
 
-static f32 lies_at(const Cand *k, f32 c[3]);
-
 /* The NEAR_MAX nearest loose things about the player, sorted along x (a walker looks only at those across from it). */
 static void gather_near(const f32 p[3]) {
     f32 near_d2[NEAR_MAX];
@@ -402,6 +473,15 @@ void app_phys_frame(const OskCollisionWorld *col, f32 dt, const f32 player_pos[3
     OSK_ZONE_BEGIN("physics");
     s_col = col, s_impacts = 0;
     if (player_pos && (M.frame++ % NEAR_EVERY) == 0u) gather_near(player_pos);
+    if (dt > 0.f)
+        for (u32 i = 0; i < M.nmv; i++) { /* it was falling when the save was made */
+            if (!M.mv[i].wake || !M.mv[i].cand) continue;
+            const f32 *at = M.mv[i].world;
+            const f32 dx = player_pos ? at[3] - player_pos[0] : 0.f, dy = player_pos ? at[7] - player_pos[1] : 0.f;
+            if (dx * dx + dy * dy > NEAR_RADIUS * NEAR_RADIUS) continue;
+            M.mv[i].wake = 0;
+            body_of(M.mv[i].cand - 1u, 1);
+        }
     /* characters walking into loose things: a body for each (asleep: the solver wakes it if the capsule really
      * reaches it) */
     if (dt > 0.f && M.nnear)

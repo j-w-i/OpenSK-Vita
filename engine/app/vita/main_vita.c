@@ -685,7 +685,8 @@ static void do_save(int slot, const OskUiContext *c) {
     u32 n = osk_app_save_state(S.img, IMG_CAP, &m, map_extra, NULL);
     S.last_ser_us = (u32)(osk_time_us() - t0);
     if (!n) { osk_app_message("Save failed."); OSK_LOGW("save: the state does not fit"); return; }
-    if (osk_save_io_write(slot, S.img, n) != OSK_OK) { osk_ui_message("SAVE BUSY - TRY AGAIN", 2.f); return; }
+    const OskResult wr = osk_save_io_write(slot, S.img, n);
+    if (wr != OSK_OK) { osk_ui_message(wr == OSK_ERR_BUSY ? "SAVE BUSY - TRY AGAIN" : "SAVE FAILED", 2.f); return; }
     S.pending_save = slot;
     /* the HUD's line at the top left, in the game's words (GMST sAutoSaving, sQuickSaving); the menu's own line for a save made there */
     if (osk_save_slot_is_auto(slot)) osk_app_message("Autosaving...");
@@ -704,6 +705,7 @@ static void start_load(int slot) {
 
 static int apply_image(const void *data, u32 size, const char *what) {
     OskResult r = osk_app_load_state(data, size);
+    if (r == OSK_ERR_UNSUPPORTED) { osk_ui_message("SAVE IS FROM A NEWER VERSION", 3.f); return 0; }
     if (r != OSK_OK && r != OSK_ERR_FORMAT) { osk_ui_message("SAVE LOCATION NOT AVAILABLE", 3.f); return 0; }
     if (r == OSK_ERR_FORMAT) { osk_ui_message("SAVE IS CORRUPT", 3.f); return 0; }
     OskSaveImage img;
@@ -739,8 +741,9 @@ static void handle_io(void) {
     if (!osk_save_io_poll(&r)) return;
     if (r.op == OSK_SAVE_OP_WRITE && r.slot != OSK_SAVE_SLOT_SETTINGS) {
         const int own = r.slot != OSK_SAVE_SLOT_QUICK && !osk_save_slot_is_auto(r.slot); /* made in the menu: its line says so there */
-        if (own) osk_ui_message(r.result == OSK_OK ? "SAVE SUCCESSFUL" : "SAVE FAILED", 2.5f);
-        else if (r.result != OSK_OK) osk_app_message("Save failed.");
+        const int full = r.result == OSK_ERR_NOMEM;
+        if (own) osk_ui_message(r.result == OSK_OK ? "SAVE SUCCESSFUL" : full ? "SAVE FAILED - MEMORY CARD FULL" : "SAVE FAILED", 2.5f);
+        else if (r.result != OSK_OK) osk_app_message(full ? "Save failed: the memory card is full." : "Save failed.");
         OSK_LOGI("save: slot %d %u bytes: serialise %u us (game thread), write %u us (worker) -> %d", r.slot, r.size,
                  S.last_ser_us, r.io_us, (int)r.result);
         if (r.result == OSK_OK) osk_save_autosave_note_saved(); /* fAutosaveEveryXMins counts from the last save of any kind */
@@ -754,7 +757,7 @@ static void handle_io(void) {
             ok = apply_image(r.data, r.size, r.slot == OSK_SAVE_SLOT_QUICK ? "QUICK SAVE" : "GAME");
             OSK_LOGI("save: apply %u us (game thread)", (unsigned)(osk_time_us() - t0));
         } else {
-            osk_ui_message(r.result == OSK_ERR_FORMAT ? "SAVE IS CORRUPT" : "LOAD FAILED", 3.f);
+            osk_ui_message(r.result == OSK_ERR_FORMAT ? "SAVE IS CORRUPT" : r.result == OSK_ERR_UNSUPPORTED ? "SAVE IS FROM A NEWER VERSION" : "LOAD FAILED", 3.f);
         }
         if (!ok) osk_save_reload_failed(&S.death);
     }
@@ -1699,6 +1702,8 @@ int main(void) {
         u64 t0 = osk_time_us();
         S.newgame_size = S.newgame ? osk_app_save_state(S.newgame, IMG_CAP, &m, NULL, NULL) : 0;
         OSK_LOGI("save: new-game snapshot %u bytes in %u us", (unsigned)S.newgame_size, (unsigned)(osk_time_us() - t0));
+        u8 *fit = S.newgame_size ? (u8 *)realloc(S.newgame, S.newgame_size) : NULL; /* the rest of the 4 MB goes back */
+        if (fit) S.newgame = fit;
     }
     osk_save_io_scan();
     if (!boot_skip_title()) {

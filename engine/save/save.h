@@ -10,7 +10,7 @@
  *
  * Producers (app layer, UI) append chunks with an OskSaveWriter over a caller buffer, then finish with the
  * header metadata. Serialisation happens on the game thread (bounded, measured); file IO happens on the save
- * worker thread (save_io.c): temp file + rename, with a .bak fallback on platforms whose rename cannot replace.
+ * worker thread (save_io.c): temp file, read back, rename, with a .bak on platforms whose rename cannot replace.
  *
  * Slots: OSK_SAVE_SLOT_QUICK (quicksave.oss) and 1..3 (slotN.oss) under the save directory
  * (Vita ux0:data/opensk/saves/, host <data root>saves/ or any directory given to osk_save_io_init). */
@@ -25,6 +25,9 @@ extern "C" {
 
 #define OSK_SAVE_MAGIC OSK_FOURCC('O', 'S', 'K', 'V')
 #define OSK_SAVE_VERSION 1u
+/* What the chunks hold, in bits 24..31 of the header's flags (0: saves before it). Raise it when a chunk changes so that an
+ * older build would read it wrongly or start that part afresh: such a build then refuses the save instead of spoiling it. */
+#define OSK_SAVE_REVISION 1u
 #define OSK_SAVE_ALIGN 4u
 
 typedef struct OskSaveHeader {
@@ -49,7 +52,7 @@ typedef struct OskSaveHeader {
 } OskSaveHeader;
 OSK_STATIC_ASSERT(sizeof(OskSaveHeader) == 128, "OskSaveHeader size");
 
-/* bits 8..15 level (capped at 255; the full level is in `reserved`), 16..23 race (form - 13740h + 1).
+/* bits 8..15 level (capped at 255; the full level is in `reserved`), 16..23 race (form - 13740h + 1), 24..31 revision.
  * PACKED_LABEL: label holds "place\0name\0" back to back (a name longer than 15 characters). */
 enum {
     OSK_SAVEF_QUICK = 1u << 0,
@@ -140,18 +143,27 @@ OskResult osk_save_check_header(const void *data, u32 size);
 const void *osk_save_find(const OskSaveImage *img, u32 fourcc, u32 *size, u32 *version);
 
 /* ---- files (synchronous; called by the worker, by tools and host tests) ---- */
-/* Atomic replace: writes `path`.tmp, then renames over `path` (see save_fs_*.c for the per-platform rename). */
+/* Atomic replace: writes `path`.tmp, reads it back, then renames over `path` (see save_fs_*.c for the per-platform rename).
+ * OSK_ERR_NOMEM: no room on the storage. Whatever fails, the save that was there stays. */
 OskResult osk_save_write_file(const char *path, const void *data, u32 size);
-/* Reads and validates a whole save (falls back to `path`.bak when the main file is missing or corrupt).
- * Returns the size, or a negative OskResult; OSK_ERR_FORMAT = corrupt. */
+/* Reads and validates a whole save (falls back to `path`.tmp, then `path`.bak, when the main file is missing or corrupt:
+ * what a save cut off by a power loss leaves). Returns the size, or a negative OskResult; OSK_ERR_FORMAT = corrupt. */
 s64 osk_save_read_file(const char *path, void *buf, u32 cap);
+u64 osk_save_file_size(const char *path); /* a buffer this big can read it, whichever of the three it is (0: none) */
 OskResult osk_save_read_header(const char *path, OskSaveHeader *out);
 OskResult osk_save_remove_file(const char *path);
 /* Platform layer (save_fs_vita.c / save_fs_host.c). */
 OskResult osk_savefs_mkdir(const char *path);              /* OK if it exists */
 OskResult osk_savefs_replace(const char *tmp, const char *dst); /* rename tmp -> dst, replacing dst */
 OskResult osk_savefs_remove(const char *path);             /* OK if missing */
-OskResult osk_savefs_write(const char *path, const void *data, u32 size); /* create/truncate + write + close */
+OskResult osk_savefs_write(const char *path, const void *data, u32 size); /* create/truncate + write + sync + close; NOMEM: storage full */
+/* osk_savefs_replace where a rename cannot replace a file (the Vita), over its primitives (the host test runs it too). */
+typedef struct OskSaveFsOps {
+    int (*exists)(const char *path);
+    OskResult (*rename)(const char *from, const char *to); /* `to` does not exist */
+    OskResult (*remove)(const char *path);
+} OskSaveFsOps;
+OskResult osk_save_replace_steps(const OskSaveFsOps *fs, const char *tmp, const char *dst);
 u64 osk_savefs_now(void);                                  /* seconds since 1970, 0 unknown */
 
 /* ---- optional chunks: thumbnails (THMB), physics (PHYS), world state (WSTA), ExtraData (XDAT) ---- */

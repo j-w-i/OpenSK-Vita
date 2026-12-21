@@ -2749,6 +2749,71 @@ static void load_stack_extra(OskScriptVM *vm, R *r) {
     }
 }
 
+/* Walks a value without a VM (osk_script_save_check): the same bytes r_value_depth takes. */
+static void r_skip_value(R *r, int depth) {
+    u16 l;
+    switch (r_u8(r)) {
+    case OSK_SCR_T_INT: case OSK_SCR_T_FLOAT: case OSK_SCR_T_BOOL: r_u32(r); break;
+    case OSK_SCR_T_STRING: r_str(r, &l); break;
+    case OSK_SCR_T_OBJECT: r_u32(r), r_u16(r); break;
+    case OSK_SCR_T_ARRAY: {
+        r_u8(r);
+        const u32 n = r_u32(r);
+        if (r->bad || n == 0xFFFFFFFFu) break;
+        if (depth >= 4 || n > r->n - r->pos) { r->bad = 1; break; }
+        for (u32 i = 0; i < n && !r->bad; i++) r_skip_value(r, depth + 1);
+        break;
+    }
+    default: break;
+    }
+}
+static void r_skip(R *r, u32 k) {
+    if (r->bad || k > r->n - r->pos) r->bad = 1;
+    else r->pos += k;
+}
+
+/* Would osk_script_load take all of it? Changes nothing: a load asks before it drops the running session. */
+OskResult osk_script_save_check(const void *data, u32 size) {
+    R r = {(const u8 *)data, size, 0, 0};
+    OskScrSaveHeader h;
+    u16 l;
+    r_bytes(&r, &h, sizeof h);
+    if (r.bad || h.magic != OSK_SCR_MAGIC_SAVE || h.version != OSK_SCR_VERSION) return OSK_ERR_FORMAT;
+    for (u32 s = 0; s < h.section_count && !r.bad; s++) {
+        const u32 tag = r_u32(&r), count = r_u32(&r);
+        for (u32 i = 0; i < count && !r.bad; i++) {
+            if (tag == OSK_FOURCC('I', 'N', 'S', 'T')) {
+                r_skip(&r, 6);
+                r_str(&r, &l), r_str(&r, &l);
+                for (u32 k = r_u16(&r); k && !r.bad; k--) r_str(&r, &l), r_skip_value(&r, 0);
+            } else if (tag == OSK_FOURCC('T', 'I', 'M', 'R') || tag == OSK_FOURCC('T', 'I', 'M', 'G')) {
+                r_skip(&r, 6), r_str(&r, &l), r_skip(&r, 8);
+            } else if (tag == OSK_FOURCC('V', 'M', 'S', 'T')) {
+                r_skip(&r, 20);
+            } else if (tag == OSK_FOURCC('E', 'V', 'N', 'T')) {
+                r_skip(&r, 6), r_str(&r, &l), r_str(&r, &l);
+                for (u32 k = r_u8(&r); k && !r.bad; k--) r_skip_value(&r, 0);
+            } else if (tag == OSK_FOURCC('S', 'T', 'K', '2')) {
+                r_skip(&r, 5), r_skip_value(&r, 0);
+                for (u32 f = r_u32(&r); f && !r.bad; f--) {
+                    r_str(&r, &l), r_skip(&r, 4), r_str(&r, &l), r_skip(&r, 14), r_str(&r, &l);
+                    r_skip_value(&r, 0);
+                }
+                for (u32 k = r_u32(&r); k && !r.bad; k--) r_skip_value(&r, 0);
+            } else if (tag == OSK_FOURCC('S', 'T', 'K', 'X')) {
+                r_skip(&r, 4);
+                l = r_u16(&r);
+                if (l < 25u) r.bad = 1; /* what load_stack_extra reads of it */
+                r_skip(&r, l);
+            } else if (tag == OSK_FOURCC('S', 'T', 'A', 'K')) {
+                r_skip(&r, 1);
+                for (u32 f = r_u32(&r); f && !r.bad; f--) r_str(&r, &l), r_str(&r, &l), r_skip(&r, 4);
+            } else return OSK_ERR_FORMAT;
+        }
+    }
+    return r.bad ? OSK_ERR_FORMAT : OSK_OK;
+}
+
 OskResult osk_script_load(OskScriptVM *vm, const void *data, u32 size) {
     R r = {(const u8 *)data, size, 0, 0};
     OskScrSaveHeader h;

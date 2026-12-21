@@ -172,6 +172,86 @@ static void file_tests(const std::string &dir) {
     CHECK_EQ(osk_save_read_file(path.c_str(), rd.data(), (u32)rd.size()), OSK_ERR_NOT_FOUND);
 }
 
+// The Vita's replace (its rename cannot replace a file), with the power going before every one of its steps: whatever is
+// left, a whole save reads back: the new one, or the one that was there.
+static int g_steps_left, g_steps;
+static int step_ok() { g_steps++; return g_steps_left-- > 0; }
+static int fs_exists(const char *p) { struct stat st; return stat(p, &st) == 0; }
+static OskResult fs_rename(const char *a, const char *b) {
+    CHECK(!fs_exists(b)); // the Vita refuses this
+    return step_ok() && std::rename(a, b) == 0 ? OSK_OK : OSK_ERR_IO;
+}
+static OskResult fs_remove(const char *p) { return step_ok() ? osk_savefs_remove(p) : OSK_ERR_IO; }
+
+static void set_index(std::vector<u8> &img, u32 index) {
+    OskSaveHeader h;
+    std::memcpy(&h, img.data(), sizeof h);
+    h.save_index = index;
+    h.header_crc = 0;
+    h.header_crc = osk_crc32(0, &h, sizeof h);
+    std::memcpy(img.data(), &h, sizeof h);
+}
+static u32 read_index(const std::string &path, std::vector<u8> &rd) { // 0: nothing to load
+    OskSaveHeader h, listed;
+    if (osk_save_read_file(path.c_str(), rd.data(), (u32)rd.size()) < 0) return 0;
+    std::memcpy(&h, rd.data(), sizeof h);
+    CHECK_EQ(osk_save_read_header(path.c_str(), &listed), OSK_OK); // what loads is in the list too
+    return h.save_index;
+}
+
+static void power_loss_tests(const std::string &dir) {
+    static const OskSaveFsOps ops = {fs_exists, fs_rename, fs_remove};
+    const std::string path = dir + "power.oss", tmp = path + ".tmp", bak = path + ".bak";
+    u32 n = 0;
+    std::vector<u8> oldi = make_image(3000, &n), newi = oldi, rd(1 << 20);
+    set_index(oldi, 1), set_index(newi, 2);
+    std::vector<u8> torn(oldi.begin(), oldi.begin() + n / 2);
+    // main file: whole / cut off / missing, .bak beside it: none / whole
+    for (int main_state = 0; main_state < 3; main_state++)
+        for (int has_bak = 0; has_bak < 2; has_bak++)
+            for (int cut = 0; cut < 8; cut++) {
+                osk_save_remove_file(path.c_str());
+                if (main_state == 0) osk_savefs_write(path.c_str(), oldi.data(), n);
+                if (main_state == 1) osk_savefs_write(path.c_str(), torn.data(), (u32)torn.size());
+                if (has_bak) osk_savefs_write(bak.c_str(), oldi.data(), n);
+                osk_savefs_write(tmp.c_str(), newi.data(), n);
+                g_steps_left = cut, g_steps = 0;
+                const OskResult r = osk_save_replace_steps(&ops, tmp.c_str(), path.c_str());
+                const u32 got = read_index(path, rd);
+                CHECK(got == 1 || got == 2);
+                if (cut >= g_steps) CHECK(r == OSK_OK && got == 2 && !fs_exists(tmp.c_str()) && !fs_exists(bak.c_str()));
+                // the next save goes through, whatever was left
+                g_steps_left = 100;
+                osk_savefs_write(tmp.c_str(), newi.data(), n);
+                CHECK_EQ(osk_save_replace_steps(&ops, tmp.c_str(), path.c_str()), OSK_OK);
+                CHECK_EQ(read_index(path, rd), 2u);
+            }
+    // cut off in the middle of writing .tmp: the old one is still the save
+    for (u32 at = 0; at < n; at += 97) {
+        osk_savefs_write(path.c_str(), oldi.data(), n);
+        osk_savefs_write(tmp.c_str(), newi.data(), at);
+        CHECK_EQ(read_index(path, rd), 1u);
+    }
+    // the storage takes nothing (a directory in the way): the old one stays
+    osk_save_remove_file(path.c_str());
+    osk_savefs_write(path.c_str(), oldi.data(), n);
+    mkdir(tmp.c_str(), 0755);
+    CHECK(osk_save_write_file(path.c_str(), newi.data(), n) != OSK_OK);
+    CHECK_EQ(read_index(path, rd), 1u);
+    rmdir(tmp.c_str());
+    // from a newer build: refused, not half understood
+    OskSaveHeader h;
+    std::memcpy(&h, newi.data(), sizeof h);
+    CHECK_EQ(h.flags >> 24, OSK_SAVE_REVISION);
+    h.flags = (h.flags & 0xFFFFFFu) | (OSK_SAVE_REVISION + 1u) << 24;
+    h.header_crc = 0;
+    h.header_crc = osk_crc32(0, &h, sizeof h);
+    std::memcpy(newi.data(), &h, sizeof h);
+    OskSaveImage im;
+    CHECK_EQ(osk_save_parse(newi.data(), n, &im), OSK_ERR_UNSUPPORTED);
+    osk_save_remove_file(path.c_str());
+}
+
 static OskSaveIoResult wait_io() {
     OskSaveIoResult r{};
     for (int i = 0; i < 20000 && !osk_save_io_poll(&r); i++) osk_thread_sleep_us(100);
@@ -646,6 +726,7 @@ int main() {
     format_tests();
     header_meta_tests();
     file_tests(dir);
+    power_loss_tests(dir);
     worker_tests(dir);
     ui_tests(dir);
     state_tests();

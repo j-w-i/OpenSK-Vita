@@ -11970,6 +11970,7 @@ static void items_load(const OskSaveImage *img) {
     if (s_books.n) memcpy(s_books.form, read, s_books.n * 4);
     osk_witems_reset(); /* taken set, dropped piles, container store */
     app_phys_reset();   /* everything loose back where it was placed */
+    app_phys_load(img); /* ... and to where the save has it */
     memset(IT.drop_serial, 0, sizeof IT.drop_serial), memset(IT.drop_body, 0, sizeof IT.drop_body), memset(IT.drop_has_m, 0, sizeof IT.drop_has_m);
     const void *p = osk_save_find(img, OSK_SAVE_CHUNK_MADE, &sz, NULL);
     osk_made_reset();
@@ -15484,6 +15485,7 @@ u32 osk_app_save_state(void *buf, u32 cap, const OskSaveMeta *meta_in, OskAppSav
     }
     SAVE_LAP(7);
     wsta_save(&w); /* WSTA: gates, pillars, what glides; the summoned creature; the seat */
+    app_phys_save(&w); /* PHYS: loose things that lie elsewhere now */
     SAVE_LAP(8);
     if (extra) extra(user, &w);
     SAVE_LAP(9);
@@ -15624,6 +15626,10 @@ OskResult osk_app_load_state(const void *data, u32 size) {
         return OSK_ERR_NOT_FOUND;
     }
     OskQuestSys *qs = osk_quest_app_sys();
+    if (qs && qp && (r = osk_quest_save_check(qp, qsz)) != OSK_OK) { /* nothing has been touched yet: the running game goes on */
+        OSK_LOGW("app: quest state in the save is invalid (%d): save rejected", (int)r);
+        return r;
+    }
     osk_dialogue_end();
     if (qs && qp && osk_quest_load(qs, qp, qsz) != OSK_OK) {
         OSK_LOGW("app: quest state in the save is invalid; quests keep their current state");

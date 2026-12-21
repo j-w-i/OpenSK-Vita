@@ -254,6 +254,7 @@ OskScriptValue *osk_script_array_data(OskScriptVM *vm, OskScriptValue arr, u32 *
 u32 osk_script_save(OskScriptVM *vm, void *out, u32 cap);
 /* Restores instances/variables/states/timers into a VM created from the same scripts. */
 OskResult osk_script_load(OskScriptVM *vm, const void *data, u32 size);
+OskResult osk_script_save_check(const void *data, u32 size); /* would osk_script_load take it? changes nothing */
 /* Q3: drops all runtime state (instances + variables, stacks, queued events, timers, dynamic strings/arrays); keeps
  * loaded classes, bound natives and the VM clock. Call before osk_script_load to restore a save into a used VM. */
 void osk_script_reset(OskScriptVM *vm);

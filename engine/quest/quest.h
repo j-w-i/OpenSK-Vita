@@ -1264,6 +1264,8 @@ void osk_quest_ai_stats(const OskQuestSys *qs, OskQuestAiStats *out);
 /* ---- persistence: quest state + globals + ref/value stores + the VM blob (osk_script_save) ---- */
 u32 osk_quest_save(OskQuestSys *qs, void *out, u32 cap);         /* bytes written, 0 if too small */
 OskResult osk_quest_load(OskQuestSys *qs, const void *data, u32 size);
+/* Would osk_quest_load take it? Reads all of it and changes nothing (UNSUPPORTED: a newer build's). */
+OskResult osk_quest_save_check(const void *data, u32 size);
 /* Another module's state saved inside the quest blob (version 2+): `save` writes at most cap bytes and returns the
  * count; `load` gets them back (it is not called for older saves: reset that state before osk_quest_load).
  * The dialogue system uses it for its heard / said-lately memory (osk_dialogue_save / osk_dialogue_load). */

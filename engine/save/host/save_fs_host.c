@@ -26,11 +26,13 @@ OskResult osk_savefs_remove(const char *path) { return (unlink(path) == 0 || err
 
 OskResult osk_savefs_write(const char *path, const void *data, u32 size) {
     FILE *f = fopen(path, "wb");
-    if (!f) return OSK_ERR_IO;
+    if (!f) return errno == ENOSPC ? OSK_ERR_NOMEM : OSK_ERR_IO;
+    errno = 0;
     size_t n = size ? fwrite(data, 1, size, f) : 0;
     int ok = n == size && fflush(f) == 0 && fsync(fileno(f)) == 0;
-    ok &= fclose(f) == 0;
-    return ok ? OSK_OK : OSK_ERR_IO;
+    int full = !ok && errno == ENOSPC;
+    if (fclose(f) != 0) full |= errno == ENOSPC, ok = 0;
+    return ok ? OSK_OK : full ? OSK_ERR_NOMEM : OSK_ERR_IO;
 }
 
 u64 osk_savefs_now(void) { return (u64)time(NULL); }

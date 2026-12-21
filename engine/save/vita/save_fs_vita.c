@@ -1,6 +1,5 @@
-/* Save file system primitives, Vita (SceIo). sceIoRename does not replace an existing file, so replace() moves
- * the old save to .bak first, renames the temp file into place, then drops the .bak; a crash in between leaves
- * either the .bak or the new file, and osk_save_read_file falls back to the .bak. Owner: U1. */
+/* Save file system primitives, Vita (SceIo). sceIoRename does not replace an existing file, so replace() goes by way of a
+ * .bak (osk_save_replace_steps). Owner: U1. */
 #include "save/save.h"
 
 #include <psp2/io/fcntl.h>
@@ -32,34 +31,41 @@ OskResult osk_savefs_remove(const char *path) {
     return sceIoRemove(path) >= 0 ? OSK_OK : OSK_ERR_IO;
 }
 
-OskResult osk_savefs_replace(const char *tmp, const char *dst) {
-    char bak[512];
-    snprintf(bak, sizeof bak, "%s.bak", dst);
+static int fs_exists(const char *path) {
     SceIoStat st;
-    int had = sceIoGetstat(dst, &st) >= 0;
-    if (had) {
-        osk_savefs_remove(bak);
-        if (sceIoRename(dst, bak) < 0) return OSK_ERR_IO;
+    return sceIoGetstat(path, &st) >= 0;
+}
+static OskResult fs_rename(const char *from, const char *to) { return sceIoRename(from, to) >= 0 ? OSK_OK : OSK_ERR_IO; }
+
+OskResult osk_savefs_replace(const char *tmp, const char *dst) {
+    static const OskSaveFsOps ops = {fs_exists, fs_rename, osk_savefs_remove};
+    const OskResult r = osk_save_replace_steps(&ops, tmp, dst);
+    char dev[16];
+    const char *colon = strchr(dst, ':');
+    if (colon && (size_t)(colon - dst) + 2 <= sizeof dev) { /* the directory too: the player may switch off right away */
+        memcpy(dev, dst, (size_t)(colon - dst) + 1);
+        dev[colon - dst + 1] = 0;
+        sceIoSync(dev, 0);
     }
-    if (sceIoRename(tmp, dst) < 0) {
-        if (had) sceIoRename(bak, dst); /* put the old save back */
-        return OSK_ERR_IO;
-    }
-    if (had) sceIoRemove(bak);
-    return OSK_OK;
+    return r;
 }
 
+#define ERRNO_ENOSPC ((int)0x8001001C)
 OskResult osk_savefs_write(const char *path, const void *data, u32 size) {
     SceUID fd = sceIoOpen(path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
-    if (fd < 0) return OSK_ERR_IO;
+    if (fd < 0) return (int)fd == ERRNO_ENOSPC ? OSK_ERR_NOMEM : OSK_ERR_IO;
     const u8 *p = (const u8 *)data;
     while (size) {
-        int w = sceIoWrite(fd, p, size > (1u << 20) ? (1u << 20) : size);
-        if (w <= 0) { sceIoClose(fd); return OSK_ERR_IO; }
+        int w = sceIoWrite(fd, p, size > (256u << 10) ? (256u << 10) : size);
+        if (w <= 0) { /* (a card without room takes a part, then nothing) */
+            sceIoClose(fd);
+            return w == 0 || w == ERRNO_ENOSPC ? OSK_ERR_NOMEM : OSK_ERR_IO;
+        }
         p += w;
         size -= (u32)w;
     }
-    return sceIoClose(fd) >= 0 ? OSK_OK : OSK_ERR_IO;
+    const int synced = sceIoSyncByFd(fd, 0);
+    return sceIoClose(fd) >= 0 && synced >= 0 ? OSK_OK : OSK_ERR_IO;
 }
 
 u64 osk_savefs_now(void) {

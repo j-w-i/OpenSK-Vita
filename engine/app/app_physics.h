@@ -11,6 +11,8 @@
 #include "game/collision.h"
 
 struct OskWorldCell;
+struct OskSaveWriter;
+struct OskSaveImage;
 
 void app_phys_init(void);   /* after the paks are mounted: loads physics.osk (absent: everything stays put) */
 /* 1 when there are loose things about the player (else the characters need not be fed to it) */
@@ -23,6 +25,10 @@ void app_phys_scripted(const u32 *ref_forms, u32 n);
 int app_phys_near(void);
 void app_phys_shutdown(void);
 void app_phys_reset(void);  /* new game / load: every moved ref back to its placement */
+/* 'PHYS' chunk: what no longer lies where it was placed, and the motion types scripts have set (docs/save/SAVE_FORMAT.md).
+ * Load after app_phys_reset; what was falling when the save was made falls on once the player is near it. */
+void app_phys_save(struct OskSaveWriter *w);
+void app_phys_load(const struct OskSaveImage *img);
 void app_phys_cell_event(int event, const struct OskWorldCell *c);
 
 /* A character for this frame: feet, capsule, velocity (units/s). Up to 16; cleared by app_phys_frame. */
