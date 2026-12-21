@@ -34,7 +34,7 @@ f32 osk_ench_item_value(f32 base, f32 max_charge, f32 ench_cost) {
            osk_rec_gmst_f32_cached(&c[1], "fEnchantmentEffectPointsMult", 8.f) * ench_cost;
 }
 
-#define XD_NAMES 64
+#define XD_NAMES 255 /* Xd.name is a byte */
 typedef struct Xd {
     u16 has, level;
     f32 charge, health;
@@ -48,7 +48,7 @@ OSK_STATIC_ASSERT(sizeof(Xd) == 36, "Xd");
 static struct {
     Xd x[OSK_XD_MAX + 1];  /* [0] unused; a free entry has has = 0 and the next free id in level */
     char name[XD_NAMES][44];
-    u64 name_used;
+    u8 name_used[XD_NAMES];
     u32 used, high;        /* entries 1..high were ever used */
     u16 free_head;
     u8 told;
@@ -85,7 +85,7 @@ static void clean(OskItemExtra *x) {
 }
 
 static void name_free(Xd *e) {
-    if (e->name) X.name_used &= ~(1ull << (e->name - 1));
+    if (e->name) X.name_used[e->name - 1] = 0;
     e->name = 0;
 }
 
@@ -97,8 +97,8 @@ static void store(Xd *e, const OskItemExtra *x) { /* x is clean */
     e->doses = x->poison_doses, e->soul = x->soul;
     if (!(x->has & OSK_XD_NAME)) return;
     for (u32 i = 0; i < XD_NAMES; i++)
-        if (!(X.name_used >> i & 1u)) {
-            X.name_used |= 1ull << i;
+        if (!X.name_used[i]) {
+            X.name_used[i] = 1;
             memcpy(X.name[i], x->name, sizeof X.name[i]);
             e->name = (u8)(i + 1);
             return;

@@ -223,7 +223,7 @@ typedef struct OskItemExtra { /* clear it first */
     u8 soul;
     char name[44];
 } OskItemExtra;          /* 80 B */
-#define OSK_XD_MAX 1023  /* items with extra data at a time, everywhere */
+#define OSK_XD_MAX 4095  /* items with extra data at a time, everywhere */
 
 typedef struct OskInventory {
     OskInvStack *s;
@@ -267,7 +267,7 @@ u32 osk_item_health_quality(f32 health);
 f32 osk_item_quality_health(u32 quality);
 
 /* ---- the player ---- */
-#define OSK_INV_PLAYER_CAP 1024
+#define OSK_INV_PLAYER_CAP 2048
 #define OSK_INV_WORN_MAX 16
 OskInventory *osk_inv_player(void);
 /* Starting gear (G1's set): Iron Sword, Iron Armor, Iron Gauntlets, Iron Boots, Iron Helmet, Iron Shield, all equipped. */
@@ -546,7 +546,7 @@ u32 osk_staff_enchant(u32 blank, u32 ench, u32 stone, s32 stones);
 /* ------------------------------------------------------------------ world items */
 #define OSK_WITEMS_TAKEN_MAX 16384
 #define OSK_WITEMS_INDEX_MAX 2560
-#define OSK_WITEMS_DROPPED_MAX 256
+#define OSK_WITEMS_DROPPED_MAX 1024
 
 enum { OSK_WTARGET_NONE = 0, OSK_WTARGET_ITEM = 1, OSK_WTARGET_CONTAINER = 2, OSK_WTARGET_CORPSE = 3, OSK_WTARGET_DROPPED = 4,
        OSK_WTARGET_USE = 5 /* a bed, a workbench or something to harvest (osk_witems_set_use_fn) */ };

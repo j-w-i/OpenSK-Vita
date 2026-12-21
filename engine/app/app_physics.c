@@ -25,7 +25,7 @@
 #define MOVED_MAX OSK_WORLD_PHYS_REFS
 #define CHARS_MAX 64u
 #define SCRIPTED_MAX 64u
-#define MOTION_OV_MAX 64u
+#define MOTION_OV_MAX 512u
 
 typedef struct Cand {
     u32 cell_id, ref_index;

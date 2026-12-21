@@ -63,14 +63,15 @@
 #define SHO_CALL_DRAGON 0x00046B8Cu
 static const u32 kShouts[] = {SHO_UNRELENTING_FORCE, SHO_WHIRLWIND_SPRINT, SHO_DRAGONREND, SHO_CLEAR_SKIES, SHO_FIRE_BREATH, SHO_CALL_DRAGON};
 #define MAX_SHOUTS 32
+#define WOOP_DRAGONS 0x000252C3u /* the word of the shouts only dragons have: 40 of the 75, they would fill the table */
 static const u32 kPlayerFallback[] = {SPL_FLAMES, SPL_HEALING};
 #define MAX_SPELLS 128
-#define MAX_POWERS 16
-#define MAX_ABILITIES 32
+#define MAX_POWERS 32
+#define MAX_ABILITIES 64
 #define MAX_SOUL_TRAPPED 16
 #define ABILITY_AV_MAX OSK_AV_NAMED_COUNT
 #define APP_MAGIC_CHUNK_ABLP OSK_FOURCC('A', 'B', 'L', 'P')
-#define APP_MAGIC_ABLP_VER 1u
+#define APP_MAGIC_ABLP_VER 2u  /* 1: room for 32 abilities and 16 powers */
 #define SHOUT_TAP_S 0.25f   /* SQUARE shorter than this = draw / sheathe */
 #define RES_CACHE 48
 
@@ -903,7 +904,7 @@ static int ability_add_raw(u32 form) {
     if (!form) return 0;
     for (u32 i = 0; i < M.ability_n; i++)
         if (M.abilities[i] == form) return 0;
-    if (M.ability_n >= MAX_ABILITIES) return 0;
+    if (M.ability_n >= MAX_ABILITIES) { OSK_LOGW("magic: no room for ability %08x (%u)", (unsigned)form, MAX_ABILITIES); return 0; }
     M.abilities[M.ability_n++] = form;
     return 1;
 }
@@ -912,7 +913,7 @@ static int power_add_raw(u32 form) {
     if (!form) return 0;
     for (u32 i = 0; i < M.power_n; i++)
         if (M.powers[i] == form) return 0;
-    if (M.power_n >= MAX_POWERS) return 0;
+    if (M.power_n >= MAX_POWERS) { OSK_LOGW("magic: no room for power %08x (%u)", (unsigned)form, MAX_POWERS); return 0; }
     M.powers[M.power_n++] = form;
     return 1;
 }
@@ -940,7 +941,8 @@ static void power_unequip_if_active(u32 form) {
 static int spell_index(u32 form) {
     for (u32 i = 0; i < M.spell_n; i++)
         if (M.spells[i].form_id == form) return (int)i;
-    if (!M.data.ok || M.spell_n >= MAX_SPELLS || !form) return -1;
+    if (!M.data.ok || !form) return -1;
+    if (M.spell_n >= MAX_SPELLS) { OSK_LOGW("magic: no room for spell %08x (%u)", (unsigned)form, MAX_SPELLS); return -1; }
     if (!osk_magic_load_spell(&M.data, form, &M.spells[M.spell_n])) return -1;
     M.spell_raw_cost[M.spell_n] = M.spells[M.spell_n].base_cost;
     return (int)M.spell_n++;
@@ -1338,6 +1340,7 @@ void app_magic_init(const AppMagicInit *in) {
         for (u32 j = 0; j < M.shout_n; j++) if (M.shouts[j].form_id == fid) { dup = 1; break; }
         if (dup) continue;
         OskRecShou sr;
+        if (osk_rec_lookup_row(&M.data.shou, fid, &sr, sizeof sr) && (sr.words[0] == WOOP_DRAGONS || !sr.words[0])) continue;
         if (osk_magic_load_shout(&M.data, fid, &M.shouts[M.shout_n]) && M.shouts[M.shout_n].word_count > 0 && M.shouts[M.shout_n].name[0]) {
             M.shout_ok[M.shout_n] = 1;
             if (osk_rec_lookup_row(&M.data.shou, fid, &sr, sizeof sr))
@@ -2928,9 +2931,21 @@ void app_magic_load(const OskSaveImage *img) {
     {
         u32 asz = 0, aver = 0;
         const void *ap = osk_save_find(img, APP_MAGIC_CHUNK_ABLP, &asz, &aver);
-        if (ap && aver == APP_MAGIC_ABLP_VER && asz >= sizeof(AppMagicAblpSave)) {
-            AppMagicAblpSave ab;
-            memcpy(&ab, ap, sizeof ab);
+        const u32 v1_ab = 32, v1_pw = 16, v1_size = (4u + v1_ab + v1_pw) * (u32)sizeof(u32);
+        AppMagicAblpSave ab;
+        memset(&ab, 0, sizeof ab);
+        int ok = ap && aver == APP_MAGIC_ABLP_VER && asz >= sizeof ab;
+        if (ok) memcpy(&ab, ap, sizeof ab);
+        else if (ap && aver == 1u && asz >= v1_size) {
+            const u8 *b = (const u8 *)ap;
+            memcpy(&ab, b, 16);
+            memcpy(ab.abilities, b + 16, v1_ab * sizeof(u32));
+            memcpy(ab.powers, b + 16 + v1_ab * sizeof(u32), v1_pw * sizeof(u32));
+            if (ab.ability_count > v1_ab) ab.ability_count = v1_ab;
+            if (ab.power_count > v1_pw) ab.power_count = v1_pw;
+            ok = 1;
+        }
+        if (ok) {
             const u32 an = ab.ability_count < MAX_ABILITIES ? ab.ability_count : MAX_ABILITIES;
             const u32 pn = ab.power_count < MAX_POWERS ? ab.power_count : MAX_POWERS;
             u32 restored[MAX_ABILITIES], added_ab = 0;

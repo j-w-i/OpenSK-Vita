@@ -1,5 +1,6 @@
 /* Player skills (T-SKILLS). See skills.h. */
 #include "game/skills.h"
+#include "core/log.h"
 
 #include "game/num.h"
 #include "game/play_perks.h"
@@ -328,7 +329,8 @@ int osk_skills_has_perk(const OskPlayerSkills *s, u32 perk) {
 }
 
 int osk_skills_add_perk(OskPlayerSkills *s, u32 perk) {
-    if (!s || !perk || osk_skills_has_perk(s, perk) || s->perk_count >= OSK_SKILLS_MAX_PERKS) return 0;
+    if (!s || !perk || osk_skills_has_perk(s, perk)) return 0;
+    if (s->perk_count >= OSK_SKILLS_MAX_PERKS) { OSK_LOGW("skills: no room for perk %08x (%u)", (unsigned)perk, OSK_SKILLS_MAX_PERKS); return 0; }
     s->perks[s->perk_count++] = perk;
     s->rev++;
     return 1;

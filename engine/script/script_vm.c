@@ -139,6 +139,7 @@ struct OskScriptVM {
     OskHeap *heap;
     OskHeap *more[8];            /* blocks of their own once it is full (vm_alloc) */
     u8 strs_own, arrs_own;       /* ... and these two (table_grow) */
+    u8 timers_own, events_own;   /* ... and these (list_grow) */
     u8 inst_own;                 /* the instance table and object map grew: they are malloc'ed (instances_make_room) */
     u8 full_logged;              /* FULL_*: each said once */
     size_t mem_total;
@@ -279,7 +280,7 @@ const char *osk_script_native_label(const OskScriptVM *vm, u32 id, char *buf, u3
  * whole game many times that. So nothing here has a size a long game outgrows: the heap gets further blocks, the table of
  * instances doubles (instances_make_room). */
 #define MORE_HEAP (1u << 20)
-enum { FULL_HEAP = 1, FULL_INST = 2 };
+enum { FULL_HEAP = 1, FULL_INST = 2, FULL_TIMERS = 4, FULL_EVENTS = 8 };
 static void *vm_alloc(OskScriptVM *vm, size_t size) {
     void *p = osk_heap_alloc(vm->heap, size, 0);
     for (u32 i = 0; !p && i < OSK_ARRAY_COUNT(vm->more); i++) {
@@ -320,6 +321,22 @@ static int table_grow(OskScriptVM *vm, void **t, u32 *cap, u32 live, size_t row,
     vm->mem_total += add;
     osk_mem_track(OSK_MEM_SCRIPT, (ptrdiff_t)add);
     OSK_LOGI("script: %s table -> %u (%u used)", what, *cap, live);
+    return 1;
+}
+/* The same for the timers and the event queue, when they are full: `first` rows of the old one are left out at its start and
+ * come last (the queue is a ring). Whoever holds a pointer into the table has to look it up again. */
+#define LIST_MAX 16384u
+static int list_grow(OskScriptVM *vm, void **t, u32 *cap, u32 first, size_t row, u8 *own, const char *what) {
+    char *n = *cap >= LIST_MAX ? NULL : (char *)calloc(*cap * 2u, row);
+    if (!n) return 0;
+    memcpy(n, (char *)*t + first * row, (*cap - first) * row);
+    memcpy(n + (*cap - first) * row, *t, first * row);
+    const size_t add = *own ? *cap * row : *cap * 2u * row;
+    if (*own) free(*t);
+    *t = n, *own = 1, *cap *= 2u;
+    vm->mem_total += add;
+    osk_mem_track(OSK_MEM_SCRIPT, (ptrdiff_t)add);
+    OSK_LOGI("script: %s -> %u", what, *cap);
     return 1;
 }
 
@@ -1757,7 +1774,14 @@ OskResult osk_script_send_event_to(OskScriptVM *vm, OskScriptInst inst, u32 name
         Defer *d = defer_push(vm, DF_EVENT_TO, inst_get(vm, inst)->form, args, argc);
         if (d) { d->src = inst; d->name = name; return OSK_OK; }
     }
-    if (vm->ev_count >= vm->cfg.max_events) { vm->st.events_dropped++; OSK_LOGW("script: event queue full"); return OSK_ERR_NOMEM; }
+    if (vm->ev_count >= vm->cfg.max_events) {
+        if (!list_grow(vm, (void **)&vm->events, &vm->cfg.max_events, vm->ev_head, sizeof(Event), &vm->events_own, "event queue")) {
+            vm->st.events_dropped++;
+            if (!(vm->full_logged & FULL_EVENTS)) vm->full_logged |= FULL_EVENTS, OSK_LOGE("script: event queue full (%u)", vm->cfg.max_events);
+            return OSK_ERR_NOMEM;
+        }
+        vm->ev_head = 0;
+    }
     Event *e = &vm->events[(vm->ev_head + vm->ev_count) % vm->cfg.max_events];
     vm->ev_count++;
     e->inst = inst;
@@ -1957,7 +1981,14 @@ static int timer_set(OskScriptVM *vm, OskScriptInst inst, f32 delay, f32 interva
         if (t->used && t->game == game && timer_same_obj(vm, t->inst, inst)) { free_t = t; break; }
         if (!t->used && !free_t) free_t = t;
     }
-    if (!free_t) { OSK_LOGW("script: timer table full"); return -1; }
+    if (!free_t) {
+        const u32 n = vm->cfg.max_timers;
+        if (!list_grow(vm, (void **)&vm->timers, &vm->cfg.max_timers, 0, sizeof(Timer), &vm->timers_own, "timer table")) {
+            if (!(vm->full_logged & FULL_TIMERS)) vm->full_logged |= FULL_TIMERS, OSK_LOGE("script: timer table full (%u)", n);
+            return -1;
+        }
+        free_t = &vm->timers[n];
+    }
     free_t->used = 1;
     free_t->inst = inst;
     free_t->game = game;
@@ -2245,7 +2276,8 @@ u64 osk_script_run(OskScriptVM *vm, f32 dt, u32 budget_us, u64 max_instructions)
             for (u32 i = 0; i < vm->cfg.max_stacks && !has_free; i++) has_free = vm->stacks[i].state == ST_FREE;
             if (!has_free) break;
             if (e->inst) {
-                start_call(vm, e->inst, e->name, e->args, e->argc, 1);
+                const Event now = *e; /* (starting it can queue others and move the queue) */
+                start_call(vm, now.inst, now.name, now.args, now.argc, 1);
                 vm->st.events_dispatched++;
             }
             vm->ev_head = (vm->ev_head + 1) % vm->cfg.max_events;
@@ -3187,6 +3219,8 @@ void osk_script_vm_destroy(OskScriptVM *vm) {
     if (vm->inst_own) free(vm->inst), free(vm->objmap_key), free(vm->objmap_val);
     if (vm->strs_own) free(vm->strs);
     if (vm->arrs_own) free(vm->arrs);
+    if (vm->timers_own) free(vm->timers);
+    if (vm->events_own) free(vm->events);
     for (u32 i = 0; i < OSK_ARRAY_COUNT(vm->more); i++) free(vm->more[i]);
 }
 

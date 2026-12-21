@@ -163,6 +163,16 @@ void osk_crime_init(OskCrimeSys *c) {
     init_default_crva(c);
 }
 
+void osk_crime_reset(OskCrimeSys *c) {
+    if (!c) return;
+    OskCrimeGmst gmst = c->gmst;
+    OskCrimeFactCrva crva[OSK_HOLD_COUNT];
+    memcpy(crva, c->crva, sizeof crva);
+    memset(c, 0, sizeof *c);
+    c->gmst = gmst;
+    memcpy(c->crva, crva, sizeof crva);
+}
+
 int osk_crime_register_faction_crva(OskCrimeSys *c, OskHold hold, const OskCrimeFactCrva *crva) {
     if (!c || bad_hold(hold) || !crva) return 0;
     OskCrimeFactCrva *dst = &c->crva[hold];
@@ -627,6 +637,14 @@ u32 osk_crime_confiscate_stolen_to_evidence(OskCrimeSys *c, OskHold hold, const 
     }
     if (moved) c->rev++;
     return moved;
+}
+
+int osk_crime_confiscate(OskCrimeSys *c, OskHold hold, const OskConfiscatedItem *it) {
+    if (!c || bad_hold(hold) || !it) return 0;
+    const int ok = it->stolen ? chest_push(c->evidence_chest[hold], &c->evidence_count[hold], it)
+                              : chest_push(c->belongings_chest[hold], &c->belongings_count[hold], it);
+    c->rev += (u32)ok;
+    return ok;
 }
 
 int osk_crime_enter_jail(OskCrimeSys *c, OskHold hold, const OskConfiscatedItem *player_items, u32 item_count,
