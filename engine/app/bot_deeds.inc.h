@@ -185,8 +185,51 @@ static void deeds_reach(OskQuestSys *qs, const OskQuestTarget *t) {
     if (s_mq_clock > told) told = s_mq_clock + 60.f, OSK_LOGW("mq: deed: no place to reach %08x from (behind %08x at %.0f)", (unsigned)want, (unsigned)by, (double)gap);
 }
 
+/* "Burn three bee hives": Flames at what breaks around the marker, a hive at a time. "Smash Bersi's prized Dwarven Urn": the
+ * sword at the thing itself, when the people have nothing more to say to him. */
+static int deeds_strike(OskQuestSys *qs, u32 ref, u32 base, int burn) {
+    static struct { u32 ref, n; } hit[16];
+    static f32 next;
+    u32 k = 0;
+    if (!prop_break_dest(base) || osk_quest_ref_disabled(qs, ref) || prop_break_stage(ref, base) >= (burn ? 2 : 3)) return 0;
+    while (k < 15 && hit[k].ref && hit[k].ref != ref) k++;
+    if (hit[k].ref != ref) hit[k].ref = ref, hit[k].n = 0;
+    if (hit[k].n >= 12) return 0;
+    if (s_mq_clock < next) return 1;
+    next = s_mq_clock + 1.f, hit[k].n++;
+    if (burn) osk_quest_spell_object(qs, 0x14u, 0x00012FCDu, ref, base);
+    else osk_quest_object_hit(qs, ref, base, 0x14u, osk_item_base(CB.weapon_form), 0, OSK_QHIT_POWER);
+    OSK_LOGI("mq: deed: %s %08x (%u), its stage %d", burn ? "burns" : "strikes", (unsigned)ref, (unsigned)hit[k].n, prop_break_stage(ref, base));
+    return 1;
+}
+static void deeds_break(OskQuestSys *qs, const OskQuestTarget *t, u32 n) {
+    const OskWorldCell *cells[64];
+    char say[96];
+    for (u32 i = 0; i < n; i++) {
+        say[0] = 0;
+        osk_quest_objective_text(qs, t[i].quest, t[i].objective, say, sizeof say);
+        const int burn = !strncmp(say, "Burn ", 5), smash = strstr(say, "Smash ") != NULL;
+        const f32 d = hypotf(t[i].pos[0] - A.player.pos[0], t[i].pos[1] - A.player.pos[1]);
+        if (!burn && !smash) continue;
+        if (smash && !t[i].door && d < 200.f && fabsf(t[i].pos[2] - A.player.pos[2]) < 200.f)
+            deeds_strike(qs, t[i].alias_ref, osk_quest_ref_base(qs, t[i].alias_ref), 0);
+        if (smash && (!BOT.have || (BOT.t.alias_ref != t[i].alias_ref && mq_talked_out(BOT.t.alias_ref))) &&
+            prop_break_stage(t[i].alias_ref, osk_quest_ref_base(qs, t[i].alias_ref)) < 3)
+            BOT.t = t[i], BOT.have = 1;
+        if (!burn || t[i].door || d > 900.f) continue;
+        const u32 nc = osk_world_ready_cells(cells, 64);
+        for (u32 c = 0; c < nc; c++)
+            for (u32 r = 0; r < cells[c]->ref_count; r++) {
+                const OskCellRef *f = &cells[c]->refs[r];
+                if (hypotf(f->pos[0] - t[i].pos[0], f->pos[1] - t[i].pos[1]) < 900.f && osk_world_ref_enabled(cells[c]->id, r) &&
+                    osk_quest_hears_hit(qs, f->form_id, f->base_form_id) && deeds_strike(qs, f->form_id, f->base_form_id, 1)) return;
+            }
+    }
+}
+
 static void bot_deeds(OskQuestSys *qs, const OskQuestTarget *t, u32 n) {
     deeds_victim(qs, t, n);
+    deeds_break(qs, t, n);
     if (BOT.have && BOT.t.alias_ref) {
         deeds_plant(qs, &BOT.t);
         deeds_reach(qs, &BOT.t);

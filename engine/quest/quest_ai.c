@@ -6,6 +6,7 @@
  * every 0.5 s; movement + completion checks for every tracked actor each update (a few float ops each); trigger
  * volumes every 0.1 s against a near list (<= 256 volumes in the player's space) rebuilt when the player moved 1024
  * units. */
+#include "osk/records_parity.h"
 #include "core/fidelity.h"
 #include "game/stats.h"
 #include "quest/quest_internal.h"
@@ -5829,9 +5830,9 @@ u32 osk_quest_spell_objects(OskQuestSys *qs, u32 caster, u32 spell, const f32 po
 }
 u32 osk_quest_actor_protection(const OskQuestSys *cqs, u32 actor) {
     OskQuestSys *qs = (OskQuestSys *)cqs;
-    if (!qs || !actor || actor == OSK_PLAYER_REF) return 0;
-    u32 base = osk_q_ref_base(qs, actor), f = 0;
-    u32 bf = osk_q_npc_part_form(qs, base, OSK_TPL_BASE_DATA);
+    if (!qs || !actor) return 0; /* (the player: only what an alias makes of him, DGIntimidateQuest's) */
+    u32 base = actor == OSK_PLAYER_REF ? 0 : osk_q_ref_base(qs, actor), f = 0;
+    u32 bf = base ? osk_q_npc_part_form(qs, base, OSK_TPL_BASE_DATA) : 0;
     const OskRecNpc *n = qs->t.npc && bf ? (const OskRecNpc *)osk_rec_find(qs->t.npc, bf) : NULL;
     if (n) f = ((n->acbs_flags & 0x2u) ? OSK_QACT_ESSENTIAL : 0u) | ((n->acbs_flags & 0x800u) ? OSK_QACT_PROTECTED : 0u) |
                ((n->acbs_flags & 0x80000000u) ? OSK_QACT_INVULNERABLE : 0u) | ((n->acbs_flags & 0x20000000u) ? OSK_QACT_GHOST : 0u);
@@ -6022,9 +6023,24 @@ void osk_quest_object_equipped(OskQuestSys *qs, u32 actor, u32 base, u32 ref, in
     qs->ai_st.magic_events++;
     osk_q_ref_event(qs, actor, osk_script_name(qs->vm, "onobjectequipped"), a, 2);
 }
+static u32 actor_factions(OskQuestSys *qs, u32 actor, u32 npc, u32 *out, u32 cap);
+/* It fights the player and both are in a "Special Combat" faction (FACT DATA 0x2: DGIntimidateFaction, brawls): between the
+ * two of them, nobody helps either and they look for no other foe. */
+int osk_q_special_combat(OskQuestSys *qs, u32 actor) {
+    const u32 *ct = osk_q_kv(qs, KV_COMBAT, actor, 0, 0);
+    if (!ct || *ct != OSK_PLAYER_REF || !qs->t.fact) return 0;
+    u32 f[32];
+    const u32 n = actor_factions(qs, actor, 0, f, 32);
+    for (u32 i = 0; i < n; i++) {
+        const OskRecFact *fr = (const OskRecFact *)osk_rec_find(qs->t.fact, f[i]);
+        if (fr && fr->flags & OSK_FACT_F_SPECIAL_COMBAT && osk_q_faction_rank(qs, OSK_PLAYER_REF, f[i]) >= 0) return 1;
+    }
+    return 0;
+}
 /* T-QUEST8: who is with the player joins the player's fights (StartCombat as the original's combat alarm): the tracked
  * actors that follow the player, or are teammates, in the player's space. Runs only when a fight with the player starts. */
 static void combat_assist(OskQuestSys *qs, u32 enemy) {
+    if (osk_q_special_combat(qs, enemy)) return; /* (whoever watches a brawl keeps by the player and drew a blade: it was off at once) */
     for (u32 i = 0; i < OSK_Q_AI_MAX; i++) {
         const AiActor *a = &qs->ai[i];
         if (!a->ref || a->ref == enemy || a->ref == OSK_PLAYER_REF || ref_dead(qs, a->ref) || osk_quest_ref_disabled(qs, a->ref)) continue;
@@ -6591,6 +6607,7 @@ int osk_quest_actors_hostile(OskQuestSys *qs, u32 a, u32 npc_a, u32 b, u32 npc_b
     const u32 sa = side_of(qs, a), sb = side_of(qs, b);
     if (sa == sb) return ct && *ct == b && !osk_quest_commander(qs, a) && !osk_quest_commander(qs, b); /* (a script's brawl) */
     if (ct && *ct == b) return 1;
+    if (osk_q_special_combat(qs, a) || osk_q_special_combat(qs, b)) return 0;
     if (sa != a || sb != b) { /* somebody's own: the quarrels of the one it fights for, whoever began them */
         if (sa == OSK_PLAYER_REF) { if (osk_quest_actor_hostile_as(qs, sb, sb == b ? npc_b : 0)) return 1; }
         else if (sb == OSK_PLAYER_REF) { if (osk_quest_actor_hostile_as(qs, sa, sa == a ? npc_a : 0)) return 1; }

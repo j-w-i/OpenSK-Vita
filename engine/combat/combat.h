@@ -439,7 +439,7 @@ int osk_combat_would_kill(const OskHit *hit, const OskDefense *def, const OskAct
                           OskHitResult *out);
 
 /* ------------------------------------------------------------------ brawls (DGIntimidateQuest) */
-#define OSK_BRAWL_YIELD_FRAC 0.10f  /* the loser goes down at this fraction of health instead of dying */
+#define OSK_BRAWL_YIELD_FRAC 0.f    /* the loser goes down when no health is left: both are essential in DGIntimidateQuest */
 #define OSK_BRAWL_LEAVE_DIST 4096.f /* walking away this far ends it (the quest ends on a location change) */
 typedef enum OskBrawlState {
     OSK_BRAWL_NONE = 0,

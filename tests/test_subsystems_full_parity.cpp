@@ -481,8 +481,10 @@ static void combat() {
     osk_av_init(&me, 100, 100, 100), osk_av_init(&foe, 100, 100, 100);
     CHECK(osk_combat_brawl_start(&b, 0x900) && !osk_combat_brawl_start(&b, 0x901));
     OskHitResult r{};
-    foe.cur[0] = 2, r.killed = 1;
-    CHECK(osk_combat_brawl_check(&b, 0x14, 0x900, OSK_BRAWL_HIT_FISTS, &foe, &r) == OSK_BRAWL_WON && foe.cur[0] >= 10 && !r.killed);
+    foe.cur[0] = 2;
+    CHECK(osk_combat_brawl_check(&b, 0x14, 0x900, OSK_BRAWL_HIT_FISTS, &foe, &r) == OSK_BRAWL_ACTIVE); // still standing
+    foe.cur[0] = 0, r.killed = 1;
+    CHECK(osk_combat_brawl_check(&b, 0x14, 0x900, OSK_BRAWL_HIT_FISTS, &foe, &r) == OSK_BRAWL_WON && foe.cur[0] >= 1 && !r.killed);
     b = OskBrawl{}, osk_combat_brawl_start(&b, 0x900);
     foe.cur[0] = 90;
     CHECK(osk_combat_brawl_check(&b, 0x14, 0x900, OSK_BRAWL_HIT_SPELL, &foe, &r) == OSK_BRAWL_FORFEIT);

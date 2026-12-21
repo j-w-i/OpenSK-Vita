@@ -220,6 +220,13 @@ static void start(OskPlayerCombat *pc, u32 action) {
 }
 void osk_pcombat_kill(OskPlayerCombat *pc) {
     if (!pc || pc->dead) return;
+    if (pc->essential) {
+        pc->av.cur[OSK_AV_HEALTH] = 1.f;
+        pc->downed = 1;
+        start(pc, OSK_BODY_ACT_STAGGER);
+        pc->attack_queued = 0;
+        return;
+    }
     pc->av.cur[OSK_AV_HEALTH] = 0.f;
     pc->dead = 1;
     pc->dead_t = 0.f;

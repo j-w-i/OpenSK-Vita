@@ -1693,7 +1693,9 @@ static int travel_switch(const Travel *d) {
     return 1;
 }
 
+static void mount_left(void);
 static void travel_begin_ex(const Travel *d, f32 fade_out_s, f32 fade_wait_s, f32 fade_in_s) {
+    mount_left();
     DR.dest = *d;
     DR.save_on_arrival = 0; /* (a door or fast travel sets it after this) */
     DR.phase = OSK_APP_TRANSITION_FADE_OUT;
@@ -4537,6 +4539,7 @@ static int live_av_set(u32 actor, int av, int op, f32 amount) {
     if (!c && s_god_mode && amount < 0.f) return 1;
     a->cur[k] = fmaxf(0.f, fminf(a->base[k], a->cur[k] + amount));
     if (c) cb_out_of_health(c);
+    else if (k == 0 && a->cur[0] <= 0.f && CB.pc.essential) a->cur[0] = 1.f, CB.pc.downed = 1;
     else if (k == 0 && a->cur[0] <= 0.f && !s_immortal) CB.pc.dead = 1;
     return 1;
 }
@@ -5495,7 +5498,7 @@ static int cb_player_strikes(u32 i, OskHit h, int power) {
         const OskBrawlState bst = osk_combat_brawl_check(&s_brawl, 0x14u, c->ref_id, how, &c->av, &r);
         if (bst != OSK_BRAWL_ACTIVE) {
             const OskBrawlResult br = osk_combat_brawl_end(&s_brawl, &CB.pc.av, &c->av);
-            if (br.player_won) { osk_stat_add("Brawls Won", 1); osk_ui_notice("Brawl won!"); }
+            (void)br; /* (the quest pays him and counts it: DGIntimidateQuest 100) */
         }
     }
     if (r.reflected && r.reflect_damage > 0.f && !CB.pc.dead) {
@@ -6183,7 +6186,9 @@ static int bot_wants_claw(void) {
            osk_quest_get_stage(qs, 0x00039645u) < 40 && osk_inv_count(osk_inv_player(), 0x00039647u) == 0;
 }
 static u32 bot_victim(void); /* bot_deeds.inc.h */
-static int bot_enemy(const OskCombatant *c, u32 ref) { return (c->flags & OSK_CBT_F_HOSTILE) || (ref && ref == bot_victim()) || (ref == 0x00039655u && bot_wants_claw()); }
+/* beaten in a brawl he kneels and pays up (DGIntimidateQuest): one more blow, with the sword back in hand, killed Haelga */
+static int bot_beaten(u32 ref) { OskQuestSys *qs = osk_quest_app_sys(); return qs && osk_quest_is_running(qs, 0x00047AE6u) && osk_quest_actor_bleeding(qs, ref); }
+static int bot_enemy(const OskCombatant *c, u32 ref) { if (bot_beaten(ref)) return 0; return (c->flags & OSK_CBT_F_HOSTILE) || (ref && ref == bot_victim()) || (ref == 0x00039655u && bot_wants_claw()); }
 /* The test player has someone to fight. */
 static u32 bot_foe(void) { /* the first hostile one near him, 0 if none */
     for (u32 i = 0; i < CB.cap_n; i++) {
@@ -6491,6 +6496,16 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) {
     if (!frozen && CB.pc.speed > 0.f) {
         const f32 efm = app_magic_weapon_speed_mult(0, CB.pc.ranged, CB.weapon_ench != 0);
         if (efm > 1.001f && !(CB.pc.offhand_swing && CB.pc.left_speed_mult > 0.f)) CB.pc.rate = (CB.pc.rate > 0.f ? CB.pc.rate : 1.f) * efm;
+    }
+    { /* a quest's essential player (the Player alias of DGIntimidateQuest): beaten down in a brawl he goes down and has lost
+       * it (OnEnterBleedout, stage 180), he was killed before */
+        OskQuestSys *bq = osk_quest_app_sys();
+        if (bq && !(CB.frame % 15u)) CB.pc.essential = (u8)((osk_quest_actor_protection(bq, 0x14u) & OSK_QACT_ESSENTIAL) != 0);
+        if (CB.pc.downed && bq) {
+            osk_quest_actor_bleedout(bq, 0x14u);
+            osk_combat_brawl_end(&s_brawl, &CB.pc.av, NULL);
+        }
+        CB.pc.downed = 0;
     }
     if (osk_combat_brawl_active(&s_brawl) && !frozen) {
         const int bcap = cb_cap(s_brawl.opponent);
@@ -10572,7 +10587,6 @@ static void qcb_service(void *user, int service, u32 actor, s32 amount) {
     (void)user;
     if (service == OSK_QSVC_BRAWL && actor) {
         osk_combat_brawl_start(&s_brawl, actor);
-        osk_ui_notice("Brawl started! Fists only.");
     } else if (service == OSK_QSVC_INVEST && actor) {
         OskMerchantInfo mi;
         const OskRecLookup *t = osk_rec_shared(OSK_FOURCC('V', 'E', 'N', 'D'));
@@ -12674,7 +12688,17 @@ OskResult osk_app_init(const OskAppConfig *cfg) {
     return OSK_OK;
 }
 
+/* Taken elsewhere on horseback (a script's MoveTo, jail, a map marker): off the horse first, it stays where it is. He stayed
+ * in its saddle before, put back there every frame. */
+static void mount_left(void) {
+    if (!s_mount.active) return;
+    const u32 href = s_mount.horse_ref;
+    osk_mount_exit(&s_mount, NULL);
+    if (s_mount_prev_cam == OSK_CAMERA_FIRST) A.camera.mode = OSK_CAMERA_FIRST;
+    if (href) osk_actors_set_directive(href, NULL);
+}
 void osk_app_teleport(const f32 pos[3], f32 heading) {
+    mount_left();
     f32 p[3] = {pos[0], pos[1], pos[2]};
     A.snap_pending = p[2] <= -1e9f;
     if (A.snap_pending) p[2] = 0.f;
@@ -12907,11 +12931,7 @@ OskResult osk_app_fast_travel(u32 world, const f32 pos[3], f32 heading) {
         osk_app_message("You cannot fast travel from this location.");
         return OSK_ERR_NOT_FOUND;
     }
-    if (s_mount.active) {
-        const u32 href = s_mount.horse_ref;
-        osk_mount_exit(&s_mount, NULL);
-        if (href) osk_actors_set_directive(href, NULL);
-    }
+    mount_left();
     osk_mount_fast_travel_transfer(&s_mount, pos, heading);
     travel_begin_ex(&d, FAST_TRAVEL_FADE_S, 0.f, FAST_TRAVEL_FADE_S);
     DR.save_on_arrival = OSK_AUTOSAVE_TRAVEL;
@@ -13078,6 +13098,7 @@ static struct {
 static struct { u32 ref; f32 until; } s_mq_out[8]; /* people he has nothing new to say to (an optional "Talk to Arngeir"
                                                    * kept him from MQ301's real objectives for an hour) */
 static f32 s_mq_clock;
+static u32 s_mq_only_line; /* he had one line for him and nothing to ask */
 static int mq_talked_out(u32 ref) {
     for (u32 i = 0; ref && i < 8; i++)
         if (s_mq_out[i].ref == ref && s_mq_out[i].until > s_mq_clock) return 1;
@@ -13396,6 +13417,7 @@ static void mq_frame(f32 dt) {
         const OskDialogueView *v = osk_dialogue_view();
         MQ.dlg_t += dt;
         if (v->speaker != MQ.said_to) MQ.said_to = v->speaker, MQ.nsaid = 0;
+        s_mq_only_line = v->nchoices || MQ.nsaid ? 0 : v->speaker;
         if (v->speaking) {
             if (MQ.dlg_t > 2.f) osk_dialogue_skip(), MQ.dlg_t = 0.f;
         } else if (MQ.dlg_t > 0.7f) {
@@ -13429,6 +13451,7 @@ static void mq_frame(f32 dt) {
         return;
     }
     MQ.dlg_t = 0.f;
+    if (s_mq_only_line) mq_talked_out_add(s_mq_only_line), s_mq_only_line = 0; /* a greeting and no more: not again and again (Rorlund, DB05 20) */
     { /* fell out of the world (under every floor): back to the last place he stood */
         static f32 ok_pos[3], fall_t;
         static u32 ok_w, ok_c;

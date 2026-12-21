@@ -115,6 +115,8 @@ typedef struct OskPlayerCombat {
     f32 left_speed_mult;     /* actor value LeftWeaponSpeedMult (0 = 1) */
     f32 bow_speed_bonus;     /* actor value BowSpeedBonus (0 = not given: by perk_steady_hand) */
     f32 bow_zoom_fov;        /* osk_cperk_bow_zoom of the bow in hand (0 = Eagle Eye's 0.6) */
+    u8 essential;                /* held by a running quest's essential alias (a brawl's Player): he goes down, he doesn't die */
+    u8 downed;                   /* he just did (the app tells the scripts and clears it) */
 } OskPlayerCombat;
 
 void osk_pcombat_init(OskPlayerCombat *pc);
