@@ -18,6 +18,7 @@ typedef struct OskMqGiver {
 u32 osk_mq_givers(OskQuestSys *qs, u32 quest, int (*skip)(void *user, u32 ref), void *user, OskMqGiver *out, u32 cap);
 /* Places of the quest worth a look when nobody has anything to say and no marker shows: volumes whose script knows it (the
  * lowest stage first), then its people and things (before it runs: those known from the data). `been`: refs seen already. */
+u32 osk_mq_givers_left(void); /* people the last osk_mq_givers call left out though they have such a line (skip) */
 typedef struct OskMqLead { u32 ref; f32 pos[3]; u32 world, cell; int volume; } OskMqLead;
 int osk_mq_lead(OskQuestSys *qs, u32 quest, const u32 *been, u32 nbeen, OskMqLead *out);
 #endif

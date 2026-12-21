@@ -85,11 +85,14 @@ static void why(OskQuestSys *qs, const OskRecCond *c, int only, OskMqGiver *g) {
     if (g->count <= 0) g->item = 0;
 }
 
+static u32 s_asleep;
+u32 osk_mq_givers_left(void) { return s_asleep; }
 u32 osk_mq_givers(OskQuestSys *qs, u32 quest, int (*skip)(void *user, u32 ref), void *user, OskMqGiver *out, u32 cap) {
     if (!qs || !quest || !cap) return 0;
     const OskQuestTables *t = osk_quest_tables(qs);
     if (L.quest != quest) collect(qs, quest);
     u32 n = 0, ready = 0;
+    s_asleep = 0;
     for (u32 i = 0; i < L.n; i++) {
         const OskRecDial *d = (const OskRecDial *)osk_rec_find(t->dial, L.l[i].topic);
         const OskRecInfo *in = (const OskRecInfo *)osk_rec_find(t->info, L.l[i].info);
@@ -109,7 +112,7 @@ u32 osk_mq_givers(OskQuestSys *qs, u32 quest, int (*skip)(void *user, u32 ref), 
                 const u32 top = osk_dialogue_quest_topic(g.ref, quest);
                 if (top) g.ready = 1, g.topic = top;
             }
-            if (g.ready && out_of_talk) continue;
+            if (g.ready && out_of_talk) { s_asleep++; continue; }
             if (!g.ready) {
                 const OskCondCtx ctx = {d->quest, g.ref, 0x14u, NULL, g.ref, 1, 0, NULL};
                 const OskRecQcnd *qc = t->qcnd ? (const OskRecQcnd *)osk_rec_find(t->qcnd, d->quest) : NULL;

@@ -5985,6 +5985,7 @@ static void ref_ev(OskQuestSys *qs, u32 ref, const char *ev, const OskScriptValu
 }
 void osk_quest_object_unequipped(OskQuestSys *qs, u32 actor, u32 base, u32 ref) {
     if (!qs || !actor || !base) return;
+    if (!ref) ref = osk_q_carried_ref(qs, actor, base); /* a quest's own piece: its scripts too (Hircine's Ring) */
     OskScriptValue a[2] = {osk_script_obj(base, 0), osk_script_obj(ref, 0)};
     ref_ev(qs, actor, "onobjectunequipped", a, 2);
     OskScriptValue w = osk_script_obj(actor, 0);

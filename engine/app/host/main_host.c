@@ -1233,8 +1233,10 @@ int main(int argc, char **argv) {
         if (F->draws.count > max_draws) max_draws = F->draws.count;
         sum_draws += F->draws.count;
         vcs_frame(&F->view);
+        static int no_draw = -1; /* a quest run (OSK_MQ_QUIT) asks for no draw counts: a quarter of its time */
+        if (no_draw < 0) no_draw = getenv("OSK_MQ_QUIT") != NULL;
         mock_submit_set_view(&F->view);
-        mock_submit_frame(&F->draws, &ms_last);
+        if (!no_draw) mock_submit_frame(&F->draws, &ms_last);
         osk_route_set_host_submit(ms_last.draws, ms_last.triangles, &ms_last.gov); /* T-SPIKE route columns */
         osk_route_set_host_blocks(ms_last.blk_builds, ms_last.inst_draws, ms_last.inst_items); /* T-V3b / T-M2 */
         osk_route_set_host_gpu_kb(hgp_used_kb()); /* T-VMEM */

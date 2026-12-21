@@ -11178,9 +11178,26 @@ static void items_pick_ammo(OskInvEquipStats *es) {
 static void items_apply_equipment(void);
 static void items_next_ammo(void) { items_apply_equipment(); }
 
+/* What came off since the last look: OnObjectUnequipped / OnUnequipped. `quiet`: a game was loaded, nothing came off. */
+static void items_taken_off(const OskInvEquipStats *es, int quiet) {
+    static u32 on[OSK_INV_WORN_MAX + 3], non;
+    u32 now[OSK_INV_WORN_MAX + 3], n = 0;
+    if (es->weapon) now[n++] = es->weapon;
+    if (es->offhand_weapon && es->offhand_weapon != es->weapon) now[n++] = es->offhand_weapon;
+    if (es->shield) now[n++] = es->shield;
+    for (u32 i = 0; i < es->worn_count && i < OSK_INV_WORN_MAX; i++) now[n++] = es->worn[i];
+    OskQuestSys *qs = osk_quest_app_sys();
+    for (u32 i = 0; i < non && qs && !quiet; i++) {
+        u32 k = 0;
+        while (k < n && now[k] != on[i]) k++;
+        if (k == n) osk_quest_object_unequipped(qs, 0x14u, osk_item_base(on[i]), 0);
+    }
+    memcpy(on, now, n * sizeof *now), non = n;
+}
 static void items_apply_equipment(void) {
     OskInvEquipStats es;
     osk_inv_equip_stats(&es);
+    items_taken_off(&es, !IT.equip_rev);
     items_pick_ammo(&es);
     IT.equip_rev = es.revision;
     if (!CB.ok) return;
@@ -11615,6 +11632,10 @@ int osk_app_take_loot_request(OskAppLootRequest *out) {
     return 1;
 }
 
+void osk_app_item_stored(u32 form, s32 count, u32 container_ref) {
+    if (osk_quest_app_sys()) osk_quest_item_stored(osk_quest_app_sys(), osk_item_base(form), count, container_ref);
+    OSK_LOGI("items: %08x x%d put into %08x", (unsigned)form, (int)count, (unsigned)container_ref);
+}
 void osk_app_item_acquired(u32 form, s32 count, u32 container_ref, int stolen) {
     OskItemInfo it;
     osk_items_get(form, &it);
@@ -13076,11 +13097,11 @@ static int mq_has_new_line(void *user, u32 ref) {
     if (mq_talked_out(ref) || (osk_actors_get_loaded(ref, &as) && (as.dead || as.combat))) return 0;
     return osk_dialogue_quest_topic(ref, *(const u32 *)user) != 0;
 }
-static void mq_talked_out_add(u32 ref) {
+static void mq_talked_out_add(u32 ref, f32 secs) {
     u32 k = 0;
     for (u32 i = 0; i < 8; i++)
         if (s_mq_out[i].ref == ref || s_mq_out[i].until < s_mq_out[k].until) k = i;
-    s_mq_out[k].ref = ref, s_mq_out[k].until = s_mq_clock + 240.f;
+    s_mq_out[k].ref = ref, s_mq_out[k].until = s_mq_clock + secs;
 }
 int osk_app_mq_state(void) { return MQ.on ? 1 + MQ.done : 0; }
 u32 osk_app_mq_nearly_stuck(void) { return MQ.nearly; } /* counts up 30 s before each STUCK (a save there repeats it) */
@@ -13156,6 +13177,33 @@ static int mq_go(const f32 pos[3], f32 heading, u32 world, u32 cell) {
     }
     return con_go(p, heading, world, cell);
 }
+/* A quest that sends him to a container with a thing of its own in his bag wants it in there (Viola's ring) */
+static u32 mq_targets(OskQuestSys *qs, OskQuestTarget *t, u32 cap);
+static void mq_put(OskQuestSys *qs) {
+    static u32 at; static f32 for_s;
+    OskQuestTarget t[1];
+    const u32 q = mq_current(qs), ref = q && mq_targets(qs, t, 1) && t[0].in_player_space && !t[0].door ? t[0].alias_ref : 0;
+    const f32 dx = ref ? t[0].pos[0] - A.player.pos[0] : 0.f, dy = ref ? t[0].pos[1] - A.player.pos[1] : 0.f;
+    const u32 base = ref ? osk_quest_ref_base(qs, ref) : 0;
+    if (!ref || dx * dx + dy * dy > 250.f * 250.f || !osk_items_is_container(base)) { at = 0; return; }
+    if (at != ref) at = ref, for_s = 0.f;
+    if ((for_s += 1.f) < 20.f) return;
+    for_s = -1e9f;
+    OskInventory *inv = osk_inv_player(), *to = osk_loot_open(ref, base, OSK_CONT_KIND_CONTAINER);
+    const OskRecQust *r = (const OskRecQust *)osk_rec_find(osk_quest_tables(qs)->qust, q);
+    const OskRecQuestAlias *a = r ? (const OskRecQuestAlias *)osk_rec_list(osk_quest_tables(qs)->qust, r->aliases, 16) : NULL;
+    for (u32 i = 0; to && a && i < r->aliases.count; i++) {
+        const u32 h = a[i].kind == OSK_QALIAS_REF ? osk_quest_alias_ref(qs, q, a[i].id) : 0, hb = h && h != ref ? osk_quest_ref_base(qs, h) : 0;
+        for (u32 k = 0; hb && k < inv->n; k++) {
+            const u32 form = inv->s[k].form;
+            if (osk_item_base(form) != hb) continue;
+            const s32 n = osk_inv_transfer(inv, k, 1, to, 0);
+            OSK_LOGI("mq: PUTS %d of %08x into %08x", (int)n, (unsigned)form, (unsigned)ref);
+            if (n > 0) osk_loot_touch(ref), osk_app_item_stored(form, n, ref);
+            break;
+        }
+    }
+}
 static void mq_force(OskQuestSys *qs, u32 q) {
     u32 f = 0;
     char id[16];
@@ -13218,7 +13266,7 @@ static u32 mq_targets(OskQuestSys *qs, OskQuestTarget *t, u32 cap) {
     return n;
 }
 /* ---- another quest line: whose turn it is, and whom to ask */
-static struct { u32 ran, giver, giver_topic, asked_q; f32 t, none_t; int stage; } s_line; /* ran: bits by index of k_mq */
+static struct { u32 ran, giver, giver_topic, asked_q; f32 t, none_t; int stage, wait; } s_line; /* ran: bits by index of k_mq */
 static u32 mq_line_quest(OskQuestSys *qs) { /* the one that runs, or the next to begin */
     const u32 q = mq_current(qs);
     for (u32 i = 0; i < k_mq_n; i++) {
@@ -13258,9 +13306,11 @@ static u32 mq_line_target(OskQuestSys *qs, OskQuestTarget *t) {
         s_line.asked_q = q, s_line.stage = st, s_line.t = s_mq_clock, s_line.giver = n && g[0].ready ? g[0].ref : 0;
         /* nobody would say it yet: the ones who will, to hear what else they have to say (Brand-Shei gives his after the
          * talk about his name, which another quest holds) */
-        for (u32 i = 0; i < n && !s_line.giver; i++)
+        s_line.wait = !s_line.giver && osk_mq_givers_left() && MQ.since < 400.f; /* he who has it listens to something else (the beheading in Solitude): wait here */
+        for (u32 i = 0; i < n && !s_line.giver && !s_line.wait; i++)
             if (!mq_talked_out(g[i].ref)) s_line.giver = g[i].ref;
     }
+    if (!s_line.giver && s_line.wait) return 0;
     if (!s_line.giver) { /* nobody: a look at the quest's places, each once a stage, a minute there at most */
         static struct { u32 q, n, been[24], have; int st, run; f32 till; OskMqLead l; } look;
         const int run = osk_quest_is_running(qs, q);
@@ -13321,13 +13371,13 @@ static void mq_frame(f32 dt) {
         static f32 none_t;
         none_t = mq_current(qs) ? 0.f : none_t + dt;
         mq_line_quest(qs);
-        for (u32 i = 0; i < k_mq_n && none_t > (mq_targets(qs, (OskQuestTarget[8]){{0}}, 8) ? 300.f : 45.f); i++) { /* (time to walk to who gives it) */
+        const f32 wait = none_t > 45.f && mq_targets(qs, (OskQuestTarget[8]){{0}}, 8) ? 300.f : 45.f; /* (time to walk to who gives it) */
+        for (u32 i = 0; i < k_mq_n && none_t > wait; i++) {
             if (s_line_over >> i & 1u) continue;
             OSK_LOGW("mq: STARTS %s: it had not begun by itself", osk_quest_edid(qs, k_mq[i]));
             static u8 tries[32];
             if (tries[i]++ == 2) OSK_LOGW("mq: %s does not start", osk_quest_edid(qs, k_mq[i])), s_line_over |= 1u << i;
-            osk_quest_start(qs, k_mq[i]);
-            none_t = 0.f;
+            none_t = osk_quest_start(qs, k_mq[i]) ? 0.f : wait - 10.f; /* refused: the next try in ten seconds */
         }
     }
     s_mq_clock += dt;
@@ -13427,7 +13477,7 @@ static void mq_frame(f32 dt) {
                 }
             if (pick < 0) {
                 if (v->nchoices) OSK_LOGI("mq: nothing new to say to %08x (%u topics): goodbye", (unsigned)v->speaker, (unsigned)v->nchoices);
-                mq_talked_out_add(v->speaker);
+                mq_talked_out_add(v->speaker, s_mq_line && !v->nchoices ? 45.f : 240.f); /* (no talk at all, "Get on with it.": soon again) */
                 osk_dialogue_leave();
             } else {
                 MQ.said[MQ.nsaid++ % 16] = v->choice_topic[pick];
@@ -13719,7 +13769,8 @@ static void mq_frame(f32 dt) {
         static f32 look_t;
         if ((look_t -= dt) <= 0.f) {
             look_t = 1.f;
-            s_line.none_t = !mq_current(qs) || mq_targets(qs, lt, 8) || osk_quest_scene_walker_coming(qs, k_mq, k_mq_n) || bot_foe() || MQ.since < 1.f ? 0.f : s_line.none_t + 1.f;
+            mq_put(qs);
+            s_line.none_t = !mq_current(qs) || mq_targets(qs, lt, 8) || osk_quest_scene_walker_coming(qs, k_mq, k_mq_n) || bot_foe() || s_line.wait || MQ.since < 1.f ? 0.f : s_line.none_t + 1.f;
         }
     }
     if (s_mq_line && s_line.none_t > 20.f && mq_current(qs)) { /* all it ever showed is done, and nothing is left to do: many
@@ -13738,7 +13789,7 @@ static void mq_frame(f32 dt) {
             return;
         }
     }
-    if ((s_mq_line && s_line.none_t > 120.f) || (MQ.since > MQ_STUCK_S && (s_mq_nearer_t > 90.f || MQ.since > hard_cap))) {
+    if ((s_mq_line && s_line.none_t > 75.f) || (MQ.since > MQ_STUCK_S && (s_mq_nearer_t > 90.f || MQ.since > hard_cap))) {
         s_line.none_t = 0.f;
         const u32 q = mq_current(qs);
         OskQuestTarget t[8];
@@ -14433,7 +14484,7 @@ static void bot_frame(f32 dt) {
             if (loaded && !as.dead) {
                 if (no_ref != BOT.t.alias_ref || no_sig != MQ.sig) no_ref = BOT.t.alias_ref, no_sig = MQ.sig, no_t = 0.f;
                 if ((no_t += 1.f) > 60.f) {
-                    no_t = 0.f, mq_talked_out_add(BOT.t.alias_ref);
+                    no_t = 0.f, mq_talked_out_add(BOT.t.alias_ref, s_mq_line ? 45.f : 240.f);
                     OSK_LOGI("mq: %08x: a minute of talk and the stage where it was: talked out", (unsigned)BOT.t.alias_ref);
                 }
             }

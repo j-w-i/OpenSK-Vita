@@ -43,7 +43,7 @@ void osk_q_ref_set_container(OskQuestSys *qs, u32 ref, u32 container) {
 }
 
 /* a reference of `base` that `container` holds (a quest item); 0 = none */
-static u32 carried_ref(const OskQuestSys *qs, u32 container, u32 base) {
+u32 osk_q_carried_ref(const OskQuestSys *qs, u32 container, u32 base) {
     for (u32 i = 0; i < qs->kv_cap; i++) {
         u32 a;
         if (!qs->kv[i].kind || qs->kv[i].val != container || !osk_q_kv_slot_a0(&qs->kv[i], KV_INCONT, &a)) continue;
@@ -57,7 +57,7 @@ static u32 carried_ref(const OskQuestSys *qs, u32 container, u32 base) {
  * looked up (KV_INCONT). Returns the reference that got the events (0: only the actor's). */
 u32 osk_quest_item_equipped(OskQuestSys *qs, u32 actor, u32 base, u32 ref) {
     if (!qs || !actor || !base) return 0;
-    if (!ref) ref = carried_ref(qs, actor, base);
+    if (!ref) ref = osk_q_carried_ref(qs, actor, base);
     u32 *k = osk_q_kv(qs, KV_EQUIP, actor, base, 1); /* (the game's inventory knows better: OskQuestItemFns.equipped) */
     if (k) *k = 1u;
     osk_quest_object_equipped(qs, actor, base, ref, 0);
@@ -274,7 +274,7 @@ void osk_q_item_move(OskQuestSys *qs, u32 item, s32 count, u32 from, u32 to) {
     if (ref && !from) from = osk_q_ref_container(qs, ref);
     if (ref && from == to && to) return; /* it is there already */
     if (!ref && from && to && base) { /* the reference of it in there goes along (a quest's item) */
-        ref = carried_ref(qs, from, base);
+        ref = osk_q_carried_ref(qs, from, base);
         if (ref) osk_q_ref_set_container(qs, ref, to);
     }
     if (from && from != to) osk_q_item_add(qs, from, base, -count);
@@ -286,12 +286,19 @@ void osk_q_item_move(OskQuestSys *qs, u32 item, s32 count, u32 from, u32 to) {
 void osk_quest_item_given(OskQuestSys *qs, u32 base, s32 count, u32 container) {
     if (qs && base && container && count > 0) osk_q_item_move(qs, base, count, OSK_PLAYER_REF, container);
 }
+void osk_quest_item_stored(OskQuestSys *qs, u32 base, s32 count, u32 container) {
+    if (!qs || !base || !container || count <= 0) return;
+    const u32 ref = osk_q_carried_ref(qs, OSK_PLAYER_REF, base);
+    if (ref) osk_q_ref_set_container(qs, ref, container);
+    item_moved_events(qs, ref, base, count, OSK_PLAYER_REF, container);
+    osk_quest_story_item_removed(qs, OSK_PLAYER_REF, ref, 0, base, 0);
+}
 u32 osk_quest_item_taken(OskQuestSys *qs, u32 ref, u32 base, s32 count, u32 container, s32 acquire_type) {
     if (!qs || !base) return 0;
     /* T-QUEST8: taken out of a container by its base form (the loot screen knows no references). A quest's own item in
      * there (an alias created in it, an item a script put there) is that reference. Any other item whose base has scripts
      * gets a reference now, as the game gives scripted items one: OnContainerChanged runs (the Glenmoril witches' heads). */
-    if (!ref && container) ref = carried_ref(qs, container, base);
+    if (!ref && container) ref = osk_q_carried_ref(qs, container, base);
     if (!ref && qs->bind && base != 0xFu) {
         const OskScrBindForm *bf = osk_script_bindings_find(qs->bind, base);
         if (bf && bf->attach_count) ref = osk_q_place(qs, base, OSK_PLAYER_REF);

@@ -769,6 +769,10 @@ static void ui_item_acquired(void *u, u32 form, s32 count, u32 ref, int stolen) 
     (void)u;
     osk_app_item_acquired(form, count, ref, stolen);
 }
+static void ui_item_stored(void *u, u32 form, s32 count, u32 ref) {
+    (void)u;
+    osk_app_item_stored(form, count, ref);
+}
 
 static int open_train(u32 ref, u32 npc) {
     OskRecNpc n;
@@ -1680,7 +1684,7 @@ int main(void) {
     osk_ui_swf_init(ac.data_root, &swf_host);
     osk_ui_map_load(ac.data_root);
     {
-        const OskUiItemListener il = {ui_item_acquired, NULL};
+        const OskUiItemListener il = {ui_item_acquired, NULL, ui_item_stored};
         osk_ui_set_item_listener(&il);
     }
     if (osk_save_io_init(file_present("ux0:data/opensk/autoexit.txt") ? SAVE_DIR_TEST : SAVE_DIR, IMG_CAP) != OSK_OK) OSK_LOGE("save: worker init failed");

@@ -813,6 +813,7 @@ u32 osk_q_item_base(OskQuestSys *qs, u32 ref, s32 *count); /* what the reference
 /* T-QUEST4: object references in containers (quest items: created "In" an alias, taken by the player, AddItem /
  * RemoveItem of a reference). GetInContainer and GetItemCount of a reference read this. */
 int osk_q_is_objref(OskQuestSys *qs, u32 form);
+u32 osk_q_carried_ref(const OskQuestSys *qs, u32 container, u32 base); /* a reference of `base` in there (a quest item), 0 none */
 u32 osk_q_ref_container(OskQuestSys *qs, u32 ref);
 void osk_q_ref_set_container(OskQuestSys *qs, u32 ref, u32 container);
 

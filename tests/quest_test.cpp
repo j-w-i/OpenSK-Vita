@@ -3143,6 +3143,19 @@ static void test_ghidra_audit_quest_fixes() {
         CHECK(get_i(fp, "heard") == 1);
     }
 
+    // Item 7c2: what the player puts into a container is told to the container's scripts (Viola's ring, Favor019)
+    {
+        const u32 cupboard = 0x00ABCD01u;
+        OskScriptInst in = osk_script_instance_create(vm, cupboard, 0, osk_script_name(vm, "FilterPlayer"));
+        CHECK(in != 0);
+        osk_quest_item_stored(qs, ITEM_A, 1, cupboard);
+        osk_quest_sys_update(qs, 0.01f, 0);
+        CHECK(get_i(in, "heard") == 1);
+        osk_quest_item_stored(qs, ITEM_A, 0, cupboard);
+        osk_quest_sys_update(qs, 0.01f, 0);
+        CHECK(get_i(in, "heard") == 1);
+    }
+
     // Item 7d: IsLocked / GetLocked falls back to ESM XLOC lock data, still honors Lock(false)
     {
         OskRecCond c{};

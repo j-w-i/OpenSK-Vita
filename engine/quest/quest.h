@@ -788,6 +788,8 @@ u32 osk_quest_item_taken(OskQuestSys *qs, u32 ref, u32 base, s32 count, u32 cont
 /* T-QUEST8: the player puts `count` of `base` into `container` (a chest, or an actor: planted in a pocket, handed over).
  * Moves the item (inventories and the quest reference of it the player carries) and sends the events of the move. */
 void osk_quest_item_given(OskQuestSys *qs, u32 base, s32 count, u32 container);
+/* ... and only the events, when the container screen has moved the item already (Viola's ring put into her cupboard). */
+void osk_quest_item_stored(OskQuestSys *qs, u32 base, s32 count, u32 container);
 
 /* An actor died in the world (combat): marks it dead (GetDead / IsDead), counts it for GetDeadCount, sends OnDeath
  * (akKiller) to its scripts and to the alias scripts holding it, then the story manager 'KILL' event (R1 victim,

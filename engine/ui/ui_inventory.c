@@ -358,6 +358,7 @@ static s32 move_stack(OskInventory *src, u32 idx, OskInventory *dst, int to_play
     ui_swf_item_sound(s.form, to_player);
     I.st.transfers++;
     if (to_player && I.lis.acquired) I.lis.acquired(I.lis.user, s.form, n, I.ref, I.owned);
+    if (!to_player && I.lis.stored) I.lis.stored(I.lis.user, s.form, n, I.ref);
     return n;
 }
 
