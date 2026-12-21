@@ -2,6 +2,7 @@
 #pragma once
 #include "swf.h"
 #include <math.h>
+#include <osk/utf8.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>

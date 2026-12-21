@@ -16,7 +16,7 @@
 #include "ui/ui_internal.h"
 #include "ui/ui_swf_int.h"
 
-#define MAX_IMAGES 12
+#define MAX_IMAGES 24
 
 SwfUi ui_swf;
 #define W ui_swf

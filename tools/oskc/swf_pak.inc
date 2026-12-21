@@ -382,8 +382,6 @@ struct SwfPak {
                 u32 n = 0;
                 for (size_t k = 0; k < bf.glyphs.size(); k++) {
                     const OskHudGlyph &og = bf.glyphs[k];
-                    bool want = (og.code >= 32 && og.code <= 0xFF) || (og.code >= 0x2010 && og.code <= 0x2026);
-                    if (!want) continue;
                     g.u(og.code), g.f(og.advance_q4 / 16.f);
                     g.f((float)og.x_off), g.f((float)og.y_off), g.f((float)og.w), g.f((float)og.h);
                     cells.push_back({g.w.size() * 4, k});
@@ -535,12 +533,7 @@ struct SwfPak {
         u32 npages = (u32)im.w.size() / 4;
         pack(glyph, 512, 1, im, npages);
         for (auto &kv : ui.translate) {
-            std::string u8s;
-            for (unsigned char ch : kv.second) {
-                if (ch < 0x80) u8s += (char)ch;
-                else u8s += (char)(0xC0 | ch >> 6), u8s += (char)(0x80 | (ch & 0x3F));
-            }
-            tr.u(str(kv.first)), tr.u(str(u8s));
+            tr.u(str(kv.first)), tr.u(str(kv.second));
         }
         Words h;
         h.u(0x4657534Fu), h.u(3);

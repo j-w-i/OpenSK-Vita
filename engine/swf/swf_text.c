@@ -25,16 +25,6 @@ static int font_index(P *p, const char *name, int dflt) {
         if (!strcasecmp((const char *)PAK(p, font_rec(p, i)[0]), name)) return (int)i;
     return dflt;
 }
-static u32 utf8(const char **s, const char *end) {
-    const u8 *c = (const u8 *)*s;
-    u32 n = c[0] < 0x80 ? 1 : c[0] < 0xE0 ? 2 : c[0] < 0xF0 ? 3 : 4, v = c[0];
-    if (*s + n > end) n = 1;
-    if (n == 2) v = (u32)(c[0] & 31) << 6 | (c[1] & 63);
-    else if (n == 3) v = (u32)(c[0] & 15) << 12 | (u32)(c[1] & 63) << 6 | (c[2] & 63);
-    else if (n == 4) v = 0xFFFD;
-    *s += n;
-    return v;
-}
 const char *swfi_translate(P *p, const char *s) {
     if (s[0] != '$') return s;
     const u32 *t = PAK(p, p->h[16]);
@@ -285,7 +275,8 @@ static void layout(P *p, Text *t, float k) {
             const char *at = s;
             r = run_at(t, (u32)(s - t->s));
             f = &r->f;
-            u32 c = utf8(&s, end);
+            const u32 c = osk_utf8_next(&s, end);
+            if (!c) break; /* cut off at the end */
             if (c == '\n' || c == '\r') {
                 if (t->multiline || s < end) more = 1;
                 break;

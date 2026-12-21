@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <map>
 #include <set>
@@ -21,9 +22,11 @@
 #include "bsa.h"
 #include "oskview/png_io.h"
 #include "swf.h"
+#include "text_encoding.h"
 #include "texture.h"
 
 #include <osk/hud.h>
+#include <osk/utf8.h>
 
 #include <algorithm>
 #include <cmath>
@@ -46,12 +49,23 @@ struct Interface : SwfResolver {
     std::map<std::string, SwfBitmap> bitmaps;                 // lower path -> image
     std::vector<std::string> fontlibs;                        // movie paths
     std::map<std::string, std::pair<std::string, bool>> font_map;  // "$EverywhereFont" -> (name, bold)
-    std::map<std::string, std::string> translate;              // "$LEVEL" -> "LEVEL" (Translate_ENGLISH.txt)
+    std::string lang = "English";
+    std::map<std::string, std::string> translate;              // "$LEVEL" -> "LEVEL" (Translate_<LANGUAGE>.txt), UTF-8
 
     bool read_file(const std::string &rel, std::vector<u8> &out) {
         std::string l = lower(rel);
         std::string loose = data_dir + "/" + l;
         std::ifstream f(loose, std::ios::binary);
+        if (!f) {  // Interface/Translate_GERMAN.txt, where upper and lower case are not the same
+            std::error_code ec;
+            const std::filesystem::path want(l);
+            for (auto &dir : std::filesystem::directory_iterator(data_dir, ec)) {
+                if (lower(dir.path().filename().string()) != lower(want.parent_path().string())) continue;
+                std::error_code ec2;
+                for (auto &e : std::filesystem::directory_iterator(dir.path(), ec2))
+                    if (lower(e.path().filename().string()) == want.filename().string()) f.open(e.path(), std::ios::binary);
+            }
+        }
         if (f) {
             out.assign(std::istreambuf_iterator<char>(f), {});
             return true;
@@ -66,20 +80,9 @@ struct Interface : SwfResolver {
             fprintf(stderr, "osk-hud: %s\n", err.c_str());
             return false;
         }
-        std::vector<u8> tr;  // UTF-16LE "$KEY<tab>text" lines; Latin-1 only
-        if (read_file("interface/translate_english.txt", tr)) {
-            std::string cur;
-            for (size_t i = (tr.size() >= 2 && tr[0] == 0xFF && tr[1] == 0xFE) ? 2 : 0; i + 1 < tr.size(); i += 2) {
-                u32 c = tr[i] | (u32)tr[i + 1] << 8;
-                if (c == '\n' || c == '\r') {
-                    size_t t = cur.find('\t');
-                    if (t != std::string::npos && !cur.empty() && cur[0] == '$') translate[cur.substr(0, t)] = cur.substr(t + 1);
-                    cur.clear();
-                } else {
-                    cur += (char)(c < 256 ? c : '?');
-                }
-            }
-        }
+        std::vector<u8> tr;
+        if (read_file("interface/translate_" + lang + ".txt", tr) || read_file("interface/translate_english.txt", tr)) parse_translate(tr, translate);
+        else fprintf(stderr, "osk-hud: no Interface/Translate_%s.txt: the menus will show the names of their texts\n", lang.c_str());
         std::vector<u8> cfg;
         if (read_file("interface/fontconfig.txt", cfg)) {
             std::istringstream in(std::string(cfg.begin(), cfg.end()));
@@ -725,7 +728,8 @@ bool bake_font(Interface &ui, const std::string &sym, float size_px, BakedFont &
     for (auto &g : f->glyphs) order.push_back(&g);
     std::sort(order.begin(), order.end(), [](const SwfGlyph *a, const SwfGlyph *b) { return a->code < b->code; });
     for (const SwfGlyph *g : order) {
-        if (upper_only && ((g->code >= 'a' && g->code <= 'z') || g->code > 0x7E)) continue;  // upper-cased titles
+        if (!language_has(ui.lang, g->code)) continue;
+        if (upper_only && osk_upper(g->code) != g->code) continue;  // upper-cased titles
         OskHudGlyph og{};
         og.code = g->code;
         og.advance_q4 = (u16)std::lround(std::max(0.f, g->advance * k * 16.f));
@@ -1446,9 +1450,12 @@ int cmd_bake_racemenu(Interface &ui, const char *out_path, const char *preview) 
 }  // namespace
 
 int main(int argc, char **argv) {
+    std::string lang = "English";
+    if (argc > 2 && !strcmp(argv[1], "--lang")) lang = argv[2], argv[2] = argv[0], argv += 2, argc -= 2;
     if (argc < 4) {
         fprintf(stderr,
-                "usage: osk-hud actions <data-dir> <movie> (offline AS2 inspection)\n"
+                "usage: osk-hud [--lang English] COMMAND ...\n"
+                "       osk-hud actions <data-dir> <movie> (offline AS2 inspection)\n"
                 "       osk-hud bake-menus <data-dir> <out menus.osk> [atlas-preview.png]\n"
                 "       osk-hud swf <data-dir> <movie> <out.oswf> (runtime menu pak)\n"
                 "       osk-hud info <data-dir> <movie>\n"
@@ -1460,6 +1467,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     Interface ui;
+    ui.lang = lang;
     if (!ui.open(argv[2])) return 1;
     std::string cmd = argv[1];
     if (cmd == "actions") return cmd_actions(ui, argv[3]);

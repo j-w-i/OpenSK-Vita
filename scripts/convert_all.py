@@ -77,8 +77,8 @@ OPTIONAL_STAGES = ["pvs"]
 #   Skyforge, smelters, tanning racks, wall shackles; scripts/build_furniture_fix.sh patches a data folder without them).
 #   env v2 (skyfx.osk: the weathers' sky models, auroras and Sovngarde's sky, and the rain / snow textures).
 #   collision v5 / doors v5 / physics v5 (convex shapes: a hull of n points has at most 2n - 4 triangles; an altar had 12,444).
-STAGE_FORMAT = {"env": 2, "records": 10, "scripts": 3, "doors": 5, "questai": 5, "actors": 7, "player": 4, "meshes": 4, "world": 3,
-                "world2": 3, "lodblk": 2, "anims": 4, "collision": 5, "effects": 4, "ui": 3, "audio": 4, "voices": 3,
+STAGE_FORMAT = {"env": 2, "records": 11, "scripts": 3, "doors": 5, "questai": 5, "actors": 7, "player": 4, "meshes": 4, "world": 3,
+                "world2": 3, "lodblk": 2, "anims": 4, "collision": 5, "effects": 4, "ui": 4, "audio": 4, "voices": 3,
                 "occmesh": 2, "physics": 5}
 
 
@@ -706,11 +706,11 @@ class Converter:
         S, D = self.scratch("ui"), self.data
         # the baked HUD, system menus and race menu, and the game's own menu movies (packed: the game reads NAME.oswz
         # first)
-        self.run(self.t("osk-hud"), "bake", D, self.o("hud.osk.tmp"))
+        self.run(self.t("osk-hud"), "--lang", self.lang, "bake", D, self.o("hud.osk.tmp"))
         self.publish("hud.osk")
-        self.run(self.t("osk-hud"), "bake-menus", D, self.o("menus.osk.tmp"))
+        self.run(self.t("osk-hud"), "--lang", self.lang, "bake-menus", D, self.o("menus.osk.tmp"))
         self.publish("menus.osk")
-        self.run(self.t("osk-hud"), "bake-racemenu", D, self.o("racemenu.osk.tmp"))
+        self.run(self.t("osk-hud"), "--lang", self.lang, "bake-racemenu", D, self.o("racemenu.osk.tmp"))
         self.publish("racemenu.osk")
         # the movies are interface/NAME.swf or interface/exported/NAME.gfx, in the archive or as loose files (those win)
         with open(S + "/bsa_interface.txt", "wb") as f:
@@ -735,7 +735,7 @@ class Converter:
             if m == "book":
                 fonts = ["$SkyrimBooks=18,34", "$HandwrittenFont=18,30", "$DaedricFont=18,34", "$DragonFont=18,34",
                          "$DwemerFont=18", "$FalmerFont=18", "$MageScriptFont=18", "$SkyrimBooks_UnreadableFont=18"]
-            self.run(self.t("osk-hud"), "swf", D, mv, S + "/" + m + ".oswf", *fonts)
+            self.run(self.t("osk-hud"), "--lang", self.lang, "swf", D, mv, S + "/" + m + ".oswf", *fonts)
         self.run(self.t("osk-oswz"), S, *sorted(glob.glob(glob.escape(S) + "/*.oswf")))
         for m in UI_MOVIES:
             for ext in (".oswf", ".oswz"):
@@ -1051,11 +1051,16 @@ def main(argv):
     # reruns cannot mix localized outputs.
     try:
         with open(os.path.join(stages_dir, "language")) as f:
-            previous_lang = f.read().strip() or "English"
+            previous = f.read().split() or ["English"]
     except OSError:
-        previous_lang = "English"
-    if previous_lang.lower() != lang.lower():
-        say(f"convert_all: language changed from {previous_lang} to {lang}; completed stages will be rebuilt")
+        previous = ["English"]
+    # up to 0.6 the texts of the other languages were written in the game's own code pages: those are made again
+    old_text = lang != "English" and previous[1:] != ["utf-8"]
+    if previous[0].lower() != lang.lower() or old_text:
+        if previous[0].lower() != lang.lower():
+            say(f"convert_all: language changed from {previous[0]} to {lang}; completed stages will be rebuilt")
+        else:
+            say(f"convert_all: the {lang} text is converted in a new way; completed stages will be rebuilt")
         for s in STAGES:
             try:
                 os.remove(os.path.join(stages_dir, s + ".done"))
@@ -1066,7 +1071,7 @@ def main(argv):
         except OSError:
             pass
     with open(os.path.join(stages_dir, "language.tmp"), "w", newline="\n") as f:
-        f.write(lang + "\n")
+        f.write(lang + ("" if lang == "English" else " utf-8") + "\n")
     replace(os.path.join(stages_dir, "language.tmp"), os.path.join(stages_dir, "language"))
     t0 = time.time()
 

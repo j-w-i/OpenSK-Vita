@@ -1,5 +1,6 @@
 /* The alchemy lab and the enchanter (ui_swf_craft.h). */
 #include <math.h>
+#include <osk/utf8.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -64,9 +65,8 @@ static void alchemy_categories(void) {
     SwfVal a[3 * (MAX_FX + 1)];
     int n = 0;
     for (u32 i = 0; i <= A.nfx; i++) {
-        char up[40] = "INGREDIENTS";
-        for (u32 k = 0; i && (up[k] = A.name[i - 1][k]); k++)
-            if (up[k] >= 'a' && up[k] <= 'z') up[k] -= 32;
+        char up[64] = "INGREDIENTS";
+        if (i) osk_utf8_upper(up, sizeof up, A.name[i - 1]);
         a[n++] = swfm_str(up);
         a[n++] = swf_num(i ? i : ALL_INGREDIENTS);
         a[n++] = swf_bool(1);

@@ -1,6 +1,8 @@
 // SWF / Scaleform GFX reader + offline vector rasterizer (T-HUD). See swf.h.
 #include "swf.h"
 
+#include <osk/utf8.h>
+
 #include <zlib.h>
 
 #include <algorithm>
@@ -1109,7 +1111,8 @@ void draw_string(SwfCanvas &cv, const SwfFont &font, const std::string &text, fl
     float k = height / font.em();
     float pen = x;
     u32 prev = 0;
-    for (unsigned char ch : text) {
+    const char *at = text.c_str(), *end = at + text.size();
+    while (const u32 ch = osk_utf8_next(&at, end)) {
         const SwfGlyph *g = find_glyph(font, ch);
         if (!g) g = find_glyph(font, '?');
         if (!g) continue;
@@ -1136,7 +1139,8 @@ void draw_string(SwfCanvas &cv, const SwfFont &font, const std::string &text, fl
 float string_width(const SwfFont &font, const std::string &text, float height, float spacing = 0, bool kern = false) {
     float k = height / font.em(), w = 0;
     u32 prev = 0;
-    for (unsigned char ch : text) {
+    const char *at = text.c_str(), *end = at + text.size();
+    while (const u32 ch = osk_utf8_next(&at, end)) {
         const SwfGlyph *g = find_glyph(font, ch);
         if (!g) continue;
         if (prev && kern) {

@@ -4,6 +4,7 @@
 #include "ui/racemenu.h"
 
 #include <math.h>
+#include <osk/utf8.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -399,9 +400,7 @@ static void slot_name(char *buf, size_t n, const char *prefix, int k) {
 }
 
 static void upper(char *d, size_t n, const char *s) {
-    size_t i = 0;
-    for (; s[i] && i + 1 < n; i++) d[i] = (s[i] >= 'a' && s[i] <= 'z') ? (char)(s[i] - 32) : s[i];
-    d[i] = 0;
+    osk_utf8_upper(d, (u32)n, s);
 }
 
 static u32 alpha_rgba(f32 a) {

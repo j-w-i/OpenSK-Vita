@@ -2,6 +2,7 @@
 #include "hud/hud_view.h"
 
 #include <math.h>
+#include <osk/utf8.h>
 #include <string.h>
 
 int osk_hud_view_init(OskHudView *v, const void *file, u32 size, u32 image_base) {
@@ -113,10 +114,11 @@ static f32 kern(const OskHudView *v, const OskHudFont *f, u32 left, u32 right) {
 
 static f32 width_n(const OskHudView *v, const OskHudFont *f, const char *s, u32 n, f32 spacing, int kerning) {
     f32 w = 0.f;
-    for (u32 i = 0; i < n && s[i]; i++) {
-        const OskHudGlyph *g = glyph(v, f, (unsigned char)s[i]);
+    const char *end = s + strnlen(s, n);
+    for (u32 c, prev = 0; (c = osk_utf8_next(&s, end)) != 0; prev = c) {
+        const OskHudGlyph *g = glyph(v, f, c);
         if (g) {
-            if (i && kerning) w += kern(v, f, (unsigned char)s[i - 1], (unsigned char)s[i]);
+            if (prev && kerning) w += kern(v, f, prev, c);
             w += g->advance_q4 / 16.f + spacing;
         }
     }
@@ -136,10 +138,11 @@ static void line(const OskHudView *v, OskHudList *o, const OskHudFont *f, f32 x,
     if (align == 2) pen = x + (w - tw) * 0.5f;
     pen = floorf(pen + 0.5f);
     f32 base = floorf(y + 1.5f + f->ascent + 0.5f);
-    for (u32 i = 0; i < n && s[i]; i++) {
-        const OskHudGlyph *g = glyph(v, f, (unsigned char)s[i]);
+    const char *end = s + strnlen(s, n);
+    for (u32 c, prev = 0; (c = osk_utf8_next(&s, end)) != 0; prev = c) {
+        const OskHudGlyph *g = glyph(v, f, c);
         if (!g) continue;
-        if (i && kerning) pen += kern(v, f, (unsigned char)s[i - 1], (unsigned char)s[i]);
+        if (prev && kerning) pen += kern(v, f, prev, c);
         /* whole-pixel glyph origin: with fractional advances a bilinear sample crossed the glyph's atlas cell and drew
          * slivers of the neighbouring glyph (HARDWARE skills_screen: "TWO-HANDED", "ALTERATION") */
         if (g->w) quad(v, o, f->image, floorf(pen + g->x_off + 0.5f), base + g->y_off, g->w, g->h, g->u, g->v, g->w, g->h, rgba);

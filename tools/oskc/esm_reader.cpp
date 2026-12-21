@@ -1,6 +1,7 @@
 // ESM/ESP reader implementation. See esm_reader.h.
 #include "esm_reader.h"
 #include "strings_table.h"
+#include "text_encoding.h"
 
 #include <zlib.h>
 
@@ -264,7 +265,7 @@ std::string LoadOrder::lstring(const Record &r, const RecordData &d, u32 sub_typ
         u32 id = rd32(s->data);
         return strings_->lookup(p.name, id);
     }
-    return std::string((const char *)s->data, strnlen((const char *)s->data, s->size));
+    return oska::to_utf8(std::string((const char *)s->data, strnlen((const char *)s->data, s->size)), strings_ ? strings_->lang() : "");
 }
 
 std::string normalize_asset_path(const std::string &in, const char *root) {

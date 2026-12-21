@@ -8,6 +8,7 @@
 #include "pak_read.h"
 #include "skin.h"
 #include "strings_table.h"
+#include "text_encoding.h"
 #include "swf.h"
 #include "texture_driver.h"
 #include "tri.h"
@@ -263,18 +264,7 @@ struct Db {
         std::vector<u8> tr;
         if (read_file(o.data_dir + "/Interface/Translate_" + o.lang + ".txt", tr) ||
             read_file(o.data_dir + "/Interface/translate_" + o.lang + ".txt", tr)) {
-            std::string line;
-            size_t i = (tr.size() >= 2 && tr[0] == 0xFF && tr[1] == 0xFE) ? 2 : 0;
-            for (; i + 1 < tr.size(); i += 2) {
-                u32 c = tr[i] | (tr[i + 1] << 8);
-                if (c == '\n') {
-                    size_t tab = line.find('\t');
-                    if (tab != std::string::npos) translate[line.substr(0, tab)] = line.substr(tab + 1);
-                    line.clear();
-                } else if (c != '\r') {
-                    line.push_back(c < 256 ? (char)c : '?');
-                }
-            }
+            parse_translate(tr, translate);
         }
         return true;
     }

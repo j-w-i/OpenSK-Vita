@@ -259,9 +259,8 @@ NATIVE(s_charcodeat) {
     Str *s = swfi_tostr(p, self);
     u32 b = u8_at(s, swfi_int(p, ARG(0)));
     if (b >= s->len) return V_num(NAN);
-    const u8 *c = (const u8 *)s->c + b;
-    u32 v = c[0] < 0x80 ? c[0] : c[0] < 0xE0 ? (u32)(c[0] & 31) << 6 | (c[1] & 63) : (u32)(c[0] & 15) << 12 | (u32)(c[1] & 63) << 6 | (c[2] & 63);
-    return V_num(v);
+    const char *c = s->c + b;
+    return V_num(osk_utf8_next(&c, s->c + s->len));
 }
 NATIVE(s_substr) {
     UNUSED;
@@ -307,17 +306,12 @@ NATIVE(s_lastindexof) {
     return V_num(-1);
 }
 static Val map_case(P *p, Str *s, int up) {
-    char *b = malloc(s->len + 1);
+    char *b = malloc((size_t)s->len * 3 + 4);
     if (!b) return V_str(s);
-    for (u32 i = 0; i < s->len; i++) {
-        u8 c = (u8)s->c[i];
-        if (up && c >= 'a' && c <= 'z') c = (u8)(c - 32);
-        else if (!up && c >= 'A' && c <= 'Z') c = (u8)(c + 32);
-        else if (i && (u8)s->c[i - 1] == 0xC3 && up && c >= 0xA0 && c != 0xB7 && c != 0xBF) c = (u8)(c - 0x20);
-        else if (i && (u8)s->c[i - 1] == 0xC3 && !up && c >= 0x80 && c < 0xA0 && c != 0x97 && c != 0x9F) c = (u8)(c + 0x20);
-        b[i] = (char)c;
-    }
-    Str *r = swfi_str(p, b, s->len);
+    const char *at = s->c;
+    u32 n = 0;
+    for (u32 c; (c = osk_utf8_next(&at, s->c + s->len)) != 0;) n += osk_utf8_put(b + n, up ? osk_upper(c) : osk_lower(c));
+    Str *r = swfi_str(p, b, n);
     free(b);
     return V_str(r);
 }

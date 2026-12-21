@@ -1,0 +1,1 @@
+osk_add_test(test_text_language text_language_test.cpp LIBS oskc_lib)

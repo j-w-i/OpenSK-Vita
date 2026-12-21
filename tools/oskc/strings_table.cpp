@@ -1,4 +1,5 @@
 #include "strings_table.h"
+#include "text_encoding.h"
 
 #include <cctype>
 #include <cstdio>
@@ -29,20 +30,21 @@ bool StringTables::add_table(const std::string &plugin_name, const u8 *data, siz
         if (off >= dsize) continue;
         if (kind == 0) {
             const char *s = (const char *)blk + off;
-            t[id] = std::string(s, strnlen(s, dsize - off));
+            t[id] = oska::to_utf8(std::string(s, strnlen(s, dsize - off)), lang_);
         } else {
             if (off + 4 > dsize) continue;
             u32 len;
             std::memcpy(&len, blk + off, 4);
             if (off + 4 + (size_t)len > dsize) continue;
             const char *s = (const char *)blk + off + 4;
-            t[id] = std::string(s, strnlen(s, len));
+            t[id] = oska::to_utf8(std::string(s, strnlen(s, len)), lang_);
         }
     }
     return true;
 }
 
 int StringTables::load_for_plugin(const std::string &dir, const std::string &plugin_name, const std::string &lang) {
+    lang_ = lang;
     std::string stem = plugin_name;
     size_t dot = stem.find_last_of('.');
     if (dot != std::string::npos) stem = stem.substr(0, dot);
