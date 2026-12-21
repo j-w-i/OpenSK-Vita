@@ -36,7 +36,7 @@ else()
   file(GLOB app_meshopt CONFIGURE_DEPENDS ${OSK_ROOT}/third_party/meshoptimizer/src/*.cpp)
   add_executable(osk-sim ${app_common} ${CMAKE_CURRENT_SOURCE_DIR}/host/main_host.c ${CMAKE_CURRENT_SOURCE_DIR}/host/mock_submit.c
     ${CMAKE_CURRENT_SOURCE_DIR}/host/occ_oracle.c ${CMAKE_CURRENT_SOURCE_DIR}/host/gpu_pools.c ${OSK_ROOT}/engine/gfx/gfx_alloc.c
-    ${OSK_ROOT}/engine/gfx/gfx_cpuskin.c ${CMAKE_CURRENT_SOURCE_DIR}/host/vcache_stats.cpp ${CMAKE_CURRENT_SOURCE_DIR}/host/ui_shots.cpp ${app_meshopt})
+    ${OSK_ROOT}/engine/gfx/gfx_cpuskin.c ${CMAKE_CURRENT_SOURCE_DIR}/host/vcache_stats.cpp ${CMAKE_CURRENT_SOURCE_DIR}/host/offview_stats.c ${CMAKE_CURRENT_SOURCE_DIR}/host/ui_shots.cpp ${app_meshopt})
   target_include_directories(osk-sim PRIVATE ${OSK_ROOT}/third_party/meshoptimizer/src ${OSK_ROOT}/tools ${OSK_ROOT}/tools/oskc)
   find_package(ZLIB REQUIRED)
   target_link_libraries(osk-sim PRIVATE ZLIB::ZLIB)

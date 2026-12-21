@@ -1,6 +1,7 @@
 #include "core/fidelity.h"
 #include "mock_submit.h"
 #include "vcache_stats.h"
+#include "offview_stats.h"
 #include "gfx/gfx_actorshade.h"
 #include "gfx/gfx_cpuskin.h"
 #include "gfx/gfx_meshlod.h"
@@ -1286,6 +1287,7 @@ void mock_submit_frame(const OskDrawList *list, MockSubmitStats *out) {
         }
         if (!it->bones && rec[k].idx < s_drawn_cap) s_drawn[rec[k].idx] = 1; /* T-V3b block-run estimate */
         vcs_draw(it->mesh, o->kind, o->payload, it, lv);
+        if (o->kind == 1 && !it->bones) offview_draw(o->payload, it, lv);
         if (o->kind == 2) out->terrain_draws++;
         else if (it->lod) {
             out->lod_draws += range_count ? range_count : 1;
