@@ -140,7 +140,9 @@ static u32 ref_location(const OskQuestSys *qs, u32 ref) {
     return l ? l : is_lctn(qs, ref) ? ref : 0;
 }
 static u32 editor_location(const OskQuestSys *qs, u32 ref) {
-    return ref == OSK_PLAYER_REF ? qs->player_location : osk_q_editor_location(qs, ref);
+    if (ref == OSK_PLAYER_REF) return qs->player_location;
+    const u32 l = osk_q_editor_location(qs, ref);
+    return l ? l : is_lctn(qs, ref) ? ref : 0; /* a location alias's own search asks the location (the ship quests' bandit camp of Eastmarch) */
 }
 static int loc_is_or_child(const OskQuestSys *qs, u32 loc, u32 anc) {
     for (int d = 0; loc && d < 16; d++) {
