@@ -184,7 +184,8 @@ The captures are kept in the data folder (`captures/g1_combat_{1,2}`) and are ne
   textures are now in actors_npc_tex.osk (docs/actors/README.md).
 - `test_actor_data` (F3) failed once and then passed in 5 of 5 reruns. It reads the live shared data folder while other agents
   republish paks.
-- No perks or weapon enchantments; crossbows cannot be held, and staffs strike like swords.
+- No perks or weapon enchantments; crossbows cannot be held. Staves cast their enchantment from the staff's charge
+  (docs/magic/README.md, "NPC casters and staves").
 
 ## Bows, two-handed weapons, fists (2026-12-11)
 
@@ -209,7 +210,7 @@ archers' arrows are real too: up to 4 degrees off (fBowNPCSpreadAngle), and hurt
 
 Test aid: `autocombat.txt` = `X Y heading view weapon`; view 2 stands and strikes (or shoots), weapon is a WEAP form.
 
-Not yet: bending of the bow, bashing, zoom, taking arrows back out of walls and bodies, staffs.
+Not yet: bending of the bow, bashing, zoom, taking arrows back out of walls and bodies.
 
 ## Sounds of fights and feet
 

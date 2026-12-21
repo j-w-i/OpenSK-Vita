@@ -122,6 +122,51 @@ converted.
   - **freezes magic + fx (not the world) for 3 s** on a missile in flight and on each first contact, so 1 s window
     shots catch the moment. This is a capture aid only.
 
+## NPC casters and staves (2026-12-21)
+
+**What an NPC knows** (`app_magic.c`, NPC combat magic): the NPC_ SPLO list, the template it takes spells from, and its
+race's spells. Leveled spell lists (LVSP) are resolved at its level, with the actor's own roll. A staff in its hand
+casts the staff's ENCH. Bound weapons and light spells are not cast by NPCs yet.
+
+**When it casts** (`engine/actor`): the combat style (CSTY: magic score, offensive / defensive weights) and the
+fCombatMagic* / fCombatCast* settings from Skyrim.esm and TESV.exe choose the spell and how long it holds it:
+- fire-and-forget attacks, concentration streams (4–10 s, then 0.5–2.5 s off);
+- wards while its magicka is above fCombatMagicWardMagickaEquipLimit (0.5), held while above the cast limit (0.25);
+- heals when hurt, armour spells and cloaks near the enemy, summons with no summon up.
+
+**The cast moment:** the spell leaves at the clip's SpellFire event, as in Skyrim: aimed 0.167 s, self 0.367 s,
+staff 0.341 s (MRh_SpellFire_Event of the cast clips). The player's spells leave on the same event, not on release.
+
+**Range:** a caster keeps its distance. The far edge is min(opt + 512, 0.9 × range) and the near edge is opt − 256,
+where opt = min(0.9 × range × 0.75, 1280). Firebolt gives 1,024–1,792 units. Closer than the near edge, it walks back:
+straight away from the enemy, then ±0.6 and ±1.2 radians. If every way is blocked, it holds and casts for 2 s.
+
+**Magicka:** an NPC pays base × fMagicCasterSkillCostMult × (1 − sqrt(skill × fMagicCasterSkillCostBase)), which is
+0.5 × (1 − sqrt(skill × 0.005)). With too little magicka it does not cast. Magicka comes back at the race's rate.
+
+**Spells reach:** the player's capsule, and other NPCs, through the same projectiles, streams and hit path as the
+player's spells. A hit (and each burning tick) carries its caster, so the victim fights the right enemy.
+
+**Staves** (player and NPCs): a staff casts its ENCH from the staff's charge, never magicka, and never swings.
+- Charge holds the WEAP EAMT (StaffFrostbite 0004DEE1: 500). Each cast takes the ENIT cost (16) scaled by
+  `osk_ench_charge_drain` (the school's skill and its Fortify).
+- A concentration staff pays per second.
+- An empty staff fizzles. The school's skill is trained as for a spell.
+- NPCs pay nothing for staff casts.
+- The player has no staff clips yet; the spell-hand clips are used.
+
+**Tests:**
+- `test_magic`: `test_staff_and_npc_casts`.
+- `tests/ingame_mages.cpp`:
+  - a warlock casts at the player from 900 units and keeps its distance;
+  - nothing is cast at 0 magicka;
+  - it heals 43 → 64 and raises a ward;
+  - a bandit is hurt 35 → 10;
+  - StaffFrostbite on a bandit: charge 500 → 471, bandit 35 → 30, magicka unchanged.
+
+**Bench route:** `bench/routes_magic/plains_mages.route` uses the console's `placeatme` to put four warlocks
+(00045C69) in front of the player on the plains.
+
 ## Measurements
 
 HOST = Apple M4 Pro, `-O2`. EMULATOR = Vita3K, muted private config, via scripts/vita3k_run.sh; it shows correctness
@@ -175,6 +220,9 @@ and from the `magic:` status line (magic draws only). They are not speed numbers
   archetypes yet; they are counted as unsupported.
 - No dual casting (Skyrim.esm fMagicDualCastingCostMult 2.8 is not used); both hands cast independently. No
   spell learning beyond the starter set: the MAGC known list is restored, but there are no spell tomes.
-- NPCs do not cast spells. The player has no magic resistance from gear.
+- NPCs cast (see "NPC casters and staves") but not bound weapons or light, and they do not look for corpses to
+  reanimate. Back-off has no navmesh and no backward-walk clips, so on rough ground a caster is often cornered and stands.
+  The optimal range uses Skyrim's Mid value (1,280), because the score that blends Short / Mid / Long is not known.
+- The player has no magic resistance from gear.
 - Visuals are fallback glow discs, not the Skyrim particle art; effect shaders and ArtObjects are not converted.
 - The menu does not pause the world.
