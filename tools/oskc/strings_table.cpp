@@ -1,9 +1,11 @@
 #include "strings_table.h"
 
+#include "bsa.h"
+#include "util.h"
+
 #include <cctype>
 #include <cstdio>
 #include <cstring>
-#include <dirent.h>
 
 namespace osk {
 namespace esm {
@@ -13,7 +15,7 @@ static std::string lower(std::string s) {
     return s;
 }
 
-bool StringTables::add_table(const std::string &plugin_name, const u8 *data, size_t size, int kind) {
+bool StringTables::add_table(const std::string &plugin_name, const u8 *data, size_t size, int kind, text::Encoding enc) {
     if (size < 8) return false;
     u32 count, dsize;
     std::memcpy(&count, data, 4);
@@ -21,7 +23,9 @@ bool StringTables::add_table(const std::string &plugin_name, const u8 *data, siz
     size_t dir = 8 + (size_t)count * 8;
     if (dir > size || dir + dsize > size) return false;
     const u8 *blk = data + dir;
-    auto &t = tables_[lower(plugin_name)];
+    std::vector<std::pair<u32, std::string>> raw;
+    raw.reserve(count);
+    text::Utf8Vote vote;
     for (u32 i = 0; i < count; i++) {
         u32 id, off;
         std::memcpy(&id, data + 8 + i * 8, 4);
@@ -29,16 +33,19 @@ bool StringTables::add_table(const std::string &plugin_name, const u8 *data, siz
         if (off >= dsize) continue;
         if (kind == 0) {
             const char *s = (const char *)blk + off;
-            t[id] = std::string(s, strnlen(s, dsize - off));
+            raw.emplace_back(id, std::string(s, strnlen(s, dsize - off)));
         } else {
             if (off + 4 > dsize) continue;
             u32 len;
             std::memcpy(&len, blk + off, 4);
             if (off + 4 + (size_t)len > dsize) continue;
             const char *s = (const char *)blk + off + 4;
-            t[id] = std::string(s, strnlen(s, len));
+            raw.emplace_back(id, std::string(s, strnlen(s, len)));
         }
+        vote.add(raw.back().second);
     }
+    auto &t = tables_[lower(plugin_name)];
+    for (auto &kv : raw) t[kv.first] = text::to_utf8(kv.second, enc, vote.utf8());
     return true;
 }
 
@@ -47,32 +54,32 @@ int StringTables::load_for_plugin(const std::string &dir, const std::string &plu
     size_t dot = stem.find_last_of('.');
     if (dot != std::string::npos) stem = stem.substr(0, dot);
     static const char *ext[3] = {"STRINGS", "DLSTRINGS", "ILSTRINGS"};
+    enc_ = text::encoding_of(lang);
+    const size_t cut = dir.find_last_of("/\\");
+    const std::string data_dir = cut == std::string::npos ? "." : dir.substr(0, cut), folder = cut == std::string::npos ? dir : dir.substr(cut + 1);
+    auto read = [&](const std::string &name, std::vector<u8> &out) {
+        const std::string loose = text::find_file(data_dir, folder + "/" + name);
+        if (!loose.empty() && oska::read_file(loose, out)) return true;
+        for (const std::string &a : {stem + ".bsa", std::string("Skyrim - Interface.bsa")}) {
+            const std::string p = text::find_file(data_dir, a);
+            oska::BsaArchive b;
+            if (p.empty() || !b.open(p)) continue;
+            if (const oska::BsaFile *f = b.find("strings/" + name))
+                if (b.extract(*f, out)) return true;
+        }
+        return false;
+    };
     int n = 0;
     for (int k = 0; k < 3; k++) {
-        std::string path = dir + "/" + stem + "_" + lang + "." + ext[k];
-        FILE *f = std::fopen(path.c_str(), "rb");
-        // Windows installations can use different filename casing on a case-sensitive host.
-        if (!f) {
-            DIR *d = opendir(dir.c_str());
-            if (d) {
-                const std::string wanted = lower(stem + "_" + lang + "." + ext[k]);
-                while (dirent *entry = readdir(d)) {
-                    if (lower(entry->d_name) == wanted) {
-                        f = std::fopen((dir + "/" + entry->d_name).c_str(), "rb");
-                        break;
-                    }
-                }
-                closedir(d);
-            }
+        const std::string name = stem + "_" + lang + "." + ext[k];
+        std::vector<u8> buf;
+        if (read(name, buf)) {
+            if (add_table(plugin_name, buf.data(), buf.size(), k == 0 ? 0 : 1, enc_)) n++;
+            else std::fprintf(stderr, "warning: %s is damaged: verify the game's files in Steam\n", name.c_str());
+        } else if (lower(lang) != "english" && read(stem + "_English." + ext[k], buf) &&
+                   add_table(plugin_name, buf.data(), buf.size(), k == 0 ? 0 : 1)) {
+            std::fprintf(stderr, "warning: no %s: its texts stay English\n", name.c_str());
         }
-        if (!f) continue;
-        std::fseek(f, 0, SEEK_END);
-        long sz = std::ftell(f);
-        std::fseek(f, 0, SEEK_SET);
-        std::vector<u8> buf(sz > 0 ? (size_t)sz : 0);
-        size_t got = buf.empty() ? 0 : std::fread(buf.data(), 1, buf.size(), f);
-        std::fclose(f);
-        if (got == buf.size() && add_table(plugin_name, buf.data(), buf.size(), k == 0 ? 0 : 1)) n++;
     }
     return n;
 }
@@ -97,6 +104,16 @@ size_t StringTables::size() const {
     size_t n = 0;
     for (const auto &t : tables_) n += t.second.size();
     return n;
+}
+
+void StringTables::each(const std::function<void(const std::string &)> &f) const {
+    for (const auto &t : tables_)
+        for (const auto &kv : t.second) f(kv.second);
+}
+
+std::string StringTables::inline_text(const u8 *data, size_t size) const {
+    const std::string raw((const char *)data, strnlen((const char *)data, size));
+    return text::to_utf8(raw, enc_, text::is_utf8(raw) && enc_ != text::Encoding::Cp1250 && enc_ != text::Encoding::Cp1251);
 }
 
 }  // namespace esm

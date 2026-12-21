@@ -19,9 +19,11 @@
 
 #include "bc_codec.h"
 #include "bsa.h"
+#include "game_text.h"
 #include "oskview/png_io.h"
 #include "swf.h"
 #include "texture.h"
+#include "util.h"
 
 #include <osk/hud.h>
 
@@ -40,22 +42,19 @@ std::string lower(std::string s) {
 }
 
 struct Interface : SwfResolver {
-    std::string data_dir;
+    std::string data_dir, lang = "English";
     BsaSet bsa;
     std::map<std::string, std::unique_ptr<SwfMovie>> movies;  // lower path -> movie
     std::map<std::string, SwfBitmap> bitmaps;                 // lower path -> image
     std::vector<std::string> fontlibs;                        // movie paths
     std::map<std::string, std::pair<std::string, bool>> font_map;  // "$EverywhereFont" -> (name, bold)
-    std::map<std::string, std::string> translate;              // "$LEVEL" -> "LEVEL" (Translate_ENGLISH.txt)
+    std::map<std::string, std::string> translate;              // "$LEVEL" -> "LEVEL" (Translate_<lang>.txt), UTF-8
+    std::set<u32> chars;                                       // beyond ASCII, what the language's texts use
 
     bool read_file(const std::string &rel, std::vector<u8> &out) {
         std::string l = lower(rel);
-        std::string loose = data_dir + "/" + l;
-        std::ifstream f(loose, std::ios::binary);
-        if (f) {
-            out.assign(std::istreambuf_iterator<char>(f), {});
-            return true;
-        }
+        const std::string loose = osk::text::find_file(data_dir, l);
+        if (!loose.empty() && oska::read_file(loose, out)) return true;
         return bsa.extract(l, out, nullptr);
     }
 
@@ -66,20 +65,10 @@ struct Interface : SwfResolver {
             fprintf(stderr, "osk-hud: %s\n", err.c_str());
             return false;
         }
-        std::vector<u8> tr;  // UTF-16LE "$KEY<tab>text" lines; Latin-1 only
-        if (read_file("interface/translate_english.txt", tr)) {
-            std::string cur;
-            for (size_t i = (tr.size() >= 2 && tr[0] == 0xFF && tr[1] == 0xFE) ? 2 : 0; i + 1 < tr.size(); i += 2) {
-                u32 c = tr[i] | (u32)tr[i + 1] << 8;
-                if (c == '\n' || c == '\r') {
-                    size_t t = cur.find('\t');
-                    if (t != std::string::npos && !cur.empty() && cur[0] == '$') translate[cur.substr(0, t)] = cur.substr(t + 1);
-                    cur.clear();
-                } else {
-                    cur += (char)(c < 256 ? c : '?');
-                }
-            }
-        }
+        std::string note;
+        translate = osk::text::load_translate(dir, lang, &note);
+        if (!note.empty()) fprintf(stderr, "osk-hud: warning: %s\n", note.c_str());
+        chars = osk::text::charset(dir, lang);
         std::vector<u8> cfg;
         if (read_file("interface/fontconfig.txt", cfg)) {
             std::istringstream in(std::string(cfg.begin(), cfg.end()));
@@ -697,7 +686,57 @@ struct BakedFont {
     std::vector<OskHudKern> kern;  // font index filled in by write_art
 };
 
-bool bake_font(Interface &ui, const std::string &sym, float size_px, BakedFont &bf, bool upper_only = false) {
+// The glyph list of a font for the language: its own glyphs, and for characters the language uses that it lacks, those of
+// another of the game's fonts, else the letter without its accent, so that no word shows a hole. Symbol and rune fonts
+// (Daedric, dragon script ...) stay as they are. Of the thousands of kanji only the used ones, and only with `wide`.
+struct FontGlyph {
+    const SwfGlyph *g;
+    u32 code;
+    float em;  // of the font it is from
+};
+std::vector<FontGlyph> font_glyphs(Interface &ui, const SwfFont &f, bool wide) {
+    std::map<u32, FontGlyph> have;
+    bool text_font = false;
+    for (auto &g : f.glyphs) {
+        text_font |= g.code == 0xE9 || (g.code > 0xFF && ui.chars.count(g.code) && g.code != 0x2019);
+        if (osk::text::is_wide(g.code) && !(wide && ui.chars.count(g.code))) continue;
+        have.emplace(g.code, FontGlyph{&g, g.code, f.em()});
+    }
+    if (text_font) {
+        std::string lost;
+        for (u32 c : ui.chars) {
+            if (have.count(c) || (osk::text::is_wide(c) && !wide)) continue;
+            const SwfGlyph *hit = nullptr;
+            float em = f.em();
+            for (int pass = 0; pass < 2 && !hit; pass++)  // the same weight first
+                for (auto &lib : ui.fontlibs) {
+                    SwfMovie *m = hit ? nullptr : ui.movie(lib);
+                    if (!m) continue;
+                    for (auto &kv : m->fonts) {
+                        if (hit || (!pass && kv.second.bold != f.bold)) continue;
+                        for (auto &g : kv.second.glyphs)
+                            if (g.code == c && !g.edges.empty()) {
+                                hit = &g;
+                                em = kv.second.em();
+                                break;
+                            }
+                    }
+                }
+            const u32 plain = osk::text::plain_form(c);
+            if (!hit && plain && have.count(plain)) hit = have.at(plain).g;
+            if (hit) have.emplace(c, FontGlyph{hit, c, em});
+            else osk::text::append_utf8(lost, c);
+        }
+        static std::set<std::string> told;
+        if (!lost.empty() && told.insert(f.full_name).second)
+            fprintf(stderr, "osk-hud: warning: no font of the game has these %s characters: %.200s\n", ui.lang.c_str(), lost.c_str());
+    }
+    std::vector<FontGlyph> v;
+    for (auto &kv : have) v.push_back(kv.second);
+    return v;
+}
+
+bool bake_font(Interface &ui, const std::string &sym, float size_px, BakedFont &bf, bool upper_only = false, bool wide = true) {
     const SwfMovie *owner = nullptr;
     const SwfFont *f = ui.font_symbol(sym, &owner);
     if (!f) {
@@ -721,13 +760,12 @@ bool bake_font(Interface &ui, const std::string &sym, float size_px, BakedFont &
     }
     std::sort(bf.kern.begin(), bf.kern.end(),
               [](const OskHudKern &a, const OskHudKern &b) { return a.left != b.left ? a.left < b.left : a.right < b.right; });
-    std::vector<const SwfGlyph *> order;
-    for (auto &g : f->glyphs) order.push_back(&g);
-    std::sort(order.begin(), order.end(), [](const SwfGlyph *a, const SwfGlyph *b) { return a->code < b->code; });
-    for (const SwfGlyph *g : order) {
-        if (upper_only && ((g->code >= 'a' && g->code <= 'z') || g->code > 0x7E)) continue;  // upper-cased titles
+    for (const FontGlyph &fg : font_glyphs(ui, *f, wide)) {
+        const SwfGlyph *g = fg.g;
+        const float k = size_px / fg.em;
+        if (upper_only && ((fg.code >= 'a' && fg.code <= 'z') || fg.code > 0x7E)) continue;  // upper-cased titles
         OskHudGlyph og{};
-        og.code = g->code;
+        og.code = (u16)fg.code;
         og.advance_q4 = (u16)std::lround(std::max(0.f, g->advance * k * 16.f));
         // glyph bounds (font units, y down) from its edges
         float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
@@ -846,6 +884,16 @@ void bake_steps(Interface &ui, const SwfMovie &mv, const std::string &name, cons
 
 // Packs sprites (image 0, RGBA art atlas) and fonts (image 1, A8 glyph atlas) into one OSKU file.
 int write_art(std::vector<Placed> &sp, std::vector<BakedFont> &fonts, const char *out_path, const char *preview) {
+    // Kanji once, in the font nearest 18 px: the engine scales them for the others (hud_art.c glyph_for).
+    size_t keep = 0;
+    for (size_t f = 1; f < fonts.size(); f++)
+        if (std::fabs(fonts[f].size - 18.f) < std::fabs(fonts[keep].size - 18.f)) keep = f;
+    for (size_t f = 0; f < fonts.size(); f++)
+        for (size_t g = fonts[f].glyphs.size(); f != keep && g-- > 0;)
+            if (osk::text::is_wide(fonts[f].glyphs[g].code)) {
+                fonts[f].glyphs.erase(fonts[f].glyphs.begin() + (long)g);
+                fonts[f].bitmaps.erase(fonts[f].bitmaps.begin() + (long)g);
+            }
     // Pack: image 0 = RGBA art atlas, image 1 = A8 glyph atlas.
     const int AW = 1024;
     std::vector<int> order(sp.size());
@@ -881,6 +929,10 @@ int write_art(std::vector<Placed> &sp, std::vector<BakedFont> &fonts, const char
             gpos.push_back({f, g, x, y});
         }
     int GH = (gp.height() + 7) & ~7;
+    if (GH > 4096) {
+        fprintf(stderr, "osk-hud: the characters of %s need a texture %d rows high, the Vita takes 4096\n", out_path, GH);
+        return 1;
+    }
     std::vector<u8> gat((size_t)GW * GH, 0);
     size_t gi = 0;
     for (size_t f = 0; f < fonts.size(); f++) {
@@ -1015,7 +1067,7 @@ int cmd_bake(Interface &ui, const char *out_path, const char *preview) {
     bake_instance(ui, *mv, "compass_frame", R + "CompassShoutMeterHolder.Compass", 0, {}, {"DirectionRect", "CompassMask_mc"},
                   sp);
     {
-        SwfMatrix cw, dw0, dw1, mw;
+        SwfMatrix cw, dw0, mw;
         u16 cid, did, mid;
         find_instance(*mv, R + "CompassShoutMeterHolder.Compass", cw, cid, {});
         const SwfSprite &cs = mv->sprites.at(cid);
@@ -1448,6 +1500,7 @@ int cmd_bake_racemenu(Interface &ui, const char *out_path, const char *preview) 
 int main(int argc, char **argv) {
     if (argc < 4) {
         fprintf(stderr,
+                "every command takes --lang LANGUAGE (default English)\n"
                 "usage: osk-hud actions <data-dir> <movie> (offline AS2 inspection)\n"
                 "       osk-hud bake-menus <data-dir> <out menus.osk> [atlas-preview.png]\n"
                 "       osk-hud swf <data-dir> <movie> <out.oswf> (runtime menu pak)\n"
@@ -1460,6 +1513,14 @@ int main(int argc, char **argv) {
         return 2;
     }
     Interface ui;
+    for (int i = 1; i + 1 < argc; i++)  // --lang LANGUAGE, anywhere: the menus' words and the characters of its texts
+        if (!strcmp(argv[i], "--lang")) {
+            ui.lang = argv[i + 1];
+            std::copy(argv + i + 2, argv + argc, argv + i);
+            argc -= 2;
+            break;
+        }
+    if (argc < 4) return 2;
     if (!ui.open(argv[2])) return 1;
     std::string cmd = argv[1];
     if (cmd == "actions") return cmd_actions(ui, argv[3]);

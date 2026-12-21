@@ -1,6 +1,8 @@
 /* Text fields: plain and HTML text, formats, wrapping, the shrink / auto-size rules, glyph drawing. */
 #include "swf_int.h"
 
+#include <osk/utf8.h>
+
 static float wf(u32 w) {
     float f;
     memcpy(&f, &w, 4);
@@ -25,15 +27,13 @@ static int font_index(P *p, const char *name, int dflt) {
         if (!strcasecmp((const char *)PAK(p, font_rec(p, i)[0]), name)) return (int)i;
     return dflt;
 }
-static u32 utf8(const char **s, const char *end) {
-    const u8 *c = (const u8 *)*s;
-    u32 n = c[0] < 0x80 ? 1 : c[0] < 0xE0 ? 2 : c[0] < 0xF0 ? 3 : 4, v = c[0];
-    if (*s + n > end) n = 1;
-    if (n == 2) v = (u32)(c[0] & 31) << 6 | (c[1] & 63);
-    else if (n == 3) v = (u32)(c[0] & 15) << 12 | (u32)(c[1] & 63) << 6 | (c[2] & 63);
-    else if (n == 4) v = 0xFFFD;
-    *s += n;
-    return v;
+/* The glyph of `code` in font `f` for size `sz`; `*sz` becomes the size it was baked at (kanji exist at one size only). */
+static const u32 *glyph_any(P *p, u32 f, const u32 **sz, u32 code) {
+    const u32 *g = glyph(p, *sz, code);
+    if (g || !osk_utf8_wide(code)) return g;
+    for (u32 i = 0; !g && i < font_rec(p, f)[1]; i++)
+        if ((g = glyph(p, font_size(p, f, i), code))) *sz = font_size(p, f, i);
+    return g;
 }
 const char *swfi_translate(P *p, const char *s) {
     if (s[0] != '$') return s;
@@ -285,7 +285,8 @@ static void layout(P *p, Text *t, float k) {
             const char *at = s;
             r = run_at(t, (u32)(s - t->s));
             f = &r->f;
-            u32 c = utf8(&s, end);
+            u32 c = osk_utf8_next(&s, end);
+            if (!c) break;
             if (c == '\n' || c == '\r') {
                 if (t->multiline || s < end) more = 1;
                 break;
@@ -295,9 +296,9 @@ static void layout(P *p, Text *t, float k) {
             float a = wf(sz[1]) * ks, d = wf(sz[2]) * ks;
             if (a > l->asc) l->asc = a;
             if (d > l->desc) l->desc = d;
-            const u32 *g = glyph(p, sz, c);
+            const u32 *gs = sz, *g = glyph_any(p, f->font, &gs, c);
             if (!g) g = glyph(p, sz, c == 0xA0 ? ' ' : '?');
-            float adv = (g ? wf(g[1]) : 0) * ks + f->spacing;
+            float adv = (g ? wf(g[1]) : 0) * (gs == sz ? ks : fs / wf(gs[0])) + f->spacing;
             if (wrap && x + adv > avail + 0.05f && c != ' ' && t->ng > g0) {
                 if (brk) {
                     s = brk;
@@ -307,6 +308,11 @@ static void layout(P *p, Text *t, float k) {
                     s = at;
                 more = 1;
                 break;
+            }
+            if (c != ' ' && t->ng > g0 && osk_utf8_breaks_before(c)) {
+                brk = at;
+                brk_g = t->ng;
+                brk_x = x;
             }
             if (c == ' ') {
                 brk = s;
@@ -396,7 +402,7 @@ void swfi_text_draw(P *p, Text *t, const float *m, const float *mul, const float
                 break;
             }
         const u32 *sz = font_size(p, gp->font, pick);
-        const u32 *g = glyph(p, sz, gp->gi);
+        const u32 *g = glyph_any(p, gp->font, &sz, gp->gi);
         if (!g || wf(g[4]) <= 0) continue;
         float k = gp->size / wf(sz[0]);
         float bx = t->x0 + gp->x, by = oy + gp->y;

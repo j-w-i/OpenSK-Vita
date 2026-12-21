@@ -9,7 +9,7 @@
   python3 scripts/opensk_install.py clean      remove test / benchmark switch files from the Vita (asks first)
 
 Options for the commands: --data DIR (Skyrim's Data folder), --out DIR (converted files), --vita /Volumes/NAME (Windows:
---vita E:), --no-extra-voices, --yes (do not ask). Settings are kept in ~/.opensk/installer.json.
+--vita E:), --lang LANGUAGE (text and voices), --no-extra-voices, --yes (do not ask). Settings are kept in ~/.opensk/installer.json.
 
 Runs on macOS, Windows and Linux. Only the Python standard library is used (on Windows the menu also needs the
 windows-curses package, which the Windows release carries). The converted files are made from your own copy of the
@@ -50,8 +50,6 @@ OK_MARK, BAD_MARK = ("√", "×") if WINDOWS else ("✔", "✘")  # the Windows 
 CONF_PATH = os.path.join(os.path.expanduser("~"), ".opensk", "installer.json")
 TITLE_ID = "OSKV00001"
 VITA_DIR = "ux0:data/opensk/"
-NEEDED_GAME_FILES = ["Skyrim.esm", "Update.esm", "Skyrim - Meshes.bsa", "Skyrim - Textures.bsa", "Skyrim - Animations.bsa",
-                     "Skyrim - Interface.bsa", "Skyrim - Misc.bsa", "Skyrim - Sounds.bsa", "Skyrim - Voices.bsa", "Update.bsa"]
 PAK_EXT = (".osk", ".oswf", ".oswz")
 # files the game keeps in its folder that are not test switches
 KEEP_ON_VITA = {"log.txt", "data_root.txt"}
@@ -71,6 +69,7 @@ def load_conf():
     c.setdefault("extra_voices", True)
     c.setdefault("pvs", True)
     c.setdefault("vita", "")
+    c.setdefault("lang", "")  # "" = the game's own
     return c
 
 
@@ -133,25 +132,15 @@ def release_version():
 
 def skyrim_candidates():
     """Skyrim Data folders in the Steam libraries (on Windows found through the registry)"""
-    return [p for p in convert_all.skyrim_data_candidates() if os.path.isfile(os.path.join(p, "Skyrim.esm"))]
+    return [p for p in convert_all.skyrim_data_candidates() if convert_all.game_file(p, "Skyrim.esm")]
 
 
 def check_skyrim(path):
     """(ok, message)"""
     if not path:
         return False, "not chosen"
-    if not os.path.isdir(path):
-        return False, f"{path} does not exist"
-    if os.path.isfile(os.path.join(path, "Data", "Skyrim.esm")):
-        return False, "choose the Data folder inside it: " + os.path.join(path, "Data")
-    missing = [f for f in NEEDED_GAME_FILES if not os.path.isfile(os.path.join(path, f))]
-    if missing:
-        if "Skyrim.esm" in missing:
-            return False, "no Skyrim.esm here: this is not Skyrim's Data folder"
-        return False, "missing " + ", ".join(missing)
-    if os.path.isfile(os.path.join(path, "SkyrimSE.exe")) or os.path.isfile(os.path.join(path, "..", "SkyrimSE.exe")):
-        return False, "this is Skyrim Special Edition; OpenSK-Vita needs the 2011 game (Legendary Edition data)"
-    return True, path
+    problem = convert_all.check_game(path)
+    return not problem, problem or path
 
 
 def find_ffmpeg():
@@ -208,20 +197,28 @@ def manifest_state(out):
     files, complete = read_manifest(out)
     if not files or not complete:
         stages = os.path.join(out, ".stages")
-        n = len(os.listdir(stages)) if os.path.isdir(stages) else 0
-        if n:
-            return None, f"not finished ({n} stages done): convert again to finish"
+        try:
+            marks = sum(1 for n in os.listdir(stages) if n.endswith(".done"))
+        except OSError:
+            marks = 0
+        if marks:
+            return None, "not finished: convert again to go on where it stopped"
         return None, "not converted yet"
     for name, size in files.items():
         p = os.path.join(out, name)
         if not os.path.isfile(p) or os.path.getsize(p) != size:
             return None, f"{name} changed or is missing: convert again"
+    old = os.path.isdir(os.path.join(out, ".stages")) and \
+        convert_all.stages_to_update(out, "voices_generic.osk" in files)
+    if old:
+        return None, (f"made by an older version of OpenSK-Vita: convert again to update ({len(old)} of "
+                      f"{len(convert_all.STAGES)} parts, the rest is kept)")
     return files, ""
 
 
 def optional_pending(out):
     """the optional stages that have not run (pvs)"""
-    return [] if os.path.isfile(os.path.join(out, ".stages", "pvs.done")) else ["pvs"]
+    return [s for s in convert_all.OPTIONAL_STAGES if convert_all.why_stale(out, s)]
 
 
 def looks_like_ux0(v):
@@ -463,6 +460,8 @@ def convert_options(conf):
         o.append("--no-extra-voices")
     if not conf.get("pvs", True):
         o += ["--skip", "pvs"]
+    if conf.get("lang"):
+        o += ["--lang", conf["lang"]]
     return o
 
 
@@ -732,6 +731,9 @@ def status(conf):
     rows = []
     ok, msg = check_skyrim(conf["data"])
     rows.append(("Skyrim data", ok, msg))
+    if ok:
+        lang, _, problem = convert_all.choose_language(conf["data"], conf.get("lang", ""))
+        rows.append(("Language", not problem, problem.replace("--lang LANGUAGE", "Settings (8)") or lang))
     ff = find_ffmpeg()
     rows.append(("ffmpeg", bool(ff), ff or f"not found: {FFMPEG_HOW} (needed for music and voices)"))
     ok, msg = converters_ready()
@@ -768,7 +770,7 @@ What you need
   - A PS Vita that runs homebrew (HENkaku / h-encore / Enso) with VitaShell.
   - Skyrim (2011) on this {HOST} (Steam). Special Edition does not work.
   - ffmpeg ({FFMPEG_HOW}) for music and voices.
-  - About 15 GB free on the {HOST} while converting, about 6 GB free on the Vita's memory card.
+  - About 6 GB free on the {HOST} while converting, about 5 GB free on the Vita's memory card.
 
 Steps
   1. Convert the game (menu 4). It reads your Skyrim files and never changes them. Everything the game needs takes
@@ -1023,6 +1025,8 @@ class UI:
         st = {label: ok for label, ok, _ in rows}
         if not st["Skyrim data"]:
             return "choose your Skyrim Data folder (2)."
+        if not st.get("Language", True):
+            return "choose the language (8, Settings)."
         if not st["ffmpeg"]:
             if winget():
                 return "install ffmpeg: choose Convert (4) and it offers to install it."
@@ -1044,10 +1048,12 @@ class UI:
         lines = []
         for label, ok, text in rows:
             lines.append(f"{'OK     ' if ok else 'MISSING'}  {label}: {text}")
-        free = shutil.disk_usage(os.path.dirname(self.conf["out"].rstrip("/")) or "/").free
+        there = self.conf["out"]
+        while not os.path.isdir(there) and os.path.dirname(there) != there:
+            there = os.path.dirname(there)
+        free = shutil.disk_usage(there).free
         lines.append("")
-        lines.append(f"Free space for the converted files: {human(free)} (a full conversion needs about 15 GB while it "
-                     "runs, about 6 GB after)")
+        lines.append(f"Free space for the converted files: {human(free)} (a full conversion needs about 6 GB)")
         cands = skyrim_candidates()
         if cands:
             lines.append("")
@@ -1065,8 +1071,8 @@ class UI:
             p = clean_path(p) if p else None
         if not p:
             return
-        if os.path.isfile(os.path.join(p, "Data", "Skyrim.esm")):
-            p = os.path.join(p, "Data")
+        if not convert_all.game_file(p, "Skyrim.esm"):  # the game's folder instead of the one inside it
+            p = next((os.path.join(p, n) for n in ("Data", "data") if convert_all.game_file(os.path.join(p, n), "Skyrim.esm")), p)
         ok, msg = check_skyrim(p)
         if not ok:
             self.message("Skyrim Data folder", f"{p}\n\n{msg}", self.Y)
@@ -1075,8 +1081,8 @@ class UI:
         save_conf(self.conf)
 
     def do_out(self):
-        p = self.ask("Converted files", "Where should the converted files go? About 6 GB (15 GB free needed while "
-                     "converting). Not inside the Skyrim folder.", self.conf["out"])
+        p = self.ask("Converted files", "Where should the converted files go? About 6 GB. "
+                     "Not inside the Skyrim folder.", self.conf["out"])
         if not p:
             return
         p = clean_path(p)
@@ -1096,11 +1102,23 @@ class UI:
                 (f"Extra voices: {v}   (~840 MB on the Vita: lines of people outside the main quests)", "extra_voices"),
                 (f"City visibility: {p}   (precomputed for the walled cities: faster there; about 1-2 hours more; "
                  "runs last and can be stopped)", "pvs"),
+                (f"Language: {self.conf.get('lang') or 'as Skyrim is set'}   (text and voices)", "lang"),
                 ("Back", None)], "Changes apply to the next conversion. Turning something off later removes nothing "
                                  "from the Vita.")
             if choice in ("extra_voices", "pvs"):
                 self.conf[choice] = not self.conf.get(choice, True)
                 save_conf(self.conf)
+            elif choice == "lang":
+                data = self.conf["data"]
+                have = convert_all.loose_languages(data)
+                have += [x for x in convert_all.archive_languages(data) if x not in have]
+                lang = self.choose("Language", [("As Skyrim is set", "")] + [(x, x) for x in have],
+                                   "The languages this Skyrim has text for. The voices are in the language Skyrim was "
+                                   "downloaded in: for another one, change it in Steam first (right-click Skyrim, "
+                                   "Properties, Language) and wait for the download.")
+                if lang is not None:
+                    self.conf["lang"] = lang
+                    save_conf(self.conf)
             else:
                 return
 
@@ -1127,16 +1145,23 @@ class UI:
                    "Install ffmpeg with your package manager")
             self.message("Convert", "ffmpeg is needed for Skyrim's music and voices.\n\n" + how, self.Y)
             return
+        _, _, problem = convert_all.choose_language(self.conf["data"], self.conf.get("lang", ""))
+        if problem:
+            self.message("Convert", problem.replace("--lang LANGUAGE", "Settings (menu 8)"), self.Y)
+            return
         redo = ""
-        files, _ = manifest_state(self.conf["out"])
+        files, problem = manifest_state(self.conf["out"])
         if files:
             c = self.choose("Convert", [("Check and finish (only redo what is missing)", ""),
-                                        ("Convert everything again (after updating OpenSK-Vita)", "all"),
+                                        ("Convert everything again", "all"),
                                         ("Back", None)],
                             f"The converted files in {self.conf['out']} are complete.")
             if c is None:
                 return
             redo = c
+        elif "older version" in problem:
+            if not self.confirm("Convert", f"The files in {self.conf['out']} are {problem}\n\nStart now?", default=True):
+                return
         elif not self.confirm("Convert", f"Convert Skyrim from\n  {self.conf['data']}\ninto\n  {self.conf['out']}\n\n"
                               "Everything the game needs takes about 5-10 minutes (Apple silicon) and uses all processor "
                               "cores. The optional last stage, city visibility, takes about 1-2 hours more; you can stop it "
@@ -1420,6 +1445,7 @@ def main():
     ap.add_argument("--data")
     ap.add_argument("--out")
     ap.add_argument("--vita")
+    ap.add_argument("--lang", help="convert: text and voice language (auto = the one Skyrim is set to)")
     ap.add_argument("--no-extra-voices", action="store_true")
     ap.add_argument("--no-pvs", action="store_true", help="convert: skip the city visibility tables (saves about 1-2 hours)")
     ap.add_argument("--redo", default="", help="convert: stages to run again (all = everything)")
@@ -1431,6 +1457,8 @@ def main():
         conf["data"] = clean_path(args.data)
     if args.out:
         conf["out"] = clean_path(args.out)
+    if args.lang:
+        conf["lang"] = "" if args.lang.lower() == "auto" else args.lang
     if args.no_extra_voices:
         conf["extra_voices"] = False
     if args.no_pvs:
@@ -1438,7 +1466,7 @@ def main():
     if not conf["data"]:
         c = skyrim_candidates()
         conf["data"] = c[0] if c else ""
-    if args.data or args.out or args.no_extra_voices or args.no_pvs:
+    if args.data or args.out or args.lang or args.no_extra_voices or args.no_pvs:
         save_conf(conf)
     # a downloaded release: macOS quarantines its programs; the converters must be allowed to run
     if sys.platform == "darwin" and os.path.isdir(os.path.join(ROOT, "bin")):

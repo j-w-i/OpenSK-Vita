@@ -15,8 +15,8 @@ are for your own use and must never be shared.
 |---|---|
 | A PS Vita | that runs homebrew (HENkaku, h-encore or Enso) with [VitaShell](https://github.com/TheOfficialFloW/VitaShell) |
 | Memory card | about **5 GB free** (4 GB without the extra voices) |
-| A computer | a **Mac** (macOS 12 or newer, Apple silicon or Intel) or a **Windows PC** (Windows 10 or 11, 64-bit), with about **15 GB free** while converting (about 6 GB after) |
-| Skyrim | the **2011** game (Legendary Edition data), installed with Steam. Skyrim Special Edition does **not** work |
+| A computer | a **Mac** (macOS 12 or newer, Apple silicon or Intel) or a **Windows PC** (Windows 10 or 11, 64-bit), with about **6 GB free** (the converted files take about 5 GB) |
+| Skyrim | the **2011** game (Legendary Edition data), installed with Steam, in any of its languages: English, French, German, Italian, Spanish, Polish, Czech, Russian or Japanese. Skyrim Special Edition does **not** work |
 | ffmpeg | for Skyrim's music and voices. Mac: `brew install ffmpeg` ([Homebrew](https://brew.sh)). Windows: the installer offers to install it (`winget install Gyan.FFmpeg`) |
 | Python 3 | Mac: comes with the Xcode command line tools (`xcode-select --install`). Windows: included in the download |
 | A USB cable | to copy the files to the Vita |
@@ -40,6 +40,7 @@ Linux is not packaged yet; from a checkout the same tools run there too (see the
     OpenSK-Vita installer                                              0.1.0 (abc1234)
     Status
     ✔ Skyrim data   /Users/you/Library/Application Support/Steam/steamapps/common/Skyrim/Data
+    ✔ Language      English
     ✔ ffmpeg        /opt/homebrew/bin/ffmpeg
     ✔ Converters    /Users/you/Downloads/OpenSK-Vita-0.1.0/bin
     ✘ Converted     not converted yet (/Users/you/OpenSK-Vita-install)
@@ -72,14 +73,20 @@ Linux is not packaged yet; from a checkout the same tools run there too (see the
 Unzip the new release and start its installer. It remembers your settings (`~/.opensk/installer.json`; on Windows
 `C:\Users\<you>\.opensk\installer.json`).
 
-- **Convert** again and choose "Convert everything again": a new release may convert things differently. Finished
-  stages are only skipped while their files are complete.
+- **Convert** again (menu 4, or `sh opensk-install convert`): the first screen says when the converted files are from an
+  older version. Only what the new release converts differently is made again, and what follows from it; the rest is kept.
 - **Copy to the Vita**: only files that changed are copied. If the game is already installed, the installer offers to
   replace its `eboot.bin` directly, so you don't need to install the VPK again.
 - **Remove test and old files** (menu 7) afterwards: it finds data files an older release made that the new one no
   longer does (the game would still load them).
 
 Your saves (`ux0:data/opensk/saves/`) are never touched.
+
+## Language
+
+Text and voices are those of your Skyrim. To play in another language, change it in Steam (right-click Skyrim,
+**Properties**, **Language**), wait for the download, and convert again: only the parts with text or voices are made
+again. If your Skyrim has text in more than one language, **Settings** (menu 8) or `--lang German` chooses.
 
 ## Without the menu
 
@@ -88,7 +95,7 @@ in that folder):
 
 ```sh
 sh opensk-install status                     # what is ready and what is missing
-sh opensk-install convert --data "/path/to/Skyrim/Data" [--no-pvs] [--no-extra-voices]
+sh opensk-install convert --data "/path/to/Skyrim/Data" [--lang German] [--no-pvs] [--no-extra-voices]
 sh opensk-install copy [--vita "/Volumes/PS Vita"] [--update-eboot]     # Windows: --vita E:
 sh opensk-install verify                     # read everything back from the Vita and compare
 sh opensk-install clean                      # remove test switch files and old data files from the Vita (asks first)
@@ -104,7 +111,10 @@ The conversion itself is `scripts/convert_all.py` (`--help` lists its options an
 | "no Skyrim.esm here" | Choose Skyrim's **Data** folder: the one with `Skyrim.esm` and the `Skyrim - *.bsa` files. |
 | "this is Skyrim Special Edition" | OpenSK-Vita reads the 2011 game's files only. |
 | "ffmpeg not found" | Mac: `brew install ffmpeg`. Windows: choose Convert and let it install ffmpeg, or `winget install Gyan.FFmpeg`. Then press `r` in the installer. |
-| A conversion stage failed | The message names its log (`<output folder>/logs/<stage>.log`). Convert again to retry from that stage. |
+| A conversion stage failed | The last line of the message says what to do and names the log (`<output folder>/logs/<stage>.log`). Convert again to go on from that stage. |
+| "damaged or not finished downloading", "has no …bsa" | Steam repairs the game: right-click Skyrim, **Properties**, **Installed Files**, **Verify integrity of game files**. |
+| "this Skyrim has no … text" | Steam has downloaded another language. Change it there (**Properties**, **Language**) or choose one of those named in the message. |
+| "another conversion is running" | A second installer window is converting into the same folder. Wait for it or close it. |
 | No Vita found | VitaShell must be in USB mode (SELECT, ux0:). The card appears in Finder, or as a drive in File Explorer. If the installer does not see it, type its path when asked (for example `/Volumes/PS Vita` or `E:`). |
 | "not enough space on the Vita" | Free space on the memory card, or turn off Extra voices (Settings) and convert again. |
 | A file "did not copy correctly" | Reconnect the cable and copy again; only the bad files are copied. Don't start the game before the check passes. |

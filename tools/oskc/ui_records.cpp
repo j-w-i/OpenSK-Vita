@@ -232,7 +232,7 @@ void build(const esm::LoadOrder &lo, const esm::StringTables *st, oska::BsaSet &
         if (!s) return 0;
         const esm::Plugin &p = *lo.plugins()[r.plugin];
         std::string t;
-        if (!p.localized()) t.assign((const char *)s->data, strnlen((const char *)s->data, s->size));
+        if (!p.localized()) t = st ? st->inline_text(s->data, s->size) : std::string((const char *)s->data, strnlen((const char *)s->data, s->size));
         else if (st && s->size >= 4 && rd32(s->data)) st->find(p.name, rd32(s->data), t);
         return str(t);
     };

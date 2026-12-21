@@ -3,6 +3,8 @@
  * BottomHalf.Entry0..N (b*); each carries the entry art, its text box and the movie's alpha for that slot. */
 #include "ui/racemenu.h"
 
+#include <osk/utf8.h>
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -41,6 +43,14 @@ int osk_ime_available(void) {
 #endif
 }
 
+#if defined(__vita__) && defined(OSK_HAS_VITA_IME_HDR)
+static void ime_text(SceWChar16 *out, u32 cap, const char *s) { /* UTF-8 -> the dialog's UTF-16; `out` is zeroed */
+    u32 c, n = 0;
+    if (s)
+        for (const char *e = s + strlen(s); n < cap && (c = osk_utf8_next(&s, e));) out[n++] = (SceWChar16)(c < 0x10000 ? c : '?');
+}
+#endif
+
 int osk_ime_open(const char *title, const char *initial, u32 max_len) {
     (void)title; (void)initial; (void)max_len;
 #if defined(__vita__) && defined(OSK_HAS_VITA_IME_HDR)
@@ -51,8 +61,8 @@ int osk_ime_open(const char *title, const char *initial, u32 max_len) {
     memset(IME.title_u16, 0, sizeof IME.title_u16);
     memset(IME.init_u16, 0, sizeof IME.init_u16);
     memset(IME.out_u16, 0, sizeof IME.out_u16);
-    for (u32 i = 0; title && title[i] && i < 62u; i++) IME.title_u16[i] = (SceWChar16)(u8)title[i];
-    for (u32 i = 0; initial && initial[i] && i < max_len; i++) IME.init_u16[i] = (SceWChar16)(u8)initial[i];
+    ime_text(IME.title_u16, 62, title);
+    ime_text(IME.init_u16, max_len, initial);
     SceImeDialogParam p;
     sceImeDialogParamInit(&p);
     p.type = SCE_IME_TYPE_BASIC_LATIN;
@@ -83,10 +93,9 @@ int osk_ime_poll(char *out_buf, u32 cap) {
         return -1;
     if (out_buf && cap) {
         u32 n = 0;
-        while (n + 1u < cap && n < 63u && IME.out_u16[n]) {
-            SceWChar16 ch = IME.out_u16[n];
-            out_buf[n] = (ch >= 32 && ch < 127) ? (char)ch : ' ';
-            n++;
+        for (u32 i = 0; i < 63u && IME.out_u16[i] && n + 4u < cap; i++) {
+            const u32 ch = IME.out_u16[i];
+            n += osk_utf8_put(out_buf + n, ch < 32 || ch == 127 || (ch >= 0xD800 && ch < 0xE000) ? ' ' : ch);
         }
         out_buf[n] = '\0';
     }
@@ -117,7 +126,7 @@ struct OskRaceMenu {
     f32 rep_t;
     u32 confirm_sel;
     char name[OSK_CG_NAME_LEN];
-    u32 key_r, key_c;
+    u32 key_r, key_c, key_page;
     /* RaceSexCamera orbit/zoom parity */
     OskRaceCamera cam;
     f32 cam_zoom_target;
@@ -143,8 +152,33 @@ static const u8 kBrow[] = {OSK_CG_S_BROW_TYPE, OSK_CG_S_BROW_HEIGHT, OSK_CG_S_BR
 static const u8 kMouth[] = {OSK_CG_S_MOUTH_SHAPE, OSK_CG_S_MOUTH_HEIGHT, OSK_CG_S_MOUTH_FORWARD, OSK_CG_S_LIP_COLOR};
 static const u8 kFacialHair[] = {OSK_CG_S_FACIAL_HAIR, OSK_CG_S_FACIAL_HAIR_COLOR, OSK_CG_S_HAIR_COLOR};
 
-static const char *const kKeys[] = {"ABCDEFGHIJKLM", "NOPQRSTUVWXYZ", "abcdefghijklm", "nopqrstuvwxyz", "-' .\b\n"};
+/* Pages of letters (L / R turn them): the plain ones, then those of the game's language, as far as its fonts have them.
+ * `need`: a letter only the fonts of such a language carry. The last row is the same on every page. */
 #define KEY_ROWS 5u
+static const char kKeysLast[] = "-' .\b\n";
+static const struct { u32 need; const char *row[KEY_ROWS - 1]; } kKeys[] = {
+    {'A', {"ABCDEFGHIJKLM", "NOPQRSTUVWXYZ", "abcdefghijklm", "nopqrstuvwxyz"}},
+    {0xC9, {"ÀÁÂÄÆÇÈÉÊËÌÍÎ", "ÏÑÒÓÔÖØÙÚÛÜÝ", "àáâäæçèéêëìíî", "ïñòóôöøùúûüýß"}},
+    {0x104, {"ĄĆĘŁŃÓŚŹŻ", "ąćęłńóśźż", "", ""}},
+    {0x10C, {"ÁČĎÉĚÍŇÓ", "ŘŠŤÚŮÝŽ", "áčďéěíňó", "řšťúůýž"}},
+    {0x416, {"АБВГДЕЁЖЗИЙКЛМНО", "ПРСТУФХЦЧШЩЪЫЬЭЮЯ", "абвгдеёжзийклмно", "прстуфхцчшщъыьэюя"}},
+    {0x30A2, {"アイウエオカキクケコサシスセソ", "タチツテトナニヌネノハヒフヘホ", "マミムメモヤユヨラリルレロワヲン", "ァィゥェォャュョッー"}},
+    {0x30AC, {"ガギグゲゴザジズゼゾ", "ダヂヅデドバビブベボ", "パピプペポヴ", ""}},
+    {0x3042, {"あいうえおかきくけこさしすせそ", "たちつてとなにぬねのはひふへほ", "まみむめもやゆよらりるれろわをん", "ぁぃぅぇぉゃゅょっー"}},
+    {0x304C, {"がぎぐげござじずぜぞ", "だぢづでどばびぶべぼ", "ぱぴぷぺぽ", ""}},
+};
+#define KEY_PAGES (sizeof kKeys / sizeof kKeys[0])
+
+static const char *key_row(const OskRaceMenu *m, u32 r) { return r == KEY_ROWS - 1 ? kKeysLast : kKeys[m->key_page].row[r]; }
+static u32 key_count(const char *row) {
+    u32 n = 0;
+    for (const char *e = row + strlen(row); osk_utf8_next(&row, e);) n++;
+    return n;
+}
+static void key_turn(OskRaceMenu *m, u32 step) {
+    do m->key_page = (m->key_page + step) % KEY_PAGES;
+    while (m->key_page && !(m->art && osk_hud_view_has(&m->v, kKeys[m->key_page].need)));
+}
 
 /* Visible sliders of a category for the current look. */
 static u32 sliders(const OskRaceMenu *m, u32 cat, u8 *out) {
@@ -241,7 +275,7 @@ int osk_racemenu_take_ime_request(OskRaceMenu *m) {
 
 void osk_racemenu_use_osk(OskRaceMenu *m) {
     m->osk_on = 1;
-    m->key_r = m->key_c = 0;
+    m->key_r = m->key_c = m->key_page = 0;
     m->cache_valid = 0;
 }
 
@@ -255,8 +289,17 @@ int osk_racemenu_name_result(OskRaceMenu *m, const char *name) {
     }
     while (*name == ' ') name++;
     char buf[OSK_CG_NAME_LEN];
-    snprintf(buf, sizeof buf, "%s", name);
-    size_t n = strlen(buf);
+    size_t n = 0;
+    u32 c;
+    for (const char *e = name + strlen(name); (c = osk_utf8_next(&name, e));) {
+        char b[4];
+        const u32 l = osk_utf8_put(b, c);
+        if (n + l >= sizeof buf) break;
+        if (c >= 0x80 && m->art && !osk_hud_view_has(&m->v, c)) continue; /* the fonts can't show it */
+        memcpy(buf + n, b, l);
+        n += l;
+    }
+    memset(buf + n, 0, sizeof buf - n);
     while (n && buf[n - 1] == ' ') buf[--n] = 0;
     if (n) memcpy(m->look.name, buf, sizeof buf);
     if (!m->look.name[0]) snprintf(m->look.name, sizeof m->look.name, "Prisoner");
@@ -285,20 +328,28 @@ static int fire(OskRaceMenu *m, const OskRaceMenuInput *in, u32 btn, f32 dt) {
 
 static void osk_type(OskRaceMenu *m, const OskRaceMenuInput *in, f32 dt) {
     size_t len = strlen(m->name);
-    u32 cols = (u32)strlen(kKeys[m->key_r]);
-    if (fire(m, in, OSK_RM_BTN_UP, dt)) m->key_r = (m->key_r + KEY_ROWS - 1) % KEY_ROWS;
-    if (fire(m, in, OSK_RM_BTN_DOWN, dt)) m->key_r = (m->key_r + 1) % KEY_ROWS;
-    cols = (u32)strlen(kKeys[m->key_r]);
+    if (in->pressed & OSK_RM_BTN_RT) key_turn(m, 1);
+    if (in->pressed & OSK_RM_BTN_LT) key_turn(m, KEY_PAGES - 1);
+    const int up = fire(m, in, OSK_RM_BTN_UP, dt), down = fire(m, in, OSK_RM_BTN_DOWN, dt);
+    if (up) m->key_r = (m->key_r + KEY_ROWS - 1) % KEY_ROWS;
+    if (down) m->key_r = (m->key_r + 1) % KEY_ROWS;
+    while (!key_row(m, m->key_r)[0]) m->key_r = (m->key_r + (up ? KEY_ROWS - 1 : 1)) % KEY_ROWS; /* rows a page leaves empty */
+    const char *row = key_row(m, m->key_r);
+    const u32 cols = key_count(row);
     if (m->key_c >= cols) m->key_c = cols - 1;
     if (fire(m, in, OSK_RM_BTN_LEFT, dt)) m->key_c = (m->key_c + cols - 1) % cols;
     if (fire(m, in, OSK_RM_BTN_RIGHT, dt)) m->key_c = (m->key_c + 1) % cols;
-    char ch = kKeys[m->key_r][m->key_c];
+    u32 ch = 0;
+    for (u32 k = 0; k <= m->key_c; k++) ch = osk_utf8_next(&row, row + strlen(row));
     if ((in->pressed & OSK_RM_BTN_TRIANGLE) || ((in->pressed & OSK_RM_BTN_CROSS) && ch == '\b')) {
-        if (len) m->name[len - 1] = 0;
+        while (len && ((u8)m->name[--len] & 0xC0) == 0x80) {} /* the whole last character */
+        m->name[len] = 0;
     } else if ((in->pressed & OSK_RM_BTN_START) || ((in->pressed & OSK_RM_BTN_CROSS) && ch == '\n')) {
         osk_racemenu_name_result(m, m->name);
     } else if (in->pressed & OSK_RM_BTN_CROSS) {
-        if (len < NAME_MAX_CHARS) m->name[len] = ch, m->name[len + 1] = 0;
+        char b[4];
+        const u32 n = osk_utf8_put(b, ch);
+        if (len + n <= NAME_MAX_CHARS) memcpy(m->name + len, b, n), m->name[len + n] = 0;
     } else if (in->pressed & OSK_RM_BTN_CIRCLE) {
         osk_racemenu_name_result(m, NULL);
     }
@@ -537,17 +588,26 @@ static void layout_name(OskRaceMenu *m, OskHudList *o) {
     osk_hud_rect(o, x + 60.f, y + 40.f, w - 120.f, 34.f, 0x60FFFFFFu);
     osk_hud_view_text(&m->v, o, 19.f, x + 60.f, y + 44.f, w - 120.f, 2, 0xFFFFFFFFu, line);
     if (!m->osk_on) return;
+    for (u32 p = 1; p < KEY_PAGES && m->art; p++)
+        if (osk_hud_view_has(&m->v, kKeys[p].need)) { /* more letters behind L and R */
+            const OskHudSprite *lb = osk_hud_view_sprite(&m->v, "btn_PS3_LB"), *rb = osk_hud_view_sprite(&m->v, "btn_PS3_RB");
+            if (lb) osk_hud_view_sprite_at(&m->v, o, lb, x + 28.f - lb->x, y + 242.f - lb->y, 0xFFFFFFFFu);
+            if (rb) osk_hud_view_sprite_at(&m->v, o, rb, x + w - 28.f - rb->w - rb->x, y + 242.f - rb->y, 0xFFFFFFFFu);
+            break;
+        }
     for (u32 r = 0; r < KEY_ROWS; r++) {
-        u32 cols = (u32)strlen(kKeys[r]);
-        f32 cw = 36.f, rx = x + (w - cw * (f32)(r == KEY_ROWS - 1 ? 7 : cols)) * 0.5f;
+        const char *row = key_row(m, r);
+        const u32 cols = key_count(row);
+        f32 cw = cols > 14 ? 520.f / (f32)cols : 36.f, rx = x + (w - cw * (f32)(r == KEY_ROWS - 1 ? 7 : cols)) * 0.5f;
         for (u32 c = 0; c < cols; c++) {
-            char k = kKeys[r][c], lab[8];
+            const u32 k = osk_utf8_next(&row, row + strlen(row));
+            char lab[8] = {0};
             f32 kw = (k == '\b' || k == '\n') ? cw * 2.f : cw, kx = rx + (f32)c * cw;
             if (k == '\n') kx += cw;
             if (k == '\b') snprintf(lab, sizeof lab, "DEL");
             else if (k == '\n') snprintf(lab, sizeof lab, "OK");
             else if (k == ' ') snprintf(lab, sizeof lab, "SPC");
-            else lab[0] = k, lab[1] = 0;
+            else osk_utf8_put(lab, k);
             int on = r == m->key_r && c == m->key_c;
             if (on) osk_hud_rect(o, kx + 2.f, y + 90.f + (f32)r * 38.f, kw - 4.f, 32.f, 0x80FFFFFFu);
             osk_hud_view_text(&m->v, o, 18.f, kx, y + 94.f + (f32)r * 38.f, kw, 2, on ? 0xFFFFFFFFu : 0xFFB9B9B9u, lab);

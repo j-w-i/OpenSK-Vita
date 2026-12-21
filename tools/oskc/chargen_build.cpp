@@ -259,23 +259,9 @@ struct Db {
         }
         for (auto &kv : parts)
             if (kv.second.rnam) kv.second.races = flst[kv.second.rnam];
-        // UI words from the Interface translation file (UTF-16)
-        std::vector<u8> tr;
-        if (read_file(o.data_dir + "/Interface/Translate_" + o.lang + ".txt", tr) ||
-            read_file(o.data_dir + "/Interface/translate_" + o.lang + ".txt", tr)) {
-            std::string line;
-            size_t i = (tr.size() >= 2 && tr[0] == 0xFF && tr[1] == 0xFE) ? 2 : 0;
-            for (; i + 1 < tr.size(); i += 2) {
-                u32 c = tr[i] | (tr[i + 1] << 8);
-                if (c == '\n') {
-                    size_t tab = line.find('\t');
-                    if (tab != std::string::npos) translate[line.substr(0, tab)] = line.substr(tab + 1);
-                    line.clear();
-                } else if (c != '\r') {
-                    line.push_back(c < 256 ? (char)c : '?');
-                }
-            }
-        }
+        std::string note;
+        translate = osk::text::load_translate(o.data_dir, o.lang, &note);  // UI words
+        if (!note.empty()) std::fprintf(stderr, "osk-chargen: warning: %s\n", note.c_str());
         return true;
     }
 

@@ -1,6 +1,8 @@
 /* Built-in classes and functions the movies' scripts use. */
 #include "swf_int.h"
 
+#include <osk/utf8.h>
+
 #define NATIVE(n) static Val n(P *p, Val self, int argc, const Val *argv, Obj *callee)
 #define UNUSED (void)p, (void)self, (void)argc, (void)argv, (void)callee
 #define ARG(i) ((i) < argc ? argv[i] : V_undef())
@@ -309,15 +311,10 @@ NATIVE(s_lastindexof) {
 static Val map_case(P *p, Str *s, int up) {
     char *b = malloc(s->len + 1);
     if (!b) return V_str(s);
-    for (u32 i = 0; i < s->len; i++) {
-        u8 c = (u8)s->c[i];
-        if (up && c >= 'a' && c <= 'z') c = (u8)(c - 32);
-        else if (!up && c >= 'A' && c <= 'Z') c = (u8)(c + 32);
-        else if (i && (u8)s->c[i - 1] == 0xC3 && up && c >= 0xA0 && c != 0xB7 && c != 0xBF) c = (u8)(c - 0x20);
-        else if (i && (u8)s->c[i - 1] == 0xC3 && !up && c >= 0x80 && c < 0xA0 && c != 0x97 && c != 0x9F) c = (u8)(c + 0x20);
-        b[i] = (char)c;
-    }
-    Str *r = swfi_str(p, b, s->len);
+    u32 n = 0, c;
+    for (const char *at = s->c, *end = s->c + s->len; (c = osk_utf8_next(&at, end));) /* never longer than it was */
+        n += osk_utf8_put(b + n, up ? osk_utf8_upper(c) : osk_utf8_lower(c));
+    Str *r = swfi_str(p, b, n);
     free(b);
     return V_str(r);
 }

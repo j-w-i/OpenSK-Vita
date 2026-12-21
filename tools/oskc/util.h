@@ -63,6 +63,9 @@ bool write_file(const std::string &path, const void *data, size_t size);
 bool write_text(const std::string &path, const std::string &s);
 std::vector<std::string> read_lines(const std::string &path);  // trims, skips empty and '#' lines
 bool file_exists(const std::string &path);
+// `path` as the disk spells its last name: on a case-sensitive disk "Skyrim - Voices.bsa" can be "skyrim - voices.bsa".
+// The path itself when it is there, or when nothing matches.
+std::string path_any_case(const std::string &path);
 void make_dirs(const std::string &path);
 
 // Normalised data-relative path: lowercase, '/', no leading "data/" or '/'. Matches osk_path_key.

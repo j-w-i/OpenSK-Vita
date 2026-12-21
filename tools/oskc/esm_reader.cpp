@@ -1,6 +1,7 @@
 // ESM/ESP reader implementation. See esm_reader.h.
 #include "esm_reader.h"
 #include "strings_table.h"
+#include "util.h"
 
 #include <zlib.h>
 
@@ -66,7 +67,7 @@ static std::string base_name(const std::string &path) {
 }
 
 bool LoadOrder::add_file(const std::string &path, std::string *err) {
-    int fd = ::open(path.c_str(), O_RDONLY);
+    int fd = ::open(oska::path_any_case(path).c_str(), O_RDONLY);
     if (fd < 0) { set_err(err, "cannot open " + path); return false; }
     struct stat st;
     if (fstat(fd, &st) != 0 || st.st_size < (off_t)kHeaderSize) {
@@ -264,7 +265,7 @@ std::string LoadOrder::lstring(const Record &r, const RecordData &d, u32 sub_typ
         u32 id = rd32(s->data);
         return strings_->lookup(p.name, id);
     }
-    return std::string((const char *)s->data, strnlen((const char *)s->data, s->size));
+    return strings_ ? strings_->inline_text(s->data, s->size) : std::string((const char *)s->data, strnlen((const char *)s->data, s->size));
 }
 
 std::string normalize_asset_path(const std::string &in, const char *root) {

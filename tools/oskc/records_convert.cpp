@@ -194,7 +194,7 @@ struct Ctx {
         StrStat &ss = strs[esm::tag_str(cur_type) + "." + esm::tag_str(sub)];
         ss.total++;
         const esm::Plugin &p = *lo.plugins()[r.plugin];
-        if (!p.localized()) return std::string((const char *)s->data, strnlen((const char *)s->data, s->size));
+        if (!p.localized()) return st ? st->inline_text(s->data, s->size) : std::string((const char *)s->data, strnlen((const char *)s->data, s->size));
         if (s->size < 4) { ss.missing++; return {}; }
         u32 id = rd32(s->data);
         if (!id) { ss.empty_id++; return {}; }
@@ -765,7 +765,7 @@ bool convert_records(const esm::LoadOrder &lo, const esm::StringTables *st, cons
         qs.strl = [&](const std::string &x) { return c.strl.add(x); };
         qs.lstr = [&](const Record &r, const Subrecord &s) -> std::string {
             const esm::Plugin &p = *lo.plugins()[r.plugin];
-            if (!p.localized()) return std::string((const char *)s.data, strnlen((const char *)s.data, s.size));
+            if (!p.localized()) return st ? st->inline_text(s.data, s.size) : std::string((const char *)s.data, strnlen((const char *)s.data, s.size));
             std::string o;
             if (s.size >= 4 && rd32(s.data) && st) st->find(p.name, rd32(s.data), o);
             return o;
@@ -931,7 +931,7 @@ bool convert_records(const esm::LoadOrder &lo, const esm::StringTables *st, cons
     // localized string of one specific subrecord occurrence (EPF2 / EPFD repeat per entry)
     auto lstr_at = [&](const Record &r, const Subrecord &s) -> std::string {
         const esm::Plugin &pl = *lo.plugins()[r.plugin];
-        if (!pl.localized()) return std::string((const char *)s.data, strnlen((const char *)s.data, s.size));
+        if (!pl.localized()) return st ? st->inline_text(s.data, s.size) : std::string((const char *)s.data, strnlen((const char *)s.data, s.size));
         std::string o;
         if (s.size >= 4 && rd32(s.data) && st) st->find(pl.name, rd32(s.data), o);
         return o;

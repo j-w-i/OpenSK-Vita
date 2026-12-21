@@ -8,7 +8,7 @@ interiors, people, animations, sound, menus and the optional extras the game mou
   --out DIR          where the converted files go (default ~/OpenSK-Vita-install). Never the Data folder.
   --bin DIR          the converters (default: bin/ of a release, else build/host/tools/oskc of a checkout)
   --lang LANGUAGE    text and voice language: English, German, French, Italian, Spanish, Polish, Czech, Russian, Japanese
-                     (detected from Data/Strings; English when it is there too)
+                     (default: the one in Data/Strings; with several, the one the game itself is set to)
   --no-extra-voices  leave out voices_generic.osk (about 840 MB: the lines of people outside the main quests)
   --threads N        converter threads (default: all cores)
   --redo A,B         run these stages again even if they finished before (--redo all = everything)
@@ -18,19 +18,23 @@ interiors, people, animations, sound, menus and the optional extras the game mou
   --list             print the stages and exit
 
 Every stage writes its files under a temporary name, renames them when complete and leaves a mark in DIR/.stages/,
-so an interrupted run continues where it stopped. Each stage's output goes to DIR/logs/STAGE.log.
+so an interrupted run continues where it stopped. After an update the same command remakes only the stages whose
+converter changed, and those that read a file which came out different. Each stage's output goes to DIR/logs/STAGE.log.
 Lines starting with "@@ " are for the installer (scripts/opensk_install.py): @@ BEGIN n, @@ STAGE i n name text,
 @@ SKIP name, @@ DONE name seconds, @@ FAIL name log, @@ END ok.
 
-Needs: ffmpeg for music and voices (macOS: brew install ffmpeg; Windows: winget install Gyan.FFmpeg), about 15 GB of
-free space during the run (about 6 GB at the end). Time on an Apple silicon Mac: about 5-10 minutes for everything the
+Needs: ffmpeg for music and voices (macOS: brew install ffmpeg; Windows: winget install Gyan.FFmpeg) and about 6 GB of
+free space (5 GB at the end). Time on an Apple silicon Mac: about 5-10 minutes for everything the
 game needs, then about 1-2 hours for the optional last stage (pvs; stop it any time, the rest stays complete). Nothing
 it writes may be shared: it is derived from your copy of the game.
 """
 import glob
+import hashlib
 import os
 import re
 import shutil
+import signal
+import struct
 import subprocess
 import sys
 import time
@@ -77,15 +81,85 @@ OPTIONAL_STAGES = ["pvs"]
 #   Skyforge, smelters, tanning racks, wall shackles; scripts/build_furniture_fix.sh patches a data folder without them).
 #   env v2 (skyfx.osk: the weathers' sky models, auroras and Sovngarde's sky, and the rain / snow textures).
 #   collision v5 / doors v5 / physics v5 (convex shapes: a hull of n points has at most 2n - 4 triangles; an altar had 12,444).
-STAGE_FORMAT = {"env": 2, "records": 10, "scripts": 3, "doors": 5, "questai": 5, "actors": 7, "player": 4, "meshes": 4, "world": 3,
-                "world2": 3, "lodblk": 2, "anims": 4, "collision": 5, "effects": 4, "ui": 3, "audio": 4, "voices": 3,
-                "occmesh": 2, "physics": 5}
+#   records v11, chargen v2, ui v4: every text is UTF-8, menus in the chosen language with the letters it needs.
+STAGE_FORMAT = {"env": 2, "records": 11, "scripts": 3, "doors": 5, "questai": 5, "actors": 7, "player": 4, "meshes": 4, "world": 3,
+                "world2": 3, "lodblk": 2, "anims": 4, "collision": 5, "effects": 4, "ui": 4, "audio": 4, "voices": 3,
+                "occmesh": 2, "physics": 5, "chargen": 2}
+
+
+# The files a stage reads that another stage made. When a stage runs again and one of its files comes out different, the
+# stages that read it run again too, and no others. (mark_changed)
+MESH_LISTS = "meshes_needed.txt worlds_meshes_needed.txt interiors_meshes_needed.txt"
+INPUTS = {k: v.split() for k, v in {
+    "actors": "anims.osk actors_meshes_needed.txt actors_static_needed.txt",
+    "meshes": f"mesh_variants.txt {MESH_LISTS} dmdl_meshes_needed.txt textures_needed.txt worlds_textures_needed.txt "
+              "interiors_textures_needed.txt env_textures_needed.txt actors_textures_referenced.txt "
+              "player_textures_referenced.txt",
+    "world2": "meshes.osk",
+    "lodblk": MESH_LISTS,
+    "collision": f"{MESH_LISTS} dmdl_meshes_needed.txt",
+    "physics": MESH_LISTS,
+    "navmesh": "interiors.osk worlds.osk",
+    "chargen": "anims.osk",
+    "voices": "records.osk actor_records.osk voices.osk",
+    "doors": "mesh_variants.txt",
+    "effects": "textures.osk",
+    "ui": "mesh_variants.txt meshes.osk textures.osk actors.osk actors_npc.osk actors_npc_tex.osk actors_static.osk "
+          "actors_static_tex.osk chargen_tex.osk",
+    "worldmap": "world_tamriel.osk meshes.osk meshes_lodblk.osk",
+    "lodsnow": "lodblk_needed.txt meshes.osk meshes_lodblk.osk",
+    "occmesh": "meshes.osk",
+    "pvs": "worlds.osk world_tamriel.osk landhide.osk navmesh.osk meshes.osk meshes_lodblk.osk",
+    "actorlod": "actors.osk actors_npc.osk player_skin.osk",
+}.items()}
+# files a stage leaves for others besides stage_outs()
+SIDE_OUTS = {k: v.split() for k, v in {
+    "records": "dmdl_meshes_needed.txt",
+    "env": "env_textures_needed.txt",
+    "world": f"{MESH_LISTS} textures_needed.txt worlds_textures_needed.txt interiors_textures_needed.txt",
+    "actors": "actors_textures_referenced.txt",
+    "player": "player_textures_referenced.txt",
+    "lodblk": "lodblk_needed.txt",
+}.items()}
+# These record where things are inside the big files, so they follow every rewrite of one, even with the same content.
+LAYOUT_AFTER = {
+    "textail": "world world2 meshes collision actors",
+    "relayout": "world world2 meshes collision actors",
+    "atsolid": "env actors player meshes lodblk effects ui relayout",
+}
+# The stages whose files hold the game's text or voices: only these are made again for another language.
+TEXT_STAGES = "records questai world world2 chargen audio voices ui".split()
+
+
+def content_id(path):
+    """What a file holds, as a short text ('' when it is not there). A pak counts by its entries, not their order: the
+    relayout stage moves them around."""
+    try:
+        with open(path, "rb") as f:
+            head = f.read(64)
+            total = hashlib.blake2b(digest_size=16)
+            if len(head) == 64 and struct.unpack_from("<I", head)[0] == 0x504B534F:
+                n, toc = struct.unpack_from("<I", head, 8)[0], struct.unpack_from("<Q", head, 16)[0]
+                f.seek(toc)
+                entries = [struct.unpack("<QQIIHHI", f.read(32))[:6] for _ in range(n)]  # key off size raw type flags
+                ids = {}
+                for e in sorted(entries, key=lambda e: e[1]):
+                    f.seek(e[1])
+                    ids[e[0]] = hashlib.blake2b(f.read(e[2]), digest_size=16).digest()
+                for e in entries:
+                    total.update(struct.pack("<QIIHH", e[0], *e[2:]) + ids[e[0]])
+            else:
+                total.update(head)
+                for block in iter(lambda: f.read(1 << 20), b""):
+                    total.update(block)
+            return total.hexdigest()
+    except (OSError, struct.error):
+        return ""
 
 
 def merge_paks(out, paks):
     """One OSKP pak (shared/include/osk/pak.h) with the entries of `paks`; on a key in more than one the later wins.
     Payloads are copied as they are, 64-byte aligned, the TOC sorted by key (as scripts/pak_merge.py)."""
-    import struct
     merged, build = {}, 0
     for path in paks:
         with open(path, "rb") as f:
@@ -122,16 +196,45 @@ def merge_paks(out, paks):
         f.write(hdr + b"\0" * (64 - len(hdr)) + body + toc + names)
 
 
-def stage_format_done(mark):
-    """The format the stage's mark records (1 when it predates formats)."""
+# About how much each stage writes (MB, the English game), for the check before a run starts.
+STAGE_MB = {"records": 40, "scripts": 15, "env": 15, "world": 500, "anims": 80, "actors": 620, "meshes": 1500, "world2": 500,
+            "lodblk": 230, "collision": 90, "navmesh": 140, "chargen": 70, "audio": 750, "voices": 900, "doors": 25, "effects": 30,
+            "ui": 130, "worldmap": 10, "actorlod": 20, "relayout": 800}
+
+
+def read_mark(mark):
+    """What a stage's mark says: {"format": "4", "language": "German"} ({} when it predates both); None without one."""
     try:
         with open(mark, encoding="utf-8", errors="replace") as f:
-            for line in f:
-                if line.startswith("format "):
-                    return int(line.split()[1])
-    except (OSError, ValueError):
-        pass
-    return 1
+            words = [line.split(None, 1) for line in f]
+    except OSError:
+        return None
+    return {w[0]: w[1].strip() for w in words if len(w) == 2 and w[0] in ("format", "language")}
+
+
+def why_stale(out, s, lang="", extra_voices=True):
+    """Why stage s of the output folder has to run ('' when its files are there and up to date)."""
+    m = read_mark(os.path.join(out, ".stages", s + ".done"))
+    if m is None:
+        return "not made yet"
+    try:
+        made = int(m.get("format", "1"))
+    except ValueError:
+        made = 1
+    if made < STAGE_FORMAT.get(s, 1):
+        return "made by an older version"
+    if lang and s in TEXT_STAGES and m.get("language", lang).lower() != lang.lower():
+        return f"made for {m['language']}"
+    for f in stage_outs(s, extra_voices):
+        p = os.path.join(out, f)
+        if not (os.path.isfile(p) and os.path.getsize(p) > 0):
+            return f"{f} is missing"
+    return ""
+
+
+def stages_to_update(out, extra_voices=True):
+    """The stages the game needs that an update of OpenSK-Vita (or a lost file) makes necessary again."""
+    return [s for s in STAGES if s not in OPTIONAL_STAGES and why_stale(out, s, "", extra_voices)]
 
 
 STAGE_DESC = {
@@ -270,12 +373,85 @@ def skyrim_data_candidates():
     return [os.path.join(lib, "steamapps", "common", "Skyrim", "Data") for lib in steam_libraries()]
 
 
+GAME_ARCHIVES = ("Skyrim - Meshes.bsa", "Skyrim - Textures.bsa", "Skyrim - Animations.bsa", "Skyrim - Interface.bsa",
+                 "Skyrim - Misc.bsa", "Skyrim - Sounds.bsa", "Update.bsa")
+REPAIR = ("let Steam repair it: right-click Skyrim in the library, Properties, Installed Files, "
+          "Verify integrity of game files")
+
+
+def game_file(data, name):
+    """The path of a file in the Data folder as the disk spells it ("skyrim - meshes.bsa" on Linux), '' without one."""
+    p = os.path.join(data, name)
+    if os.path.isfile(p):
+        return p
+    try:
+        return next((os.path.join(data, n) for n in sorted(os.listdir(data))
+                     if n.lower() == name.lower() and os.path.isfile(os.path.join(data, n))), "")
+    except OSError:
+        return ""
+
+
+def voice_archives(data):
+    """"Skyrim - Voices.bsa", or in some installs one named for its language ("Skyrim - Voices_de0.bsa")"""
+    try:
+        return sorted(os.path.join(data, n) for n in os.listdir(data)
+                      if re.fullmatch(r"skyrim - voices([ _-].*)?\.bsa", n.lower()))
+    except OSError:
+        return []
+
+
+def check_game(data):
+    """What keeps this Data folder from being converted, and what to do about it; '' when nothing does."""
+    if not os.path.isdir(data):
+        return f'the folder "{data}" does not exist'
+    if not game_file(data, "Skyrim.esm"):
+        if os.path.isdir(os.path.join(data, "Data")) and game_file(os.path.join(data, "Data"), "Skyrim.esm"):
+            return f'choose the Data folder inside it: "{os.path.join(data, "Data")}"'
+        return f'no Skyrim.esm in "{data}": this is not Skyrim\'s Data folder'
+    if any(os.path.isfile(os.path.join(data, *d, "SkyrimSE.exe")) for d in ((), ("..",))) or \
+            game_file(data, "Skyrim - Meshes0.bsa"):
+        return "this is Skyrim Special Edition; OpenSK-Vita needs the 2011 game (Steam: The Elder Scrolls V: Skyrim)"
+    missing = [n for n in ("Update.esm",) + GAME_ARCHIVES if not game_file(data, n)]
+    voices = voice_archives(data)
+    if not voices:
+        missing.append("Skyrim - Voices.bsa")
+    if missing:
+        names = ", ".join(f'"{n}"' for n in missing)
+        return f'"{data}" has no {names}. OpenSK-Vita needs Skyrim (2011) with its original archives; {REPAIR}'
+    for p in [game_file(data, "Skyrim.esm"), game_file(data, "Update.esm")] + \
+            [game_file(data, n) for n in GAME_ARCHIVES] + voices:
+        try:
+            with open(p, "rb") as f:
+                head = f.read(8)
+        except OSError as e:
+            return f'cannot read "{p}": {e.strerror or e}'
+        good = head[:4] == b"TES4" if p.lower().endswith(".esm") else head[:4] == b"BSA\0"
+        if not good:
+            return f'"{p}" is damaged or not finished downloading; {REPAIR}'
+        if head[:4] == b"BSA\0" and struct.unpack_from("<I", head, 4)[0] not in (103, 104):
+            return f'"{p}" is not from Skyrim (2011) (another game\'s or edition\'s archive); {REPAIR}'
+    return ""
+
+
+def archive_names(path):
+    """The file names in a .bsa (lower case, without folders); empty when it cannot be read."""
+    try:
+        with open(path, "rb") as f:
+            magic, _, start, _, folders, files, folder_names, names, _ = struct.unpack("<4s8I", f.read(36))
+            if magic != b"BSA\0":
+                return set()
+            f.seek(start + folders * 17 + folder_names + files * 16)
+            return {n.decode("cp1252", "replace").lower() for n in f.read(names).split(b"\0") if n}
+    except (OSError, struct.error):
+        return set()
+
+
 def default_data():
     if os.environ.get("SKYRIM_DATA"):
         return os.environ["SKYRIM_DATA"]
     cands = skyrim_data_candidates()
     for c in cands:
-        if os.path.isfile(os.path.join(c, "Skyrim.esm")):
+        if game_file(c, "Skyrim.esm"):
             return c
     return cands[0] if cands else ""
 
@@ -337,6 +513,7 @@ class Converter:
         self.th = ["--threads", a["threads"]] if a["threads"] else []
         self.w = self.out + "/.work"
         self.log = None
+        self.peak = 0  # the most memory a converter used, bytes
 
     # helpers -----------------------------------------------------------------------------------------------------
     def echo(self, text):
@@ -350,15 +527,35 @@ class Converter:
     def o(self, name):
         return self.out + "/" + name
 
+    def game(self, name):
+        """a file of the game, as the disk spells it"""
+        return game_file(self.data, name) or self.data + "/" + name
+
     def call(self, args, stdout=None):
         """run a program, its output in the stage log (or stdout to a file); returns its exit code"""
         args = [tool_path(str(a)) for a in args]  # glob/os.path add backslashes on Windows
         self.echo("+ " + " ".join(args))
+        t = time.time()
         try:
-            return subprocess.call(args, stdout=stdout or self.log, stderr=self.log)
+            p = subprocess.Popen(args, stdout=stdout or self.log, stderr=self.log)
         except OSError as e:
             self.echo(f"convert_all: cannot run {args[0]}: {e}")
             return 127
+        try:
+            memory = ""
+            if hasattr(os, "wait4"):
+                _, state, use = os.wait4(p.pid, 0)
+                p.returncode = os.waitstatus_to_exitcode(state)
+                peak = use.ru_maxrss // (1 if sys.platform == "darwin" else 1 / 1024)
+                self.peak = max(self.peak, peak)
+                memory = f", {peak / (1 << 20):.0f} MB of memory"
+            rc = p.wait()
+        except BaseException:  # stopped: the converter must not go on writing on its own
+            p.kill()
+            p.wait()
+            raise
+        self.echo(f"({time.time() - t:.1f} s{memory})")
+        return rc
 
     def run(self, *args, stdout=None):
         """run a converter; on failure say which one and stop the stage"""
@@ -457,8 +654,7 @@ class Converter:
         # skyfx.osk: the weathers' sky models (WTHR MODL: auroras, Sovngarde's sky) with their textures, the table of
         # which weather shows which, and the precipitation records' textures; in a folder of its own, as osk-mesh
         # writes its side files (meshes_nonrender.txt ...) next to its output
-        X = os.path.join(O, "skyfx")
-        os.makedirs(X, exist_ok=True)
+        X = self.scratch("skyfx")
         self.run(self.t("osk-sky"), "--statics", "--data", D, "--outdir", X, "--out", os.path.join(X, "skyfx_table.osk"))
         self.run(self.t("osk-mesh"), "--data", D, "--outdir", X, "--list", os.path.join(X, "skyfx_meshes.txt"),
                  "--out", os.path.join(X, "skyfx_meshes.osk"), "--report", os.path.join(X, "skyfx_mesh_report"),
@@ -467,6 +663,7 @@ class Converter:
         merge_paks(self.o("skyfx.osk.tmp"), [os.path.join(X, n) for n in ("skyfx_table.osk", "skyfx_meshes.osk",
                                                                              "skyfx_tex.osk")])
         self.publish("skyfx.osk")
+        self.rmtree(X)
 
     def world_passes(self):
         # the whole map: Tamriel, every other exterior worldspace (test / FX worlds left out), every interior, and three
@@ -500,11 +697,11 @@ class Converter:
         self.world_passes()
 
     def stage_anims(self):
-        A = self.data + "/Skyrim - Animations.bsa"
+        A = self.game("Skyrim - Animations.bsa")
         # the built-in list: every humanoid, beast-race and creature set (the beast skeletons extend the human one from
         # the meshes archive)
         self.run(self.t("osk-anim"), "convert", A, self.o("anims.osk.tmp"), self.o("anims_report.md"), "--meshes",
-                 self.data + "/Skyrim - Meshes.bsa")
+                 self.game("Skyrim - Meshes.bsa"))
         self.publish("anims.osk")
         self.run(self.t("osk-anim"), "convert", A, self.o("anims_turn.osk.tmp"), self.o("logs/anims_turn_report.md"),
                  self.lists + "/anims_turn.txt")
@@ -549,7 +746,7 @@ class Converter:
             self.rmtree(self.w + "/" + d)
 
     def stage_player(self):
-        D, A = self.data, self.data + "/Skyrim - Animations.bsa"
+        D, A = self.data, self.game("Skyrim - Animations.bsa")
         S = self.scratch("player")
         self.run(self.t("osk-anim"), "convert", A, self.o("player_anims.osk.tmp"), self.o("player_anims_report.md"),
                  self.lists + "/player_anims_1st.txt")
@@ -703,22 +900,21 @@ class Converter:
         self.rmtree(S)
 
     def stage_ui(self):
-        S, D = self.scratch("ui"), self.data
+        S, D, L = self.scratch("ui"), self.data, ["--lang", self.lang]
         # the baked HUD, system menus and race menu, and the game's own menu movies (packed: the game reads NAME.oswz
         # first)
-        self.run(self.t("osk-hud"), "bake", D, self.o("hud.osk.tmp"))
+        self.run(self.t("osk-hud"), "bake", D, self.o("hud.osk.tmp"), *L)
         self.publish("hud.osk")
-        self.run(self.t("osk-hud"), "bake-menus", D, self.o("menus.osk.tmp"))
+        self.run(self.t("osk-hud"), "bake-menus", D, self.o("menus.osk.tmp"), *L)
         self.publish("menus.osk")
-        self.run(self.t("osk-hud"), "bake-racemenu", D, self.o("racemenu.osk.tmp"))
+        self.run(self.t("osk-hud"), "bake-racemenu", D, self.o("racemenu.osk.tmp"), *L)
         self.publish("racemenu.osk")
         # the movies are interface/NAME.swf or interface/exported/NAME.gfx, in the archive or as loose files (those win)
         with open(S + "/bsa_interface.txt", "wb") as f:
-            self.run(self.t("osk-bsa"), "list", "--prefix", "interface/", D + "/Skyrim - Interface.bsa",
-                     D + "/Update.bsa", stdout=f)
+            self.run(self.t("osk-bsa"), "list", "--prefix", "interface/", self.game("Skyrim - Interface.bsa"),
+                     self.game("Update.bsa"), stdout=f)
         movies = [line.split()[-1].lower() for line in self.read_lines(S + "/bsa_interface.txt") if line.split()]
-        loose = os.path.join(D, "Interface")
-        if os.path.isdir(loose):
+        for loose in [os.path.join(D, n) for n in os.listdir(D) if n.lower() == "interface"]:
             for dirpath, _, files in os.walk(loose):
                 rel = os.path.relpath(dirpath, D).replace("\\", "/")
                 movies += [(rel + "/" + n).lower() for n in files]
@@ -735,7 +931,7 @@ class Converter:
             if m == "book":
                 fonts = ["$SkyrimBooks=18,34", "$HandwrittenFont=18,30", "$DaedricFont=18,34", "$DragonFont=18,34",
                          "$DwemerFont=18", "$FalmerFont=18", "$MageScriptFont=18", "$SkyrimBooks_UnreadableFont=18"]
-            self.run(self.t("osk-hud"), "swf", D, mv, S + "/" + m + ".oswf", *fonts)
+            self.run(self.t("osk-hud"), "swf", D, mv, S + "/" + m + ".oswf", *L, *fonts)
         self.run(self.t("osk-oswz"), S, *sorted(glob.glob(glob.escape(S) + "/*.oswf")))
         for m in UI_MOVIES:
             for ext in (".oswf", ".oswz"):
@@ -895,6 +1091,78 @@ def die(msg):
     sys.exit(1)
 
 
+def write_text(path, text):
+    """the whole file or nothing: under a temporary name, then renamed"""
+    with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    replace(path + ".tmp", path)
+
+
+def remove(path):
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+LOCKS = []  # held until the process ends
+
+
+def lock_folder(path):
+    """Keeps a second conversion out of this folder as long as this one runs; False when one is there."""
+    f = open(path, "a+")
+    try:
+        if WINDOWS:
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as e:
+        if isinstance(e, BlockingIOError) or (WINDOWS and e.errno == 13):  # taken
+            f.close()
+            return False  # any other error: a disk without locks
+    LOCKS.append(f)
+    return True
+
+
+def check_space(out, stages, extra_voices):
+    """Stops before a run that would fill the disk. A stage's new files are written beside the old ones."""
+    need = grow = 0
+    for s in stages:
+        old = sum(os.path.getsize(p) for p in (os.path.join(out, f) for f in stage_outs(s, extra_voices))
+                  if os.path.isfile(p))
+        mb = STAGE_MB.get(s, 5) if s != "voices" or extra_voices else 0
+        need = max(need, grow + (mb << 20))
+        if s not in ("world2", "relayout"):  # these replace files that are counted already
+            grow += max(0, (mb << 20) - old)
+    need = max(need, grow) + (300 << 20)
+    free = shutil.disk_usage(out).free
+    if stages and free < need:
+        die(f"the disk of {out} has {free / (1 << 30):.1f} GB free; this needs {need / (1 << 30):.1f} GB. Free some space "
+            "or choose a folder on another disk with --out")
+
+
+def what_to_do(rc, log_path, out):
+    """One sentence for the player about a failed stage."""
+    try:
+        with open(log_path, encoding="utf-8", errors="replace") as f:
+            log = f.read()[-200000:]
+    except OSError:
+        log = ""
+    if shutil.disk_usage(out).free < 200 << 20 or "No space left" in log:
+        return "the disk is full. Free some space and run the same command again; the finished stages are kept"
+    if rc in (-9, 137, -1073741801) or "bad_alloc" in log:
+        return ("the computer ran out of memory. Close other programs and run the same command again, with --threads 2 if "
+                "it happens again; the finished stages are kept")
+    if "cannot run" in log or rc in (126, 127):
+        return ("a converter could not be started. Unpack the whole release again and let your virus scanner allow it; "
+                "then run the same command again")
+    return ("run the same command again; the finished stages are kept. If it stops here again, " + REPAIR +
+            f", and if that does not help, report it with the log {log_path}")
+
+
 def csv_set(s):
     return {x for x in (s or "").split(",") if x}
 
@@ -903,13 +1171,63 @@ def csv_set(s):
 LANGUAGES = ("English", "German", "French", "Italian", "Spanish", "Polish", "Czech", "Russian", "Japanese")
 
 
-def has_strings(data, lang):
-    target = f"skyrim_{lang}.strings".lower()
+def loose_languages(data):
+    """The languages with a Skyrim string table in Data/Strings."""
     try:
-        names = os.listdir(os.path.join(data, "Strings"))
+        folder = next(os.path.join(data, n) for n in sorted(os.listdir(data)) if n.lower() == "strings")
+        names = {n.lower() for n in os.listdir(folder) if os.path.isfile(os.path.join(folder, n))}
+    except (OSError, StopIteration):
+        return []
+    known = {x.lower(): x for x in LANGUAGES}
+    got = [m.group(1) for m in (re.fullmatch(r"skyrim_(.+)\.strings", n) for n in names) if m]
+    return [x for x in LANGUAGES if x.lower() in got] + sorted(x for x in got if x not in known)
+
+
+def archive_languages(data):
+    """The languages whose tables are inside Skyrim - Interface.bsa (it carries several, whatever language was bought)."""
+    names = archive_names(game_file(data, "Skyrim - Interface.bsa"))
+    return [x for x in LANGUAGES if f"skyrim_{x.lower()}.strings" in names]
+
+
+def game_language(data):
+    """The language the game itself is set to: sLanguage in Skyrim_default.ini beside the Data folder ('' if unknown)."""
+    try:
+        folder = os.path.dirname(os.path.realpath(data))
+        with open(game_file(folder, "Skyrim_default.ini"), encoding="utf-8", errors="replace") as f:
+            m = re.search(r"^\s*sLanguage\s*=\s*(\w+)", f.read(), re.M | re.I)
+        return next((x for x in LANGUAGES if m and x.lower() == m.group(1).lower()), "")
     except OSError:
-        return False
-    return any(n.lower() == target and os.path.isfile(os.path.join(data, "Strings", n)) for n in names)
+        return ""
+
+
+def choose_language(data, wanted=""):
+    """(language, note, problem): the string tables to convert with."""
+    loose = loose_languages(data)
+    if wanted:
+        every = loose + [x for x in archive_languages(data) if x not in loose]
+        lang = next((x for x in every if x.lower() == wanted.lower()), "")
+        if lang:
+            return lang, "", ""
+        return "", "", (f'this Skyrim has no {wanted} text (no Skyrim_{wanted}.STRINGS in "{os.path.join(data, "Strings")}"). '
+                        f"It has: {', '.join(every) or 'none'}. To change it: Steam, right-click Skyrim, Properties, "
+                        "Language; wait for the download, then convert again")
+    own = game_language(data)
+    if len(loose) == 1:
+        return loose[0], "", ""
+    if loose:
+        lang = own if own in loose else "English" if "English" in loose else ""
+        if not lang:
+            return "", "", f"Skyrim's text is there in {' and '.join(loose)}; choose one with --lang LANGUAGE"
+        other = next(x for x in loose if x != lang)
+        return lang, f"{' and '.join(loose)} text found; using {lang} (--lang {other} selects {other})", ""
+    packed = archive_languages(data)
+    if own in packed:
+        return own, "", ""
+    if len(packed) == 1:
+        return packed[0], "", ""
+    if packed:
+        return "", "", f"Skyrim's text is there in {' and '.join(packed)}; choose one with --lang LANGUAGE"
+    return "", "", f'no Skyrim text (Skyrim_LANGUAGE.STRINGS) in "{os.path.join(data, "Strings")}"; {REPAIR}'
 
 
 def build_id(bin_dir):
@@ -964,32 +1282,24 @@ def main(argv):
 
     # --------------------------------------------------------------------------------------------------------- checks
     data = (a["data"] or default_data()).rstrip("/\\") or "/"
-    if not os.path.isfile(os.path.join(data, "Skyrim.esm")):
-        die(f'no Skyrim.esm in "{data}": point --data at Skyrim\'s Data folder')
-    for f in ("Update.esm", "Skyrim - Meshes.bsa", "Skyrim - Textures.bsa", "Skyrim - Animations.bsa",
-              "Skyrim - Interface.bsa", "Skyrim - Misc.bsa", "Skyrim - Sounds.bsa", "Update.bsa"):
-        if not os.path.isfile(os.path.join(data, f)):
-            die(f'"{data}" has no "{f}". OpenSK-Vita needs Skyrim (2011) with its original archives.')
-    # Select the localized text tables before doing any expensive conversion. Skyrim's English and German archives may
-    # coexist; allow an explicit choice in that case.
-    lang = a["lang"]
-    if not lang:
-        found = [x for x in LANGUAGES if has_strings(data, x)]
-        if not found:
-            die(f"no Skyrim string table of a known language found in {data}/Strings; specify --lang LANGUAGE")
-        if len(found) > 1 and found[0] != "English":
-            die(f"{', '.join(found)} strings found in {data}/Strings; choose one with --lang LANGUAGE")
-        lang = found[0]
-        if len(found) > 1:
-            print(f"convert_all: {' and '.join(found)} strings found; using English (pass --lang {found[1]} to select "
-                  f"{found[1]})", file=sys.stderr, flush=True)
-    # "Skyrim - Voices.bsa" in the game's one language, or an archive of the chosen one (osk-audio --lang opens both)
-    if not any(re.fullmatch(r"skyrim - voices([ _-].*)?\.bsa", n.lower()) for n in os.listdir(data)):
-        die(f'"{data}" has no "Skyrim - Voices.bsa". OpenSK-Vita needs Skyrim (2011) with its original archives.')
-    if not has_strings(data, lang):
-        die(f"no Skyrim_{lang}.STRINGS found in {data}/Strings")
+    if not data or data == "/":
+        die("Skyrim was not found on this computer: install it with Steam, or name its Data folder with --data")
+    problem = check_game(data)
+    if problem:
+        die(problem + ("" if a["data"] else " (or name another Data folder with --data)"))
+    lang, note, problem = choose_language(data, a["lang"])
+    if problem:
+        die(problem)
+    if note:
+        print("convert_all: " + note, file=sys.stderr, flush=True)
     out = a["out"]
-    os.makedirs(out, exist_ok=True)
+    try:
+        os.makedirs(out, exist_ok=True)
+        with open(os.path.join(out, ".write_test"), "w"):
+            pass
+        os.remove(os.path.join(out, ".write_test"))
+    except OSError as e:
+        die(f'cannot write to the output folder "{out}" ({e.strerror or e}): choose another one with --out')
     out = os.path.realpath(out)
     real_data = os.path.realpath(data)
     if same_path(out, real_data):
@@ -1019,7 +1329,7 @@ def main(argv):
     for t in CONVERTERS:
         p = os.path.join(bin_dir, t + EXE)
         if not (os.path.isfile(p) and os.access(p, os.X_OK)):
-            die(f"converter {p} is missing")
+            die(f"converter {p} is missing: unpack the whole release again (a virus scanner can remove programs)")
     if not os.path.isfile(view):
         die(f"osk-view is missing (looked in {bin_dir} and {os.path.dirname(bin_dir)})")
     lists = os.environ.get("OSK_LISTS", "")
@@ -1037,37 +1347,32 @@ def main(argv):
         return s not in skip and (not only or s in only)
 
     if any(want_stage(s) for s in ("audio", "voices")) and not ffmpeg:
-        how = "winget install Gyan.FFmpeg" if WINDOWS else "brew install ffmpeg"
+        how = ("winget install Gyan.FFmpeg" if WINDOWS else "brew install ffmpeg" if sys.platform == "darwin" else
+               "with your package manager, for example: sudo apt install ffmpeg")
         die(f"ffmpeg not found; it decodes Skyrim's music and voices. Install it ({how}) or set FFMPEG=/path")
-    free_gb = shutil.disk_usage(out).free // (1 << 30)
-    if free_gb < 15:
-        print(f"convert_all: warning: only {free_gb} GB free on the output disk; a full run needs about 15 GB",
-              file=sys.stderr, flush=True)
-
     stages_dir = os.path.join(out, ".stages")
     for d in (stages_dir, os.path.join(out, "logs"), os.path.join(out, ".work")):
         os.makedirs(d, exist_ok=True)
-    # Old runs always used English. Invalidate their stage markers when switching languages, so interrupted or partial
-    # reruns cannot mix localized outputs.
+    if not lock_folder(os.path.join(stages_dir, "lock")):
+        die(f'another conversion is running in "{out}": wait for it, or stop it first')
+    # A mark without a language is from a version that kept one for the whole folder (before that: always English).
     try:
-        with open(os.path.join(stages_dir, "language")) as f:
+        with open(os.path.join(stages_dir, "language"), encoding="utf-8", errors="replace") as f:
             previous_lang = f.read().strip() or "English"
     except OSError:
         previous_lang = "English"
+    for s in TEXT_STAGES:
+        mark = os.path.join(stages_dir, s + ".done")
+        m = read_mark(mark)
+        if m is not None and "language" not in m:
+            with open(mark, "a", encoding="utf-8", newline="\n") as f:
+                f.write(f"language {previous_lang}\n")
     if previous_lang.lower() != lang.lower():
-        say(f"convert_all: language changed from {previous_lang} to {lang}; completed stages will be rebuilt")
-        for s in STAGES:
-            try:
-                os.remove(os.path.join(stages_dir, s + ".done"))
-            except OSError:
-                pass
-        try:
-            os.remove(os.path.join(out, "opensk_manifest.txt"))
-        except OSError:
-            pass
-    with open(os.path.join(stages_dir, "language.tmp"), "w", newline="\n") as f:
-        f.write(lang + "\n")
-    replace(os.path.join(stages_dir, "language.tmp"), os.path.join(stages_dir, "language"))
+        say(f"convert_all: language changed from {previous_lang} to {lang}; the stages with text or voices will be rebuilt")
+    write_text(os.path.join(stages_dir, "language"), lang + "\n")
+    # what a run that was cut off left half written
+    for f in {f for s in STAGES for f in stage_outs(s)}:
+        remove(os.path.join(out, f + ".tmp"))
     t0 = time.time()
 
     conv = Converter({"data": tool_path(data), "out": tool_path(out), "bin": tool_path(bin_dir),
@@ -1076,69 +1381,82 @@ def main(argv):
     esm_bytes = os.path.getsize(os.path.join(data, "Skyrim.esm"))
     converters_id = build_id(bin_dir)
 
-    def done(s):
-        return os.path.isfile(os.path.join(stages_dir, s + ".done"))
+    extra = a["extra_voices"]
+
+    def mark_of(s):
+        return os.path.join(stages_dir, s + ".done")
+
+    def stale(s):
+        return why_stale(out, s, lang, extra)
 
     def write_manifest():
         # what the finished stages made, by which converters, from which game files; "complete yes" once every stage
         # but the optional ones is done. The installer copies exactly what it lists. Rewritten after every stage, so it
         # always matches the files (a run stopped in the optional last stage leaves a complete, copyable set).
-        complete = all(done(s) for s in STAGES if s not in OPTIONAL_STAGES)
-        files = {}
-        for s in STAGES:
-            if not done(s):
-                continue
-            for f in stage_outs(s, a["extra_voices"]):
-                if f.endswith((".osk", ".oswf", ".oswz")):
-                    try:
-                        files[f] = os.path.getsize(os.path.join(out, f))
-                    except OSError:
-                        files[f] = 0
-        tmp = os.path.join(out, "opensk_manifest.txt.tmp")
-        with open(tmp, "w", newline="\n") as m:
-            m.write("# OpenSK-Vita converted data. Derived from your copy of Skyrim: for your own use, never share it.\n")
-            m.write("made " + time.strftime("%Y-%m-%d %H:%M:%S") + "\n")
-            m.write("converters " + converters_id + "\n")
-            m.write(f"skyrim_esm_bytes {esm_bytes}\n")
-            m.write("complete " + ("yes" if complete else "no") + "\n")
-            for f in sorted(files):
-                m.write(f"file {f} {files[f]}\n")
-        replace(tmp, os.path.join(out, "opensk_manifest.txt"))
+        ready = {s for s in STAGES if not stale(s)}
+        complete = all(s in ready for s in STAGES if s not in OPTIONAL_STAGES)
+        files = {f: os.path.getsize(os.path.join(out, f)) for s in ready for f in stage_outs(s, extra)
+                 if f.endswith((".osk", ".oswf", ".oswz"))}
+        lines = ["# OpenSK-Vita converted data. Derived from your copy of Skyrim: for your own use, never share it.",
+                 "made " + time.strftime("%Y-%m-%d %H:%M:%S"), "converters " + converters_id,
+                 f"skyrim_esm_bytes {esm_bytes}", "complete " + ("yes" if complete else "no")]
+        write_text(os.path.join(out, "opensk_manifest.txt"),
+                   "\n".join(lines + [f"file {f} {files[f]}" for f in sorted(files)]) + "\n")
+
+    # What a stage's files held before it ran again: kept until it is finished, so a run cut off in between still knows
+    # which later stages have to follow.
+    def was_of(s):
+        return os.path.join(stages_dir, s + ".was")
+
+    def read_by_others(s):
+        """the files of stage s that other stages read; the world's own files come out of its second pass"""
+        used = {f for t in INPUTS for f in INPUTS[t]}
+        return [f for f in stage_outs(s, extra) + SIDE_OUTS.get(s, []) if f in used and
+                not (s == "world" and f.endswith(".osk")) and not (s == "world2" and f.endswith(".txt"))]
+
+    def unmark(s):
+        """stage s has to run (again)"""
+        if os.path.isfile(mark_of(s)):
+            write_text(was_of(s), "".join(f"{f} {content_id(os.path.join(out, f))}\n" for f in read_by_others(s)))
+            remove(mark_of(s))
+
+    def changed_by(s):
+        """the files of stage s that are not what they were; all of them when that is not known"""
+        try:
+            with open(was_of(s), encoding="utf-8") as f:
+                was = dict(line.rstrip("\n").split(" ", 1) for line in f)
+        except (OSError, ValueError):
+            was = {}
+        return {f for f in read_by_others(s) if not was.get(f) or was[f] != content_id(os.path.join(out, f))}
 
     n = sum(1 for s in STAGES if want_stage(s))
     say(f"convert_all: Skyrim data  {data}", f"convert_all: output       {out}", f"convert_all: language     {lang}",
         f"convert_all: converters   {bin_dir}", f"convert_all: ffmpeg       {ffmpeg or '(not found)'}", f"@@ BEGIN {n}")
+    todo = {s: stale(s) or ("asked for" if "all" in redo or s in redo else "") for s in STAGES if want_stage(s)}
+    old = [s for s in todo if todo[s] and os.path.isfile(mark_of(s))]
+    if old and "all" not in redo:
+        say(f"convert_all: {len(todo) - sum(1 for s in todo if todo[s])} of {n} stages are up to date; again: " +
+            ", ".join(f"{s} ({todo[s]})" for s in old))
+    check_space(out, [s for s in todo if todo[s]], extra)
+    write_manifest()
     i = 0
-    ran = set()
     for s in STAGES:
         if not want_stage(s):
             continue
-        # the tail table and the access-order layout record offsets in the big paks: redo them when one was rewritten
-        if s in ("lodsnow", "textail", "relayout") and ran & {"world", "world2", "meshes", "collision", "actors", "lodblk"}:
-            if s != "lodsnow" or ("meshes" in ran or "lodblk" in ran):
-                redo.add(s)
-        # people's lower-detail levels are made from their meshes
-        if s == "actorlod" and ran & {"actors", "player"}:
-            redo.add(s)
-        # the alpha table records where each mesh is in the paks the game reads it from
-        if s == "atsolid" and ran & {"env", "actors", "player", "meshes", "lodblk", "effects", "ui", "relayout"}:
-            redo.add(s)
         i += 1
         say(f"@@ STAGE {i} {n} {s} {STAGE_DESC[s]}")
-        mark = os.path.join(stages_dir, s + ".done")
-        outs = stage_outs(s, a["extra_voices"])
-        if os.path.isfile(mark) and stage_format_done(mark) < STAGE_FORMAT.get(s, 1):
-            redo.add(s)  # made by an older converter format
-        if not ("all" in redo or s in redo) and os.path.isfile(mark):
-            if all(os.path.isfile(os.path.join(out, f)) and os.path.getsize(os.path.join(out, f)) > 0 for f in outs):
-                say(f"@@ SKIP {s}")
-                continue
-        try:
-            os.remove(mark)
-        except OSError:
-            pass
+        outs = stage_outs(s, extra)
+        if not ("all" in redo or s in redo or stale(s)):
+            say(f"@@ SKIP {s}")
+            continue
+        for x in ("world", "world2") if s == "world" else (s,):  # the second pass always follows the first
+            unmark(x)
+        for t in LAYOUT_AFTER:
+            if s in LAYOUT_AFTER[t].split():
+                unmark(t)
         log_path = os.path.join(out, "logs", s + ".log")
         t = time.time()
+        conv.peak = 0
         say(f"== [{int(t - t0)}s] {i}/{n} {s}: {STAGE_DESC[s]}")
         rc = 0
         with open(log_path, "w", encoding="utf-8", errors="replace", newline="\n") as log:
@@ -1164,15 +1482,20 @@ def main(argv):
                     sys.stderr.write("".join(f.readlines()[-25:]))
             except OSError:
                 pass
-            sys.stderr.flush()
+            print("convert_all: " + what_to_do(rc, log_path, out), file=sys.stderr, flush=True)
             say(f"@@ FAIL {s} {log_path}", "@@ END fail")
             return 1
-        with open(mark, "w", newline="\n") as f:
-            f.write(time.strftime("%Y-%m-%d %H:%M:%S") + "\n")
-            f.write(f"format {STAGE_FORMAT.get(s, 1)}\n")
-        ran.add(s)
+        # what the stages that read these files made from the old ones is out of date
+        changed = changed_by(s)
+        for x in STAGES:
+            if x != s and changed & set(INPUTS.get(x, [])):
+                unmark(x)
+        write_text(mark_of(s), f"{time.strftime('%Y-%m-%d %H:%M:%S')}\nformat {STAGE_FORMAT.get(s, 1)}\n" +
+                   (f"language {lang}\n" if s in TEXT_STAGES else ""))
+        remove(was_of(s))
         write_manifest()
-        say(f"@@ DONE {s} {int(time.time() - t)}")
+        peak = f", at most {conv.peak / (1 << 30):.1f} GB of memory" if conv.peak else ""
+        say(f"@@ DONE {s} {int(time.time() - t)}", f"   {int(time.time() - t)} s{peak}")
     if not only:
         shutil.rmtree(os.path.join(out, ".work"), ignore_errors=True)
 
@@ -1188,7 +1511,12 @@ def main(argv):
     return 0
 
 
+def stopped(*_):
+    raise KeyboardInterrupt
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, stopped)  # stop the running converter too, as with Ctrl-C
     try:
         sys.exit(main(sys.argv[1:]))
     except KeyboardInterrupt:

@@ -28,8 +28,8 @@ BsaArchive::~BsaArchive() {
 }
 
 bool BsaArchive::open(const std::string &path) {
-    path_ = path;
-    fd_ = ::open(path.c_str(), O_RDONLY);  // read-only: never write into the game folder
+    path_ = path_any_case(path);
+    fd_ = ::open(path_.c_str(), O_RDONLY);  // read-only: never write into the game folder
     if (fd_ < 0) { err_ = "cannot open " + path; return false; }
     struct stat st;
     if (::fstat(fd_, &st) != 0) { err_ = "stat failed"; return false; }
@@ -234,7 +234,7 @@ bool BsaSet::open_data_dir(const std::string &data_dir, const std::vector<std::s
         std::string p = data_dir + "/Skyrim - " + n + ".bsa";
         const std::vector<std::string> own = language_archives(data_dir, n, lang);
         localized.insert(localized.end(), own.begin(), own.end());
-        if (!own.empty() && !file_exists(p)) continue;  // only under its language's name
+        if (!own.empty() && !file_exists(path_any_case(p))) continue;  // only under its language's name
         if (!add(p, err)) return false;
     }
     for (const auto &n : optional_names) {
@@ -242,14 +242,14 @@ bool BsaSet::open_data_dir(const std::string &data_dir, const std::vector<std::s
         localized.insert(localized.end(), own.begin(), own.end());
     }
     for (const auto &n : optional_names) {
-        std::string p = data_dir + "/Skyrim - " + n + ".bsa";
+        const std::string p = path_any_case(data_dir + "/Skyrim - " + n + ".bsa");
         struct stat st;
         if (::lstat(p.c_str(), &st) != 0 && errno == ENOENT) continue;
         if (!add(p, err)) return false;
     }
     for (const std::string &p : localized)
         if (!add(p, err)) return false;
-    std::string up = data_dir + "/Update.bsa";
+    const std::string up = path_any_case(data_dir + "/Update.bsa");
     if (file_exists(up) && !add(up, err)) return false;
     return true;
 }

@@ -1,5 +1,7 @@
 #include "util.h"
 
+#include <dirent.h>
+#include <strings.h>
 #include <sys/stat.h>
 
 #include <algorithm>
@@ -56,6 +58,22 @@ std::vector<std::string> read_lines(const std::string &path) {
 bool file_exists(const std::string &path) {
     struct stat st;
     return ::stat(path.c_str(), &st) == 0;
+}
+
+std::string path_any_case(const std::string &path) {
+    if (file_exists(path)) return path;
+    const size_t cut = path.find_last_of("/\\");
+    const std::string dir = cut == std::string::npos ? "." : path.substr(0, cut), name = path.substr(cut == std::string::npos ? 0 : cut + 1);
+    std::string hit;
+    if (DIR *d = ::opendir(dir.c_str())) {
+        while (const dirent *e = ::readdir(d))
+            if (!strcasecmp(e->d_name, name.c_str())) {
+                hit = dir + "/" + e->d_name;
+                break;
+            }
+        ::closedir(d);
+    }
+    return hit.empty() ? path : hit;
 }
 
 void make_dirs(const std::string &path) {

@@ -110,6 +110,7 @@ struct SwfPak {
         int x = 0, y = 0, page = 0;
         u32 patch = 0; // data offset of the part / glyph record to patch (u0 v0 u1 v1 at +0)
         u32 img_patch = 0;
+        std::vector<u32> also;  // more records that show this cell (kanji shared by fonts)
         float x0 = 0, y0 = 0, x1 = 0, y1 = 0;  // used rectangle inside the cell, px
     };
     std::vector<Cell> art, glyph;
@@ -358,6 +359,7 @@ struct SwfPak {
     }
     u32 emit_fonts() {
         Words w;
+        std::map<std::pair<const SwfGlyph *, u32>, size_t> wide_cells;  // kanji: one size, shared by the fonts that map to one
         for (size_t i = 0; i < fonts.size(); i++) {
             std::vector<int> sz;
             for (int s : font_sizes[i])
@@ -373,16 +375,25 @@ struct SwfPak {
                 keep.erase(keep.begin() + (long)best);
             }
             std::sort(keep.begin(), keep.end());
+            // The engine takes a kanji from whichever size has it: one of 20 px, where the font has any.
+            const SwfMovie *owner = nullptr;
+            const SwfFont *sf = ui.font_symbol(fonts[i], &owner);
+            std::map<u32, const SwfGlyph *> kanji;
+            if (sf && !ui.chars.empty() && osk::text::is_wide(*ui.chars.rbegin()))
+                for (const FontGlyph &g : font_glyphs(ui, *sf, true))
+                    if (osk::text::is_wide(g.code)) kanji[g.code] = g.g;
+            const bool wide = !kanji.empty();
+            if (wide && std::find(keep.begin(), keep.end(), 20) == keep.end()) keep.push_back(20), std::sort(keep.begin(), keep.end());
             Words sw;
             for (int px : keep) {
                 BakedFont bf;
-                if (!bake_font(ui, fonts[i], (float)px, bf)) continue;
+                if (!bake_font(ui, fonts[i], (float)px, bf, false, wide && px == 20)) continue;
                 Words g;
                 std::vector<std::pair<size_t, size_t>> cells;
                 u32 n = 0;
                 for (size_t k = 0; k < bf.glyphs.size(); k++) {
                     const OskHudGlyph &og = bf.glyphs[k];
-                    bool want = (og.code >= 32 && og.code <= 0xFF) || (og.code >= 0x2010 && og.code <= 0x2026);
+                    bool want = (og.code >= 32 && og.code <= 0xFF) || (og.code >= 0x2010 && og.code <= 0x2026) || ui.chars.count(og.code);
                     if (!want) continue;
                     g.u(og.code), g.f(og.advance_q4 / 16.f);
                     g.f((float)og.x_off), g.f((float)og.y_off), g.f((float)og.w), g.f((float)og.h);
@@ -393,6 +404,14 @@ struct SwfPak {
                 u32 go = raw(g.w.data(), g.w.size() * 4);
                 for (auto &cp : cells) {
                     if (!bf.glyphs[cp.second].w) continue;
+                    if (osk::text::is_wide(bf.glyphs[cp.second].code)) {
+                        const u32 code = bf.glyphs[cp.second].code;
+                        auto at = wide_cells.emplace(std::make_pair(kanji.at(code), code), glyph.size());
+                        if (!at.second) {
+                            glyph[at.first->second].also.push_back(go + (u32)cp.first);
+                            continue;
+                        }
+                    }
                     Cell c;
                     c.img = bf.bitmaps[cp.second];
                     c.patch = go + (u32)cp.first;
@@ -479,6 +498,7 @@ struct SwfPak {
                 patch(c.patch, uv, 16);
                 u32 idx = bpp == 1 ? (u32)pg : first_page + (u32)pg;  // glyph pages count from the first one
                 if (c.img_patch) patch(c.img_patch, &idx, 4);
+                for (u32 o : c.also) patch(o, uv, 16), patch(o + 16, &idx, 4);
             }
             if (bpp == 4) px = bc3_page(px, W, H);
             imgs.u((u32)W), imgs.u((u32)H), imgs.u(bpp == 1 ? 1 : 2), imgs.u(0);
@@ -535,12 +555,7 @@ struct SwfPak {
         u32 npages = (u32)im.w.size() / 4;
         pack(glyph, 512, 1, im, npages);
         for (auto &kv : ui.translate) {
-            std::string u8s;
-            for (unsigned char ch : kv.second) {
-                if (ch < 0x80) u8s += (char)ch;
-                else u8s += (char)(0xC0 | ch >> 6), u8s += (char)(0x80 | (ch & 0x3F));
-            }
-            tr.u(str(kv.first)), tr.u(str(u8s));
+            tr.u(str(kv.first)), tr.u(str(kv.second));
         }
         Words h;
         h.u(0x4657534Fu), h.u(3);

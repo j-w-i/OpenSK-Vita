@@ -1,6 +1,8 @@
 /* engine/hud: OSKU art view (see hud_view.h). */
 #include "hud/hud_view.h"
 
+#include <osk/utf8.h>
+
 #include <math.h>
 #include <string.h>
 
@@ -98,6 +100,16 @@ static const OskHudGlyph *glyph(const OskHudView *v, const OskHudFont *f, u32 co
     return NULL;
 }
 
+/* The glyph of `code` for text in `f`, `*k` its scale (kanji are baked at one size only: hud_art.c glyph_for). */
+static const OskHudGlyph *glyph_for(const OskHudView *v, const OskHudFont *f, u32 code, f32 *k) {
+    const OskHudGlyph *g = glyph(v, f, code);
+    *k = 1.f;
+    if (g || !osk_utf8_wide(code)) return g;
+    for (u32 i = 0; !g && i < v->hdr->font_count; i++)
+        if ((g = glyph(v, &v->fonts[i], code)) && v->fonts[i].size_px) *k = (f32)f->size_px / (f32)v->fonts[i].size_px;
+    return g;
+}
+
 static f32 kern(const OskHudView *v, const OskHudFont *f, u32 left, u32 right) {
     const OskHudKern *k = (const OskHudKern *)(v->base + v->hdr->kern_off);
     u32 fi = (u32)(f - v->fonts), lo = 0, hi = v->hdr->kern_count;
@@ -112,15 +124,21 @@ static f32 kern(const OskHudView *v, const OskHudFont *f, u32 left, u32 right) {
 }
 
 static f32 width_n(const OskHudView *v, const OskHudFont *f, const char *s, u32 n, f32 spacing, int kerning) {
-    f32 w = 0.f;
-    for (u32 i = 0; i < n && s[i]; i++) {
-        const OskHudGlyph *g = glyph(v, f, (unsigned char)s[i]);
+    f32 w = 0.f, k;
+    u32 prev = 0, c;
+    for (const char *e = s + strnlen(s, n); (c = osk_utf8_next(&s, e)); prev = c) {
+        const OskHudGlyph *g = glyph_for(v, f, c, &k);
         if (g) {
-            if (i && kerning) w += kern(v, f, (unsigned char)s[i - 1], (unsigned char)s[i]);
-            w += g->advance_q4 / 16.f + spacing;
+            if (prev && kerning) w += kern(v, f, prev, c);
+            w += g->advance_q4 / 16.f * k + spacing;
         }
     }
     return w;
+}
+
+int osk_hud_view_has(const OskHudView *v, u32 code) {
+    f32 k;
+    return v->hdr && v->hdr->font_count && glyph_for(v, v->fonts, code, &k) != NULL;
 }
 
 f32 osk_hud_view_text_width(const OskHudView *v, f32 px, const char *s) {
@@ -136,14 +154,16 @@ static void line(const OskHudView *v, OskHudList *o, const OskHudFont *f, f32 x,
     if (align == 2) pen = x + (w - tw) * 0.5f;
     pen = floorf(pen + 0.5f);
     f32 base = floorf(y + 1.5f + f->ascent + 0.5f);
-    for (u32 i = 0; i < n && s[i]; i++) {
-        const OskHudGlyph *g = glyph(v, f, (unsigned char)s[i]);
+    u32 prev = 0, c;
+    f32 k;
+    for (const char *e = s + strnlen(s, n); (c = osk_utf8_next(&s, e)); prev = c) {
+        const OskHudGlyph *g = glyph_for(v, f, c, &k);
         if (!g) continue;
-        if (i && kerning) pen += kern(v, f, (unsigned char)s[i - 1], (unsigned char)s[i]);
+        if (prev && kerning) pen += kern(v, f, prev, c);
         /* whole-pixel glyph origin: with fractional advances a bilinear sample crossed the glyph's atlas cell and drew
          * slivers of the neighbouring glyph (HARDWARE skills_screen: "TWO-HANDED", "ALTERATION") */
-        if (g->w) quad(v, o, f->image, floorf(pen + g->x_off + 0.5f), base + g->y_off, g->w, g->h, g->u, g->v, g->w, g->h, rgba);
-        pen += g->advance_q4 / 16.f + spacing;
+        if (g->w) quad(v, o, f->image, floorf(pen + g->x_off * k + 0.5f), base + g->y_off * k, g->w * k, g->h * k, g->u, g->v, g->w, g->h, rgba);
+        pen += g->advance_q4 / 16.f * k + spacing;
     }
 }
 
@@ -184,9 +204,11 @@ int osk_hud_view_anchor_font(const OskHudView *v, OskHudList *o, const char *anc
     while (*s) {
         u32 n = 0, cut = 0;
         while (s[n] && s[n] != '\n') {
-            if (s[n] == ' ') cut = n;
-            if (width_n(v, f, s, n + 1, spacing, kerning) > maxw && n) break;
-            n++;
+            const char *next = s + n;
+            const u32 c = osk_utf8_next(&next, s + n + 4), end = c ? (u32)(next - s) : (u32)strlen(s);
+            if (c == ' ' || (n && osk_utf8_breaks_before(c))) cut = n;
+            if (width_n(v, f, s, end, spacing, kerning) > maxw && n) break;
+            n = end;
         }
         if (s[n] && s[n] != '\n' && cut) n = cut;
         line(v, o, f, a->x, y, a->aux[0], (int)a->aux[3], col, s, n, spacing, kerning);

@@ -259,7 +259,7 @@ int run_slice(const Options &o) {
         return 1;
     }
     oska::BsaSet bsa;
-    if (!bsa.open_data_dir(o.data, {"Voices"}, &err, {"VoicesExtra"}, o.lang)) {
+    if (!bsa.open_data_dir(o.data, {"Voices"}, &err, {"Voices2", "VoicesExtra"}, o.lang)) {
         std::fprintf(stderr, "BSA: %s\n", err.c_str());
         return 1;
     }
@@ -410,7 +410,7 @@ int main(int argc, char **argv) {
 
     std::string err;
     oska::BsaSet bsa;
-    if (!bsa.open_data_dir(o.data, {"Sounds", "Voices"}, &err, {"VoicesExtra"}, o.lang)) {
+    if (!bsa.open_data_dir(o.data, {"Sounds", "Voices"}, &err, {"Voices2", "VoicesExtra"}, o.lang)) {
         std::fprintf(stderr, "BSA: %s\n", err.c_str());
         return 1;
     }

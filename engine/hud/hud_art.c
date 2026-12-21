@@ -17,6 +17,8 @@
  * kerning. Platform-free, no allocation. */
 #include <osk/hud.h>
 
+#include <osk/utf8.h>
+
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -139,6 +141,17 @@ static const OskHudGlyph *glyph(const OskHudFont *f, u32 code) {
     return NULL;
 }
 
+/* The glyph of `code` for text in `f`. The thousands of kanji are baked at one size only: `*k` scales the glyph found
+ * in another font to this one's size. */
+static const OskHudGlyph *glyph_for(const OskHudFont *f, u32 code, f32 *k) {
+    const OskHudGlyph *g = glyph(f, code);
+    *k = 1.f;
+    if (g || !osk_utf8_wide(code)) return g;
+    for (u32 i = 0; !g && i < A.hdr->font_count; i++)
+        if ((g = glyph(&A.fonts[i], code)) && A.fonts[i].size_px) *k = (f32)f->size_px / (f32)A.fonts[i].size_px;
+    return g;
+}
+
 /* Kerning between `l` and `r` in font `f` (screen px), 0 when none. */
 static f32 kerning(const OskHudFont *f, u32 l, u32 r) {
     if (!A.kern) return 0.f;
@@ -194,28 +207,27 @@ typedef struct TextStyle {
 } TextStyle;
 
 static f32 run_width(const TextStyle *ts, const char *s, u32 n) {
-    f32 w = 0.f;
-    u32 prev = 0;
-    for (u32 i = 0; i < n && s[i]; i++) {
-        u32 c = (unsigned char)s[i];
-        const OskHudGlyph *g = glyph(ts->f, c);
+    f32 w = 0.f, k;
+    u32 prev = 0, c;
+    for (const char *e = s + strnlen(s, n); (c = osk_utf8_next(&s, e));) {
+        const OskHudGlyph *g = glyph_for(ts->f, c, &k);
         if (!g) continue;
         if (prev && ts->kern) w += kerning(ts->f, prev, c);
-        w += g->advance_q4 / 16.f + ts->spacing;
+        w += g->advance_q4 / 16.f * k + ts->spacing;
         prev = c;
     }
     return w;
 }
 
 static void run_draw(OskHudList *o, const TextStyle *ts, f32 pen, f32 base, u32 rgba, const char *s, u32 n) {
-    u32 prev = 0;
-    for (u32 i = 0; i < n && s[i]; i++) {
-        u32 c = (unsigned char)s[i];
-        const OskHudGlyph *g = glyph(ts->f, c);
+    u32 prev = 0, c;
+    f32 k;
+    for (const char *e = s + strnlen(s, n); (c = osk_utf8_next(&s, e));) {
+        const OskHudGlyph *g = glyph_for(ts->f, c, &k);
         if (!g) continue;
         if (prev && ts->kern) pen += kerning(ts->f, prev, c);
-        if (g->w) quad(o, ts->f->image, floorf(pen + 0.5f) + g->x_off, base + g->y_off, g->w, g->h, g->u, g->v, g->w, g->h, rgba);
-        pen += g->advance_q4 / 16.f + ts->spacing;
+        if (g->w) quad(o, ts->f->image, floorf(pen + 0.5f) + g->x_off * k, base + g->y_off * k, g->w * k, g->h * k, g->u, g->v, g->w, g->h, rgba);
+        pen += g->advance_q4 / 16.f * k + ts->spacing;
         prev = c;
     }
 }
@@ -230,15 +242,15 @@ static void run_shadow(OskHudList *o, const TextStyle *ts, f32 pen, f32 base, u3
     if (o->quad_count + 3u * n > OSK_HUD_MAX_QUADS) return; /* no room for the run and its shadow: the text first */
     for (int i = -1; i <= 1; i += 2) {
         const f32 ox = dx + b * (f32)i, oy = dy + b * (f32)i;
-        u32 prev = 0;
-        f32 p = pen; /* the text's own pen (run_draw), each glyph moved by the offset */
-        for (u32 j = 0; j < n && s[j]; j++) {
-            u32 c = (unsigned char)s[j];
-            const OskHudGlyph *g = glyph(ts->f, c);
+        u32 prev = 0, c;
+        f32 p = pen, k; /* the text's own pen (run_draw), each glyph moved by the offset */
+        const char *t = s;
+        for (const char *e = s + strnlen(s, n); (c = osk_utf8_next(&t, e));) {
+            const OskHudGlyph *g = glyph_for(ts->f, c, &k);
             if (!g) continue;
             if (prev && ts->kern) p += kerning(ts->f, prev, c);
-            if (g->w) quad(o, ts->f->image, floorf(p + 0.5f) + ox + g->x_off, base + oy + g->y_off, g->w, g->h, g->u, g->v, g->w, g->h, col);
-            p += g->advance_q4 / 16.f + ts->spacing;
+            if (g->w) quad(o, ts->f->image, floorf(p + 0.5f) + ox + g->x_off * k, base + oy + g->y_off * k, g->w * k, g->h * k, g->u, g->v, g->w, g->h, col);
+            p += g->advance_q4 / 16.f * k + ts->spacing;
             prev = c;
         }
     }
@@ -313,16 +325,18 @@ static u32 wrap_lines(const TextStyle *ts, f32 maxw, const char *s, const char *
         u32 n = 0, cut = 0, prev = 0;
         f32 w = 0.f; /* run_width(s, n + 1), accumulated (linear in the line length) */
         while (s[n] && s[n] != '\n') {
-            if (s[n] == ' ') cut = n;
-            u32 c = (unsigned char)s[n];
-            const OskHudGlyph *g = glyph(ts->f, c);
+            const char *next = s + n;
+            const u32 c = osk_utf8_next(&next, s + n + 4);
+            if (c == ' ' || (n && osk_utf8_breaks_before(c))) cut = n;
+            f32 k;
+            const OskHudGlyph *g = glyph_for(ts->f, c, &k);
             if (g) {
                 if (prev && ts->kern) w += kerning(ts->f, prev, c);
-                w += g->advance_q4 / 16.f + ts->spacing;
+                w += g->advance_q4 / 16.f * k + ts->spacing;
                 prev = c;
             }
             if (n && w > maxw) break;
-            n++;
+            n = c ? (u32)(next - s) : n + (u32)strlen(s + n);
         }
         if (s[n] && s[n] != '\n' && cut) n = cut;
         start[lines] = s;
@@ -388,21 +402,24 @@ static f32 letter_alpha(f32 f) {
     return 1.f - (f - 49.f) / 15.f;
 }
 
-static f32 title_frames(const char *t) { return t[0] ? (f32)strlen(t) - 1.f + LETTER_FRAMES : 0.f; }
+static f32 title_frames(const char *t) {
+    u32 n = 0;
+    for (const char *e = t + strlen(t); osk_utf8_next(&t, e);) n++;
+    return n ? (f32)n - 1.f + LETTER_FRAMES : 0.f;
+}
 
 static void note_title(OskHudList *o, const char *title, f32 frame) {
     const OskHudSprite *L = sprite("text_quest_letter");
     const OskHudFont *f = L ? font(MEDIUM, L->aux[2]) : NULL;
     if (!f) return;
     const f32 sc = stage_scale();
-    char up[OSK_HUD_TEXT_LEN * 2];
-    u32 n = 0;
-    for (; title[n] && n < sizeof up - 1; n++) up[n] = (char)(title[n] >= 'a' && title[n] <= 'z' ? title[n] - 32 : title[n]);
-    up[n] = 0;
-    f32 w[OSK_HUD_TEXT_LEN * 2], total = 0.f;
+    u32 up[OSK_HUD_TEXT_LEN * 2];
+    u32 n = 0, c;
+    for (const char *e = title + strlen(title); n < OSK_HUD_TEXT_LEN * 2 && (c = osk_utf8_next(&title, e));) up[n++] = osk_utf8_upper(c);
+    f32 w[OSK_HUD_TEXT_LEN * 2], total = 0.f, s;
     for (u32 k = 0; k < n; k++) {
-        const OskHudGlyph *g = glyph(f, (unsigned char)up[k]);
-        f32 adv = g && f->size_px > 0.f ? g->advance_q4 / 16.f * 55.f / f->size_px : 0.f; /* at the field's 55 px */
+        const OskHudGlyph *g = glyph_for(f, up[k], &s);
+        f32 adv = g && f->size_px > 0.f ? g->advance_q4 / 16.f * s * 55.f / f->size_px : 0.f; /* at the field's 55 px */
         w[k] = (up[k] == ' ' || adv <= 0.f) ? 15.f : adv - 5.f;
         total += w[k];
     }
@@ -411,7 +428,8 @@ static void note_title(OskHudList *o, const char *title, f32 frame) {
         if (k) cx += 0.5f * (w[k - 1] + w[k]);
         f32 a = letter_alpha(frame - (f32)k);
         if (a <= 0.f || up[k] == ' ') continue;
-        char one[2] = {up[k], 0};
+        char one[5] = {0};
+        osk_utf8_put(one, up[k]);
         text_box(o, MEDIUM, L->aux[2], L->x + (cx + 23.f) * sc, L->y, L->aux[0], 2, alpha_mul(0xFFFFFFFFu, a), one);
     }
 }
