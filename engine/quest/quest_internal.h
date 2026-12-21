@@ -105,6 +105,7 @@ enum { OSK_QX_FLAGS = 0 /* OSK_QAS_* */, OSK_QX_SCALE, OSK_QX_LANDING, OSK_QX_EX
        OSK_QX_FLY_EX, OSK_QX_KEEP_OFFSET, OSK_QX_CRITICAL, OSK_QX_ALPHA /* f32 1 + Actor.SetAlpha, unset: opaque */,
        OSK_QX_LEVEL_MOD /* PlaceActorAtMe's level modifier + 1 */,
        OSK_QX_MET /* the level it was met at | the hour << 8 (quest_level.c) */,
+       OSK_QX_PILE /* AttachAshPile: of an actor its pile, of a pile its actor */,
        /* ref 0 */
        OSK_QX_LAST_HORSE = 64, OSK_QX_CHARGEN, OSK_QX_GAMEFLAGS /* OSK_QG_* */, OSK_QX_PERK_POINTS, OSK_QX_CAMERA_TARGET };
 enum { OSK_QG_GOD = 1u, OSK_QG_NO_FAST_TRAVEL = 2u, OSK_QG_BEAST = 4u, OSK_QG_NO_REPORT = 8u, OSK_QG_LANDING = 16u };

@@ -78,7 +78,7 @@ OPTIONAL_STAGES = ["pvs"]
 #   env v2 (skyfx.osk: the weathers' sky models, auroras and Sovngarde's sky, and the rain / snow textures).
 #   collision v5 / doors v5 / physics v5 (convex shapes: a hull of n points has at most 2n - 4 triangles; an altar had 12,444).
 STAGE_FORMAT = {"env": 2, "records": 10, "scripts": 3, "doors": 5, "questai": 5, "actors": 7, "player": 4, "meshes": 4, "world": 3,
-                "world2": 3, "lodblk": 2, "anims": 4, "collision": 5, "effects": 4, "ui": 3, "audio": 4, "voices": 3,
+                "world2": 3, "lodblk": 2, "anims": 4, "collision": 5, "effects": 5, "ui": 3, "audio": 4, "voices": 3,
                 "occmesh": 2, "physics": 5}
 
 
@@ -678,7 +678,7 @@ class Converter:
               "effects/impacteffects/bloodsprayimpact01.nif", "effects/impacteffects/bloodsprayalduinimpact.nif",
               "effects/impacteffects/bloodspraylargeimpact01.nif", "effects/bloodspraydecap01.nif"]
         self.run(self.t("osk-particles"), "--data", D, "--out", self.o("particles.osk.tmp"), "--magic-art",
-                 S + "/magic_models.txt", *[a for m in fx for a in ("--mesh", m)])
+                 S + "/magic_models.txt", "--placed", S + "/placed_models.txt", S + "/placed.osk", *[a for m in fx for a in ("--mesh", m)])
         self.publish("particles.osk")
         if not os.path.isfile(self.o("particles_textures_needed.txt")):
             self.echo("osk-particles wrote no texture list")
@@ -687,11 +687,17 @@ class Converter:
                  "--out", self.o("particles_tex.osk.tmp"), *self.th)
         self.publish("particles_tex.osk")
         # the mesh parts of those models (glow cones, fireball cores, hand glows) and the textures no other pak has
-        self.write_lines(S + "/magicfx.txt", self.read_lines(S + "/magic_models.txt") + ["meshes/" + m for m in fx])
+        # ... and of what scripts place (critters, trophies, ash piles, their explosions) as far as no cell has it
         M = S + "/magicfx"
         os.makedirs(M, exist_ok=True)
+        with open(M + "/placed_new.raw", "wb") as f:
+            self.run(sys.executable, "-I", "-X", "utf8", ROOT + "/scripts/pak_missing.py", S + "/placed_models.txt",
+                     self.o("meshes.osk"), stdout=f)
+        art = self.read_lines(S + "/magic_models.txt") + ["meshes/" + m for m in fx]
+        self.write_lines(S + "/magicfx.txt", art + sorted(set(self.read_lines(M + "/placed_new.raw")) - set(art)))
         self.run(self.t("osk-mesh"), "--outdir", M, "--data", D, "--list", S + "/magicfx.txt", "--out",
-                 self.o("magicfx.osk.tmp"), *self.th)
+                 M + "/magicfx.osk", *self.th)
+        merge_paks(self.o("magicfx.osk.tmp"), [M + "/magicfx.osk", S + "/placed.osk"])
         with open(M + "/tex_new.raw", "wb") as f:
             self.run(sys.executable, "-I", "-X", "utf8", ROOT + "/scripts/pak_missing.py", M + "/textures_referenced.txt",
                      self.o("textures.osk"), self.o("particles_tex.osk"), stdout=f)

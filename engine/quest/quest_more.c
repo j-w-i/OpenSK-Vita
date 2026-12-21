@@ -125,6 +125,7 @@ static void place(OskQuestSys *qs, u32 ref, const f32 pos[3], const f32 rot[3], 
     if (!rot && !(r->flags & RS_MOVED)) osk_q_ref_loc(qs, ref, NULL, r->rot, NULL, NULL);
     memcpy(r->pos, pos, 12);
     if (rot) memcpy(r->rot, rot, 12);
+    if (r->world != world || r->cell != cell || !(r->flags & RS_MOVED)) osk_q_bump_enable_gen(qs); /* it may leave the place it stood in */
     r->world = world;
     r->cell = cell;
     r->flags = RS_PLACE_NEXT(r->flags | RS_MOVED);
@@ -1522,13 +1523,22 @@ static int a_alpha(OskScriptCall *c, void *u) {
 }
 static int a_critical(OskScriptCall *c, void *u) {
     const u32 s = (u32)ai(c, 0, 0);
+    if (s > 4u) return done(c); /* (none, goo start / end, disintegrate start / end: there are no others) */
     osk_q_x_set(QS(u), self_of(QS(u), c), OSK_QX_CRITICAL, s);
     return plain(c, u, OSK_QDO_CRITICAL_STAGE, s);
 }
+#define ASH_PILE_DEFAULT 0x1Bu /* DefaultAshPile1 */
 static int a_ash_pile(OskScriptCall *c, void *u) {
-    osk_quest_set_actor_state(QS(u), self_of(QS(u), c), OSK_QAS_ASH_PILE, 1);
-    return plain(c, u, OSK_QDO_ASH_PILE, arg_of(QS(u), c, 0));
+    OskQuestSys *qs = QS(u);
+    const u32 a = self_of(qs, c), base = arg_of(qs, c, 0), old = a ? osk_q_x(qs, a, OSK_QX_PILE) : 0;
+    if (!a || old) return done(c);
+    osk_quest_set_actor_state(qs, a, OSK_QAS_ASH_PILE, 1);
+    const u32 pile = osk_q_place(qs, base ? base : ASH_PILE_DEFAULT, a); /* a levelled list: what it gives */
+    RefState *r = pile ? osk_q_ref(qs, pile, 0) : NULL;
+    if (r) r->rot[0] = r->rot[1] = 0.f, osk_q_x_set(qs, a, OSK_QX_PILE, pile), osk_q_x_set(qs, pile, OSK_QX_PILE, a);
+    return plain(c, u, OSK_QDO_ASH_PILE, pile);
 }
+u32 osk_quest_ash_pile(const OskQuestSys *qs, u32 ref) { return qs && ref ? osk_q_x(qs, ref, OSK_QX_PILE) : 0; }
 static int a_dispel(OskScriptCall *c, void *u, u32 spell) {
     OskQuestSys *qs = QS(u);
     const u32 a = self_of(qs, c);

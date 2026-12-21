@@ -7193,6 +7193,7 @@ static int app_ref_state(void *user, u32 form) { /* W2 + Q3: script enable state
     (void)user;
     if (osk_witems_is_gone(form)) return 1; /* I1: picked-up items stay gone (a picked plant stands) */
     const OskQuestSys *qs = osk_quest_app_sys();
+    if (qs && osk_quest_ref_elsewhere(qs, form)) return 1; /* a script took it to another place */
     return qs ? osk_quest_ref_enable_state(qs, form) : -1;
 }
 static int app_thing_gone(u32 ref) {
@@ -9345,6 +9346,7 @@ static WactiCellCache *wacti_cell_get(const OskWorldCell *c, const OskQuestSys *
     return e;
 }
 
+static u32 spl_activators(const f32 pos[3], f32 radius, OskQuestWorldActi *out, u32 n, u32 cap); /* app_script_placed.inc.h */
 static u32 q3_world_acti(void *user, u32 world, u32 cell, const f32 pos[3], f32 radius, OskQuestWorldActi *out, u32 cap) {
     (void)user;
     (void)world;
@@ -9394,7 +9396,7 @@ static u32 q3_world_acti(void *user, u32 world, u32 cell, const f32 pos[3], f32 
             if (rf->flags & OSK_REFF_SPHERE_ESTIMATED) out[at].sphere[3] = 0.f;
         }
     }
-    return n;
+    return spl_activators(pos, radius, out, n, cap);
 }
 
 /* Friendly/owned horse check for riding activation (HorseRace 0x000131FD, non-tethered, non-hostile). */
@@ -9949,10 +9951,12 @@ static void prop_anims_reset(void) {
     memset(s_touch, 0, sizeof s_touch);
 }
 
+static void spl_reset(void);
 static void script_state_reset(void) { /* a new game or a loaded one: nothing waits for an answer any more */
     prop_anims_reset();
     wprops_reset();
     sfx_reset();
+    spl_reset();
     memset(s_motion, 0, sizeof s_motion);
     memset(s_bumped, 0, sizeof s_bumped);
     memset(s_moves, 0, sizeof s_moves);
@@ -11430,6 +11434,7 @@ static void items_shutdown(void) {
 }
 
 /* Activation target for this frame (none while a door is targeted, in transitions, free camera, dialogue, dead). */
+static void spl_pick(const f32 eye[3], const f32 dir[3], f32 reach, f32 wall, OskWorldItemTarget *out);
 static void items_target(const OskFrameView *v) {
     memset(&IT.target, 0, sizeof IT.target);
     IT.corpse_ref = IT.corpse_npc = 0;
@@ -11442,6 +11447,7 @@ static void items_target(const OskFrameView *v) {
     OskRayHit hit;
     f32 occluder = osk_collision_raycast(A.col, eye, fwd, reach + 64.f, &hit) ? hit.distance : 1e9f;
     osk_witems_pick(eye, fwd, reach, occluder, &IT.target);
+    spl_pick(eye, fwd, reach, occluder, &IT.target);
     if (IT.target.ref && parent_only(IT.target.ref)) memset(&IT.target, 0, sizeof IT.target);
     if (IT.target.type == OSK_WTARGET_ITEM || IT.target.type == OSK_WTARGET_CONTAINER || (IT.target.type == OSK_WTARGET_USE && IT.target.kind != OSK_WUSE_BENCH))
         IT.target.owned = (u8)is_owned(IT.target.ref, IT.target.cell);
@@ -11463,7 +11469,9 @@ static void items_target_name(const OskWorldItemTarget *t, char *out, u32 cap) {
     if (t->type == OSK_WTARGET_CONTAINER) osk_items_container_info(t->base, out, cap, NULL);
     else if (t->type == OSK_WTARGET_USE) form_name(t->base, out, cap);
     else if (t->type == OSK_WTARGET_CORPSE) {
-        if (!app_person_name(t->ref, t->base, out, cap)) snprintf(out, cap, "Body");
+        const u32 pile = osk_quest_ash_pile(osk_quest_app_sys(), t->ref);
+        if (pile) form_name(osk_quest_dynamic_base(osk_quest_app_sys(), pile), out, cap);
+        if (!out[0] && !app_person_name(t->ref, t->base, out, cap)) snprintf(out, cap, "Body");
     } else {
         OskItemInfo it;
         osk_items_get(t->base, &it);
@@ -11659,6 +11667,7 @@ static int items_emit(OskDrawList *out, OskGpuMesh g, const OskResSubmeshInfo *s
     return 1;
 }
 
+#include "app/app_script_placed.inc.h"
 /* Dropped piles: the item's world model at the pile position (meshes from the mounted paks, residency managed). */
 static void items_draws(OskAppFrame *F, u32 world, u32 cell) {
     for (u32 i = 0; i < OSK_WITEMS_DROPPED_MAX; i++) {
@@ -11913,6 +11922,7 @@ static const OskInput *items_frame(OskAppFrame *F, const OskInput *in, f32 dt) {
         act_us = (u32)(osk_time_us() - ta);
     }
     items_draws(F, world, cell);
+    spl_frame(F, world, cell);
     OSK_ZONE_END();
     IT.info.frame_us = (u32)(osk_time_us() - t0);
     if (IT.info.frame_us > IT.info.max_frame_us) IT.info.max_frame_us = IT.info.frame_us;

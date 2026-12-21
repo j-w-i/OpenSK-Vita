@@ -1948,7 +1948,18 @@ static void town_things(void) {
     const u32 pup = N("objectreference", "placeactoratme", CHAIR, O(NPC_WOLF), I(4), O(0)).v.u;
     EXPECT(pup && N0u("objectreference", "getbaseobject", pup) == NPC_WOLF && !N0b("actor", "isdead", pup));
     EXPECT(!N0b("objectreference", "isdeleted", made));
+    { /* what the game has to draw because no cell holds it: made and enabled, of this cell, no people */
+        OskQuestThing th[8];
+        const f32 at[3] = {0.f, 200.f, 50.f};
+        const u32 n = osk_quest_dynamic_things(W.qs, at, 0, CELL, 4000.f, th, 8);
+        int saw = 0;
+        for (u32 i = 0; i < n; i++) saw |= th[i].ref == made ? 1 : th[i].ref == hidden ? 2 : th[i].ref == pup ? 4 : 0;
+        EXPECT(saw == 1 && osk_quest_dynamic_thing(W.qs, made, 0, CELL, th) && th[0].base == B_GEM && th[0].pos[1] == 200.f && th[0].scale == 1.f);
+        EXPECT(!osk_quest_dynamic_thing(W.qs, made, 0, CELL + 1, th) && !osk_quest_dynamic_thing(W.qs, GEM, 0, CELL, th));
+        EXPECT(!osk_quest_ref_elsewhere(W.qs, made) && !osk_quest_ref_elsewhere(W.qs, CHAIR));
+    }
     N("objectreference", "disable", made, B(0)), CALL0("objectreference", "delete", made);
+    { OskQuestThing th; EXPECT(!osk_quest_dynamic_thing(W.qs, made, 0, CELL, &th)); }
     tick(0.2f);
     EXPECT(N0b("objectreference", "isdeleted", made) && N0b("objectreference", "isdisabled", made) && !N0b("objectreference", "isdeleted", hidden));
     /* locks */
@@ -3469,7 +3480,11 @@ static void town_actors2(void) {
     CALL0("actor", "clearextraarrows", ANNA);
     EXPECT(told(OSK_QDO_CLEAR_ARROWS, ANNA, 0, 0));
     N("actor", "attachashpile", WOLF, O(BASE_CRATE));
-    EXPECT(told(OSK_QDO_ASH_PILE, WOLF, BASE_CRATE, 0) && osk_quest_actor_state(W.qs, WOLF) & OSK_QAS_ASH_PILE);
+    const u32 pile = osk_quest_ash_pile(W.qs, WOLF); /* a thing of its own, where the body lay; each knows the other */
+    EXPECT(pile && told(OSK_QDO_ASH_PILE, WOLF, pile, 0) && osk_quest_actor_state(W.qs, WOLF) & OSK_QAS_ASH_PILE);
+    EXPECT(N0u("objectreference", "getbaseobject", pile) == BASE_CRATE && osk_quest_ash_pile(W.qs, pile) == WOLF && N0f("objectreference", "getpositionx", pile) == N0f("objectreference", "getpositionx", WOLF));
+    N("actor", "attachashpile", WOLF, O(BASE_CRATE)); /* one body, one pile */
+    EXPECT(osk_quest_ash_pile(W.qs, WOLF) == pile);
     /* bites */
     EXPECT(is(226 /* GetVampireFeed */, 0, 0, ANNA, 0.f) && is(227 /* GetCannibal */, 0, 0, ANNA, 0.f) && is(313 /* GetPairedAnimation */, 0, 0, ANNA, 0.f));
     N("actor", "startvampirefeed", ANNA, O(BORIS));

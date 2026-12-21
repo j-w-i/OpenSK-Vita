@@ -450,6 +450,7 @@ static void move_ref(OskQuestSys *qs, u32 ref, u32 target, const f32 off[3], int
     if (!r) return;
     f32 old_rot[3];
     if (!osk_q_ref_loc(qs, ref, NULL, old_rot, NULL, NULL)) memset(old_rot, 0, 12);
+    if (r->world != w || r->cell != cl || !(r->flags & RS_MOVED)) osk_q_bump_enable_gen(qs); /* it may leave the place it stood in */
     r->flags |= RS_MOVED;
     memcpy(r->pos, p, 12);
     memcpy(r->rot, match_rot ? rot : old_rot, 12);
@@ -470,6 +471,7 @@ static int r_move_to_editor(OskScriptCall *c, void *u) {
     RefState *r = osk_q_ref(qs, ref, 0);
     if (r) {
         const int was_loaded = osk_q_ref_loaded(qs, ref);
+        osk_q_bump_enable_gen(qs);
         r->flags = RS_PLACE_NEXT(r->flags & ~RS_MOVED); /* (as Reset: the game puts him back) */
         osk_q_cell_crossed(qs, ref, was_loaded);
     }

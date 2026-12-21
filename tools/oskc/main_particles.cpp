@@ -15,6 +15,7 @@
 #include "esm_reader.h"
 #include "nif.h"
 #include "particles_build.h"
+#include "placed_models.h"
 #include "util.h"
 
 #include "common/pak_writer.h"
@@ -63,6 +64,7 @@ int main(int argc, char **argv) {
     std::string menu_list; // only these models, for the menus (menu_particles.osk)
     std::vector<std::string> extra_meshes;
     std::string magic_out; // --magic-art LIST: every magic effect's art models (issue #4), written to LIST for osk-mesh
+    std::string placed_out, placed_pak; // --placed LIST PAK: what scripts place: its models, and the table of them (placed_models.h)
     std::set<std::string> magic_art; // ... the ones that came from it (many are meshes only: no warning)
     for (int i = 1; i < argc; i++) {
         const std::string a = argv[i];
@@ -74,11 +76,12 @@ int main(int argc, char **argv) {
         else if (a == "--menu" && i + 1 < argc) menu_list = argv[++i];
         else if (a == "--keep-event-fx") keep_event_fx = true;
         else if (a == "--magic-art" && i + 1 < argc) magic_out = argv[++i];
+        else if (a == "--placed" && i + 2 < argc) placed_out = argv[++i], placed_pak = argv[++i];
         else {
             std::fprintf(stderr,
                          "usage: osk-particles --data <Skyrim Data dir> [--out particles.osk] [--plugins a,b] [--mesh m.nif]...\n"
                          "                     [--only-meshes list.txt] [--keep-event-fx] [--menu list.txt]\n"
-                         "                     [--magic-art models_out.txt]\n");
+                         "                     [--magic-art models_out.txt] [--placed models_out.txt table_out.osk]\n");
             return a == "-h" || a == "--help" ? 0 : 2;
         }
     }
@@ -317,6 +320,23 @@ int main(int argc, char **argv) {
         magic_art = art;
         std::fclose(f);
         std::printf("osk-particles: %zu magic effect models -> %s\n", art.size(), magic_out.c_str());
+    }
+    if (!placed_out.empty()) {
+        const PlacedModels pm = placed_models(lo);
+        std::string list;
+        for (const std::string &m : pm.models) {
+            list += m + "\n";
+            extra_meshes.push_back(m);
+            magic_art.insert(m);
+        }
+        write_text(placed_out, list);
+        PakWriter pw;
+        if (!pw.open(placed_pak) || !pw.add(pm.key, OSK_ASSET_RECORDS, pm.table.data(), pm.table.size(), "PLCM") || !pw.finish()) {
+            std::fprintf(stderr, "error: cannot write %s\n", placed_pak.c_str());
+            return 1;
+        }
+        std::printf("osk-particles: scripts place %zu bases, %zu models -> %s (%zu VMAD not read)\n", pm.bases, pm.models.size(),
+                    placed_out.c_str(), pm.bad_vmad);
     }
     keep_event_fx = true; // --mesh is explicit (magic FX, tests): never filtered
     for (std::string m : extra_meshes) {
