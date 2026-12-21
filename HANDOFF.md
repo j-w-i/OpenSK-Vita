@@ -1246,3 +1246,39 @@ If the session dies: each agent's worktree branch holds its commits (`git worktr
       don't take point lights (Skyrim's PLight term).
     - Tests: ctest --preset host as on main (test_ingame_2_riverwood 7, test_ingame_3_whiterun 12, quest_50_full; test_bleak_falls_live
       flaky). check_no_gl OK, test_suite --visual-host PASS.
+
+  - NPC mages and staves (branch t3/npc-magic, 2026-12-21; HOST + HARDWARE). Contracts: docs/magic/README.md "NPC casters
+    and staves". Ground truth: Skyrim.esm (NPC_ SPLO, LVSP, CSTY, CLAS, WEAP EAMT, ENCH ENIT), TESV.exe's fCombatMagic* /
+    fCombatCast* / fCombatOptimalRange* defaults, the cast clips' SpellFire events.
+    - NPCs cast: spell list + template + race, leveled lists at the NPC's level, the staff in hand. The combat style picks
+      attacks, streams, wards, heals, armour, cloaks and summons. The spell leaves on the clip's SpellFire event (aimed 0.167,
+      self 0.367, staff 0.341 s) through engine/magic, like the player's: projectiles hit the player's capsule and other
+      NPCs. NPC cost base x 0.5 x (1 - sqrt(skill x 0.005)), no cast without the magicka. Casters keep to the spell's
+      optimal range and walk back from a closer enemy.
+    - The player's spell leaves on the same SpellFire event, not on the button's release.
+    - Staves (player and NPCs) cast the ENCH from the staff's charge (WEAP EAMT, StaffFrostbite 500), never magicka and
+      never a swing. The cost per cast is the ENIT cost scaled by osk_ench_charge_drain. Enchanted weapons now hold their
+      EAMT charge too; quest_app reads FSUB EAMT into a small table at boot.
+    - Fixed on the way: a burning tick from an NPC's spell counted as the player's (townspeople turned on the player);
+      CSTY / CLAS were only opened with people on, so ingame tests had unstyled NPCs; a loaded summon lost its owner.
+    - Console `placeatme FORM [N]`; routes take `console T LINE` (bench/routes/README.md).
+      bench/routes_magic/plains_mages.route puts four warlocks (00045C69) on the player.
+    - HOST: ctest -L fast all pass; tests/ingame_mages.cpp (scenario 5) all pass: a warlock hits the player from 900 units
+      and keeps away, no cast at 0 magicka, heal 43 -> 64, ward up, a bandit hurt 35 -> 10, StaffFrostbite charge 500 -> 471
+      and the bandit 35 -> 30 with magicka unchanged. plains_mages on osk-sim: 23 casts, 16-19 spell hits, CPU mean
+      0.45-0.53 ms, p95 0.67-0.75 ms. Scenarios 2 and 3 fail 7 and 12 checks, the same as on the base commit.
+    - HARDWARE: HARDWARE (build 678d824a, run engine_20261221_2255_678d824a_npc_magic_mages2; plains_mages with and
+      without the four warlocks, 30 s each, the empty one first because placed warlocks outlive their route): the four
+      cast Oakflesh, Firebolt and Flames at the player (12 casts, 8 Firebolts, 8 hits in the route's first 16 s of
+      fighting). The frame stays locked: 16.68 ms mean both ways, 0 hitches, frames over 17.5 ms 3 -> 5, no missed flips
+      in the window. CPU mean 6.53 -> 8.79 ms, p95 8.11 -> 10.62: actors +1.22 ms (four more bodies' AI and animation),
+      gfx submit +1.00 ms (draws 252 -> 333, triangles 122k -> 161k), combat including the NPC magic +0.29 ms (p95 0.64 ->
+      1.35). The warlock base 00045C69 has no stored face (Skyrim makes it at run time), so it is shown with another
+      Imperial's look, the existing fallback.
+    - Open:
+      - The player has no staff clips; the spell-hand clips are used.
+      - Back-off has no navmesh and no backward-walk clips: on rough ground casters are often cornered and stand
+        (the 2 s cornered hold is [ASSUMED]).
+      - The optimal range uses fCombatOptimalRangeMid (1280); the score that blends Short / Mid / Long is not known.
+      - NPCs don't cast bound weapons or light, and don't look for corpses to reanimate.
+      - The FSUB EAMT read at boot goes through about 2 MB once.
