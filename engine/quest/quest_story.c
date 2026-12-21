@@ -17,6 +17,7 @@
 
 #include <osk/actor_values.h>
 
+#include <stdlib.h>
 #include <string.h>
 
 static const OskRecTableHeader *hdr(const void *t) { return (const OskRecTableHeader *)t; }
@@ -32,8 +33,11 @@ static SmView view(const OskQuestSys *qs) {
     return v;
 }
 
-/* Node index: for every row its first child and its next sibling (rows, -1 none). The walk read the whole table once
- * per child before (571 nodes). Built once; when two rows name the same parent + previous sibling the lower row wins. */
+/* Node index: for every row its first child and its next sibling (rows, -1 none). Several nodes can name the same previous
+ * sibling, or none (eight of the dungeons'): the game puts each right after the one it names (which comes in first), in
+ * front when it names none, and last when that one is under another parent. One of each was kept before, and 71 of the 571
+ * nodes, with 47 of the 50 dungeons' quests, five of the nine bounties and the assaults, never got an event. The records are
+ * in the file newest first, so the rows (by form id) are taken from the last. */
 size_t osk_q_story_index_size(const OskQuestTables *t) {
     return t->smnd ? (((size_t)hdr(t->smnd)->count * 2u * sizeof(s16)) + 15u) & ~(size_t)15u : 0;
 }
@@ -52,13 +56,28 @@ void osk_q_story_index(OskQuestSys *qs, s16 *mem) {
     qs->sm_next = mem + v.n;
     qs->sm_quest_start = 0;
     for (u32 i = 0; i < v.n; i++) qs->sm_quest_start |= v.rows[i].type == OSK_SM_EVENT && v.rows[i].event == OSK_FOURCC('Q', 'S', 'T', 'R');
-    for (u32 i = 0; i < 2 * v.n; i++) mem[i] = -1;
+    enum { NOT_YET = -2 };
+    for (u32 i = 0; i < v.n; i++) qs->sm_first[i] = -1, qs->sm_next[i] = NOT_YET;
     for (u32 i = v.n; i-- > 0;) {
-        const OskRecSmnd *r = &v.rows[i];
-        int k = row_of(&v, r->prev ? r->prev : r->parent);
-        if (k < 0) continue;
-        if (!r->prev) qs->sm_first[k] = (s16)i;
-        else if (v.rows[k].parent == r->parent) qs->sm_next[k] = (s16)i;
+        while (qs->sm_next[i] == NOT_YET) {
+            int c = (int)i, k = -1;
+            for (u32 steps = 0; steps < v.n; steps++) { /* the one it names first */
+                k = v.rows[c].prev ? row_of(&v, v.rows[c].prev) : -1;
+                if (k < 0 || qs->sm_next[k] != NOT_YET) break;
+                c = k;
+            }
+            const int up = row_of(&v, v.rows[c].parent);
+            if (up < 0) { qs->sm_next[c] = -1; continue; }
+            if (!v.rows[c].prev) qs->sm_next[c] = qs->sm_first[up], qs->sm_first[up] = (s16)c;
+            else if (k >= 0 && qs->sm_next[k] != NOT_YET && v.rows[k].parent == v.rows[c].parent) qs->sm_next[c] = qs->sm_next[k], qs->sm_next[k] = (s16)c;
+            else {
+                int last = qs->sm_first[up];
+                while (last >= 0 && qs->sm_next[last] >= 0) last = qs->sm_next[last];
+                qs->sm_next[c] = -1;
+                if (last < 0) qs->sm_first[up] = (s16)c;
+                else qs->sm_next[last] = (s16)c;
+            }
+        }
     }
 }
 
@@ -89,6 +108,11 @@ static void quest_started(OskQuestSys *qs, SmWalk *w, u32 quest) {
     OSK_LOGI("quest: story event %c%c%c%c started %s", (char)w->ev.type, (char)(w->ev.type >> 8),
              (char)(w->ev.type >> 16), (char)(w->ev.type >> 24), osk_quest_edid(qs, quest));
 }
+static int sm_trace(void) { /* OSK_SM_TRACE=1: the nodes an event comes to (logs) */
+    static int on = -1;
+    if (on < 0) on = getenv("OSK_SM_TRACE") != NULL;
+    return on;
+}
 /* The quests of the node w->qnode, from w->k on. 1 = a start needs more frames: the walk stops here. */
 static int walk_quests(OskQuestSys *qs, const SmView *v, SmWalk *w) {
     const OskRecSmnd *c = &v->rows[w->qnode];
@@ -113,6 +137,7 @@ static int walk_quests(OskQuestSys *qs, const SmView *v, SmWalk *w) {
         /* A quest whose required alias stays empty does not start, and the event goes to the next one. The fills may take
          * more than this frame's share (OskQuestConfig.start_slice_us): then the walk goes on when they are decided. */
         const int r = osk_q_start_deferred(qs, quest, ev);
+        if (sm_trace()) OSK_LOGI("SM   quest %s: start %d", osk_quest_edid(qs, quest), r);
         if (r == 1) quest_started(qs, w, quest);
         else if (r == 2) { osk_q_start_walk(qs, quest, w); return 1; }
     }
@@ -145,7 +170,10 @@ static int walk_run(OskQuestSys *qs, SmWalk *w) {
         w->lv[l].left--;
         w->lv[l].cur = qs->sm_next[row] >= 0 ? qs->sm_next[row] : qs->sm_first[w->lv[l].node];
         const OskRecSmnd *c = &v.rows[row];
-        if (!osk_quest_cond_eval(qs, c->cond, &ctx)) continue;
+        const int fits = osk_quest_cond_eval(qs, c->cond, &ctx);
+        if (sm_trace()) OSK_LOGI("SM %c%c%c%c node %08x type %u: %s", (char)w->ev.type, (char)(w->ev.type >> 8), (char)(w->ev.type >> 16), (char)(w->ev.type >> 24),
+                                 (unsigned)v.keys[row], (unsigned)c->type, fits ? "goes in" : "conditions fail");
+        if (!fits) continue;
         if (c->type == OSK_SM_BRANCH) walk_push(qs, &v, w, (u32)row);
         else if (c->type == OSK_SM_QUEST) {
             const u32 *q = osk_rec_list(qs->t.smnd, c->quests, 1), nq = c->quests.count;
