@@ -116,6 +116,7 @@ int app_magic_cast_now(u32 spell, const f32 pos[3]); /* the player's spell takes
 int app_magic_learn(u32 spell);   /* T-QUEST8: a script taught the player a spell: it joins the magic menu */
 int app_magic_unlearn(u32 spell); /* Actor.RemoveSpell / chargen race change: removes a known spell */
 int app_magic_equip_shout(u32 shout); /* into the voice slot when the player can shout it (tests: the main-quest run); 1 = it is there */
+int app_magic_equip_named(const char *text, int on); /* tests: the known spell an objective names ("Cast a Firebolt spell") into the right hand (on 0: out of it); 1 = it is there */
 void app_magic_set_race(u32 race); /* updates racial resistances, powers, abilities, and racial starting spell */
 void app_magic_new_game(u32 race); /* resets known/equipped spells to NPC_ Player + race starting spells */
 int app_magic_autoplay(void); /* automagic.txt present */

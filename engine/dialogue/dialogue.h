@@ -80,6 +80,7 @@ typedef struct OskDialogueView {
     f32 line_seconds;            /* planned length of the current response */
     int line_timed_by_clip;      /* 1: line_seconds comes from the voice clip, 0: text estimate */
     u32 nchoices;
+    u32 nlinked;                          /* the first of them answer the line just said; the rest are general topics */
     const char *choices[OSK_DIALOGUE_MAX_CHOICES];
     u32 choice_topic[OSK_DIALOGUE_MAX_CHOICES];
     u8 choice_new[OSK_DIALOGUE_MAX_CHOICES]; /* not heard yet */
@@ -181,6 +182,7 @@ u64 osk_dialogue_voice_key(u32 info, u32 response_number, u32 speaker, char *pat
 u32 osk_dialogue_voice_type(u32 speaker);                      /* VTYP used for the speaker's voice files */
 u32 osk_dialogue_list_topics(u32 speaker, u32 *topics, u32 cap); /* available top-level topics */
 u32 osk_dialogue_topic_quest(u32 topic);                        /* the quest a topic belongs to, or 0 */
+u32 osk_dialogue_quest_asked(u32 speaker, u32 quest);           /* .. heard before or not */
 u32 osk_dialogue_quest_topic(u32 speaker, u32 quest);           /* a top-level topic of quest with an unheard line, or 0 */
 /* Is `topic` (answered with `info`) a speech check for `speaker`? Returns its OSK_QSPEECH_* kind. */
 int osk_dialogue_check(u32 topic, u32 info, u32 speaker, OskDialogueCheck *out);

@@ -985,6 +985,11 @@ u32 osk_quest_use_pick(OskQuestSys *qs, const OskQuestUseRay *ray, OskQuestUse *
  * against solveState1/2), else the lever or keyhole that counts them (numPillarsSolved / numRingsSolved) while its door
  * is not open. Each activation turns a part once. out_pos: where it is. 0 = none. Knows no dungeon by name. */
 u32 osk_quest_puzzle_next(OskQuestSys *qs, const f32 pos[3], f32 range, f32 out_pos[3]);
+/* The Oculory's armillary (MG06 50): 1 = frost turns it nearer its answer, 2 = fire, 0 = neither now; and where it is. */
+int osk_quest_oculory_turn(OskQuestSys *qs, f32 out_pos[3]);
+/* The levers, chains and buttons within `range` of `pos` that work something else (XAPR), the nearest first. */
+typedef struct OskQuestSwitch { u32 ref; f32 dist, pos[3]; } OskQuestSwitch;
+u32 osk_quest_switches_near(OskQuestSys *qs, const f32 pos[3], f32 range, OskQuestSwitch *out, u32 cap);
 /* 1 when pressing REF would undo a puzzle part already done (the Tower of Mzark's loaded lexicon stand, a pillar at its answer) */
 int osk_quest_puzzle_hold(OskQuestSys *qs, u32 ref);
 /* the Tower of Mzark's astrolabe parts' states, for a log line (empty when it is not loaded) */

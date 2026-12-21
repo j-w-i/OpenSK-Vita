@@ -1232,6 +1232,32 @@ static void equip(int hand, int idx) {
     OSK_LOGI("magic: %s hand = %s", hand ? "right" : "left", idx >= 0 ? M.spells[idx].name : (hand ? "sword" : "shield"));
 }
 
+static void letters_of(const char *s, char *out, u32 cap) { /* its letters alone, in lower case */
+    u32 n = 0;
+    for (; *s && n + 1u < cap; s++) {
+        const char c = *s >= 'A' && *s <= 'Z' ? (char)(*s + 32) : *s;
+        if (c >= 'a' && c <= 'z') out[n++] = c;
+    }
+    out[n] = 0;
+}
+int app_magic_equip_named(const char *text, int on) {
+    if (!M.ok) return 0;
+    if (!on) {
+        if (M.equipped[1] >= 0) equip(1, -1);
+        return 0;
+    }
+    char say[128], name[64];
+    letters_of(text, say, sizeof say);
+    for (u32 i = 0; i < M.spell_n; i++) { /* ("Summon a Flame Atronach": Conjure Flame Atronach) */
+        letters_of(M.spells[i].name, name, sizeof name);
+        const char *n = strncmp(name, "conjure", 7) ? name : name + 7;
+        if (!n[0] || !strstr(say, n)) continue;
+        if (M.equipped[1] != (int)i) equip(1, (int)i);
+        return M.equipped[1] == (int)i;
+    }
+    return 0;
+}
+
 static void loadout_default(void) {
     equip(0, -1);
     equip(1, -1);

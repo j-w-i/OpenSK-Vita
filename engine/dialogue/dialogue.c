@@ -355,17 +355,19 @@ u32 osk_dialogue_topic_quest(u32 topic) {
 }
 
 /* A top-level topic of QUEST the speaker has a line for that has not been heard yet (0: none). */
-u32 osk_dialogue_quest_topic(u32 speaker, u32 quest) {
+static u32 quest_topic(u32 speaker, u32 quest, int heard_too) {
     if (!D.ok || !speaker || !quest) return 0;
     for (u32 i = 0; i < D.ntop; i++) {
         const u32 f = dial_key(D.toplevel[i]);
         const OskRecDial *d = dial_of(f);
         if (!d || d->quest != quest) continue;
         const u32 info = osk_dialogue_pick_info(f, speaker);
-        if (info && !osk_quest_info_said(D.qs, info)) return f;
+        if (info && (heard_too || !osk_quest_info_said(D.qs, info))) return f;
     }
     return 0;
 }
+u32 osk_dialogue_quest_topic(u32 speaker, u32 quest) { return quest_topic(speaker, quest, 0); }
+u32 osk_dialogue_quest_asked(u32 speaker, u32 quest) { return quest_topic(speaker, quest, 1); }
 
 /* ---------------------------------------------------------------- voice */
 u32 osk_dialogue_voice_type(u32 speaker) {
@@ -875,6 +877,7 @@ static void enter_choosing(const OskRecInfo *last) {
         u32 info = osk_dialogue_pick_info(D.textless, D.speaker);
         if (info && say(D.textless, info)) return;
     }
+    const u32 linked = D.view.nchoices;
     /* the line's own choices come first; the top-level topics follow unless the branch is exclusive (DLBR 0x4: only its
      * own topics while the player is in it) */
     const OskRecDial *ld = last ? dial_of(last->topic) : NULL;
@@ -886,6 +889,7 @@ static void enter_choosing(const OskRecInfo *last) {
         m += osk_dialogue_list_topics(D.speaker, all + m, OSK_DIALOGUE_MAX_CHOICES - m);
         if (m > D.view.nchoices) build_choices(all, m);
     }
+    D.view.nlinked = linked;
     if (!D.view.nchoices) { osk_dialogue_end(); return; }
     D.state = ST_CHOOSING;
     line_emotion(D.speaker, NULL);

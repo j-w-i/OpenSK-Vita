@@ -6155,6 +6155,7 @@ static void cb_autoplay(OskInput *in, f32 dt) {
 }
 
 static f32 mq_shout_hold(void); /* main-quest run (bot_frame) */
+static f32 mq_cast_hold(void);
 static void mq_shout_aim(f32 *yaw, f32 *pitch);
 /* MQ301 "Trap Odahviing" (stage 150 until 180): grounded and kept from flying (DragonAttackStage 4) he goes for the player,
  * and the yoke closes when he walks into trigger 48BB4 (MQ301StartDragonAttackTrigScript, DragonAttackStage 5). The test
@@ -6249,6 +6250,14 @@ static const OskInput *combat_filter_input(const OskInput *in, OskInput *tmp) {
         mq_shout_aim(&A.camera.yaw, &A.camera.pitch);
         tmp->buttons |= A.settings.btn_shout;
         if (mq_hold > 1.75f) tmp->pressed |= A.settings.btn_shout;
+    }
+    if (mq_cast_hold() > 0.f && !osk_dialogue_active()) { /* a spell a quest asks to see: held till it is charged, then let go */
+        tmp->lx = tmp->ly = 0.f;
+        tmp->buttons = tmp->pressed = 0;
+        mq_shout_aim(&A.camera.yaw, &A.camera.pitch);
+        if (!CB.pc.weapon_drawn) {
+            if (CB.pc.action == OSK_BODY_ACT_NONE) tmp->buttons = tmp->pressed = A.settings.btn_ready;
+        } else if (mq_cast_hold() > 0.6f) tmp->buttons |= A.settings.btn_attack;
     }
     if (!osk_dialogue_active()) app_magic_filter_input(tmp, &A.settings, A.frame.dt, CB.pc.weapon_drawn, CB.autoplay || s_bot); /* M1 */
     if ((tmp->pressed & A.settings.btn_sprint) && CB.pc.av.cur[OSK_AV_STAMINA] < 1.f && !CB.pc.dead)
@@ -11805,6 +11814,8 @@ static void items_autoloot(OskInput *in, f32 dt) {
 
 /* T-QUEST8: levers, pillars, chains, altars, scripted furniture, talking activators: what the crosshair is on when no door,
  * and no item, body or person in front of it, is; CROSS uses it (OnActivate, its activate children). */
+static u32 s_use_last; /* what CROSS used last (the test player does not pull the same lever again) */
+
 static void use_frame(const OskFrameView *v) {
     OskQuestSys *qs = osk_quest_app_sys();
     OskQuestUseRay r;
@@ -11828,6 +11839,7 @@ static void use_frame(const OskFrameView *v) {
     s_use = u;
     if (!(IT.in.pressed & OSK_BTN_CROSS)) return;
     OSK_LOGI("app: uses %08x (%s)", (unsigned)u.ref, u.prompt);
+    s_use_last = u.ref;
     prop_used(u.ref);
     if (!osk_quest_is_talking_activator(qs, u.ref) || !osk_dialogue_begin(u.ref)) {
         if (osk_quest_activate(qs, u.ref, 0x14u)) {
@@ -13050,14 +13062,16 @@ static int con_kill(void *u, u32 ref);
 static int con_complete_quest(void *u, const char *id);
 /* the main quest in order (Skyrim.esm editor ids): MQ101 .. MQ105, MQ105Ustengrav (The Horn of Jurgen Windcaller), MQ106 ..
  * MQ206, MQ301 .. MQ305 (Dragonslayer; MQ306 is the epilogue that runs after it) */
-static u32 k_mq[32] = {0x0003372Bu, 0x0004E50Du, 0x000D0800u, 0x0002610Cu, 0x000242BAu, 0x000713DCu, 0x00032926u,
+static u32 k_mq[64] = {0x0003372Bu, 0x0004E50Du, 0x000D0800u, 0x0002610Cu, 0x000242BAu, 0x000713DCu, 0x00032926u,
                            0x00035D5Fu, 0x00036191u, 0x00036192u, 0x0002D515u, 0x0002D516u, 0x00036193u, 0x00044C56u,
                            0x00045923u, 0x00046EF0u, 0x00046EF1u, 0x00046EF2u};
 static u32 k_mq_n = 18;
 static int s_mq_line; /* OSK_BOT=mq:C00,C01,...: another quest line instead, by editor or form ids, each started when the one before is done */
+static u32 k_mq_side = 18; /* from here on side quests of the line ("+CR01", "+CR*"): the work it asks for between two of its
+                            * quests. Their markers are followed while nothing of the line itself has one; never started. */
 static struct {
     int on, done, shot, shot_next;
-    f32 t, since, dlg_t, travel_t, fight_t, shot_t, log_t, best, best_t, shout_t, shout_hold, shout_yaw, shout_pitch;
+    f32 t, since, dlg_t, travel_t, fight_t, shot_t, log_t, best, best_t, shout_t, shout_hold, shout_yaw, shout_pitch, cast_t, cast_hold;
     u32 sig, forced, travels, assists, shots, said[16], nsaid, said_to, nearly;
     int last[OSK_ARRAY_COUNT(k_mq)];
 } MQ;
@@ -13085,6 +13099,16 @@ static int mq_has_new_line(void *user, u32 ref) {
     if (mq_talked_out(ref) || (osk_actors_get_loaded(ref, &as) && (as.dead || as.combat))) return 0;
     return osk_dialogue_quest_topic(ref, *(const u32 *)user) != 0;
 }
+static int mq_has_topic(void *user, u32 ref) { /* heard or not */
+    OskActorState as;
+    if (mq_talked_out(ref) || (osk_actors_get_loaded(ref, &as) && (as.dead || as.combat))) return 0;
+    return osk_dialogue_quest_asked(ref, *(const u32 *)user) != 0;
+}
+static int mq_side(u32 q) {
+    for (u32 i = k_mq_side; i < k_mq_n; i++)
+        if (k_mq[i] == q) return 1;
+    return 0;
+}
 static void mq_talked_out_add(u32 ref) {
     u32 k = 0;
     for (u32 i = 0; i < 8; i++)
@@ -13101,10 +13125,18 @@ static int mq_quest(const OskQuestSys *qs, u32 q) {
     const char *e = qs ? osk_quest_edid(qs, q) : NULL;
     return e && e[0] == 'M' && e[1] == 'Q' && e[2] >= '0' && e[2] <= '9';
 }
+/* the quest shows something to do */
+static int mq_open(const OskQuestSys *qs, u32 q) {
+    for (u32 o = 0; o < 400u; o++) {
+        const int st = osk_quest_objective_state(qs, q, o);
+        if (st > 0 && (st & OSK_QOBJ_DISPLAYED) && !(st & (OSK_QOBJ_COMPLETED | OSK_QOBJ_FAILED))) return 1;
+    }
+    return 0;
+}
 /* the main quest the player is on: the first that runs and is not done */
 static u32 mq_current(const OskQuestSys *qs) {
     for (u32 i = 0; i < k_mq_n; i++)
-        if (osk_quest_is_running(qs, k_mq[i]) && !osk_quest_is_completed(qs, k_mq[i])) return k_mq[i];
+        if (osk_quest_is_running(qs, k_mq[i]) && !osk_quest_is_completed(qs, k_mq[i]) && (i < k_mq_side || mq_open(qs, k_mq[i]))) return k_mq[i];
     return 0;
 }
 const char *osk_app_mq_quest(void) {
@@ -13184,10 +13216,49 @@ static void mq_force(OskQuestSys *qs, u32 q) {
     con_complete_quest(NULL, id);
 }
 static int mq_superseded(OskQuestSys *qs, const OskQuestTarget *t, u32 n, u32 i);
+/* One of the quest's own people with a line not heard yet: whom he went to last, then one in reach of here, and one under
+ * the open sky before one indoors (Faralda on the College's bridge, not Nirya behind its locked gate, MG01 0). */
+static int mq_ask_target(OskQuestSys *qs, u32 q, u32 last, OskQuestTarget *out) {
+    OskQuestTarget at[8];
+    const u32 n = osk_quest_alias_targets(qs, q, mq_has_new_line, &q, at, OSK_ARRAY_COUNT(at));
+    int top = -1;
+    for (u32 i = 0; i < n; i++) {
+        f32 p[3];
+        u32 w = 0, c = 0;
+        const int open_air = script_ref_place(at[i].alias_ref, p, &w, &c) && !c;
+        const int here = DR.interior ? c == DR.interior_cell : open_air && w == DR.cur_world;
+        const int v = (at[i].alias_ref == last && last ? 8 : 0) + (here && DR.interior ? 4 : 0) + (open_air ? 2 : 0) + (at[i].in_player_space ? 1 : 0);
+        if (v > top) top = v, *out = at[i];
+    }
+    /* the line waits for work done besides it: whoever has some (the Companions' story goes on after some of Aela's,
+     * Farkas', Skjor's or Vilkas' errands, asked for in the same words each time) */
+    for (u32 i = k_mq_side; top < 0 && i < k_mq_n && (!q || mq_side(q)); i++) {
+        u32 k = k_mq[i];
+        if (!osk_quest_is_running(qs, k) || osk_quest_is_completed(qs, k) || mq_open(qs, k) || !osk_quest_alias_targets(qs, k, mq_has_topic, &k, at, 1)) continue;
+        *out = at[0], top = 0;
+    }
+    return top >= 0;
+}
 /* The quests' targets for the main-quest run. When the main quest shows none here indoors, those it hides (the Dragonstone's
  * is off inside Bleak Falls Barrow till the boss is up: he went for the exit's markers instead and back, MQ103 100). */
 static u32 mq_targets(OskQuestSys *qs, OskQuestTarget *t, u32 cap) {
     u32 n = osk_quest_active_targets(qs, t, cap);
+    if (MQ.on && s_mq_line) { /* another line: only its own markers (the journal is full of others by then), the side work's
+                               * when the line has none */
+        u32 k = 0, own = 0;
+        const u32 cur = mq_current(qs);
+        for (u32 i = 0; i < k_mq_side; i++) own |= k_mq[i] == cur;
+        n = 0;
+        for (u32 i = 0; i < k_mq_n && n < cap; i++) {
+            if (i >= k_mq_side && own) break;
+            for (u32 o = 0; o < 400u && n < cap; o++) {
+                const int st = osk_quest_is_running(qs, k_mq[i]) ? osk_quest_objective_state(qs, k_mq[i], o) : 0;
+                if (st <= 0 || !(st & OSK_QOBJ_DISPLAYED) || (st & (OSK_QOBJ_COMPLETED | OSK_QOBJ_FAILED))) continue;
+                k = osk_quest_objective_targets(qs, k_mq[i], o, t + n, cap - n);
+                n += k;
+            }
+        }
+    }
     if (!MQ.on || !DR.interior || !cap) return n;
     for (u32 i = 0; i < n; i++)
         if (mq_quest(qs, t[i].quest)) return n;
@@ -13213,6 +13284,13 @@ static u32 mq_targets(OskQuestSys *qs, OskQuestTarget *t, u32 cap) {
     }
     return n;
 }
+/* Saarthal's trap (MG02 40): the amulet is off the wall and the wall still stands: no marker says what to do */
+static int mq_wall_trap(OskQuestSys *qs) {
+    const int st = osk_quest_objective_state(qs, 0x0001F252u, 35);
+    return osk_quest_get_stage(qs, 0x0001F252u) == 40 && DR.interior && DR.interior_cell == 0x00015220u && !(st > 0 && (st & OSK_QOBJ_COMPLETED)) &&
+           osk_inv_count(osk_inv_player(), 0x000233D0u) > 0;
+}
+static u32 s_bot_first; /* the thing he looks at through his own eyes to use it */
 static struct { u32 ref[16], n; } s_mq_beaten; /* foes the fight's help beat down to 10% health (once each) */
 static struct { u32 form, n; } s_mq_trig_carry; /* the stage trigger the run was last carried to, and how often */
 /* A scene of the main quest waiting for him to come near someone (only those: Alftand's own scene of J'darr and Umana
@@ -13239,8 +13317,18 @@ static void mq_frame(f32 dt) {
             char id[64];
             u32 f = 0, l = (u32)strcspn(++e, ",");
             snprintf(id, sizeof id, "%.*s", (int)l, e);
-            if (!s_mq_line) s_mq_line = 1, k_mq_n = 0;
-            if (con_quest(id, &f) && k_mq_n < OSK_ARRAY_COUNT(k_mq)) k_mq[k_mq_n++] = f, OSK_LOGI("mq: line: %s %08x", id, (unsigned)f);
+            if (!s_mq_line) s_mq_line = 1, k_mq_n = k_mq_side = 0;
+            if (id[0] == '+') { /* side quests come after the line's own: "+CR*" all whose editor id begins so */
+                const OskRecTableHeader *qt = (const OskRecTableHeader *)osk_quest_tables(qs)->qust;
+                const u32 len = (u32)strlen(id + 1);
+                const int all = len && id[len] == '*';
+                for (u32 k = 0; qt && k < qt->count && k_mq_n < OSK_ARRAY_COUNT(k_mq); k++) {
+                    const u32 key = ((const u32 *)((const u8 *)qt + qt->keys_offset))[k];
+                    const char *ed = osk_quest_edid(qs, key);
+                    if (ed && (all ? !strncasecmp(ed, id + 1, len - 1u) : !strcasecmp(ed, id + 1))) k_mq[k_mq_n++] = key;
+                }
+            } else if (k_mq_n != k_mq_side) OSK_LOGW("mq: line: %s after a side quest: left out", id);
+            else if (con_quest(id, &f) && k_mq_n < OSK_ARRAY_COUNT(k_mq)) k_mq[k_mq_n++] = f, k_mq_side = k_mq_n, OSK_LOGI("mq: line: %s %08x", id, (unsigned)f);
             else OSK_LOGW("mq: line: no quest %s", id);
             e += l;
         }
@@ -13248,8 +13336,10 @@ static void mq_frame(f32 dt) {
     if (s_mq_line) { /* nothing of the line runs: the next of it */
         static f32 none_t;
         none_t = mq_current(qs) ? 0.f : none_t + dt;
-        for (u32 i = 0; i < k_mq_n && none_t > 45.f; i++) {
-            if (osk_quest_is_completed(qs, k_mq[i])) continue;
+        for (u32 i = 0; i < k_mq_side && none_t > 45.f; i++) {
+            if (osk_quest_is_completed(qs, k_mq[i]) || osk_quest_get_stage(qs, k_mq[i]) > 0) continue; /* (C02 ends without a mark) */
+            OskQuestTarget side;
+            if (k_mq_side < k_mq_n && mq_ask_target(qs, 0, 0, &side)) break; /* there is work to ask for first */
             OSK_LOGW("mq: STARTS %s: it had not begun by itself", osk_quest_edid(qs, k_mq[i]));
             osk_quest_start(qs, k_mq[i]);
             none_t = 0.f;
@@ -13310,7 +13400,7 @@ static void mq_frame(f32 dt) {
     }
     if (sig != MQ.sig) MQ.sig = sig, MQ.since = 0.f, MQ.best = 1e30f, MQ.shot_next = 1, MQ.shot_t = 0.f;
     int over = k_mq_n > 0;
-    for (u32 i = 0; i < k_mq_n && s_mq_line; i++) over &= osk_quest_is_completed(qs, k_mq[i]) != 0;
+    for (u32 i = 0; i < k_mq_side && s_mq_line; i++) over &= osk_quest_is_completed(qs, k_mq[i]) != 0;
     if (s_mq_line ? over : osk_quest_is_completed(qs, 0x00046EF2u)) { /* Dragonslayer */
         MQ.done = 1;
         OSK_LOGI("mq: MAIN QUEST COMPLETE after %.0f s: forced %u, travels %u, fight assists %u, pictures %u", (double)MQ.t,
@@ -13335,14 +13425,16 @@ static void mq_frame(f32 dt) {
             int pick = -1;
             /* first a line with a script behind it: that is the one that moves the quest on (Balgruuf's "Are you ready to
              * spring the trap?": "I'm ready." sets MQ301 120, "Not quite yet." is listed first and does nothing) */
-            for (int pass = 0; pass < 2 && pick < 0; pass++)
-                for (u32 i = 0; i < v->nchoices && pick < 0; i++) {
+            /* and the answers to what was just said before anything else (Eorlund's "I have a favor to ask.": "What is it?",
+             * not his forge, which has a script and lost Aela's shield for good, C00 30) */
+            for (int pass = v->nlinked ? 0 : 2; pass < 4 && pick < 0; pass++)
+                for (u32 i = 0; i < (pass < 2 ? v->nlinked : v->nchoices) && pick < 0; i++) {
                     u32 n = 0;
                     for (u32 k = 0; k < MQ.nsaid && k < 16; k++) n += MQ.said[k] == v->choice_topic[i];
                     /* not a follower's orders: "Wait here." to Esbern on the way to Riverwood left him in the Ratway
                      * (MQ203 10 forced) */
                     if (osk_dialogue_topic_quest(v->choice_topic[i]) == 0x000750BAu) continue; /* DialogueFollower */
-                    if ((pass || v->choice_script[i]) && v->choice_new[i] && n < 2 && (!v->choice_check[i].kind || v->choice_check[i].passes)) pick = (int)i;
+                    if (((pass & 1) || v->choice_script[i]) && (v->choice_new[i] || mq_side(osk_dialogue_topic_quest(v->choice_topic[i]))) && n < 2 && (!v->choice_check[i].kind || v->choice_check[i].passes)) pick = (int)i;
                 }
             if (pick < 0) {
                 if (v->nchoices) OSK_LOGI("mq: nothing new to say to %08x (%u topics): goodbye", (unsigned)v->speaker, (unsigned)v->nchoices);
@@ -13577,6 +13669,57 @@ static void mq_frame(f32 dt) {
             OSK_LOGI("mq: shouts %08x at (%.0f %.0f %.0f)", (unsigned)form, (double)at[0], (double)at[1], (double)at[2]);
         } else if (form) MQ.shout_t = 12.f;
     }
+    /* a spell the quest asks to see ("Cast a Firebolt spell", at the seal before the College, MG01 20..24): at the target,
+     * from where he sees it */
+    MQ.cast_t -= dt;
+    if (MQ.cast_hold > 0.f) {
+        if ((MQ.cast_hold -= dt) <= 0.f) app_magic_equip_named("", 0); /* (his weapon back in his hand) */
+    } else if (MQ.cast_t <= 0.f && !bot_foe()) {
+        MQ.cast_t = 1.f;
+        OskQuestTarget ct[8];
+        u32 cn = mq_targets(qs, ct, 8);
+        /* Saarthal's trap (MG02 40): no marker; the amulet from the wall put on, then a spell at the wall */
+        const char *trap = NULL;
+        if (mq_wall_trap(qs)) {
+            if (!osk_inv_is_equipped(0x000233D0u)) osk_inv_equip(0x000233D0u, 1), MQ.cast_t = 6.f, OSK_LOGI("mq: puts the amulet on");
+            else {
+                memset(&ct[0], 0, sizeof ct[0]);
+                ct[0].quest = 0x0001F252u, ct[0].in_player_space = 1, ct[0].pos[1] = 4957.f, ct[0].pos[2] = -150.f, cn = 1;
+                trap = "Flames";
+            }
+        }
+        /* the Oculory's crystal (MG06 50): cooled or heated a turn at a time; a book of frost lies there for who knows none */
+        f32 arm[3];
+        const int turn = osk_quest_oculory_turn(qs, arm);
+        if (turn) {
+            static int read;
+            if (turn == 1 && !read) read = 1, OSK_LOGI("mq: reads the Oculory's spell tome (new %d)", app_magic_learn(0x0002B96Bu));
+            memset(&ct[0], 0, sizeof ct[0]);
+            ct[0].quest = 0x0001F256u, ct[0].in_player_space = 1, cn = 1;
+            memcpy(ct[0].pos, arm, 12);
+            trap = turn == 1 ? "Frostbite" : "Flames";
+        }
+        for (u32 i = 0; i < cn; i++) {
+            char say[96] = "";
+            OskActorState la;
+            osk_quest_objective_text(qs, ct[i].quest, ct[i].objective, say, sizeof say);
+            /* Tolfdir's lesson on wards, on the mark before him (MG01 50): held while he throws his Firebolt */
+            const int ward = ct[i].alias_ref == 0x000F9363u && hypotf(ct[i].pos[0] - A.player.pos[0], ct[i].pos[1] - A.player.pos[1]) < 90.f &&
+                             osk_actors_get_loaded(0x0001C1A1u, &la);
+            if (ward) snprintf(say, sizeof say, "Lesser Ward"), ct[i].alias_ref = 0x0001C1A1u;
+            if (trap) snprintf(say, sizeof say, "%s", trap);
+            if ((!ward && !trap && strncmp(say, "Cast a", 6) && strncmp(say, "Summon a", 8)) || !ct[i].in_player_space || ct[i].door) continue;
+            const int who = ct[i].alias_ref && osk_actors_get_loaded(ct[i].alias_ref, &la);
+            if (who) memcpy(ct[i].pos, la.pos, 12), ct[i].pos[2] += 80.f;
+            const f32 sx = ct[i].pos[0] - A.player.pos[0], sy = ct[i].pos[1] - A.player.pos[1], sl = sqrtf(sx * sx + sy * sy);
+            if (sl > (ward ? 1500.f : turn ? 1100.f : 300.f) || !app_magic_equip_named(say, 1)) continue;
+            MQ.shout_yaw = atan2f(sx, sy);
+            MQ.shout_pitch = atan2f(ct[i].pos[2] - A.player.pos[2] - osk_player_eye_height(&A.player), sl + 1.f);
+            MQ.cast_hold = ward ? 12.f : turn ? 1.6f : 4.f, MQ.cast_t = ward ? 14.f : turn ? 1.f : 8.f; /* (a turn: another cast once it has turned) */
+            OSK_LOGI("mq: casts for \"%s\" at (%.0f %.0f %.0f), %.0f away", say, (double)ct[i].pos[0], (double)ct[i].pos[1], (double)ct[i].pos[2], (double)sl);
+            break;
+        }
+    }
     /* no progress for a minute: a stage trigger the quest waits for him to walk into (the foot of the 7,000 steps), or a
      * scene that waits for him to come near somebody. Carried there, as a player walking the quest's way would be. */
     static f32 hint_t;
@@ -13660,7 +13803,8 @@ static void mq_frame(f32 dt) {
                 OSK_LOGW("mq:   next main quest %s: running %d stage %d", osk_quest_edid(qs, k_mq[i]), osk_quest_is_running(qs, k_mq[i]), osk_quest_get_stage(qs, k_mq[i]));
                 break;
             }
-        if (q) mq_force(qs, q);
+        if (q && mq_side(q)) OSK_LOGW("mq: LEFT %s: side work, never forced", osk_quest_edid(qs, q));
+        else if (q) mq_force(qs, q);
         MQ.since = 0.f;
         return;
     }
@@ -13677,6 +13821,12 @@ static void mq_frame(f32 dt) {
         }
     for (u32 i = 0; i < n && !go; i++) /* nothing but optional ones: the way on (MQ205's Esbern or Arngeir) */
         if (mq_quest(qs, t[i].quest) && !mq_superseded(qs, t, n, i) && !mq_talked_out(t[i].alias_ref)) go = &t[i];
+    static OskQuestTarget ask;
+    if (!go && s_mq_line && MQ.since > 20.f) { /* nothing on the list yet: to one who has a line of the quest, as a player who
+                                                * looks the guild up (Kodlak in Jorrvaskr, Faralda at the College's bridge) */
+        u32 q = mq_current(qs);
+        if (!(q && mq_open(qs, q)) && mq_ask_target(qs, q, 0, &ask)) go = &ask;
+    }
     static f32 why_t; /* OSK_MQ_TRAVEL_TRACE: why it does not carry him (every 20 s) */
     const int why = getenv("OSK_MQ_TRAVEL_TRACE") && (why_t += dt) > 20.f;
     if (why) why_t = 0.f;
@@ -13821,7 +13971,7 @@ static void bot_frame(f32 dt) {
         if (b && b[0] == 'm' && b[1] == 'q') MQ.on = 1, memset(MQ.last, 0xff, sizeof MQ.last), OSK_LOGI("mq: main-quest run on");
     }
     mq_frame(dt);
-    if (MQ.on && osk_dialogue_active()) return;
+    if (MQ.on && (osk_dialogue_active() || MQ.cast_hold > 0.f)) return;
     OskQuestSys *qs = osk_quest_app_sys();
     if (!BOT.on || !qs || QG.ai_driven || (QG.controls & OSK_QCTL_MOVEMENT) || QG.riding || QG.on_block || DR.phase != OSK_APP_TRANSITION_NONE) return;
     BOT.plan_t -= dt, BOT.act_t -= dt, BOT.log_t -= dt;
@@ -13838,7 +13988,7 @@ static void bot_frame(f32 dt) {
     if (inv && (arm_t -= dt) <= 0.f) { /* a script or a quest took the weapon out of his hand (UnequipAll, a scene): back in it */
         OskInvEquipStats es0;
         osk_inv_equip_stats(&es0);
-        arm_t = 5.f, unarmed = !es0.weapon;
+        arm_t = 5.f, unarmed = !es0.weapon && MQ.cast_hold <= 0.f;
     }
     if (inv && (inv->n != wore || unarmed)) { /* puts on what he has found */
         wore = inv->n;
@@ -13949,7 +14099,7 @@ static void bot_frame(f32 dt) {
         static u32 ask_ref, ask_sig; /* the one he went to ask: kept till the stage moves (the walk to the Ragged Flagon
                                       * outlasted Brynjolf's talked-out time, and back he went) */
         if (ask_ref && ask_sig != MQ.sig) ask_ref = 0;
-        if (MQ.on && MQ.since > 60.f && (!BOT.have || ask_ref || (BOT.t.alias_ref && mq_talked_out(BOT.t.alias_ref)))) {
+        if (MQ.on && (MQ.since > 60.f || (s_mq_line && !n && MQ.since > 15.f)) && (!BOT.have || ask_ref || (BOT.t.alias_ref && mq_talked_out(BOT.t.alias_ref)))) {
             /* the one the quest points at has nothing new to say: someone here with a line of this quest not heard yet, as a
              * player asks round (MQ202 10: Brynjolf's own topic waits for his job to be done; Keerava, behind the bar of the
              * same inn, tells where the old man went: forced in every run) */
@@ -13971,21 +14121,21 @@ static void bot_frame(f32 dt) {
                 BOT.t.quest = q, BOT.t.alias_ref = best, BOT.t.in_player_space = 1, BOT.have = 1;
                 BOT.t.world = DR.interior ? 0 : DR.cur_world, BOT.t.cell = DR.interior ? DR.interior_cell : 0;
                 memcpy(BOT.t.pos, bp, sizeof bp);
-            } else if (q) {
+            } else if (q || s_mq_line) {
                 /* no one here: one of the quest's own people elsewhere (MQ202 10: Brynjolf kept in his market scene by the
                  * job he gave; Vekel in the Ragged Flagon knows where the old man is) */
-                OskQuestTarget at[8];
-                u32 qq = q;
-                const u32 na = osk_quest_alias_targets(qs, q, mq_has_new_line, &qq, at, OSK_ARRAY_COUNT(at));
-                u32 k = 0;
-                for (u32 i = 1; i < na; i++)
-                    if ((at[i].in_player_space && !at[k].in_player_space) || (at[i].alias_ref == ask_ref && at[i].in_player_space)) k = i;
-                if (na && at[k].in_player_space) {
-                    if (told != at[k].alias_ref) told = at[k].alias_ref, OSK_LOGI("mq: %08x of %s has a line not heard yet: on the way to them", (unsigned)at[k].alias_ref, osk_quest_edid(qs, q));
-                    BOT.t = at[k], BOT.have = 1;
-                    ask_ref = at[k].alias_ref, ask_sig = MQ.sig;
+                OskQuestTarget at;
+                if (mq_ask_target(qs, q, ask_ref, &at) && at.in_player_space) {
+                    if (told != at.alias_ref) told = at.alias_ref, OSK_LOGI("mq: %08x of %s has a line not heard yet: on the way to them", (unsigned)at.alias_ref, osk_quest_edid(qs, q));
+                    BOT.t = at, BOT.have = 1;
+                    ask_ref = at.alias_ref, ask_sig = MQ.sig;
                 } else ask_ref = 0;
             }
+        }
+        if (MQ.on && mq_wall_trap(qs)) { /* back to the wall he took the amulet from */
+            memset(&BOT.t, 0, sizeof BOT.t);
+            BOT.t.quest = 0x0001F252u, BOT.t.objective = 35, BOT.t.cell = DR.interior_cell, BOT.t.in_player_space = 1, BOT.have = 1;
+            BOT.t.pos[1] = 4800.f, BOT.t.pos[2] = -250.f;
         }
         if (MQ.on) { /* one of the main quest will come and greet him by a place (a force greet): there, and wait (MQ204 95:
                       * Paarthurnax circling the summit lands by his word wall for one within 1200; the run stood 2400 off
@@ -14119,6 +14269,46 @@ static void bot_frame(f32 dt) {
                 }
             }
         }
+        { /* a gate in the way whose lever is by it, no puzzle: whom he follows waits before it (Saarthal's, MG02 60: Tolfdir
+           * stood at the bars 300 s), or he comes no nearer: the levers and chains he can walk to, each once a stage */
+            static u32 used[16], nused, sig, cur;
+            static f32 cur_t;
+            if (sig != MQ.sig) sig = MQ.sig, nused = 0, cur = 0;
+            OskActorState fs;
+            const int waits = BOT.have && !BOT.t.door && BOT.t.alias_ref && osk_actors_get_loaded(BOT.t.alias_ref, &fs) && !fs.dead &&
+                              hypotf(BOT.t.pos[0] - A.player.pos[0], BOT.t.pos[1] - A.player.pos[1]) < 400.f;
+            if (MQ.on && BOT.have && DR.interior && !s_mq_puzzling && !bot_foe() && nused < OSK_ARRAY_COUNT(used) &&
+                (cur || (MQ.since > 45.f && (waits ? BOT.stuck_t > 3.f || s_mq_nearer_t > 30.f : s_mq_nearer_t > 40.f)))) {
+                OskQuestSwitch sw[8];
+                const u32 ns = osk_quest_switches_near(qs, A.player.pos, 2500.f, sw, OSK_ARRAY_COUNT(sw));
+                static f32 way[OSK_NAV_MAX_PATH][3];
+                u32 at = ns;
+                for (u32 i = 0; i < ns && at == ns; i++) {
+                    u32 k = 0;
+                    while (k < nused && used[k] != sw[i].ref) k++;
+                    if (k < nused || (cur && cur != sw[i].ref)) continue;
+                    const u32 np = osk_nav_find_path(A.player.pos, sw[i].pos, way, OSK_NAV_MAX_PATH);
+                    if (sw[i].dist < 200.f || (np && hypotf(way[np - 1][0] - sw[i].pos[0], way[np - 1][1] - sw[i].pos[1]) < 200.f)) at = i;
+                    else used[nused < OSK_ARRAY_COUNT(used) ? nused++ : 0] = sw[i].ref;
+                    if (nused == OSK_ARRAY_COUNT(used)) break;
+                }
+                if (at < ns) {
+                    if (cur != sw[at].ref) cur = sw[at].ref, cur_t = 0.f, s_use_last = 0, OSK_LOGI("mq: a lever or chain %08x (%.0f away): to it", (unsigned)cur, (double)sw[at].dist);
+                    s_mq_nearer_t = 0.f;
+                    if (sw[at].dist < 200.f || (cur_t += 1.f) > 40.f) {
+                        if (sw[at].dist < 200.f && s_use_last != cur) osk_quest_activate(qs, cur, 0x14u), OSK_LOGI("mq: uses %08x", (unsigned)cur);
+                        BOT.act_t = 3.f; /* (once: Saarthal's counts each pull, and Tolfdir stays behind after two, as its script has it) */
+                        BOT.t.pos[0] = A.player.pos[0], BOT.t.pos[1] = A.player.pos[1], BOT.t.door = 0, BOT.t.alias_ref = 0;
+                        if (nused < OSK_ARRAY_COUNT(used)) used[nused++] = cur;
+                        cur = 0;
+                    } else {
+                        memset(&BOT.t, 0, sizeof BOT.t);
+                        BOT.t.quest = mq_current(qs), BOT.t.cell = DR.interior_cell, BOT.t.in_player_space = 1;
+                        memcpy(BOT.t.pos, sw[at].pos, 12);
+                    }
+                } else cur = 0;
+            }
+        }
         if (MQ.on && BOT.have) { /* a book a quest waits to have read lies near: read it, as a player would (MQ205 50: Urag
                                   * brings Ruminations on the Elder Scrolls; read, DA04 sets 1 and Urag tells of Septimus;
                                   * the run stood at his desk for good) */
@@ -14243,6 +14433,10 @@ static void bot_frame(f32 dt) {
                  BOT.have, (unsigned)BOT.t.quest, (unsigned)BOT.t.objective, (unsigned)BOT.t.alias_ref, (double)BOT.t.pos[0],
                  (double)BOT.t.pos[1], (double)BOT.t.pos[2], (unsigned)BOT.t.door, (unsigned)BOT.n, (double)BOT.stuck_t);
     }
+    if (s_bot_first && (!BOT.have || BOT.t.alias_ref != s_bot_first)) { /* done with it: over the shoulder again */
+        if (A.camera.mode == OSK_CAMERA_FIRST) A.camera.mode = OSK_CAMERA_THIRD;
+        s_bot_first = 0;
+    }
     if (!BOT.have) return;
     int aim = 0;
     f32 dx = BOT.t.pos[0] - A.player.pos[0], dy = BOT.t.pos[1] - A.player.pos[1];
@@ -14288,7 +14482,9 @@ static void bot_frame(f32 dt) {
     u32 autom = 0;
     const int walk_in = leads && ui_row("DAUT", leads->base_form_id, &autom, sizeof autom);
     const int at_door = by && !walk_in && (BOT.stuck_t >= 2.f || by_door_t > 4.f);
-    if (dx * dx + dy * dy < 130.f * 130.f || at_door) { /* there: a door opens */
+    /* a voice in a light over a pit (the Augur of Dunlain, MG04 40): spoken to from the edge */
+    const int voice = MQ.on && !BOT.t.door && BOT.t.alias_ref && dx * dx + dy * dy < 340.f * 340.f && osk_quest_is_talking_activator(qs, BOT.t.alias_ref);
+    if (dx * dx + dy * dy < 130.f * 130.f || at_door || voice) { /* there: a door opens */
         /* (a door overhead, the Ratway porthole over the Riften jail tunnel: at it, not 60 units past it into the ceiling) */
         const int overhead = BOT.t.door && BOT.t.pos[2] > A.player.pos[2] + osk_player_eye_height(&A.player) + 40.f;
         /* (a tall door whose origin lies below its floor or ramp, the cave exit archway 00091608: each second there looks higher) */
@@ -14303,9 +14499,29 @@ static void bot_frame(f32 dt) {
         static u32 sweep_ref, sweep_k;
         if (sweep_ref != BOT.t.alias_ref) sweep_ref = BOT.t.alias_ref, sweep_k = 0;
         const f32 dip = BOT.t.door ? 0.f : 0.09f * (f32)(sweep_k % 7);
+        /* the marker on a wall and what is to be taken on it (Saarthal's amulet, MG02 30): every other pair of presses at that */
+        f32 on[3] = {dx, dy, az};
+        OskActorState beside;
+        if (MQ.on && !BOT.t.door && BOT.t.alias_ref && sweep_k % 4 >= 2 && !osk_actors_get_loaded(BOT.t.alias_ref, &beside))
+            for (u32 al = 0; al < 64; al++) {
+                const u32 r = osk_quest_alias_ref(qs, BOT.t.quest, al);
+                f32 p[3];
+                u32 w = 0, c = 0;
+                if (!r || r == 0x14u || r == BOT.t.alias_ref || osk_quest_ref_disabled(qs, r) || osk_actors_get_loaded(r, &beside) ||
+                    !osk_quest_ref_position(qs, r, p, &w, &c) || hypotf(p[0] - BOT.t.pos[0], p[1] - BOT.t.pos[1]) > 150.f || fabsf(p[2] - BOT.t.pos[2]) > 250.f)
+                    continue;
+                on[0] = p[0] - A.player.pos[0], on[1] = p[1] - A.player.pos[1], on[2] = p[2];
+                static u32 told;
+                if (told != r) told = r, OSK_LOGI("mq: looks at %08x beside the marker %08x", (unsigned)r, (unsigned)BOT.t.alias_ref);
+                break;
+            }
         if (MQ.shout_hold <= 0.f) { /* (a shout held keeps its own aim) */
-            A.camera.yaw = atan2f(dx, dy);
-            A.camera.pitch = atan2f(az - A.player.pos[2] - osk_player_eye_height(&A.player), sqrtf(dx * dx + dy * dy) + 1.f) - dip;
+            A.camera.yaw = atan2f(on[0], on[1]);
+            A.camera.pitch = atan2f(on[2] - A.player.pos[2] - osk_player_eye_height(&A.player), sqrtf(on[0] * on[0] + on[1] * on[1]) + 1.f) - (on[2] == az ? dip : 0.f);
+            /* a thing: seen from his own eyes (over his shoulder the crosshair passed the fragment on its stand in Dustman's
+             * Cairn, C01 30: 690 s) */
+            if (MQ.on && !BOT.t.door && BOT.t.alias_ref && A.camera.mode == OSK_CAMERA_THIRD && !osk_actors_get_loaded(BOT.t.alias_ref, &beside))
+                A.camera.mode = OSK_CAMERA_FIRST, s_bot_first = BOT.t.alias_ref;
         }
         aim = 1;
         if (BOT.t.alias_ref == MQ_SPRINT_MARK && dx * dx + dy * dy < 50.f * 50.f) return; /* on the mark: the lesson starts there */
@@ -14366,21 +14582,22 @@ static void bot_frame(f32 dt) {
         BOT.act_t = 2.f;
         /* the target an automatic door, held off its middle (Karthspire's way to Sky Haven Temple, 300 units off past
          * the rocks of its cave mouth, MQ203 100): its marker reaches 600 units each way; he walks in */
-        if (osk_quest_ref_kind(qs, BOT.t.alias_ref) == OSK_FOURCC('D', 'O', 'O', 'R')) {
+        {
             const OskWorldCell *cells[64];
             const u32 n = osk_world_ready_cells(cells, 64);
             u32 one;
             for (u32 i = 0; i < n; i++)
                 for (u32 k = 0; k < cells[i]->door_count; k++) {
                     const OskDoorLink *l = &cells[i]->doors[k];
-                    if (l->ref_form_id != BOT.t.alias_ref || l->ref_index >= cells[i]->ref_count || l->flags & OSK_DOORLINK_DEST_UNRESOLVED ||
-                        !ui_row("DAUT", cells[i]->refs[l->ref_index].base_form_id, &one, sizeof one))
-                        continue;
-                    OSK_LOGI("mq: into auto door %08x from %.0f away", (unsigned)l->ref_form_id, (double)sqrtf(dx * dx + dy * dy));
-                    door_go_ex(l, 1);
+                    if (l->ref_form_id != BOT.t.alias_ref || l->ref_index >= cells[i]->ref_count || l->flags & OSK_DOORLINK_DEST_UNRESOLVED) continue;
+                    const int autom = ui_row("DAUT", cells[i]->refs[l->ref_index].base_form_id, &one, sizeof one);
+                    /* (one he would press, within reach of it past the rock beside it: Fellglow Keep's way down, MG03 30) */
+                    if (!autom && dx * dx + dy * dy > 260.f * 260.f) return;
+                    OSK_LOGI("mq: into %sdoor %08x from %.0f away", autom ? "auto " : "", (unsigned)l->ref_form_id, (double)sqrtf(dx * dx + dy * dy));
+                    door_go_ex(l, autom);
                     return;
                 }
-            return;
+            if (osk_quest_ref_kind(qs, BOT.t.alias_ref) == OSK_FOURCC('D', 'O', 'O', 'R')) return;
         }
         const int seen = osk_actors_get_loaded(BOT.t.alias_ref, &as) && !as.dead && !as.combat;
         const int in_scene = seen && osk_quest_actor_in_scene(qs, BOT.t.alias_ref);
@@ -14513,6 +14730,7 @@ static void bot_frame(f32 dt) {
 }
 static int mq_shot_due(void) { return MQ.shot; }
 static f32 mq_shout_hold(void) { return MQ.on ? MQ.shout_hold : 0.f; }
+static f32 mq_cast_hold(void) { return MQ.on ? MQ.cast_hold : 0.f; }
 static void mq_shout_aim(f32 *yaw, f32 *pitch) { *yaw = MQ.shout_yaw, *pitch = MQ.shout_pitch; }
 /* ------------------------------------------------------------------ frame */
 static int s_pending_load_ev;

@@ -406,6 +406,34 @@ static u32 astrolabe_next(OskQuestSys *qs, const f32 pos[3], f32 range, f32 out_
     if (out_pos) memcpy(out_pos, n->pos, 12);
     return want;
 }
+/* The Oculory's focusing crystal (MG06 50, Skyrim.esm: armillary 00094ABD, its three rings and a button for each): frost and
+ * fire turn the armillary (to 4 of 6), a press turns a ring one place, and each says on the quest when it is right. */
+#define OCULORY_ARM 0x00094ABDu
+#define OCULORY_QUEST 0x0001F256u
+static const struct { const char *ready; u32 button; } k_oculory[3] = {{"dome01ready", 0x0009BC57u}, {"dome02ready", 0x0009BC58u}, {"dome03ready", 0x0009BC59u}};
+int osk_quest_oculory_turn(OskQuestSys *qs, f32 out_pos[3]) {
+    s32 at = 0, ready = 0;
+    if (!qs || !qs->vm || osk_quest_get_stage(qs, OCULORY_QUEST) != 50 || !var_of(qs, OCULORY_ARM, "positionvar", &at) ||
+        !var_of(qs, OCULORY_ARM, "readyforspells", &ready) || !ready || at == 4 ||
+        state_is(qs, state_of(qs, OCULORY_ARM, 0, "mg06armillaryscript"), "busy"))
+        return 0;
+    u32 w = 0, c = 0;
+    if (out_pos && !osk_quest_ref_position(qs, OCULORY_ARM, out_pos, &w, &c)) return 0;
+    return at < 4 ? 1 : 2;
+}
+static u32 oculory_next(OskQuestSys *qs, const f32 pos[3], f32 range, f32 out_pos[3]) {
+    if (osk_quest_get_stage(qs, OCULORY_QUEST) != 50) return 0;
+    for (u32 i = 0; i < 3; i++) {
+        s32 ok = 0;
+        const QNearUse *n = var_of(qs, OCULORY_QUEST, k_oculory[i].ready, &ok) && !ok ? near_of(qs, k_oculory[i].button) : NULL;
+        if (!n) continue;
+        const f32 dx = n->pos[0] - pos[0], dy = n->pos[1] - pos[1], dz = n->pos[2] - pos[2];
+        if (dx * dx + dy * dy + dz * dz >= range * range) continue;
+        if (out_pos) memcpy(out_pos, n->pos, 12);
+        return n->ref;
+    }
+    return 0;
+}
 /* A part a press would undo or that would not take it now: the astrolabe's lexicon stand once the lexicon is in it
  * (pressing it again hands the lexicon back and the armillary's buttons go down: the run's own "use the quest target"
  * press did that, MQ205 80); any other astrolabe part while it, the hub, the armillary or the stand is mid-turn (a press
@@ -422,6 +450,8 @@ int osk_quest_puzzle_hold(OskQuestSys *qs, u32 ref) {
                 return state_is(qs, x.hub_st, "busy") || state_is(qs, x.arm_st, "busy") || state_is(qs, x.stand_st, "busy") ||
                        state_is(qs, state_of(qs, ref, 0, "da04buttonscript"), "busy");
     }
+    for (u32 i = 0; i < 3; i++) /* (a ring's button while it turns) */
+        if (ref == k_oculory[i].button) return !state_is(qs, state_of(qs, ref, 0, "mg06buttonscript"), "opened");
     s32 a = 0, b = 0, c = 0;
     if (var_of(qs, ref, "localstate", &a) && var_of(qs, ref, "solvestate1", &b))
         return a == b || (var_of(qs, ref, "solvestate2", &c) && a == c);
@@ -465,10 +495,33 @@ u32 osk_quest_opener_of(OskQuestSys *qs, u32 ref, const f32 pos[3], f32 range, f
     return best;
 }
 
+u32 osk_quest_switches_near(OskQuestSys *qs, const f32 pos[3], f32 range, OskQuestSwitch *out, u32 cap) {
+    if (!qs || !pos || !out || !cap) return 0;
+    const void *const tabs[2] = {qs->t.xapr, qs->t.dxap};
+    u32 n = 0;
+    for (u32 i = 0; i < qs->nnear; i++) {
+        QNearUse *u = &qs->near_use[i];
+        int works = 0;
+        for (u32 t = 0; t < 2 && u->use && !works; t++) works = tabs[t] && osk_rec_find(tabs[t], u->ref) != NULL;
+        if (!works || osk_quest_parent_only(qs, u->ref)) continue;
+        refresh(qs, u);
+        const f32 dx = u->pos[0] - pos[0], dy = u->pos[1] - pos[1], dz = u->pos[2] - pos[2], d = sqrtf(dx * dx + dy * dy + dz * dz);
+        if (d >= range || u->gone || osk_quest_ref_disabled(qs, u->ref) || osk_q_destroyed(qs, u->ref)) continue;
+        u32 k = n < cap ? n++ : cap; /* nearest first */
+        if (k == cap && d >= out[--k].dist) continue;
+        for (; k && out[k - 1].dist > d; k--) out[k] = out[k - 1];
+        out[k].ref = u->ref, out[k].dist = d;
+        memcpy(out[k].pos, u->pos, 12);
+    }
+    return n;
+}
+
 u32 osk_quest_puzzle_next(OskQuestSys *qs, const f32 pos[3], f32 range, f32 out_pos[3]) {
     if (!qs || !qs->vm || !pos) return 0;
     const u32 astro = astrolabe_next(qs, pos, range, out_pos);
     if (astro) return astro;
+    const u32 ring = oculory_next(qs, pos, range, out_pos);
+    if (ring) return ring;
     u32 part = 0, ctl = 0;
     f32 pd = range * range, cd = range * range, pp[3] = {0}, cp[3] = {0};
     for (u32 i = 0; i < qs->nnear; i++) {
