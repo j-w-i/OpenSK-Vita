@@ -416,6 +416,7 @@ typedef struct Actor {
     f32 d_rend;          /* T-QUEST6: Dragonrend: seconds it stays on the ground */
     f32 d_roar;          /* issue #4: seconds to its next roar in flight */
     u8 d_rend_req;       /* T-QUEST6: Dragonrend hit: land now (handled in dragon_behave, which has the collision) */
+    u8 q_down;           /* its package has it fight from where it stands (OskActorDirective.stays_down) */
     u8 d_nofly;          /* Actor.SetAllowFlying(false): it lands and stays on the ground (MQ301 Odahviing at the trap) */
     f32 d_home[3], d_land[3];         /* patrol centre; landing point */
     /* FootIK: picked this frame (nearest visible humanoids), each foot's ground offset from the feet plane (model units,
@@ -3605,7 +3606,7 @@ static int dragon_behave(Actor *a, const AnimSet *S, const f32 player[3], const 
     }
     case DS_NONE:
     case DS_PATROL:
-        if (!air && (a->d_rend > 0.f || a->d_nofly)) { d_state(a, DS_GROUND); a->d_gt = 0.f; a->d_ground_dur = d_roll_ground_dur(a); return 1; } /* rent: stays down */
+        if (!air && (a->d_rend > 0.f || a->d_nofly || a->q_down)) { d_state(a, DS_GROUND); a->d_gt = 0.f; a->d_ground_dur = d_roll_ground_dur(a); return 1; } /* rent: stays down */
         if (air) { d_state(a, DS_CIRCLE); a->d_ang = atan2f(-tdx, -tdy); a->d_lap = 0.f; d_stop(a); }
         else { d_state(a, DS_TAKEOFF); a->d_z0 = a->pos[2]; d_event(a, OSK_DRAGON_EV_TAKEOFF, NULL); }
         return 1;
@@ -3687,7 +3688,7 @@ static int dragon_behave(Actor *a, const AnimSet *S, const f32 player[3], const 
         f32 reach = a->combat_reach;
         a->d_gt += dt;
         const f32 gdur = a->d_ground_dur > 0.f ? a->d_ground_dur : (a->d_ground_dur = d_roll_ground_dur(a));
-        if (a->d_rend <= 0.f && !a->d_nofly && (a->d_gt > gdur || td > 3000.f)) { d_state(a, DS_TAKEOFF); a->d_z0 = a->pos[2]; d_event(a, OSK_DRAGON_EV_TAKEOFF, NULL); return 1; }
+        if (a->d_rend <= 0.f && !a->d_nofly && !a->q_down && (a->d_gt > gdur || td > 3000.f)) { d_state(a, DS_TAKEOFF); a->d_z0 = a->pos[2]; d_event(a, OSK_DRAGON_EV_TAKEOFF, NULL); return 1; }
         if (td <= reach * 1.3f && dh > 2.3f && a->d_cool <= 0.f && S->have[CLIP_D_TAIL]) { d_state(a, DS_TAIL); return 1; }
         if (td <= reach * 1.4f && dh > 0.8f && dh <= 2.3f && a->d_cool <= 0.f && S->have[CLIP_D_LAND]) { d_state(a, DS_WING); return 1; }
         if (td <= reach * 1.1f && dh < 0.5f && a->d_cool <= 0.f && S->have[CLIP_ATTACK]) { d_state(a, DS_BITE); return 1; }
@@ -9611,7 +9612,7 @@ void osk_actors_set_directive(u32 ref, const OskActorDirective *d) {
         if (a->q_dir == 2) cart_left(a);
             a->q_drawn = 0;
         a->q_sneak = 0;
-        a->q_dir = 0; /* back to the schedule (re-picked at once) */
+        a->q_dir = a->q_down = 0; /* back to the schedule (re-picked at once) */
         a->q_once = a->q_afoot = 0;
         a->qi_slot = -1; /* T-INTROVIS */
         a->sched_t = 0.f;
@@ -9640,6 +9641,7 @@ void osk_actors_set_directive(u32 ref, const OskActorDirective *d) {
     a->q_fly = d->fly;
     a->q_fly_t = d->fly_t;
     a->q_fights = d->fights;
+    a->q_down = d->stays_down;
     a->q_act = d->act;
     a->q_act_n = d->act_n;
     a->q_act_fire = d->act_fire;
