@@ -237,7 +237,8 @@ typedef struct OskActorInfo {
                                 spawn point), 2 takeoff, 3 circling the target, 4 hover breath, 5 approach, 6 landing,
                                 7 ground fight, 8 ground breath, 9 bite, 10 falling (killed in the air), 11 dead,
                                 12 soul absorbed, 13 wing buffet, 14 tail slap, 15 crash landing (skid),
-                                16 flying to a perch, 17 on a perch (rooftop / word wall) */
+                                16 flying to a perch, 17 on a perch (rooftop / word wall),
+                                18 an attack of its race, 19 a pass over the target */
 } OskActorInfo;
 int osk_actors_debug_info(u32 i, OskActorInfo *out);
 
@@ -379,6 +380,7 @@ typedef struct OskCombatStyle {
     f32 flight_ground_attack_chance; /* CSFL ground attack chance */
     f32 flight_perch_attack_chance;  /* CSFL perch attack chance */
     f32 flight_flying_attack_chance; /* CSFL flying attack chance */
+    f32 flight_hover_time, flight_ground_time, flight_perch_time; /* CSFL: how long, 0..1 from the shortest to the longest */
 } OskCombatStyle;
 void osk_actors_default_combat_style(OskCombatStyle *cs);
 void osk_actors_set_combat_style(u32 ref_id, const OskCombatStyle *cs); /* NULL = default */
@@ -470,6 +472,7 @@ int osk_actors_is_blocking(u32 ref_id);
 /* The attack `ref_id` is in the middle of, as its race's 'ATKD' has it. 0 = none known (then its weapon alone counts). */
 typedef struct OskActorAttack {
     f32 damage_mult, stagger, knockdown;
+    f32 angle; /* where it strikes, degrees off its nose (a tail: 180) */
     u32 spell; /* SPEL on who is hit, 0 none */
     u32 flags; /* OSK_ATK_* */
 } OskActorAttack;

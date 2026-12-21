@@ -380,7 +380,7 @@ int osk_actors_attack_now(u32 ref, OskActorAttack *o) {
     if (!a || a->combat != 3 || !a->mv_row || !a->atk) return 0;
     const OskRecAttack *k = a->atk;
     o->damage_mult = k->damage_mult, o->stagger = k->stagger, o->knockdown = k->knockdown;
-    o->spell = k->spell, o->flags = k->flags;
+    o->angle = k->attack_angle, o->spell = k->spell, o->flags = k->flags;
     return 1;
 }
 int osk_actors_attack_reaches(u32 ref, const f32 at[3]) {

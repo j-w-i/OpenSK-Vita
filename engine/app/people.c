@@ -114,6 +114,15 @@ int app_person_combat_style(u32 ref, u32 npc, OskCombatStyle *out) {
     out->offensive = c.offensive_mult, out->defensive = c.defensive_mult, out->group_offensive = c.group_offensive_mult;
     out->melee_mult = c.equip_melee, out->shout_mult = c.equip_shout, out->unarmed_mult = c.equip_unarmed;
     if (c.equip_staff > 0.f) out->staff_mult = c.equip_staff; /* (a CSGD without it: the default) */
+    for (u32 i = 0; i < OSK_CSTY_FLIGHT_COUNT; i++) /* CSFL: how a dragon fights from the air (all zero: it has none) */
+        if (c.flight[i] != 0.f) {
+            const f32 *f = c.flight;
+            out->flight_hover_chance = f[OSK_CSTY_FLIGHT_HOVER_CHANCE], out->flight_dive_bomb_chance = f[OSK_CSTY_FLIGHT_DIVE_BOMB_CHANCE];
+            out->flight_ground_attack_chance = f[OSK_CSTY_FLIGHT_GROUND_ATTACK_CHANCE], out->flight_perch_attack_chance = f[OSK_CSTY_FLIGHT_PERCH_ATTACK_CHANCE];
+            out->flight_flying_attack_chance = f[OSK_CSTY_FLIGHT_FLYING_ATTACK_CHANCE], out->flight_hover_time = f[OSK_CSTY_FLIGHT_HOVER_TIME];
+            out->flight_ground_time = f[OSK_CSTY_FLIGHT_GROUND_ATTACK_TIME], out->flight_perch_time = f[OSK_CSTY_FLIGHT_PERCH_ATTACK_TIME];
+            break;
+        }
     out->magic = c.equip_magic + c.equip_melee > 0.f ? c.equip_magic / (c.equip_magic + c.equip_melee) : 0.5f;
     return 1;
 }

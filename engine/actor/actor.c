@@ -88,6 +88,7 @@ enum { CLIP_IDLE = 0, CLIP_WALK, CLIP_RUN, CLIP_TURN_L, CLIP_TURN_R, CLIP_ATTACK
        CLIP_D_RIDLE, CLIP_D_RLAND, CLIP_D_RLEAVE, CLIP_D_RINHALE, CLIP_D_RFLAME,
        CLIP_D_WIDLE, CLIP_D_WLAND, CLIP_D_WLEAVE, CLIP_D_WINHALE, CLIP_D_WFLAME,
        CLIP_D_TINHALE, CLIP_D_TFLAME, /* issue #4: a shout from a tower perch: inhale, exhale */
+       CLIP_D_CRASHFALL, CLIP_D_CRASH, CLIP_D_CRASHUP, /* comes down hard: falls, ploughs the ground, gets up */
        CLIP_D_END,
        CLIP_ARM = CLIP_D_END, CLIP_COUNT = CLIP_ARM + 3 * 6 }; /* weapon in hand: AK_* x AC_* (osk_arm_set) */
 /* What is carried, by the node it hangs from when put away, and the clips of fighting with it. */
@@ -104,7 +105,8 @@ static const char *const kDragonClips[CLIP_D_END - CLIP_BASE_COUNT] = {
     OSK_DRAGON_CLIP_HOLE_BREATH, OSK_DRAGON_CLIP_HOLE_LEAVE, OSK_DRAGON_CLIP_FLY_INHALE, OSK_DRAGON_CLIP_FLY_BREATH, OSK_DRAGON_CLIP_APPROACH,
     OSK_DRAGON_CLIP_ROCK_IDLE, OSK_DRAGON_CLIP_ROCK_LAND, OSK_DRAGON_CLIP_ROCK_LEAVE, OSK_DRAGON_CLIP_ROCK_INHALE, OSK_DRAGON_CLIP_ROCK_FLAME,
     OSK_DRAGON_CLIP_WALL_IDLE, OSK_DRAGON_CLIP_WALL_LAND, OSK_DRAGON_CLIP_WALL_LEAVE, OSK_DRAGON_CLIP_WALL_INHALE, OSK_DRAGON_CLIP_WALL_FLAME,
-    OSK_DRAGON_CLIP_TOWER_INHALE, OSK_DRAGON_CLIP_TOWER_FLAME};
+    OSK_DRAGON_CLIP_TOWER_INHALE, OSK_DRAGON_CLIP_TOWER_FLAME,
+    OSK_DRAGON_CLIP_CRASH_FALL, OSK_DRAGON_CLIP_CRASH, OSK_DRAGON_CLIP_CRASH_UP};
 enum { SL_NONE = 0, SL_FLIGHT, SL_READY, SL_FAILED }; /* T-CHARS4 on-demand set load state */
 typedef struct SetRead { u8 set, slot; } SetRead;
 
@@ -408,11 +410,12 @@ typedef struct Actor {
     u8 dstate, d_sub, d_on, d_loop;   /* DS_*, sub-phase (breath: 0 inhale, 1 exhale), overlay on, overlay loops */
     s8 d_clip, d_soul, d_laps, pad_d; /* overlay clip (CLIP_*), soul event sent, circle laps */
     f32 d_t, d_clip_t, d_clip_w;      /* time in state, overlay clip time, overlay weight */
+    u32 d_lean_f; /* the frame it last leaned into its flight */
     u8 q_fly, fly_init, q_fights; f32 q_fly_t, fly_at[3], fly_v[3], lean[2]; /* quest flight: mode, last goal, smoothed vel, pitch & bank */
     u8 q_perch, q_act, q_act_n, q_act_fire, d_fire, act_seen, perched, act_phase; /* quest flight: perch, what to do there (OskActorDirective); on the perch */
     u8 q_act_aim, d_aim; f32 q_act_at[3], d_aim_at[3]; /* issue #4: where the shout goes (its ShoutTarget), for this shout */
     f32 d_beat, q_retry_t;
-    f32 d_ang, d_lap, d_cool, d_bcool, d_tick, d_vz, d_z0, d_gt, d_ground_dur; /* d_gt / d_ground_dur: ground stay */
+    f32 d_ang, d_lap, d_cool, d_bcool, d_tick, d_vz, d_z0, d_gt, d_ground_dur, d_dir[2]; /* d_gt / d_ground_dur: ground stay */
     f32 d_rend;          /* T-QUEST6: Dragonrend: seconds it stays on the ground */
     f32 d_roar;          /* issue #4: seconds to its next roar in flight */
     u8 d_rend_req;       /* T-QUEST6: Dragonrend hit: land now (handled in dragon_behave, which has the collision) */
@@ -3166,26 +3169,37 @@ static int combat_behave(Actor *a, const OskCollisionWorld *col, f32 dt);
 static int combat_clip(const Actor *a, const AnimSet *S, f32 *t, f32 *end);
 
 /* ---- T-CHARS4: dragon fight (OSK_ASET_DRAGON) ----
- * Scripted, not Skyrim's flight AI: with a combat target the dragon takes off (if grounded), circles the target
- * (radius DRAGON_CIRCLE_R, DRAGON_ALT above it), hovers for a fire breath, circles again, lands next to the target and
- * fights on the ground (bite in reach, fire breath at range) for DRAGON_GROUND_S, then takes off again. Killed in the
+ * With a combat target the dragon takes off (if grounded), orbits the target for a while and then does one of what its
+ * combat style's chances (CSFL) say: hangs in front of the target and breathes fire, flies over it breathing, dives at it,
+ * sits down on a perch, or lands and fights on the ground, with its race's attacks and fire breath, before it takes off
+ * again. Killed in the
  * air it falls (mtdeathintro) and plays its death clip where it hits the ground; once the player comes within
  * DRAGON_SOUL_RANGE of the body the soul absorb event fires (the quest scripts run their own absorb sequence on OnDeath:
  * DragonActorScript -> MQKillDragonScript.DeathSequence -> DragonSouls, MQ104 stage 90). Breath ticks and land/takeoff
- * go to the app through osk_actors_set_dragon_callback. Distances/timings are [ASSUMED] (no flight AI data). */
+ * go to the app through osk_actors_set_dragon_callback. Distances and times are the game's settings where one is named. */
 enum { DS_NONE = 0, DS_PATROL, DS_TAKEOFF, DS_CIRCLE, DS_HOVER_BREATH, DS_APPROACH, DS_LAND, DS_GROUND, DS_GROUND_BREATH,
        DS_BITE, DS_FALL, DS_DEAD, DS_ABSORBED,
        /* close-range attacks, the crash landing, perching on a rooftop / word wall (osk_actors_dragon_add_perch) */
-       DS_WING, DS_TAIL, DS_CRASH, DS_PERCH_FLY, DS_PERCH };
+       DS_WING, DS_TAIL, DS_CRASH, DS_PERCH_FLY, DS_PERCH,
+       DS_STRIKE, DS_STRAFE }; /* an attack of its race; a pass over the target, breathing */
 static int d_dying(u8 st) { return st == DS_FALL || st == DS_DEAD || st == DS_ABSORBED; }
-static int d_on_ground(u8 st) { return (st >= DS_GROUND && st <= DS_ABSORBED) || st == DS_WING || st == DS_TAIL || st == DS_CRASH; }
+static int d_on_ground(u8 st) { return (st >= DS_GROUND && st <= DS_ABSORBED) || st == DS_WING || st == DS_TAIL || st == DS_CRASH || st == DS_STRIKE; }
 #define DRAGON_CRASH_HEALTH 0.45f /* an airborne dragon hurt this far comes down hard, once */
 #define PERCH_MAX 16
 static struct { f32 pos[3], heading; u8 kind, used, pad[2]; } s_perch[PERCH_MAX];
 static void cev(const Actor *a, u32 ev, u32 form, const f32 pos[3]);
-#define DRAGON_CIRCLE_R 1700.f
-#define DRAGON_ALT 1000.f
-#define DRAGON_FLY_V 900.f
+#define DRAGON_CIRCLE_R 6000.f         /* fCombatOrbitDistance */
+#define DRAGON_ORBIT_MIN_S 3.f         /* fCombatOrbitTimeMin */
+#define DRAGON_ORBIT_MAX_S 12.f        /* fCombatOrbitTimeMax */
+#define DRAGON_HOVER_MIN_S 5.5f        /* fCombatHoverTimeMin */
+#define DRAGON_HOVER_MAX_S 15.f        /* fCombatHoverTimeMax */
+#define DRAGON_PERCH_MIN_S 4.f         /* fCombatPerchAttackTimeMin */
+#define DRAGON_PERCH_MAX_S 15.f        /* fCombatPerchAttackTimeMax */
+#define DRAGON_RANGE_MIN 1536.f        /* fCombatFlightMinimumRange: how near it hovers, where a pass opens fire */
+#define DRAGON_DIVE_SLOW 2048.f        /* fCombatDiveBombSlowDownDistance */
+#define DRAGON_HOVER_ALT 560.f         /* DRAGON_RANGE_MIN at fCombatHoverAngleMax, 20 degrees */
+#define DRAGON_ALT 1000.f              /* [ASSUMED] */
+#define DRAGON_FLY_V 1536.f            /* the glide clip's own speed */
 #define DRAGON_GROUND_MIN_S 8.0f       /* GMST fCombatGroundAttackTimeMin */
 #define DRAGON_GROUND_MAX_S 17.0f      /* GMST fCombatGroundAttackTimeMax */
 #define DRAGON_LAND_SEARCH_DIST 3000.0f /* fDragonLandingForPlayerSearchDist:GENERAL */
@@ -3245,8 +3259,9 @@ static int d_room(const OskCollisionWorld *col, const f32 p[3]) {
     }
     return 1;
 }
+static const OskCombatStyle *style_of(Actor *a);
 static f32 d_roll_ground_dur(Actor *a) {
-    return DRAGON_GROUND_MIN_S + (DRAGON_GROUND_MAX_S - DRAGON_GROUND_MIN_S) * rng_f(&a->rng);
+    return DRAGON_GROUND_MIN_S + (DRAGON_GROUND_MAX_S - DRAGON_GROUND_MIN_S) * style_of(a)->flight_ground_time;
 }
 /* Sample candidate landing spots around T within fDragonLandingForPlayerSearchDist (3000 u),
  * verifying clear ground room and navmesh area >= fDragonLandingForPlayerNavMeshSize (250). */
@@ -3282,11 +3297,18 @@ static void d_fly_to(Actor *a, const AnimSet *S, const f32 p[3], f32 vmax, f32 d
         if (step > d) step = d;
         a->pos[0] += dx / d * step, a->pos[1] += dy / d * step, a->pos[2] += dz / d * step;
     }
+    const f32 was = a->heading;
     if (dx * dx + dy * dy > 32.f * 32.f) d_face(a, p[0], p[1], 1.6f, dt);
+    if (dt > 0.f) { /* into the turn; up and down with the way it flies (as fly_to_goal) */
+        const f32 lim = 0.55f, bank = wrap_pi(a->heading - was) / dt * 0.45f, pitch = v > 120.f ? atan2f(dz, sqrtf(dx * dx + dy * dy) + 1.f) * 0.65f : 0.f;
+        a->lean[0] = approach(a->lean[0], pitch > lim ? lim : pitch < -lim ? -lim : pitch, dt * 3.f);
+        a->lean[1] = approach(a->lean[1], bank > lim ? lim : bank < -lim ? -lim : bank, dt * 3.f);
+        a->d_lean_f = G.frame;
+    }
     a->speed = v;
     a->walk_w = approach(a->walk_w, v > 120.f ? 1.f : 0.f, dt * 2.f);
     if ((a->d_beat += dt) > 9.f) a->d_beat = 0.f; /* wing beats between glides */
-    a->run_w = approach(a->run_w, (dz > 150.f || v > 0.8f * DRAGON_FLY_V || a->d_beat < 4.f) ? 1.f : 0.f, dt * 1.5f);
+    a->run_w = approach(a->run_w, (dz > 150.f || a->d_beat < 4.f) ? 1.f : 0.f, dt * 1.5f);
     a->turn_w = approach(a->turn_w, 0.f, dt * 4.f);
     const OskAnimClip *wc = &S->clip[CLIP_WALK];
     if (S->have[CLIP_WALK] && wc->duration > 0.f) {
@@ -3338,9 +3360,9 @@ static void d_breath_ray(const Actor *a, int air, f32 o[3], f32 dir[3]) {
     }
     dir[0] = t[0] / l, dir[1] = t[1] / l, dir[2] = t[2] / l;
 }
-/* Inhale then exhale; breath ticks every 0.25 s in 15..80% of the exhale. Returns 1 when the exhale ended. */
+/* Inhale then exhale (air: 1 hanging in it, 2 in passing); breath ticks every 0.25 s in 15..80% of the exhale. Returns 1 when the exhale ended. */
 static int d_breath(Actor *a, const AnimSet *S, int air, f32 dt) {
-    int ci = air ? CLIP_D_HINHALE : CLIP_D_INHALE, ce = air ? CLIP_D_HBREATH : CLIP_D_BREATH;
+    int ci = air == 2 ? CLIP_D_FLYIN : air ? CLIP_D_HINHALE : CLIP_D_INHALE, ce = air == 2 ? CLIP_D_FLYOUT : air ? CLIP_D_HBREATH : CLIP_D_BREATH;
     if (a->d_sub == 0) {
         d_play(a, ci, 0);
         if (a->d_clip_t >= d_dur(S, ci, 1.2f)) {
@@ -3360,11 +3382,57 @@ static int d_breath(Actor *a, const AnimSet *S, int air, f32 dt) {
         a->d_tick = 0.05f; /* the flame model follows the mouth (issue #4); the app limits the damage to 4 hits / s */
         f32 o[3], dir[3];
         d_breath_ray(a, air, o, dir);
+        if (air == 2 && dir[0] * sinf(a->heading) + dir[1] * cosf(a->heading) < 0.17f) /* past it: straight on, and down */
+            dir[0] = sinf(a->heading) * 0.90f, dir[1] = cosf(a->heading) * 0.90f, dir[2] = -0.43f;
         if (G.dragon_fn) G.dragon_fn(G.dragon_user, a->ref_id, OSK_DRAGON_EV_BREATH_TICK, o, dir);
     }
     return t >= dur;
 }
 
+static void d_orbit(Actor *a, const f32 T[3]) {
+    d_state(a, DS_CIRCLE);
+    a->d_ang = atan2f(a->pos[0] - T[0], a->pos[1] - T[1]);
+    a->d_lap = DRAGON_ORBIT_MIN_S + (DRAGON_ORBIT_MAX_S - DRAGON_ORBIT_MIN_S) * rng_f(&a->rng);
+    a->d_perch = 0;
+}
+/* What it does after a while of circling: one of the five, as likely as its combat style has each. */
+static void d_next(Actor *a, const OskCollisionWorld *col, const f32 T[3]) {
+    const OskCombatStyle *cs = style_of(a);
+    int perch = -1, gok = 0;
+    f32 best = 3500.f * 3500.f, fm[3], w[5];
+    for (u32 i = 0; i < PERCH_MAX; i++) { /* a rooftop / word wall near the fight */
+        if (!s_perch[i].used) continue;
+        const f32 px = s_perch[i].pos[0] - T[0], py = s_perch[i].pos[1] - T[1], d2 = px * px + py * py;
+        if (d2 < best) best = d2, perch = (int)i;
+    }
+    if (G.dragon_land_fn && G.dragon_land_fn(G.dragon_land_user, a->ref_id, fm) &&
+        (fm[0] - T[0]) * (fm[0] - T[0]) + (fm[1] - T[1]) * (fm[1] - T[1]) < DRAGON_LAND_SEARCH_DIST * DRAGON_LAND_SEARCH_DIST) {
+        a->d_land[0] = fm[0], a->d_land[1] = fm[1]; /* Actor.SetForcedLandingMarker (MQ301: Odahviing on the Great Porch, short of the trap) */
+        a->d_land[2] = ground_any(col, fm[0], fm[1], fm[2] + 100.f, &gok);
+        if (!gok) a->d_land[2] = fm[2];
+        d_state(a, DS_APPROACH);
+        return;
+    }
+    a->d_laps++;
+    w[0] = cs->flight_hover_chance, w[1] = cs->flight_dive_bomb_chance, w[2] = cs->flight_flying_attack_chance;
+    w[3] = perch >= 0 ? cs->flight_perch_attack_chance : 0.f, w[4] = cs->flight_ground_attack_chance;
+    if (w[4] > 0.f && !d_find_landing(a, col, T, a->d_land)) w[4] = 0.f;
+    f32 sum = 0.f, at;
+    int k = 0;
+    for (int i = 0; i < 5; i++) sum += w[i];
+    if (sum <= 0.f) { d_orbit(a, T); return; }
+    for (at = rng_f(&a->rng) * sum; k < 4 && at >= w[k]; k++) at -= w[k];
+    while (k > 0 && w[k] <= 0.f) k--;
+    if (k == 0) { d_state(a, DS_HOVER_BREATH); a->d_gt = 0.f; }
+    else if (k == 3) { d_state(a, DS_PERCH_FLY); a->d_perch = (u8)(perch + 1); }
+    else if (k == 4) d_state(a, DS_APPROACH);
+    else {
+        const f32 x = T[0] - a->pos[0], y = T[1] - a->pos[1], l = sqrtf(x * x + y * y);
+        d_state(a, DS_STRAFE);
+        a->d_vz = k == 1 ? 1.f : 0.f, a->d_gt = 0.f;
+        a->d_dir[0] = l > 1.f ? x / l : sinf(a->heading), a->d_dir[1] = l > 1.f ? y / l : cosf(a->heading);
+    }
+}
 static int dragon_behave(Actor *a, const AnimSet *S, const f32 player[3], const OskCollisionWorld *col, f32 dt) {
     if (a->furn_state) furn_cancel(a);
     if (a->nav_ticket) { osk_nav_cancel(a->nav_ticket); a->nav_ticket = 0; }
@@ -3376,7 +3444,7 @@ static int dragon_behave(Actor *a, const AnimSet *S, const f32 player[3], const 
     a->t_idle = osk_anim_time(&S->clip[CLIP_IDLE], a->t_idle + dt, 1);
     if (a->d_cool > 0.f) a->d_cool -= dt;
     if (a->d_bcool > 0.f) a->d_bcool -= dt;
-    if (a->combat == 1 || a->combat == 3 || a->combat == 4) a->combat = 0; /* no stagger / generic attack: own states */
+    if (a->combat == 1 || (a->combat == 3 && a->dstate != DS_STRIKE) || a->combat == 4) a->combat = 0; /* no stagger / generic attack: own states */
     int gok = 0;
     f32 tz = d_terrain(col, a->pos[0], a->pos[1], a->pos[2]);
     int air = a->pos[2] - tz > 64.f;
@@ -3422,7 +3490,7 @@ static int dragon_behave(Actor *a, const AnimSet *S, const f32 player[3], const 
     if (a->d_rend > 0.f) a->d_rend -= dt;
     if (a->d_rend_req) { /* T-QUEST6: Dragonrend: an airborne dragon comes down where it is (no takeoff until d_rend ends) */
         a->d_rend_req = 0;
-        if (air && a->dstate != DS_LAND && (a->dstate < DS_GROUND || a->dstate == DS_PERCH_FLY || a->dstate == DS_PERCH)) {
+        if (air && a->dstate != DS_LAND && (a->dstate < DS_GROUND || a->dstate == DS_PERCH_FLY || a->dstate == DS_PERCH || a->dstate == DS_STRAFE)) {
             /* near the one it fights, on his level, as Skyrim's dragons land by their target: Odahviing came down on
              * the rocks under Dragonsreach's porch, 1150 units below the trap (MQ301 150). A standoff first, to walk
              * the rest: at 600 he came down through the yoke's trigger on the way down, flying, and the trap never
@@ -3489,7 +3557,7 @@ static int dragon_behave(Actor *a, const AnimSet *S, const f32 player[3], const 
     case DS_CRASH: {
         const f32 fx = sinf(a->heading), fy = cosf(a->heading);
         if (a->d_sub == 0) { /* falling forward */
-            d_play(a, CLIP_D_LAND, 0);
+            d_play(a, S->have[CLIP_D_CRASHFALL] ? CLIP_D_CRASHFALL : CLIP_D_LAND, 0);
             a->d_vz -= 900.f * dt;
             a->pos[0] += fx * a->speed * dt, a->pos[1] += fy * a->speed * dt, a->pos[2] += a->d_vz * dt;
             f32 gz = ground_any(col, a->pos[0], a->pos[1], a->pos[2], &gok);
@@ -3503,8 +3571,16 @@ static int dragon_behave(Actor *a, const AnimSet *S, const f32 player[3], const 
             }
             return 1;
         }
+        if (a->d_sub == 2) { /* gets up */
+            d_play(a, CLIP_D_CRASHUP, 0);
+            if (a->d_clip_t < d_dur(S, CLIP_D_CRASHUP, 3.7f)) return 1;
+            d_state(a, DS_GROUND);
+            a->d_ground_dur = d_roll_ground_dur(a);
+            a->d_gt = 0.f;
+            return 1;
+        }
         /* the skid: slides on, slowing, ploughing the ground, until stopped (or by something in the way) */
-        d_play(a, CLIP_D_GIDLE, 1);
+        d_play(a, S->have[CLIP_D_CRASH] ? CLIP_D_CRASH : CLIP_D_GIDLE, !S->have[CLIP_D_CRASH]);
         a->speed -= 450.f * dt;
         OskRayHit hit;
         const f32 o[3] = {a->pos[0], a->pos[1], a->pos[2] + 150.f}, dir[3] = {fx, fy, 0.f};
@@ -3521,10 +3597,60 @@ static int dragon_behave(Actor *a, const AnimSet *S, const f32 player[3], const 
             return 1;
         }
         a->speed = 0.f;
+        if (S->have[CLIP_D_CRASH] && S->have[CLIP_D_CRASHUP]) {
+            if (a->d_clip_t >= d_dur(S, CLIP_D_CRASH, 5.3f)) a->d_sub = 2;
+            return 1;
+        }
         d_state(a, DS_GROUND);
         a->d_ground_dur = d_roll_ground_dur(a) + 6.f; /* winded: stays down slightly longer after crash */
         a->d_gt = 0.f;
         a->d_cool = 2.f;
+        return 1;
+    }
+    case DS_STRIKE: { /* the attack attack_start chose: its clip, its blows (osk_actors_attack_now says what they are) */
+        AnimSet *W = &G.sets[a->set];
+        const OskAnimClip *mv = move_now(W, a->mv_row);
+        d_ground_pose(a, dt);
+        a->d_gt += dt;
+        if (!mv || !a->atk || a->combat != 3 || a->combat_t >= mv->duration) {
+            a->combat = 0, a->mv_row = 0, a->atk = NULL;
+            d_play(a, CLIP_D_GIDLE, 1);
+            a->d_clip_w = 1.f; /* (fade_into takes it from the one pose to the other) */
+            d_state(a, DS_GROUND);
+            a->d_cool = 1.2f * rng_f(&a->rng);
+            return 1;
+        }
+        const f32 at_deg = a->atk->attack_angle, off = fabsf(at_deg);
+        if (off < 60.f) d_face(a, T[0], T[1], 0.8f, dt);
+        HitTimes h;
+        hits_in(mv, a->combat_t, a->combat_t + dt, &h);
+        if (h.first < 0.f) h.n = a->combat_t <= mv->duration * 0.45f && a->combat_t + dt > mv->duration * 0.45f; /* (it does not say) */
+        a->combat_t += dt;
+        for (; h.n; h.n--) {
+            const f32 w = a->heading + at_deg * 0.01745329f, far = off > 120.f ? 550.f : 350.f;
+            const f32 at[3] = {a->pos[0] + sinf(w) * far * a->scale, a->pos[1] + cosf(w) * far * a->scale, a->pos[2] + 80.f};
+            if (off >= 60.f) { /* wing or tail: the dust and the noise of it */
+                const f32 dir[3] = {sinf(w), cosf(w), off > 120.f ? 0.1f : 0.25f};
+                if (off > 120.f) G.stats.dragon_tails++; else G.stats.dragon_wings++;
+                d_event_at(a, off > 120.f ? OSK_DRAGON_EV_TAIL : OSK_DRAGON_EV_WING, at, dir);
+                cev(a, off > 120.f ? OSK_ACTOR_CEV_TAIL : OSK_ACTOR_CEV_WING, 0, at);
+            }
+            if (G.attack_fn) G.attack_fn(G.attack_user, a->ref_id);
+            if (a->combat_dead) return 1;
+        }
+        return 1;
+    }
+    case DS_STRAFE: { /* a pass over the target; d_vz 1 = a dive, d_gt 0 nears it, 1 breathes, 2 flies on */
+        const f32 along = tdx * a->d_dir[0] + tdy * a->d_dir[1]; /* how far ahead the target still is */
+        const f32 alt = a->d_vz > 0.f ? DRAGON_HOVER_ALT : DRAGON_ALT;
+        f32 p[3] = {T[0] + a->d_dir[0] * 3000.f, T[1] + a->d_dir[1] * 3000.f, T[2] + (along > 0.f ? alt : DRAGON_ALT + 400.f)};
+        if (along > DRAGON_DIVE_SLOW) p[0] = T[0], p[1] = T[1]; /* (comes down on the way there) */
+        const f32 floor = d_terrain(col, a->pos[0] + a->d_dir[0] * 600.f, a->pos[1] + a->d_dir[1] * 600.f, p[2] - 400.f) + 400.f;
+        if (p[2] < floor) p[2] = floor;
+        d_fly_to(a, S, p, a->d_vz > 0.f && along > DRAGON_DIVE_SLOW ? DRAGON_FLY_V * 1.5f : DRAGON_FLY_V, dt);
+        if (a->d_gt <= 0.f && along < DRAGON_RANGE_MIN + DRAGON_FLY_V * d_dur(S, CLIP_D_FLYIN, 1.f)) a->d_gt = 1.f, a->d_sub = 0;
+        if (a->d_gt == 1.f && d_breath(a, S, 2, dt)) a->d_gt = 2.f, a->d_bcool = 6.f, d_stop(a);
+        if (a->d_gt != 1.f && (along < -2000.f || a->d_t > 20.f)) { d_stop(a); d_orbit(a, T); }
         return 1;
     }
     case DS_WING: case DS_TAIL: {
@@ -3556,7 +3682,7 @@ static int dragon_behave(Actor *a, const AnimSet *S, const f32 player[3], const 
     }
     case DS_PERCH_FLY: {
         const u32 pi = a->d_perch ? a->d_perch - 1u : 0u;
-        if (!a->d_perch || !s_perch[pi].used) { d_state(a, DS_CIRCLE); a->d_perch = 0; return 1; }
+        if (!a->d_perch || !s_perch[pi].used) { d_orbit(a, T); return 1; }
         d_stop(a);
         const f32 *pp = s_perch[pi].pos;
         f32 p[3] = {pp[0], pp[1], pp[2] + 400.f};
@@ -3592,7 +3718,7 @@ static int dragon_behave(Actor *a, const AnimSet *S, const f32 player[3], const 
                 return 1;
             }
             d_play(a, S->have[pidle] ? pidle : CLIP_D_GIDLE, 1);
-            if (a->d_gt > 14.f || td > 4000.f) { a->d_sub = 2; a->d_clip_t = 0.f; d_stop(a); }
+            if (a->d_gt > DRAGON_PERCH_MIN_S + (DRAGON_PERCH_MAX_S - DRAGON_PERCH_MIN_S) * style_of(a)->flight_perch_time || td > 4000.f) { a->d_sub = 2; a->d_clip_t = 0.f; d_stop(a); }
             return 1;
         }
         { /* leaving it */
@@ -3600,14 +3726,14 @@ static int dragon_behave(Actor *a, const AnimSet *S, const f32 player[3], const 
             d_play(a, c, 0);
             const f32 dur = d_dur(S, c, 2.5f), k = a->d_clip_t / dur;
             a->pos[2] = pp[2] + 500.f * (k > 1.f ? 1.f : k * k);
-            if (k >= 1.f) { a->d_perch = 0; d_state(a, DS_CIRCLE); a->d_ang = atan2f(-tdx, -tdy); a->d_lap = 0.f; d_stop(a); }
+            if (k >= 1.f) { d_orbit(a, T); d_stop(a); }
             return 1;
         }
     }
     case DS_NONE:
     case DS_PATROL:
         if (!air && (a->d_rend > 0.f || a->d_nofly || a->q_down)) { d_state(a, DS_GROUND); a->d_gt = 0.f; a->d_ground_dur = d_roll_ground_dur(a); return 1; } /* rent: stays down */
-        if (air) { d_state(a, DS_CIRCLE); a->d_ang = atan2f(-tdx, -tdy); a->d_lap = 0.f; d_stop(a); }
+        if (air) { d_orbit(a, T); d_stop(a); }
         else { d_state(a, DS_TAKEOFF); a->d_z0 = a->pos[2]; d_event(a, OSK_DRAGON_EV_TAKEOFF, NULL); }
         return 1;
     case DS_TAKEOFF: {
@@ -3615,51 +3741,40 @@ static int dragon_behave(Actor *a, const AnimSet *S, const f32 player[3], const 
         f32 dur = d_dur(S, CLIP_D_TAKEOFF, 2.5f), k = a->d_clip_t / dur;
         d_ground_pose(a, dt);
         a->pos[2] = a->d_z0 + 700.f * (k > 1.f ? 1.f : k * k);
-        if (k >= 1.f) { d_state(a, DS_CIRCLE); a->d_ang = atan2f(-tdx, -tdy); a->d_lap = 0.f; d_stop(a); }
+        if (k >= 1.f) { d_orbit(a, T); d_stop(a); }
         return 1;
     }
     case DS_CIRCLE: {
         d_stop(a);
-        f32 w = DRAGON_FLY_V / DRAGON_CIRCLE_R * dt;
-        a->d_ang += w;
-        a->d_lap += w;
+        a->d_ang += DRAGON_FLY_V / DRAGON_CIRCLE_R * dt;
         f32 p[3] = {T[0] + sinf(a->d_ang) * DRAGON_CIRCLE_R, T[1] + cosf(a->d_ang) * DRAGON_CIRCLE_R, T[2] + DRAGON_ALT};
-        f32 floor = d_terrain(col, p[0], p[1], p[2] - 400.f) + 400.f;
+        const f32 fx = a->pos[0] + sinf(a->heading) * 600.f, fy = a->pos[1] + cosf(a->heading) * 600.f;
+        const f32 floor = d_terrain(col, fx, fy, p[2] - 400.f) + 400.f;
         if (p[2] < floor) p[2] = floor;
-        d_fly_to(a, S, p, DRAGON_FLY_V * 1.6f, dt);
-        if (a->d_lap >= 3.7f) { /* ~0.6 lap */
-            a->d_laps++;
-            int perch = -1;
-            if (!(a->d_laps & 1) && rng_f(&a->rng) < 0.35f) { /* a rooftop / word wall near the fight */
-                f32 best = 3500.f * 3500.f;
-                for (u32 i = 0; i < PERCH_MAX; i++) {
-                    if (!s_perch[i].used) continue;
-                    const f32 px = s_perch[i].pos[0] - T[0], py = s_perch[i].pos[1] - T[1], d2 = px * px + py * py;
-                    if (d2 < best) best = d2, perch = (int)i;
-                }
-            }
-            if (perch >= 0) { a->d_perch = (u8)(perch + 1); d_state(a, DS_PERCH_FLY); }
-            else if ((a->d_laps & 1) && a->d_bcool <= 0.f) d_state(a, DS_HOVER_BREATH);
-            else {
-                f32 fm[3];
-                int forced = G.dragon_land_fn && G.dragon_land_fn(G.dragon_land_user, a->ref_id, fm) &&
-                             (fm[0] - T[0]) * (fm[0] - T[0]) + (fm[1] - T[1]) * (fm[1] - T[1]) < DRAGON_LAND_SEARCH_DIST * DRAGON_LAND_SEARCH_DIST;
-                if (forced) { /* Actor.SetForcedLandingMarker (MQ301: Odahviing on the Great Porch, short of the trap) */
-                    a->d_land[0] = fm[0], a->d_land[1] = fm[1];
-                    a->d_land[2] = ground_any(col, fm[0], fm[1], fm[2] + 100.f, &gok);
-                    if (!gok) a->d_land[2] = fm[2];
-                    d_state(a, DS_APPROACH);
-                } else if (d_find_landing(a, col, T, a->d_land)) d_state(a, DS_APPROACH);
-                else if (a->d_bcool <= 0.f) d_state(a, DS_HOVER_BREATH);
-            }
-            a->d_lap = 0.f;
-        }
+        d_fly_to(a, S, p, DRAGON_FLY_V, dt);
+        if (a->d_t >= a->d_lap) d_next(a, col, T);
         return 1;
     }
-    case DS_HOVER_BREATH: {
+    case DS_HOVER_BREATH: { /* d_gt 0: flies to where it hangs, then how long it has been there */
+        const f32 stay = DRAGON_HOVER_MIN_S + (DRAGON_HOVER_MAX_S - DRAGON_HOVER_MIN_S) * style_of(a)->flight_hover_time;
+        if (a->d_gt <= 0.f) {
+            const f32 k = td > 1.f ? DRAGON_RANGE_MIN / td : 0.f;
+            f32 p[3] = {T[0] - tdx * k, T[1] - tdy * k, T[2] + DRAGON_HOVER_ALT};
+            const f32 floor = d_terrain(col, p[0], p[1], p[2] - 400.f) + 400.f;
+            if (p[2] < floor) p[2] = floor;
+            d_stop(a);
+            d_fly_to(a, S, p, DRAGON_FLY_V, dt);
+            const f32 x = p[0] - a->pos[0], y = p[1] - a->pos[1], z = p[2] - a->pos[2];
+            if (x * x + y * y + z * z < 150.f * 150.f || a->d_t > 15.f) a->d_gt = 1e-3f, a->d_sub = 0;
+            return 1;
+        }
         d_ground_pose(a, dt);
         d_face(a, T[0], T[1], 1.5f, dt);
-        if (d_breath(a, S, 1, dt)) { d_state(a, DS_CIRCLE); a->d_ang = atan2f(-tdx, -tdy); a->d_bcool = 6.f; d_stop(a); }
+        a->d_gt += dt;
+        if (a->d_bcool > 0.f && !(a->d_on && !a->d_loop)) { /* beats its wings until the next one */
+            d_stop(a);
+            if (a->d_gt >= stay || td > DRAGON_BREATH_RANGE * 1.5f) d_orbit(a, T);
+        } else if (d_breath(a, S, 1, dt)) a->d_bcool = 6.f, a->d_sub = 0, d_stop(a);
         return 1;
     }
     case DS_APPROACH: {
@@ -3689,6 +3804,11 @@ static int dragon_behave(Actor *a, const AnimSet *S, const f32 player[3], const 
         a->d_gt += dt;
         const f32 gdur = a->d_ground_dur > 0.f ? a->d_ground_dur : (a->d_ground_dur = d_roll_ground_dur(a));
         if (a->d_rend <= 0.f && !a->d_nofly && !a->q_down && (a->d_gt > gdur || td > 3000.f)) { d_state(a, DS_TAKEOFF); a->d_z0 = a->pos[2]; d_event(a, OSK_DRAGON_EV_TAKEOFF, NULL); return 1; }
+        if (a->d_cool <= 0.f && td <= reach * 1.4f) {
+            const int own = attack_start(a, &G.sets[a->set], td / 1.4f, wrap_pi(atan2f(tdx, tdy) - a->heading), ATK_ANY);
+            if (own > 0) { d_state(a, DS_STRIKE); d_stop(a); a->d_clip_w = 0.f; return 1; }
+            if (own == 0) a->d_cool = 0.1f;
+        }
         if (td <= reach * 1.3f && dh > 2.3f && a->d_cool <= 0.f && S->have[CLIP_D_TAIL]) { d_state(a, DS_TAIL); return 1; }
         if (td <= reach * 1.4f && dh > 0.8f && dh <= 2.3f && a->d_cool <= 0.f && S->have[CLIP_D_LAND]) { d_state(a, DS_WING); return 1; }
         if (td <= reach * 1.1f && dh < 0.5f && a->d_cool <= 0.f && S->have[CLIP_ATTACK]) { d_state(a, DS_BITE); return 1; }
@@ -3916,7 +4036,7 @@ static void dragon_voice(Actor *a, const AnimSet *S, const OskAnimClip *c) {
     if (c && c != a->ev_clip && a->d_on && c == &S->clip[a->d_clip])
         for (u32 i = 0; i < sizeof kDraw; i++)
             if (a->d_clip == kDraw[i]) { anim_event(a, NULL, "BeginCastVoice"); break; }
-    const int air = (a->q_fly && !a->perched) || (a->dstate >= DS_TAKEOFF && a->dstate < DS_GROUND) || a->dstate == DS_PERCH_FLY ||
+    const int air = (a->q_fly && !a->perched) || (a->dstate >= DS_TAKEOFF && a->dstate < DS_GROUND) || a->dstate == DS_PERCH_FLY || a->dstate == DS_STRAFE ||
                     (a->dstate == DS_CRASH && a->d_sub == 0);
     if (!air) { a->d_roar = 3.f + 4.f * rng_f(&a->rng); return; }
     a->d_roar -= G.dt;
@@ -4408,7 +4528,7 @@ static void behave(Actor *a, const f32 player[3], const OskCollisionWorld *col, 
         }
         if (flown) a->perched = 0;
         if ((a->combat_reach > 0.f || a->combat_dead || a->q_dir != 1 || a->dstate) && dragon_behave(a, S, player, col, dt)) {
-            for (int k = 0; k < 2; k++) a->lean[k] = approach(a->lean[k], 0.f, dt * 3.f);
+            for (int k = 0; k < 2 && a->d_lean_f != G.frame; k++) a->lean[k] = approach(a->lean[k], 0.f, dt * 3.f);
             return;
         }
     }
@@ -5239,7 +5359,8 @@ static void anim_job(void *arg) {
             }
             if (a->d_clip_w > 0.01f && S->have[a->d_clip]) { /* T-CHARS4: dragon fight clip over everything */
                 const OskAnimClip *dc = &S->clip[a->d_clip];
-                osk_anim_pose_bind(&S->skel, b->pb);
+                if (dc->hdr->rot_static_count + dc->hdr->rot_groups * 4u < S->skel.bone_count / 2u) *b->pb = *b->pa; /* head and neck: the rest flies on */
+                else osk_anim_pose_bind(&S->skel, b->pb);
                 osk_anim_sample(dc, osk_anim_time(dc, a->d_clip_t, a->d_loop), b->pb);
                 osk_anim_blend(b->pa, b->pa, b->pb, a->d_clip_w > 1.f ? 1.f : a->d_clip_w, S->skel.bone_count);
             }
@@ -7356,6 +7477,7 @@ void osk_actors_default_combat_style(OskCombatStyle *cs) {
     cs->flight_ground_attack_chance = 0.5f;
     cs->flight_perch_attack_chance = 0.25f;
     cs->flight_flying_attack_chance = 0.5f;
+    cs->flight_hover_time = cs->flight_ground_time = cs->flight_perch_time = 0.5f;
 }
 
 /* Skyrim's combat magic: GMSTs of TESV.exe (Skyrim.esm sets none of these). The "Min/Max" pairs are lerped by the

@@ -333,6 +333,9 @@ static inline const OskArmSetDesc *osk_arm_set(const char *skeleton) {
  * 0.333 s). The roar (special_perchalduintowerroar) is a state of its own that MQ101 never asks for. */
 #define OSK_DRAGON_CLIP_TOWER_INHALE OSK_AS_P("dragon", "shout_towerinhale.hkx")
 #define OSK_DRAGON_CLIP_TOWER_FLAME OSK_AS_P("dragon", "shout_towerexhaleflame.hkx")
+#define OSK_DRAGON_CLIP_CRASH_FALL OSK_AS_P("dragon", "mtland_crashlongapproach.hkx")
+#define OSK_DRAGON_CLIP_CRASH OSK_AS_P("dragon", "mtland_crashlong.hkx")
+#define OSK_DRAGON_CLIP_CRASH_UP OSK_AS_P("dragon", "mtland_crashlonggetup.hkx")
 #define OSK_DRAGON_CLIP_DEATH_AIR OSK_AS_P("dragon", "mtdeathintro.hkx")
 #define OSK_DRAGON_CLIP_BLEEDOUT OSK_AS_P("dragon", "ground_bleedoutidle.hkx")
 
