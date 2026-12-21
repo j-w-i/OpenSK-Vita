@@ -34,7 +34,8 @@ enum : u32 {
     Q_MAIN = 0xB00, Q_EVENT = 0xB01, NPC_A = 0xB10, NPC_B = 0xB11, VT_MALE = 0xB20, ACHR_A = 0xB30, ACHR_B = 0xB31,
     FAC = 0xB40, GLB = 0xB41, D_HELLO = 0xB50, D_TOPIC = 0xB51, D_SCENE = 0xB52, I_HELLO = 0xB60, I_TOPIC = 0xB61,
     I_TOPIC_LATE = 0xB62, I_SCENE = 0xB63, BR = 0xB70, SC = 0xB80, SM_EV = 0xB90, SM_Q = 0xB91, KW_EV = 0xBA0, WCELL = 0xBB0,
-    STAT = 0xBC0, FL_A = 0xBD0, D_SHOUT = 0xB53, I_SHOUT = 0xB64, SHOU_A = 0xBE0, SHOU_B = 0xBE1
+    STAT = 0xBC0, FL_A = 0xBD0, D_SHOUT = 0xB53, I_SHOUT = 0xB64, SHOU_A = 0xBE0, SHOU_B = 0xBE1,
+    SM_EV2 = 0xB92, SM_K1 = 0xB93, SM_K2 = 0xB94, SM_K3 = 0xB95, SM_K4 = 0xB96, SM_K5 = 0xB97
 };
 
 static Bytes ctda(u8 op, u8 flags, f32 value, u16 func, u32 p1, u32 p2 = 0, u32 run_on = 0, u32 ref = 0, s32 p3 = -1) {
@@ -117,14 +118,21 @@ static Bytes make_plugin() {
                       sub("FNAM", pod((u32)0)), sub("SNAM", pod((u32)1)), sub("ENAM", pod((u32)1)), sub("SNAM", pod(2.f)), sub("ANAM", {}),
                       sub("PNAM", pod((u32)Q_MAIN))});
     Bytes sgroup = group(label_tag("SCEN"), 0, record("SCEN", 0, SC, scen));
-    Bytes smen = group(label_tag("SMEN"), 0, record("SMEN", 0, SM_EV, cat({sub("EDID", zs("ScriptEvent")), sub("ENAM", pod((u32)OSK_FOURCC('S', 'C', 'P', 'T')))})));
-    Bytes smqn = group(label_tag("SMQN"), 0,
+    Bytes smen = group(label_tag("SMEN"), 0, cat({record("SMEN", 0, SM_EV, cat({sub("EDID", zs("ScriptEvent")), sub("ENAM", pod((u32)OSK_FOURCC('S', 'C', 'P', 'T')))})),
+                                                         record("SMEN", 0, SM_EV2, cat({sub("EDID", zs("KillEvent")), sub("ENAM", pod((u32)OSK_FOURCC('K', 'I', 'L', 'L')))}))}));
+    // two that name no previous sibling, two that name the same one, one that names a node of another parent
+    auto kid = [](u32 id, u32 prev, u32 key) {
+        return record("SMQN", 0, id, cat({sub("PNAM", pod((u32)SM_EV2)), sub("SNAM", pod(prev)),
+                                          ctda(OSK_COND_EQ, 0, 1.f, OSK_CF_GET_EVENT_DATA, (u32)('K' | ('1' << 8)) << 16, key, 0),
+                                          sub("DNAM", pod((u32)0)), sub("NNAM", pod((u32)Q_EVENT)), sub("FNAM", pod((u32)0))}));
+    };
+    Bytes smqn = group(label_tag("SMQN"), 0, cat({kid(SM_K1, 0, KW_EV), kid(SM_K2, 0, FAC), kid(SM_K3, SM_K1, GLB), kid(SM_K4, SM_K1, STAT), kid(SM_K5, SM_Q, FL_A),
                        record("SMQN", 0, SM_Q, cat({sub("EDID", zs("EventNode")), sub("PNAM", pod((u32)SM_EV)), sub("SNAM", pod((u32)0)),
                                                     // T-QUEST3: Skyrim.esm layout: member ("K1") in the high u16,
                                                     // test in the low u16 (0 GetIsID, 1 IsInList, 3 HasKeyword)
                                                     ctda(OSK_COND_EQ, 0, 1.f, OSK_CF_GET_EVENT_DATA, (u32)('K' | ('1' << 8)) << 16, KW_EV, 0),
                                                     ctda(OSK_COND_EQ, 0, 1.f, OSK_CF_GET_EVENT_DATA, ((u32)('R' | ('1' << 8)) << 16) | 1u, FL_A, 0),
-                                                    sub("DNAM", pod((u32)0)), sub("NNAM", pod((u32)Q_EVENT)), sub("FNAM", pod((u32)0))})));
+                                                    sub("DNAM", pod((u32)0)), sub("NNAM", pod((u32)Q_EVENT)), sub("FNAM", pod((u32)0))}))}));
     Bytes pcell = record("CELL", esm::REC_PERSISTENT, WCELL, cat({sub("DATA", pod((u16)0))}));
     Bytes a = record("ACHR", esm::REC_PERSISTENT, ACHR_A, cat({sub("NAME", pod((u32)NPC_A)), sub("DATA", floats({100, 0, 0, 0, 0, 0}))}));
     Bytes b = record("ACHR", esm::REC_PERSISTENT, ACHR_B, cat({sub("NAME", pod((u32)NPC_B)), sub("DATA", floats({200, 0, 0, 0, 0, 0}))}));
@@ -409,6 +417,12 @@ int main() {
         osk_quest_sys_sync_clock(qs, &days);
         CHECK(osk_quest_story_event(qs, &ev) == 1);
         qs->t.smhr = nullptr;
+    }
+    // every node of an event gets it, whatever previous sibling it names
+    for (u32 key : {KW_EV, FAC, GLB, STAT, FL_A}) {
+        OskStoryEvent kill = {OSK_FOURCC('K', 'I', 'L', 'L'), ACHR_A, 0, 0, 0, key, 0, 0};
+        osk_quest_stop(qs, Q_EVENT);
+        CHECK(osk_quest_story_event(qs, &kill) == 1);
     }
     // T-QUEST8: the event's reference has to fit the quest's required "from event" alias, whose condition wants NPC_A
     {
