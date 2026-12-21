@@ -30,14 +30,18 @@ static void ring() {
     ig_idle(30);
     IG_CHECK(count(MADESI_RING) == 1 && stage(TG00) == 20, "out of the strongbox: ring %u, stage %d", (unsigned)count(MADESI_RING), (int)stage(TG00));
     ig_console("player.setav pickpocket 100");
-    ig_press(OSK_BTN_DOWN, 20); // crouched
+    ig_idle(120);
+    ig_menus_close(); // (Brynjolf has a word with him first)
+    bool low = false;
     for (int go = 0; go < 6 && stage(TG00) == 20; go++) { // (9 of 10 at best: caught, he tries again)
         if (!ig_approach_actor(BRANDSHEI)) { ig_note("Brand-Shei is out of reach"); ig_idle(60); continue; }
+        if (!low) ig_press(OSK_BTN_DOWN, 20); // crouched
         ig_press(OSK_BTN_CROSS, 2);
-        if (!ig_menu_up(OSK_UI_CONTAINER) || !osk_ui_is_pickpocket()) { ig_menus_close(); ig_idle(30); continue; }
+        low = ig_menu_up(OSK_UI_CONTAINER) && osk_ui_is_pickpocket();
+        if (!low) { ig_menus_close(); ig_idle(30); continue; }
         ig_press(OSK_BTN_R, 15); // to the player's own side
         const bool on = ig_pick_all("Madesi");
-        if (!go) IG_CHECK(on, "Madesi's Ring is on the player's side of the pocket's menu (\"%s\")", ig_sel().c_str());
+        IG_CHECK(on, "Madesi's Ring is on the player's side of the pocket's menu (\"%s\")", ig_sel().c_str());
         if (on) ig_press(OSK_BTN_CROSS, 20);
         if (osk_ui_box_active()) ig_box_answer(0);
         ig_menus_close();
@@ -56,10 +60,10 @@ static void shack() {
     IG_CHECK(ig_menu_up(OSK_UI_WAIT), "the sleep menu opens");
     const u32 done = ig_frame()->transitions_done;
     ig_press(OSK_BTN_CROSS, 10);
-    ig_until(1200, [] { return ig_frame()->interior == SHACK; });
+    ig_until(1200, [] { return ig_frame()->interior && ig_frame()->location_form == SHACK; });
     ig_settle(done);
-    ig_until(1200, [] { return ig_frame()->interior == SHACK && ig_frame()->transition == OSK_APP_TRANSITION_NONE; });
-    IG_CHECK(ig_frame()->interior == SHACK, "slept with the note in the pocket, woken in the abandoned shack (cell %08X)", (unsigned)ig_frame()->interior);
+    ig_until(1200, [] { return ig_frame()->interior && ig_frame()->transition == OSK_APP_TRANSITION_NONE; });
+    IG_CHECK(ig_frame()->interior && ig_frame()->location_form == SHACK, "slept with the note in the pocket, woken in the abandoned shack (%08X)", (unsigned)ig_frame()->location_form);
 }
 
 void ig_guild(const std::string &data) {

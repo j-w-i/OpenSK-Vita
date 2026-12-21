@@ -876,6 +876,7 @@ static void enter_choosing(const OskRecInfo *last) {
         u32 info = osk_dialogue_pick_info(D.textless, D.speaker);
         if (info && say(D.textless, info)) return;
     }
+    const u32 linked = D.view.nchoices;
     /* the line's own choices come first; the top-level topics follow unless the branch is exclusive (DLBR 0x4: only its
      * own topics while the player is in it) */
     const OskRecDial *ld = last ? dial_of(last->topic) : NULL;
@@ -887,6 +888,7 @@ static void enter_choosing(const OskRecInfo *last) {
         m += osk_dialogue_list_topics(D.speaker, all + m, OSK_DIALOGUE_MAX_CHOICES - m);
         if (m > D.view.nchoices) build_choices(all, m);
     }
+    D.view.nlinked = linked;
     if (!D.view.nchoices) { osk_dialogue_end(); return; }
     D.state = ST_CHOOSING;
     line_emotion(D.speaker, NULL);

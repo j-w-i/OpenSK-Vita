@@ -80,6 +80,7 @@ typedef struct OskDialogueView {
     f32 line_seconds;            /* planned length of the current response */
     int line_timed_by_clip;      /* 1: line_seconds comes from the voice clip, 0: text estimate */
     u32 nchoices;
+    u32 nlinked;                          /* the first of them answer the line just said; the rest are general topics */
     const char *choices[OSK_DIALOGUE_MAX_CHOICES];
     u32 choice_topic[OSK_DIALOGUE_MAX_CHOICES];
     u8 choice_new[OSK_DIALOGUE_MAX_CHOICES]; /* not heard yet */

@@ -31,28 +31,41 @@ static u32 deeds_victim_near(void) {
     return hypotf(p[0] - A.player.pos[0], p[1] - A.player.pos[1]) < 350.f && fabsf(p[2] - A.player.pos[2]) < 150.f && cb_sees(A.player.pos, p) ? s_deed_victim : 0;
 }
 
-/* "Plant Madesi's Ring": the thing he carries that the objective names goes into the pocket of the one it points at, as the
- * pickpocket screen puts it there. */
-static void deeds_plant(OskQuestSys *qs, const OskQuestTarget *t) {
-    char say[96] = "", name[48] = "";
-    OskActorState as;
-    osk_quest_objective_text(qs, t->quest, t->objective, say, sizeof say);
-    if (strncmp(say, "Plant ", 6) || !osk_actors_get_loaded(t->alias_ref, &as)) return;
-    if (hypotf(as.pos[0] - A.player.pos[0], as.pos[1] - A.player.pos[1]) > 150.f || fabsf(as.pos[2] - A.player.pos[2]) > 120.f) return;
-    OskInventory *inv = osk_inv_player();
-    for (u32 i = 0; i < inv->n; i++) {
-        const OskInvStack s = inv->s[i];
-        OskItemInfo it;
-        if (!osk_items_get(s.form, &it) || !it.name[0] || !strstr(say, it.name)) continue;
-        if (osk_inv_quest_item(&s)) OSK_LOGW("mq: deed: %08x is a quest item: the game lets nobody plant it", (unsigned)s.form);
-        app_person_name(t->alias_ref, as.npc_id, name, sizeof name);
-        OskInventory *to = osk_loot_open(t->alias_ref, as.npc_id, OSK_CONT_KIND_CORPSE);
-        if (!to || osk_inv_transfer(inv, i, 1, to, 0) <= 0) continue;
-        osk_loot_touch(t->alias_ref);
-        osk_app_item_left(s.form, 1, t->alias_ref);
-        OSK_LOGI("mq: deed: plants %08x on %08x (%s)", (unsigned)s.form, (unsigned)t->alias_ref, name);
-        return;
+/* How well an objective names a thing: the share of its name's words in it ("Plant Madesi's Ring": Madesi's Silver Ring). */
+static f32 deeds_named(const char *say, const char *name) {
+    u32 words = 0, in = 0;
+    for (const char *w = name; *w;) {
+        char one[48];
+        const size_t l = strcspn(w, " ");
+        if (l && l < sizeof one) snprintf(one, sizeof one, "%.*s", (int)l, w), words++, in += strstr(say, one) != NULL;
+        w += l, w += strspn(w, " ");
     }
+    return words ? (f32)in / (f32)words : 0.f;
+}
+/* "Plant Madesi's Ring", "Plant the Balmora Blue": the thing he carries that the objective names goes into the pocket or the
+ * chest it points at, as the container menu puts it there (test_ingame_6_guild does it with the menu). */
+static void deeds_plant(OskQuestSys *qs, const OskQuestTarget *t) {
+    char say[96] = "";
+    f32 at[3];
+    u32 w = 0, c = 0;
+    osk_quest_objective_text(qs, t->quest, t->objective, say, sizeof say);
+    if (strncmp(say, "Plant ", 6) || t->door || !script_ref_place(t->alias_ref, at, &w, &c)) return;
+    if (hypotf(at[0] - A.player.pos[0], at[1] - A.player.pos[1]) > 150.f || fabsf(at[2] - A.player.pos[2]) > 120.f) return;
+    const int who = osk_quest_ref_is_actor(qs, t->alias_ref);
+    OskInventory *inv = osk_inv_player();
+    u32 best = inv->n;
+    f32 top = 0.5f;
+    OskItemInfo it;
+    for (u32 i = 0; i < inv->n; i++)
+        if (osk_items_get(inv->s[i].form, &it) && deeds_named(say, it.name) > top) best = i, top = deeds_named(say, it.name);
+    if (best >= inv->n) return;
+    const OskInvStack s = inv->s[best];
+    if (osk_inv_quest_item(&s)) OSK_LOGW("mq: deed: %08x is a quest item: the menu would not let him", (unsigned)s.form);
+    OskInventory *to = osk_loot_open(t->alias_ref, osk_quest_ref_base(qs, t->alias_ref), who ? OSK_CONT_KIND_CORPSE : OSK_CONT_KIND_CONTAINER);
+    if (!to || osk_inv_transfer(inv, best, 1, to, 0) <= 0) return;
+    osk_loot_touch(t->alias_ref);
+    osk_app_item_left(s.form, 1, t->alias_ref);
+    OSK_LOGI("mq: deed: plants %08x on %08x", (unsigned)s.form, (unsigned)t->alias_ref);
 }
 
 /* A quest waits for the player to sleep (RegisterForSleep: the Dark Brotherhood's kidnapping) and nothing is on the list: to

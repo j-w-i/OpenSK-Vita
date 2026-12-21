@@ -10990,6 +10990,17 @@ static u32 app_item_target_ref(void) { return IT.target.ref; }
 static int items_q_equip(void *u, u32 actor, u32 item, int on) {
     (void)u;
     if (actor != OSK_FORM_PLAYER) return 0;
+    if (item == 0x000001F4u) { /* bare fists (WEAP Unarmed, a both-hands slot): a brawl begins, the hands are emptied. No
+                                * thing to carry: it used to lie in the bag as a weapon without a name */
+        const OskInventory *inv = osk_inv_player();
+        OskItemInfo it;
+        for (u32 i = 0; on && i < inv->n; i++)
+            if ((inv->s[i].flags & OSK_INVF_EQUIPPED) &&
+                (inv->s[i].kind != OSK_ITEM_ARMOR ? inv->s[i].kind != OSK_ITEM_AMMO : osk_items_get(inv->s[i].form, &it) && (it.biped & (1u << 9))))
+                osk_inv_equip(inv->s[i].form, 0);
+        OSK_LOGI("items: script %s bare fists -> player", on ? "EquipItem" : "UnequipItem");
+        return 1;
+    }
     if (on && osk_inv_count(osk_inv_player(), item) <= 0) osk_inv_add(osk_inv_player(), item, 1, 0);
     OskResult r = osk_inv_equip(item, on);
     OSK_LOGI("items: script %s %08x -> player (%d)", on ? "EquipItem" : "UnequipItem", (unsigned)item, (int)r);
@@ -10997,6 +11008,11 @@ static int items_q_equip(void *u, u32 actor, u32 item, int on) {
 }
 static int items_q_equipped(void *u, u32 actor, u32 item) {
     (void)u;
+    if (actor == OSK_FORM_PLAYER && item == 0x000001F4u) {
+        OskInvEquipStats es;
+        osk_inv_equip_stats(&es);
+        return !es.weapon && !es.offhand_weapon && !es.shield;
+    }
     return actor == OSK_FORM_PLAYER ? osk_inv_is_equipped(item) : -1;
 }
 /* GetEquippedItemType codes: 0 fists, 1 sword, 2 dagger, 3 war axe, 4 mace, 5 greatsword, 6 battleaxe / warhammer,
@@ -13387,14 +13403,16 @@ static void mq_frame(f32 dt) {
             int pick = -1;
             /* first a line with a script behind it: that is the one that moves the quest on (Balgruuf's "Are you ready to
              * spring the trap?": "I'm ready." sets MQ301 120, "Not quite yet." is listed first and does nothing) */
-            for (int pass = 0; pass < 2 && pick < 0; pass++)
-                for (u32 i = 0; i < v->nchoices && pick < 0; i++) {
+            /* and the answers to what was just said before anything else (Eorlund's "I have a favor to ask.": "What is it?",
+             * not his forge, which has a script and lost Aela's shield for good, C00 30) */
+            for (int pass = v->nlinked ? 0 : 2; pass < 4 && pick < 0; pass++)
+                for (u32 i = 0; i < (pass < 2 ? v->nlinked : v->nchoices) && pick < 0; i++) {
                     u32 n = 0;
                     for (u32 k = 0; k < MQ.nsaid && k < 16; k++) n += MQ.said[k] == v->choice_topic[i];
                     /* not a follower's orders: "Wait here." to Esbern on the way to Riverwood left him in the Ratway
                      * (MQ203 10 forced) */
                     if (osk_dialogue_topic_quest(v->choice_topic[i]) == 0x000750BAu) continue; /* DialogueFollower */
-                    if ((pass || v->choice_script[i]) && v->choice_new[i] && n < 2 && (!v->choice_check[i].kind || v->choice_check[i].passes)) pick = (int)i;
+                    if (((pass & 1) || v->choice_script[i]) && v->choice_new[i] && n < 2 && (!v->choice_check[i].kind || v->choice_check[i].passes)) pick = (int)i;
                 }
             if (pick < 0) {
                 if (v->nchoices) OSK_LOGI("mq: nothing new to say to %08x (%u topics): goodbye", (unsigned)v->speaker, (unsigned)v->nchoices);
@@ -13903,6 +13921,7 @@ static void bot_frame(f32 dt) {
         osk_inv_equip_stats(&es0);
         arm_t = 5.f, unarmed = !es0.weapon;
     }
+    if (osk_combat_brawl_active(&s_brawl)) unarmed = 0, wore = inv ? inv->n : 0; /* fists only: the sword stays away till it is over */
     if (inv && (inv->n != wore || unarmed)) { /* puts on what he has found */
         wore = inv->n;
         /* weapons: the one that hurts most in melee. Each found went into the hand, the last one stayed: a Staff of
