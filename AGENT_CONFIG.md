@@ -4,9 +4,9 @@ How many agents may work at once. The rules for the work itself are in [CLAUDE.m
 lead to switch modes; a change applies once the running agents finish or have committed.
 
 ```yaml
-execution_mode: ECONOMY
+execution_mode: ULTRA
 parallel_agents: true
-max_concurrent_agents: 3   # user, 2026-12-21: 2 Claude, plus 1 Gemini Neon for performance
+max_concurrent_agents: 17   # user, 2026-12-22: as many as useful for 1.0, Claude only (no Neon)
 parallel_research: true
 parallel_implementation: true
 parallel_testing: true
