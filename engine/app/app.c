@@ -73,6 +73,7 @@
 #include "game/stats.h"
 #include "game/stealth.h"
 #include "grass/grass.h"
+#include "fx/efsh_look.h"
 #include "fx/particles.h"
 #include "fx/ptc_budget.h"
 #ifdef __vita__
@@ -3381,6 +3382,7 @@ static void looks_tick(void) {
         OSK_LOGI("app: %08x (npc %08x) wears shader %08x (%u %u %u)", (unsigned)as[i].ref_id, (unsigned)as[i].npc_id, (unsigned)sh, glow[0], glow[1], glow[2]);
     }
 }
+#include "app/app_script_fx.inc.h"
 static void summon_drop(AppSummon *m) { /* out of the world. The actor goes some frames later: until then it is still the player's */
     osk_actors_follower_cmd(m->ref, OSK_FOLLOW_CMD_DISMISS);
     m->fading = m->gone = 1;
@@ -3390,6 +3392,7 @@ static void summon_free(AppSummon *m) {
     looks_forget(m->ref);
     osk_actors_set_presence(m->ref, 1.f, 0.f);
     osk_actors_set_glow(m->ref, NULL);
+    osk_actors_set_film(m->ref, NULL, 0);
     osk_actors_set_alpha(m->ref, 1.f, 0.f);
     memset(m, 0, sizeof *m);
 }
@@ -9948,6 +9951,7 @@ static void prop_anims_reset(void) {
 static void script_state_reset(void) { /* a new game or a loaded one: nothing waits for an answer any more */
     prop_anims_reset();
     wprops_reset();
+    sfx_reset();
     memset(s_motion, 0, sizeof s_motion);
     memset(s_bumped, 0, sizeof s_bumped);
     memset(s_moves, 0, sizeof s_moves);
@@ -10343,6 +10347,7 @@ static int qcb_action(void *user, int what, u32 ref, u32 a, u32 b, const f32 *f,
         if (pc) s_looks.player = nf ? f[0] : 1.f;
         else osk_actors_set_alpha(ref, nf ? f[0] : 1.f, a ? 1.f : 0.f);
         return 1;
+    case OSK_QDO_SHADER: s_sfx.dirty = 1; return 1;
     case OSK_QDO_GOD_MODE: s_god_mode = (a != 0); return 1;
     case OSK_QDO_TOGGLE_AI: s_ai_disabled = !s_ai_disabled; return 1;
     case OSK_QDO_TOGGLE_COLLISIONS: s_no_clip = !s_no_clip; return 1;
@@ -14649,6 +14654,7 @@ const OskAppFrame *osk_app_frame(const OskInput *in, f32 dt) {
     qg_sound_wait_tick(dt);
     summon_tick(dt);
     looks_tick();
+    sfx_tick(dt);
     OskAppFrame *F = &A.frame;
     F->dt = dt;
     F->decal_clear = 0;

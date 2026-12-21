@@ -887,6 +887,18 @@ u32 osk_quest_effect_shaders(const OskQuestSys *qs, u32 ref, u32 *efsh, f32 *lef
     }
     return n;
 }
+u32 osk_quest_effect_shaders_all(const OskQuestSys *qs, OskQuestEffectShader *out, u32 cap) {
+    u32 n = 0;
+    for (u32 i = 0; qs && i < qs->kv_cap && n < cap; i++) {
+        if (qs->kv[i].kind != KV_SHADER) continue;
+        const f32 end = bits_f(qs->kv[i].val);
+        if (end >= 0.f && end <= qs->fx_clock) continue;
+        out[n].ref = qs->kv[i].a, out[n].efsh = qs->kv[i].b;
+        out[n++].left = end < 0.f ? -1.f : end - qs->fx_clock;
+    }
+    return n;
+}
+void osk_quest_effect_shader_gone(OskQuestSys *qs, u32 ref, u32 efsh) { if (qs) osk_q_kv_remove(qs, KV_SHADER, ref, efsh); }
 u32 osk_quest_dependent_refs(const OskQuestSys *qs, u32 ref, u32 *out, u32 cap) {
     u32 n = 0;
     for (u32 i = 0; ref && i < qs->kv_cap && n < cap; i++) {
@@ -1700,7 +1712,7 @@ static int w_fire(OskScriptCall *c, void *u) { act(QS(u), OSK_QDO_FIRE_WEAPON, a
 static int fx_shader(OskScriptCall *c, void *u, int play) {
     OskQuestSys *qs = QS(u);
     const u32 e = self_of(qs, c), ref = arg_of(qs, c, 0);
-    if (!e || !ref) return done(c);
+    if (!e || !ref || (play && !osk_q_ref_loaded(qs, ref))) return done(c); /* what is not there has nothing it could show on */
     const f32 s = play ? af(c, 1, -1.f) : 0.f;
     if (play) {
         u32 *k = osk_q_kv(qs, KV_SHADER, ref, e, 1);

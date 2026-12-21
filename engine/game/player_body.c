@@ -1774,6 +1774,13 @@ void osk_body_set_actor_fade(f32 visibility) {
     B.actor_fade = visibility < 0.f ? 0.f : visibility > 1.f ? 1.f : visibility;
 }
 
+static u8 g_film[4]; /* what effect shaders lay over the player; [3]: how much of the body they have eaten */
+void osk_body_set_film(const u8 rgb[3], u8 less) {
+    if (rgb) memcpy(g_film, rgb, 3);
+    else memset(g_film, 0, 3);
+    g_film[3] = less;
+}
+
 static int emit(OskDrawList *out, OskGpuMesh g, const OskResSubmeshInfo *sub, const f32 *w, const f32 *bones) {
     if (out->count >= out->capacity) return 0;
     OskDrawItem *it = &out->items[out->count++];
@@ -1782,11 +1789,14 @@ static int emit(OskDrawList *out, OskGpuMesh g, const OskResSubmeshInfo *sub, co
     if (sub->shader == OSK_SHADER_SKIN) memcpy(it->actor_tint, g_skin, 4);
     it->sun_shade = 0; /* T-CHARS3 */
     u16 dither = 0u;
-    if (!B.first_person && B.eff_fade < 0.995f) {
-        int df = (int)(B.eff_fade * 254.0f + 0.5f);
+    const f32 there = B.eff_fade * (1.f - (f32)g_film[3] / 255.f);
+    const int film = (g_film[0] | g_film[1] | g_film[2]) != 0;
+    if (!B.first_person && (there < 0.995f || film)) {
+        int df = (int)(there * 254.0f + 0.5f);
         if (df < 1) df = 1;
         if (df > 254) df = 254;
         dither = (u16)df;
+        if (film && sub->pass != OSK_PASS_TRANSLUCENT) memcpy(it->tint, g_film, 3), it->tint[3] = 255;
     }
     it->dither_fade = dither;
     it->snow = OSK_DRAW_BODY;

@@ -1445,6 +1445,12 @@ f32 app_magic_actor_active_magnitude(u32 ref, u32 mgef) {
     for (u32 i = 0; !ref && i < M.ab_fx_n; i++) if (M.ab_fx[i].mgef == mgef && M.ab_fx[i].mag > v) v = M.ab_fx[i].mag;
     return v;
 }
+u32 app_magic_shaders(OskMagicShader *out, u32 cap) {
+    u32 n = 0;
+    for (u32 i = 0; M.ok && M.m.shader_n && i < OSK_MAGIC_MAX_SHADERS && n < cap; i++)
+        if (M.m.shader[i].remaining > 0.f) out[n++] = M.m.shader[i];
+    return n;
+}
 u32 app_magic_actor_shader(u32 ref, f32 *age) {
     if (M.ok) return osk_magic_actor_shader(&M.m, actor_id(ref), age);
     if (age) *age = 0.f;

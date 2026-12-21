@@ -760,10 +760,13 @@ u32 osk_actors_ragdoll_balls(OskActorRagBall *out, u32 cap);
 /* See-through actors (Actor.SetAlpha, ghosts, conjured creatures): kept per ref, loaded or not.
  * set_alpha: how solid the body is, 0 gone .. 1 opaque, reached over fade_s seconds (0 = at once).
  * set_glow: the colour its shader (EFSH) lays over it, {0, 0, 0} none.
+ * set_film: the light of effect shaders that play on it for a while (over the glow, the brighter counts), and how much of the
+ * body they have eaten away (0 .. 255 all).
  * set_presence: it fades into / out of the world altogether, glow and all (1 = there). osk_actors_opacity: how much of it is
  * drawn now. osk_actors_clear_looks: everybody opaque again (another game). */
 void osk_actors_set_alpha(u32 ref_id, f32 alpha, f32 fade_s);
 void osk_actors_set_glow(u32 ref_id, const u8 rgb[3]);
+void osk_actors_set_film(u32 ref_id, const u8 rgb[3], u8 less);
 void osk_actors_set_presence(u32 ref_id, f32 to, f32 fade_s);
 f32 osk_actors_opacity(u32 ref_id, u8 glow[3]);
 void osk_actors_clear_looks(void);

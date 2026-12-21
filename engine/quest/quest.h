@@ -720,6 +720,10 @@ f32 osk_quest_actor_alpha(const OskQuestSys *qs, u32 ref);              /* Actor
 u32 osk_quest_actor_visual_abilities(OskQuestSys *qs, u32 ref, u32 npc);
 /* Effect shaders scripts have on `ref` (EffectShader.Play): EFSH forms; left[] = seconds left, < 0 until stopped. */
 u32 osk_quest_effect_shaders(const OskQuestSys *qs, u32 ref, u32 *efsh, f32 *left, u32 cap);
+/* All that play, on anybody (one walk through the store); _gone: the thing it plays on is no longer there, it is over. */
+typedef struct OskQuestEffectShader { u32 ref, efsh; f32 left; /* seconds, < 0 = until it is stopped */ } OskQuestEffectShader;
+u32 osk_quest_effect_shaders_all(const OskQuestSys *qs, OskQuestEffectShader *out, u32 cap);
+void osk_quest_effect_shader_gone(OskQuestSys *qs, u32 ref, u32 efsh);
 u32 osk_quest_dependent_refs(const OskQuestSys *qs, u32 ref, u32 *out, u32 cap); /* AddDependentAnimatedObjectReference */
 /* Pending Game.RequestSave (1) / RequestAutoSave (2): returned once, 0 none. */
 int osk_quest_take_save_request(OskQuestSys *qs);

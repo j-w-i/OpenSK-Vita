@@ -6666,7 +6666,7 @@ static void mat34_mul(const f32 *a, const f32 *b, f32 *o) { /* o = a * b (3x4 af
 static struct Veil {
     u32 ref, used;
     f32 alpha[3], there[3]; /* now, to, per second */
-    u8 glow[3];
+    u8 glow[3], film[3], less; /* less: 0 = the whole body .. 255 = its shader's holes have eaten all of it */
 } s_veil[VEILS];
 static u32 s_veil_n;
 static struct Veil *veil_find(u32 ref, int create) {
@@ -6697,7 +6697,7 @@ static void veils_step(f32 dt) {
     for (u32 i = 0; i < s_veil_n;) {
         struct Veil *v = &s_veil[i];
         veil_step(v->alpha, dt), veil_step(v->there, dt);
-        if (v->alpha[0] >= 1.f && v->alpha[1] >= 1.f && v->there[0] >= 1.f && v->there[1] >= 1.f && !(v->glow[0] | v->glow[1] | v->glow[2]))
+        if (v->alpha[0] >= 1.f && v->alpha[1] >= 1.f && v->there[0] >= 1.f && v->there[1] >= 1.f && !(v->glow[0] | v->glow[1] | v->glow[2] | v->film[0] | v->film[1] | v->film[2] | v->less))
             *v = s_veil[--s_veil_n]; /* as anybody else */
         else i++;
     }
@@ -6715,15 +6715,22 @@ void osk_actors_set_glow(u32 ref, const u8 rgb[3]) {
     if (v && rgb) memcpy(v->glow, rgb, 3);
     else if (v) memset(v->glow, 0, 3);
 }
+void osk_actors_set_film(u32 ref, const u8 rgb[3], u8 less) {
+    struct Veil *v = veil_find(ref, less || (rgb && (rgb[0] | rgb[1] | rgb[2])));
+    if (!v) return;
+    if (rgb) memcpy(v->film, rgb, 3);
+    else memset(v->film, 0, 3);
+    v->less = less;
+}
 void osk_actors_clear_looks(void) { s_veil_n = 0; }
 static f32 veil_cover(const struct Veil *v) {
     const f32 a = v->alpha[0];
     if (a <= 0.01f) return 0.f; /* SetAlpha(0): not to be seen at all */
-    return v->there[0] * (v->glow[0] | v->glow[1] | v->glow[2] ? a + (1.f - a) * VEIL_GLOW_COVER : a);
+    return v->there[0] * (1.f - (f32)v->less / 255.f) * (v->glow[0] | v->glow[1] | v->glow[2] ? a + (1.f - a) * VEIL_GLOW_COVER : a);
 }
 f32 osk_actors_opacity(u32 ref, u8 glow[3]) {
     const struct Veil *v = veil_find(ref, 0);
-    if (glow) { if (v) memcpy(glow, v->glow, 3); else memset(glow, 0, 3); }
+    for (int k = 0; glow && k < 3; k++) glow[k] = !v ? 0 : v->glow[k] > v->film[k] ? v->glow[k] : v->film[k];
     return v ? veil_cover(v) : 1.f;
 }
 static u16 s_emit_fade;   /* the actor being drawn: OskDrawItem.dither_fade, and the tint that goes with it */
@@ -6733,12 +6740,13 @@ static int veil_begin(const Actor *a) { /* 0 = nothing of it is drawn */
     s_emit_fade = 0;
     if (!v) return 1;
     v->used = G.frame;
-    const f32 c = veil_cover(v);
-    const int glows = (v->glow[0] | v->glow[1] | v->glow[2]) != 0;
+    u8 light[3];
+    const f32 c = osk_actors_opacity(a->ref_id, light);
+    const int glows = (light[0] | light[1] | light[2]) != 0;
     if (c < 0.02f) return 0;
     if (c >= 0.995f && !glows) return 1;
     s_emit_fade = (u16)(c >= 0.995f ? 254.f : c * 254.f + 0.5f);
-    memcpy(s_emit_glow, v->glow, 3);
+    memcpy(s_emit_glow, light, 3);
     s_emit_glow[3] = glows ? 255 : 0;
     return 1;
 }

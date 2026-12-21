@@ -108,6 +108,8 @@ void osk_body_alias_mesh(u64 key, u64 src_key);
 void osk_body_set_skin(const u8 rgba[4]); /* the colour of the player's skin (OskDrawItem.actor_tint) */
 /* Set 3rd-person close-camera visibility (0.0 = hidden, 1.0 = opaque; default 1.0). */
 void osk_body_set_actor_fade(f32 visibility);
+/* The light of effect shaders on the player (third person; NULL = none) and how much of the body they ate (0 .. 255). */
+void osk_body_set_film(const u8 rgb[3], u8 less);
 
 /* Action timing (3rd-person clips; fallbacks when a clip is missing). duration 0 = no clip. */
 f32 osk_body_action_duration(u32 action);

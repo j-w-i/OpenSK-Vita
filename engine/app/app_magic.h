@@ -167,6 +167,7 @@ int app_magic_actor_has_effect(u32 ref, u32 mgef);      /* HasMagicEffect */
 int app_magic_actor_has_spell(u32 ref, u32 spell);      /* an active effect of it, or an ability / disease */
 int app_magic_actor_has_keyword(u32 ref, u32 kywd);     /* HasMagicEffectKeyword */
 f32 app_magic_actor_active_magnitude(u32 ref, u32 mgef);
+u32 app_magic_shaders(OskMagicShader *out, u32 cap);      /* all that play on anybody */
 u32 app_magic_actor_shader(u32 ref, f32 *age);          /* EFSH on the actor now, 0 none */
 int app_magic_detects(u32 ref, f32 dist);               /* Detect Life / Dead shows this actor */
 f32 app_magic_weapon_speed_mult(u32 ref, int ranged, int enchanted); /* Elemental Fury */
