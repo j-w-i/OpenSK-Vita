@@ -1456,7 +1456,7 @@ OskRouteState osk_route_tick(const OskAppFrame *prev, OskInput *in, f32 *dt) {
         f32 ty, tp;
         path_look(r, 0, &ty, &tp);
         if (have) { f32 ny, np; steer_look(in, step, yaw, pitch, ty, r->free_cam ? 0 : tp, &ny, &np); }
-        f32 hold = r->free_cam ? 1.0f : r->warmup;
+        f32 hold = r->free_cam && !r->con_n ? 1.0f : r->warmup; /* what the console lines set up needs its time */
         for (; R.con_done < r->con_n && R.t >= r->con[R.con_done].t; R.con_done++) { /* (mages to fight, ...) */
             const int ok = osk_console_exec(r->con[R.con_done].line);
             OSK_LOGI("route: %s: console \"%s\" %s", r->name, r->con[R.con_done].line, ok ? "done" : "failed");

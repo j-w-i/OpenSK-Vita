@@ -1,0 +1,18 @@
+# 1.0 suite: a fight of eleven: five Vigilants of Stendarr against six Dremora, three of them casters, on the plain west of Whiterun.
+route p60_fight
+console 1 tgm
+console 3 player.placeatme 10C485 5
+console 3.2 player.placeatme 16FFA 3
+console 3.4 player.placeatme 16FF8 3
+mode free
+dt 0.0166667
+warmup 5
+hour 14.0
+weather 0x0000081A instant
+duration 24
+#  t      x       y        z       yaw   pitch
+wp 0      1550    -14300   -4850   280   -8
+wp 6      900     -14700   -4850   300   -4
+wp 12     700     -14100   -4850   110   -4
+wp 18     1300    -13800   -4850   200   -4
+wp 24     1550    -14300   -4850   280   -8
