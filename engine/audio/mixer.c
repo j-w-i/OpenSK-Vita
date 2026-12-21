@@ -9,6 +9,29 @@
 
 #define NO_BLOCK 0xffffffffu
 
+/* Everything that comes from the game side passes here once: a NaN or an infinity in a gain, a filter or a fade
+ * would otherwise stay in the voice's (or the room's) state for good. */
+static f32 sane(f32 v, f32 lo, f32 hi, f32 instead)
+{
+    if (v != v)
+        return instead;
+    return v < lo ? lo : (v > hi ? hi : v);
+}
+
+/* One step of a 1-pole low-pass, rounded away from 0: it always arrives. (Rounded down, a tail hung a few steps below
+ * the signal, the reverb's feedback kept it there, and a silent room was left with an offset that never went away.) */
+static inline s32 lpf_step(s32 y, s32 x, s32 alpha_q15)
+{
+    const s32 p = (x - y) * alpha_q15;
+    return y + ((p + (32767 & ~(p >> 31))) >> 15);
+}
+/* x * g (Q15) rounded towards 0: with g < 1 every pass through the loop is strictly smaller, down to exactly 0. */
+static inline s32 decay_q15(s32 x, s32 g)
+{
+    const s32 p = x * g;
+    return (p + (32767 & (p >> 31))) >> 15;
+}
+
 static s32 q15(f32 g)
 {
     if (!(g > 0.0f))
@@ -88,19 +111,19 @@ static void run_commands(OskAudio *a)
             continue;
         }
         if (c->type == CMD_REVERB) {
-            a->reverb_mix.wet = c->a;
-            a->reverb_mix.early_wet = c->e;
-            if (c->a > 0.0f || c->e > 0.0f) { /* "off" keeps the old room's shape while its wet signal fades */
-                a->reverb_mix.decay = c->b;
-                a->reverb_mix.damping = c->c;
-                a->reverb_mix.delay_ms = c->d;
-                a->reverb_mix.early_delay_ms = c->f;
-                a->reverb_mix.diffusion = c->g;
+            a->reverb_mix.wet = sane(c->a, 0.0f, 1.0f, 0.0f);
+            a->reverb_mix.early_wet = sane(c->e, 0.0f, 1.0f, 0.0f);
+            if (a->reverb_mix.wet > 0.0f || a->reverb_mix.early_wet > 0.0f) { /* "off" keeps the old room's shape while its wet signal fades */
+                a->reverb_mix.decay = sane(c->b, 0.0f, 0.92f, 0.45f);
+                a->reverb_mix.damping = sane(c->c, 0.0f, 1.0f, 0.35f);
+                a->reverb_mix.delay_ms = sane(c->d, 8.0f, 79.0f, 32.0f);
+                a->reverb_mix.early_delay_ms = sane(c->f, 2.0f, 50.0f, 14.0f);
+                a->reverb_mix.diffusion = sane(c->g, 0.0f, 1.0f, 0.65f);
             }
-            a->reverb_mix.transition_sec = c->h;
-            const s32 tgt_wet_q23 = (s32)(c->a * 32767.0f) << 8;
-            const s32 tgt_early_q23 = (s32)(c->e * 32767.0f) << 8;
-            const f32 tsec = c->h > 0.001f ? c->h : 0.015f;
+            a->reverb_mix.transition_sec = sane(c->h, 0.0f, 30.0f, 0.0f);
+            const s32 tgt_wet_q23 = (s32)(a->reverb_mix.wet * 32767.0f) << 8;
+            const s32 tgt_early_q23 = (s32)(a->reverb_mix.early_wet * 32767.0f) << 8;
+            const f32 tsec = a->reverb_mix.transition_sec > 0.001f ? a->reverb_mix.transition_sec : 0.015f;
             s32 ramp_samples = (s32)(tsec * (f32)OSK_AUDIO_RATE);
             if (ramp_samples < 64) ramp_samples = 64;
             a->rev_wet_step_q15 = (tgt_wet_q23 - a->rev_wet_acc) / ramp_samples;
@@ -123,37 +146,38 @@ static void run_commands(OskAudio *a)
             v->loop_remaining = c->loop_count;
             v->cache = c->cache >= 0 ? &a->cache[c->cache] : NULL;
             v->stream = c->stream >= 0 ? &a->streams[c->stream] : NULL;
-            v->volume = c->a;
-            v->pan = c->b;
-            v->pitch = c->c;
+            v->volume = sane(c->a, 0.0f, 1.0f, 0.0f);
+            v->pan = sane(c->b, -1.0f, 1.0f, 0.0f);
+            v->pitch = sane(c->c, 1.0f / 64.0f, 4.0f, 1.0f);
             v->lpf = 1.0f;
             v->lpf_state[0] = v->lpf_state[1] = 0;
             v->fade_target = 1.0f;
-            v->fade = c->d > 0.0f ? 0.0f : 1.0f;
-            v->fade_rate = c->d > 0.0f ? 1.0f / (c->d * (f32)OSK_AUDIO_RATE) : 0.0f;
+            const f32 fade_in = sane(c->d, 0.0f, 60.0f, 0.0f);
+            v->fade = fade_in > 0.0f ? 0.0f : 1.0f;
+            v->fade_rate = fade_in > 0.0f ? 1.0f / (fade_in * (f32)OSK_AUDIO_RATE) : 0.0f;
             continue;
         }
         if (v->state == VOICE_IDLE || v->gen != c->gen)
             continue;
         switch (c->type) {
         case CMD_STOP:
-            if (c->a <= 0.0f || v->state == VOICE_WAIT || (a->pause_mask & (1u << v->category))) {
+            if (!(c->a > 0.0f) || v->state == VOICE_WAIT || (a->pause_mask & (1u << v->category))) {
                 release_voice(a, c->slot);
             } else {
                 v->fade_target = 0.0f;
-                v->fade_rate = 1.0f / (c->a * (f32)OSK_AUDIO_RATE);
+                v->fade_rate = 1.0f / (sane(c->a, 0.0f, 60.0f, 0.0f) * (f32)OSK_AUDIO_RATE);
             }
             break;
         case CMD_GAIN:
-            v->volume = c->a;
-            v->pan = c->b;
+            v->volume = sane(c->a, 0.0f, 1.0f, 0.0f);
+            v->pan = sane(c->b, -1.0f, 1.0f, 0.0f);
             if (c->c > 0.0f)
-                v->lpf = c->c;
+                v->lpf = sane(c->c, 0.0f, 1.0f, 1.0f);
             if (v->state == VOICE_PLAY)
                 set_targets(v);
             break;
         case CMD_PITCH:
-            v->pitch = c->a;
+            v->pitch = sane(c->a, 1.0f / 64.0f, 4.0f, 1.0f);
             if (v->state == VOICE_PLAY)
                 set_step(v);
             break;
@@ -206,6 +230,8 @@ static void try_start(OskAudio *a, u32 slot)
             v->end = le;
         }
     }
+    if (v->loop_start >= v->end) /* an empty loop would never hand out a frame, and never return */
+        v->loop_start = 0;
     v->frame = 0;
     v->block = NO_BLOCK;
     v->decoded = 0;
@@ -344,7 +370,7 @@ static void mix_voice(OskAudio *a, u32 slot, u32 n)
                 s32 y = v->lpf_state[c];
                 for (u32 i = 0; i < n; i++) {
                     alpha += inc;
-                    y += ((a->res[c][i] - y) * (alpha >> 8)) >> 15;
+                    y = lpf_step(y, a->res[c][i], alpha >> 8);
                     a->res[c][i] = (s16)y;
                 }
                 v->lpf_state[c] = y;
@@ -408,10 +434,86 @@ static void mix_voice(OskAudio *a, u32 slot, u32 n)
         release_voice(a, slot);
 }
 
+/* Forgets the room's sound, not the room: it fills again from what plays now. */
+static void reset_room(OskAudio *a)
+{
+    memset(a->rev_buf, 0, sizeof a->rev_buf);
+    a->rev_lpf[0] = a->rev_lpf[1] = 0;
+    a->rev_pos = 0;
+    a->rev_running = 0;
+    a->rev_flat = 0;
+    atomic_fetch_add_explicit(&a->healed, 1, memory_order_relaxed);
+}
+
+static int within(s32 v, s32 lo, s32 hi) { return v >= lo && v <= hi; }
+
+/* Before each buffer: whatever feeds back or carries over must be a value the mixer can have written itself. If it is
+ * not (a stray write, a fault yet unknown), that voice or the room starts afresh instead of staying broken until the
+ * player leaves the cell. A few dozen compares; nothing here is ever true in a sound state (tests/audio_soak.c). */
+static void heal(OskAudio *a)
+{
+    for (u32 i = 0; i < OSK_AUDIO_VOICES; i++) {
+        OskMixVoice *v = &a->mix[i];
+        if (v->state != VOICE_PLAY)
+            continue;
+        int bad = !within(v->gl, 0, 32767) || !within(v->gr, 0, 32767) || !within(v->tl, 0, 32767) || !within(v->tr, 0, 32767) ||
+                  !within(v->fold, 0, 32767) || v->ncarry > 2u || !v->step || v->step > (4ull << 32) || (v->phase >> 32);
+        for (int c = 0; c < 2; c++)
+            bad |= !within(v->lpf_state[c], -32768, 32767) || !within(v->last[c], -32768, 32767);
+        bad |= !(v->fade >= 0.0f && v->fade <= 1.0f) || !(v->fade_rate >= 0.0f) || !(v->fade_target >= 0.0f && v->fade_target <= 1.0f) ||
+               !(v->lpf >= 0.0f && v->lpf <= 1.0f) || !(v->lpf_cur >= 0.0f && v->lpf_cur <= 1.0f);
+        if (!bad)
+            continue;
+        const int stopping = v->fade_target == 0.0f;
+        v->volume = sane(v->volume, 0.0f, 1.0f, 0.0f);
+        v->pan = sane(v->pan, -1.0f, 1.0f, 0.0f);
+        v->pitch = sane(v->pitch, 1.0f / 64.0f, 4.0f, 1.0f);
+        v->lpf = v->lpf_cur = 1.0f;
+        v->lpf_state[0] = v->lpf_state[1] = v->last[0] = v->last[1] = 0;
+        v->carry[0][0] = v->carry[0][1] = v->carry[1][0] = v->carry[1][1] = 0;
+        v->ncarry = 0;
+        v->phase = 0;
+        v->fade = v->fade_target = stopping ? 0.0f : 1.0f;
+        v->fade_rate = 0.0f;
+        v->gl = v->gr = 0; /* ramps in from silence */
+        v->fold = fold_target(v);
+        set_step(v);
+        set_targets(v);
+        atomic_fetch_add_explicit(&a->healed, 1, memory_order_relaxed);
+    }
+    OskAudioReverb *r = &a->reverb_mix;
+    const s32 full = 32767 * 256;
+    int bad = !(r->wet >= 0.0f && r->wet <= 1.0f) || !(r->early_wet >= 0.0f && r->early_wet <= 1.0f) ||
+              !(r->decay >= 0.0f && r->decay <= 0.92f) || !(r->damping >= 0.0f && r->damping <= 1.0f) ||
+              !(r->diffusion >= 0.0f && r->diffusion <= 1.0f) || !(r->delay_ms >= 0.0f && r->delay_ms <= 79.0f) ||
+              !(r->early_delay_ms >= 0.0f && r->early_delay_ms <= 60.0f);
+    if (bad) { /* the room itself: the game side sends its own again */
+        memset(r, 0, sizeof *r);
+        atomic_store_explicit(&a->room_lost, 1, memory_order_release);
+    }
+    bad |= !within(a->rev_wet_acc, 0, full) || !within(a->rev_early_acc, 0, full) || a->rev_pos > OSK_AUDIO_REVERB_MASK;
+    if (a->rev_running)
+        bad |= !within(a->rev_lpf[0], -32768, 32767) || !within(a->rev_lpf[1], -32768, 32767) || a->rev_late_d < 384u ||
+               a->rev_late_d > 3800u || a->rev_early_d < 96u || a->rev_early_d > 2400u || !within(a->rev_dec_q15, 0, 30147) ||
+               !within(a->rev_xfeed_q15, 0, 16384);
+    if (bad) {
+        a->rev_wet_acc = (s32)(r->wet * 32767.0f) << 8;
+        a->rev_early_acc = (s32)(r->early_wet * 32767.0f) << 8;
+        a->rev_wet_step_q15 = a->rev_early_step = 0;
+        reset_room(a);
+    }
+    for (int c = 0; c < 2; c++) /* every voice cut at full level in one buffer is the most there can be */
+        if (!within(a->declick[c], -(s32)OSK_AUDIO_VOICES * 32768 * 512, (s32)OSK_AUDIO_VOICES * 32767 * 512)) {
+            a->declick[c] = 0;
+            atomic_fetch_add_explicit(&a->healed, 1, memory_order_relaxed);
+        }
+}
+
 void osk_audio_render(s16 *out, u32 frames)
 {
     OskAudio *a = osk_audio_state;
     u64 t0 = osk_time_us();
+    heal(a);
     run_commands(a);
     u32 active = 0;
     int streaming = 0;
@@ -528,16 +630,16 @@ void osk_audio_render(s16 *out, u32 frames)
                 dec_acc += dec_step;
                 xf_acc += xf_step;
                 const s32 dec = dec_acc >> 8, xfeed = xf_acc >> 8, self = 32767 - xfeed;
-                lpf0 += ((tap0 - lpf0) * damp_q15) >> 15;
-                lpf1 += ((tap1 - lpf1) * damp_q15) >> 15;
+                lpf0 = lpf_step(lpf0, tap0, damp_q15);
+                lpf1 = lpf_step(lpf1, tap1, damp_q15);
 
                 const s32 d0 = ((lpf0 * self) + (lpf1 * xfeed)) >> 15;
                 const s32 d1 = ((lpf1 * self) + (lpf0 * xfeed)) >> 15;
 
                 /* The buses are already in s16 units (osk_mix_add shifts the Q15 gain out): the send takes
                  * them as they are, and the Q15 wet products below are shifted down before they are added. */
-                s32 fb0 = acc0[i] + ((d1 * dec) >> 15);
-                s32 fb1 = acc1[i] + ((d0 * dec) >> 15);
+                s32 fb0 = acc0[i] + decay_q15(d1, dec);
+                s32 fb1 = acc1[i] + decay_q15(d0, dec);
                 if (fb0 > 32767) fb0 = 32767; else if (fb0 < -32768) fb0 = -32768;
                 if (fb1 > 32767) fb1 = 32767; else if (fb1 < -32768) fb1 = -32768;
                 rb0[wp] = (s16)fb0;
@@ -559,8 +661,18 @@ void osk_audio_render(s16 *out, u32 frames)
             a->rev_early_acc = early_acc;
             a->rev_wet_q15 = wet_acc >> 8;
             a->rev_early_q15 = early_acc >> 8;
+            /* A ring that holds one and the same value from end to end is not sound: the state it was left in (pinned to
+             * the rail, as in issue #19, or an offset). Real sound never does that; start the room afresh. */
+            const s16 rail = rb0[(wp - 1u) & OSK_AUDIO_REVERB_MASK];
+            u32 same = rail != 0;
+            for (u32 i = 0; same && i < n; i += 16u)
+                same = rb0[(wp - 1u - i) & OSK_AUDIO_REVERB_MASK] == rail;
+            a->rev_flat = same ? a->rev_flat + n : 0u;
+            if (a->rev_flat >= 2u * OSK_AUDIO_REVERB_SAMPLES)
+                reset_room(a);
         } else {
             a->rev_running = 0;
+            a->rev_flat = 0;
         }
         for (u32 c = 0; c < 2; c++) {
             s32 y = a->declick[c];

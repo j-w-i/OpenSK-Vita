@@ -246,6 +246,10 @@ static void test_shared_budget() {
     const u64 total = (u64)c.budget[OSK_RES_MESH] + c.budget[OSK_RES_TEXTURE];
     const u64 cap = (u64)c.budget[OSK_RES_MESH] + c.budget[OSK_RES_TEXTURE] / 4;
     CHECK_EQ(osk_res_init(&c), OSK_OK);
+    /* the textures first: how much is left to lend must not depend on which read a busy machine finishes first */
+    OskResTexture tx[12];
+    for (int i = 0; i < 12; i++) tx[i] = osk_res_texture_acquire(tkey(i < 8 ? i : 92 + i), 10);
+    settle();
     OskResMesh h[20];
     for (int i = 0; i < 20; i++) h[i] = osk_res_mesh_acquire(mkey(20 + i), 10);
     for (int f = 0; f < 200; f++) {
@@ -272,6 +276,7 @@ static void test_shared_budget() {
     CHECK(osk_res_stats()->type[OSK_RES_MESH].evictions >= 1);
     CHECK(osk_res_stats()->budget_borrows <= borrows + 1);
     for (int i = 0; i < 20; i++) if (h[i]) osk_res_release(h[i]);
+    for (int i = 0; i < 12; i++) osk_res_release(tx[i]);
     osk_res_shutdown();
     CHECK_EQ(g.live_count(), 0);
     CHECK_EQ(g.errors, 0);

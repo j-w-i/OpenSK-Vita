@@ -142,7 +142,8 @@ typedef struct AiProcAux {
     /* Cached door_toward() result for move_step (multi == 0): -1 uncached, -2 none, >=0 row index in qs->t.door. */
     s32 door_row;
     u32 door_sw, door_sc, door_tw, door_tc, door_egen;
-    f32 door_pos[2];
+    f32 door_pos[2], door_goal[2];
+    f32 pace_at[2], pace_t; /* walker_step: how long he has been about this place without getting away from it */
     /* Cached immutable per-actor lookups + stationary trigger generation */
     const OskRecList *npkg_row;
     u8 npkg_valid;
@@ -329,8 +330,10 @@ static int door_first_hop(const OskQuestSys *qs, DrSpace from, DrSpace to, DrSpa
     return found;
 }
 /* Door from space (w, c) at pos leading towards (tw, tc): the nearest door into the first space of a shortest door
- * chain, else (from an interior) any door to an exterior. Returns the DOOR row or NULL. */
-static const OskRecDoor *door_toward(const OskQuestSys *qs, u32 w, u32 c, const f32 pos[3], u32 tw, u32 tc, u32 *form,
+ * chain, else (from an interior) any door to an exterior. Returns the DOOR row or NULL. A door that leads right into the
+ * goal's space counts with the way from its other side to the goal: Arngeir, on his way to High Hrothgar's courtyard, went
+ * out of the front door whenever that was a step nearer, and stood there for good (MQ105 100). */
+static const OskRecDoor *door_toward(const OskQuestSys *qs, u32 w, u32 c, const f32 pos[3], const f32 goal[3], u32 tw, u32 tc, u32 *form,
                                      int multi) {
     if (!qs->t.door) return NULL;
     const OskRecTableHeader *h = th(qs->t.door);
@@ -342,13 +345,15 @@ static const OskRecDoor *door_toward(const OskQuestSys *qs, u32 w, u32 c, const 
     f32 bd2 = 1e30f, ad2 = 1e30f;
     u32 bf = 0, af = 0;
     const f32 px = pos[0], py = pos[1];
+    const int ends = goal && have_hop && dr_eq(hop, dr_space(tw, tc));
     for (u32 i = 0; i < h->count; i++) {
         const OskRecDoor *d = &rows[i];
         if (c ? d->cell != c : (d->cell || d->world != w)) continue;
         /* Check destination BEFORE distance and BEFORE osk_quest_ref_disabled: eliminates >99.9% of Tamriel's ~3000 doors! */
         const int is_hop = have_hop && (hop.c ? d->dest_cell == hop.c : (!d->dest_cell && d->dest_world == hop.w));
         if (is_hop) {
-            const f32 dx = d->pos[0] - px, dy = d->pos[1] - py, dd2 = dx * dx + dy * dy;
+            const f32 dx = d->pos[0] - px, dy = d->pos[1] - py;
+            const f32 dd2 = sqrtf(dx * dx + dy * dy) + (ends ? dist2d(d->dest_pos, goal) : 0.f);
             if (dd2 >= bd2) continue;
             if (osk_quest_ref_disabled((OskQuestSys *)qs, keys[i]) || door_marker(qs, keys[i])) continue;
             bd2 = dd2; best = d; bf = keys[i];
@@ -367,7 +372,7 @@ static const OskRecDoor *door_toward(const OskQuestSys *qs, u32 w, u32 c, const 
 /* Cached door_toward() for move_step (multi == 0): avoids rescanning all ~7,500 doors every frame while an actor
  * walks toward a door in the same space. Re-queries when space, goal, enable_gen, or >512 u position changes. */
 static const OskRecDoor *door_toward_cached(const OskQuestSys *qs, const AiActor *a, u32 w, u32 c, const f32 pos[3],
-                                            u32 tw, u32 tc) {
+                                            const f32 goal[3], u32 tw, u32 tc) {
     if (!qs->t.door) return NULL;
     AiProcAux *ax = ai_aux(qs, a);
     const OskRecTableHeader *h = th(qs->t.door);
@@ -377,16 +382,17 @@ static const OskRecDoor *door_toward_cached(const OskQuestSys *qs, const AiActor
         ax->door_egen == qs->enable_gen) {
         if (ax->door_row == -2) return NULL;
         const f32 dx = pos[0] - ax->door_pos[0], dy = pos[1] - ax->door_pos[1];
-        if (dx * dx + dy * dy < 512.f * 512.f && (u32)ax->door_row < h->count)
+        if (dx * dx + dy * dy < 512.f * 512.f && (u32)ax->door_row < h->count && dist2d(ax->door_goal, goal) < 512.f)
             return &rows[ax->door_row];
     }
-    const OskRecDoor *d = door_toward(qs, w, c, pos, tw, tc, NULL, 0);
+    const OskRecDoor *d = door_toward(qs, w, c, pos, goal, tw, tc, NULL, 0);
     if (ax) {
         ax->door_qs = qs;
         ax->door_sw = w; ax->door_sc = c;
         ax->door_tw = tw; ax->door_tc = tc;
         ax->door_egen = qs->enable_gen;
         ax->door_pos[0] = pos[0]; ax->door_pos[1] = pos[1];
+        ax->door_goal[0] = goal[0]; ax->door_goal[1] = goal[1];
         ax->door_row = d ? (s32)(d - rows) : -2;
     }
     return d;
@@ -924,6 +930,8 @@ static void path_target(OskQuestSys *qs, AiActor *a, const Spot *cur, f32 step, 
  * 0 on the way, -1: not walked by the game (or it has been stuck: the logical walk goes on). */
 #define WALK_STUCK_S 5.f
 #define WALK_FIGHT_S 30.f
+#define WALK_PACE 300.f /* up and down in a place this wide is stuck as well (Arngeir at High Hrothgar's front door) */
+#define WALK_PACE_S 15.f
 static int walker_step(OskQuestSys *qs, AiActor *a, Spot *cur, const f32 to[3], f32 radius, f32 dt) {
     f32 at[3];
     for (u32 i = 0; i < qs->ntethers; i++) if (qs->tethers[i].horse == a->ref) return -1; /* pulls a cart */
@@ -949,6 +957,14 @@ static int walker_step(OskQuestSys *qs, AiActor *a, Spot *cur, const f32 to[3], 
         a->walk_at[0] = at[0];
         a->walk_at[1] = at[1];
     } else a->stall_t += dt;
+    AiProcAux *ax = ai_aux(qs, a);
+    if (ax) {
+        if (fabsf(a->walk[0] - to[0]) > 64.f || fabsf(a->walk[1] - to[1]) > 64.f ||
+            fabsf(ax->pace_at[0] - at[0]) + fabsf(ax->pace_at[1] - at[1]) > WALK_PACE) {
+            ax->pace_at[0] = at[0], ax->pace_at[1] = at[1];
+            ax->pace_t = 0.f;
+        } else ax->pace_t += dt;
+    }
     memcpy(a->walk, to, 12);
     a->walk_world = cur->world;
     a->walk_cell = cur->cell;
@@ -962,8 +978,9 @@ static int walker_step(OskQuestSys *qs, AiActor *a, Spot *cur, const f32 to[3], 
         if (dist2d(at, to) <= tol) return 1; /* (others stand there) */
     }
     a->walking = 1;
-    if (a->stall_t > (w == 2 ? WALK_FIGHT_S : WALK_STUCK_S)) {
+    if (a->stall_t > (w == 2 ? WALK_FIGHT_S : WALK_STUCK_S) || (ax && ax->pace_t > (w == 2 ? WALK_FIGHT_S : WALK_PACE_S))) {
         a->ghost = 1;
+        if (ax) ax->pace_t = 0.f;
         a->walking = 0;
         OSK_LOGI("quest ai: %08x stuck at (%.0f %.0f %.0f) on the way to (%.0f %.0f %.0f), pkg %08x", (unsigned)a->ref, (double)at[0],
                  (double)at[1], (double)at[2], (double)to[0], (double)to[1], (double)to[2], (unsigned)a->pkg);
@@ -1318,7 +1335,7 @@ static int move_step(OskQuestSys *qs, AiActor *a, f32 dt, f32 radius) {
     }
     if (here) path_target(qs, a, &cur, kSpeed[a->speed & 3] * dt, tgt);
     else {
-        door = door_toward_cached(qs, a, cur.world, cur.cell, cur.pos, a->goal_world, a->goal_cell);
+        door = door_toward_cached(qs, a, cur.world, cur.cell, cur.pos, a->goal, a->goal_world, a->goal_cell);
         if (!door) { /* no route: appear there once the trip time is over */
             if (a->t > 5.f) { set_logical(qs, a->ref, a->goal, a->goal_world, a->goal_cell); qs->ai_st.door_hops++; }
             return 0;
@@ -5318,6 +5335,9 @@ static void fill_dir(const OskQuestSys *qs, const AiActor *a, OskQuestAiDirectiv
     d->fights = !d->ignores && a->ref != 0x00032DB7u;
     d->sneaks = osk_q_ai_sneaks(qs, a->ref);
     if (a->pkg && a->proc == OSK_AIPROC_USE_WEAPON && a->target != a->ref) d->fires_at = a->target;
+    /* A dragon whose package has it attack from a place (MQ206's first one, within 500 of its landing marker) fights there
+     * on the ground. It used to take off into a fight of its own, and the heroes after it, up the cliff and off the navmesh. */
+    d->stays_down = d->fires_at && a->flies == 2 && (a->fly == OSK_QAI_FLY_NONE || a->fly == OSK_QAI_FLY_SITS);
     for (u32 i = 0; i < qs->ntied && !d->tied; i++) d->tied = qs->tied[i] == a->ref && osk_quest_get_stage(qs, 0x0003372Bu) < 145;
     { /* heading markers and idle markers say which way */
         f32 rot[3], mp[3];
@@ -5610,7 +5630,7 @@ int osk_quest_door_dest(OskQuestSys *qs, u32 door, f32 dest_pos[3], u32 *dest_wo
 u32 osk_quest_door_route(const OskQuestSys *qs, u32 world, u32 cell, const f32 pos[3], u32 to_world, u32 to_cell,
                          f32 door_pos[3], f32 dest_pos[3], u32 *dest_world, u32 *dest_cell) {
     u32 form = 0;
-    const OskRecDoor *d = door_toward(qs, world, cell, pos, to_world, to_cell, &form, 1);
+    const OskRecDoor *d = door_toward(qs, world, cell, pos, NULL, to_world, to_cell, &form, 1);
     if (!d) return 0;
     if (door_pos) memcpy(door_pos, d->pos, 12);
     if (dest_pos) memcpy(dest_pos, d->dest_pos, 12);

@@ -189,6 +189,7 @@ typedef struct OskAudio {
     u32 rev_pos;
     u32 rev_late_d, rev_early_d;        /* tap delays in use (frames); a new room crossfades to its own */
     s32 rev_dec_q15, rev_xfeed_q15;     /* feedback and cross-feed in use, ramped to the room's over a grain */
+    u32 rev_flat;                       /* frames the ring has held nothing but one value (mixer.c) */
     u8 rev_running;                     /* 0 = skipped: the ring holds an old room's sound, clear before use */
     s32 declick[2];                     /* Q8 residual of voices cut mid-wave, decaying to 0 */
     s16 src[2][OSK_AUDIO_SCRATCH];
@@ -202,6 +203,8 @@ typedef struct OskAudio {
     atomic_int quit;
 
     atomic_uint underruns, dropped, rejected, stolen, load_errors, device_errors, grains;
+    atomic_uint healed;    /* voices and rooms the mixer found in an impossible state and started afresh */
+    atomic_uint room_lost; /* mixer: the room itself was one of them; osk_audio_update sends it again */
     atomic_uint mix_last, mix_peak, active;
     atomic_ullong mix_total;
 } OskAudio;

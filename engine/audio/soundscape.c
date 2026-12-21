@@ -838,7 +838,7 @@ static Bed *bed_find(u32 sound, u32 source)
 
 static void bed_want(u32 sound, u32 source, f32 volume, const f32 listener[3])
 {
-    if (volume <= 0.01f)
+    if (!(volume > 0.01f)) /* a NaN too: kept, it would never compare as a change and the bed stayed silent */
         return;
     Bed *b = bed_find(sound, source);
     if (b) {

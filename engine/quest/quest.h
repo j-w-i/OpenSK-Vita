@@ -897,6 +897,7 @@ typedef struct OskQuestAiDirective {
     u32 fights;                   /* issue #18: a dragon in the air that leaves its flight to fight (dragon_behave) */
     u32 sneaks;                   /* he goes crouched: the package says so ("Always Sneak"), or a script (Actor.StartSneaking) */
     u32 fires_at;                 /* whom a weapon is used on (0 nobody) */
+    u32 stays_down;               /* a dragon told to attack from where it stands: it does not take off */
     u32 tied;                     /* a prisoner: hands bound */
     u32 faces;                    /* there, he faces `heading` (a heading marker, an idle marker) */
     f32 heading;

@@ -65,6 +65,7 @@ typedef struct OskAudioStats {
     u32 mix_us_last, mix_us_peak; /* time spent in one osk_audio_render call */
     u64 mix_us_total;
     u32 cache_bytes, cache_sounds, memory_used, memory_bytes;
+    u32 healed; /* voices and rooms found in an impossible state and started afresh; 0 unless something is wrong */
     u32 clip_header_reads; /* synchronous header reads by osk_audio_clip_duration */
 } OskAudioStats;
 

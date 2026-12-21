@@ -2705,13 +2705,14 @@ static int issue(u32 idx, u32 *evictions_left) {
         if (!s->tex_hdr && R.tex_hdr_free_count) s->tex_hdr = (u16)(R.tex_hdr_free[--R.tex_hdr_free_count] + 1);
         if (s->tex_hdr) {
             /* stage 1: read the 128-byte header into CPU memory to plan a mip-tail read */
+            const u32 t_issue = tl_now(); /* before the request: the IO thread may start it at once */
             OskStreamId id = osk_stream_request_entry(pak, e, 0, &R.tex_headers[s->tex_hdr - 1],
                                                       sizeof(OskTextureHeader), stream_prio(s), on_read_done,
                                                       (void *)(uintptr_t)make_handle(idx));
             if (!id) return 0;
             pending_remove(idx);
             R.stats.requests_issued++;
-            if (R.tl) R.tl[idx].issue = tl_now();
+            if (R.tl) R.tl[idx].issue = t_issue;
             s->stream = id;
             s->state = OSK_RES_QUEUED;
             s->flags |= F_HDR_PENDING;
@@ -2800,6 +2801,7 @@ static int issue(u32 idx, u32 *evictions_left) {
     OskStreamIoHook io_hook = NULL;
     if (!upgrade && s->type == OSK_RES_MESH) io_hook = res_io_hook_mesh;
     else if (s->type == OSK_RES_TERRAIN) io_hook = res_io_hook_terrain;
+    const u32 t_issue = tl_now(); /* before the request: the IO thread may start it at once */
     OskStreamId id = osk_stream_request_entry_hook(pak, e, offset, (u8 *)dst + prefix, read_size, stream_prio(s),
                                                    on_read_done, (void *)(uintptr_t)make_handle(idx), io_hook,
                                                    io_hook ? s : NULL);
@@ -2823,7 +2825,7 @@ static int issue(u32 idx, u32 *evictions_left) {
     } else {
         s->state = OSK_RES_QUEUED;
     }
-    if (R.tl && !upgrade && !(s->flags & F_HDR_KNOWN)) R.tl[idx].issue = tl_now(); /* hdr path: stage 1 counts */
+    if (R.tl && !upgrade && !(s->flags & F_HDR_KNOWN)) R.tl[idx].issue = t_issue; /* hdr path: stage 1 counts */
     return 1;
 }
 
