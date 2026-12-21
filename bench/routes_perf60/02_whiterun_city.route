@@ -1,0 +1,17 @@
+# MQ Open World 03: Whiterun City (WhiterunWorld 0x0001A26F) - Plains District, Wind District, Dragonsreach overlook & spin.
+route mq_whiterun_city
+requires world
+world 0x0001A26F
+mode free
+dt 0.0166667
+warmup 4
+hour 14.5
+weather 0x0000081A instant
+duration 18
+#  t      x       y        z       yaw   pitch
+wp 0      19800   -7550    -3330   path  -5
+wp 4      22600   -8200    -3150   path  -5
+wp 8      24800   -6200    -3000   path  -6
+wp 12     26400   -1700    -1950   210   -10
+wp 15     26400   -1700    -1950   30    -8
+wp 18     26400   -1700    -1950   210   -10

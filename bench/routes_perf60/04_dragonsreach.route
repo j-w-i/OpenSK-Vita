@@ -1,0 +1,16 @@
+# MQ Interior 02: Whiterun Dragonsreach (CELL 0x000165A3) - Great Hall, court NPCs, firepit, chandeliers, 9 rooms.
+route mq_dragonsreach
+requires interior
+interior 0x000165A3
+mode free
+dt 0.0166667
+warmup 4
+hour 12.0
+duration 16
+#  t      x      y      z      yaw   pitch
+wp 0      -400   -100   -200   0     -4
+wp 4      -380   1000   -50    path  -4
+wp 8      -370   1900   60     path  -4
+wp 11     -320   2750   130    180   -8
+wp 14     600    2000   40     270   -5
+wp 16     -370   1600   40     0     -4

@@ -1,0 +1,15 @@
+# MQ Combat 01: Western Watchtower live dragon fight (Mirmulnir + Whiterun guards + dragon fire).
+# Run with OSK_CONSOLE_RUN="tgm;startquest MQ104;setstage MQ104 60" OSK_ACTOR_ENABLE=5A6CA
+route mq_watchtower_dragon
+mode free
+dt 0.0166667
+warmup 8
+hour 14.0
+weather 0x0000081A instant
+duration 20
+#  t      x       y        z       yaw   pitch
+wp 0      1550    -14300   -4850   280   4
+wp 5      800     -15100   -4850   350   8
+wp 10     -100    -14100   -4850   90    8
+wp 15     750     -13200   -4850   180   6
+wp 20     1550    -14300   -4850   280   4

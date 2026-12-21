@@ -1,0 +1,63 @@
+# MQ Interior 04: Bleak Falls Barrow Sanctum (CELL 0x000371DD) - cavern waterfalls/mist, Hall of Stories, Word Wall.
+route mq_bleak_falls_sanctum
+requires interior
+interior 0x000371DD
+mode free
+dt 0.0166667
+warmup 4
+hour 12.0
+duration 16
+#  t      x       y       z      yaw   pitch
+wp 0      6100    2550    -760   265   -5
+wp 4      4460    980     -520   path  -5
+wp 8      2500    -150    -300   path  -4
+wp 11     128     -320    -130   path  -4
+wp 14     -5150   64      780    path  -5
+wp 16     -6900   -400    740    270   -5
+# MQ Interior 03: Bleak Falls Barrow Temple (CELL 0x000371DE) - 47 actors, 34 rooms/portals, bandits, spider, draugr.
+route mq_bleak_falls_temple
+requires interior
+interior 0x000371DE
+mode free
+dt 0.0166667
+warmup 4
+hour 12.0
+duration 18
+#  t      x       y        z       yaw   pitch
+wp 0      -7100   1100     690     90    -5
+wp 3      -5340   1300     650     path  -5
+wp 6      -3640   680      690     path  -5
+wp 9      4990    -1400    -640    path  -5
+wp 12     2340    -3000    -1640   path  -5
+wp 15     8650    -5210    -1930   path  -5
+wp 18     1200    -10900   -2540   180   -5
+# MQ Interior 05: High Hrothgar (CELL 0x00087764) - Greybeards, vast vaulted stone hall, braziers/particles, 0 rooms.
+route mq_high_hrothgar
+requires interior
+interior 0x00087764
+mode free
+dt 0.0166667
+warmup 4
+hour 12.0
+duration 14
+#  t      x       y       z      yaw   pitch
+wp 0      -545    -2500   -870   0     -3
+wp 4      -200    -1500   -870   path  -3
+wp 7      -450    -250    -720   path  -4
+wp 10     -1300   -480    -770   90    -4
+wp 14     500     -500    -750   260   -4
+# MQ Interior 08: Solitude Blue Palace (CELL 0x00016A04) - 9+ court NPCs, 14 rooms, chandeliers, grand hall.
+route mq_blue_palace
+requires interior
+interior 0x00016A04
+mode free
+dt 0.0166667
+warmup 4
+hour 12.0
+duration 14
+#  t      x       y       z      yaw   pitch
+wp 0      -1185   -950    410    0     -4
+wp 4      -1156   23      420    path  -4
+wp 8      -1150   900     700    path  -5
+wp 11     -1460   1050    700    170   -8
+wp 14     -1156   -100    460    0     -4

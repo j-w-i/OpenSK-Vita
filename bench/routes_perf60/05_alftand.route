@@ -1,0 +1,28 @@
+# 1.0 suite: Alftand. Glacial Ruins (CELL 0x152C3) behind the entrance, then the Animonculory (CELL 0x56C1B): steam, ice,
+# centurion halls. Poses from bench/capture_tours/c5_late_mq.txt, turned right round.
+route p60_alftand_ruins
+requires interior
+interior 0x000152C3
+mode free
+dt 0.0166667
+warmup 4
+hour 12.0
+duration 12
+#  t      x      y      z      yaw   pitch
+wp 0    -947   3959   700    169   -2
+wp 4    -900   3800   700    169   -4
+wp 8    -900   3800   700    349   -4
+wp 12   -900   3800   700    169   -4
+route p60_alftand_animonculory
+requires interior
+interior 0x00056C1B
+mode free
+dt 0.0166667
+warmup 4
+hour 12.0
+duration 12
+#  t      x      y      z      yaw   pitch
+wp 0    2880   2719   -1712  163   0
+wp 4    2920   2560   -1712  163   -8
+wp 8    2920   2560   -1712  343   -4
+wp 12   2920   2560   -1712  163   -8

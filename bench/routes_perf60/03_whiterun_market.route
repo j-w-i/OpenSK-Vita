@@ -1,0 +1,16 @@
+# 1.0 suite: Whiterun's market by day with its stalls and people, walked through and turned round in.
+route p60_market
+requires world
+world 0x0001A26F
+mode free
+dt 0.0166667
+warmup 6
+hour 11.0
+weather 0x0000081A instant
+duration 16
+#  t      x      y       z      yaw   pitch
+wp 0    21400  -7900  -3230   75    -6
+wp 4    22300  -8100  -3200   75    -6
+wp 8    23300  -7900  -3180   20    -6
+wp 12   23300  -7900  -3180   200   -6
+wp 16   23300  -7900  -3180   20    -6

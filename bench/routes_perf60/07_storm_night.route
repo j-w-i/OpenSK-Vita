@@ -1,0 +1,15 @@
+# 1.0 suite: thunderstorm (SkyrimStormRain) at night: Riverwood's street, then the road north. Rain, lamps, wet dark.
+route p60_storm_night
+mode free
+dt 0.0166667
+warmup 6
+hour 23.0
+weather 0x000C8220 instant
+duration 18
+#  t      x       y        z      yaw   pitch
+wp 0      21600   -45600   120    20    -4
+wp 4      22050   -44700   140    path  -5
+wp 8      22750   -43500   140    path  -5
+wp 12     23500   -42100   200    path  -5
+wp 15     23500   -42100   200    200   -5
+wp 18     23500   -42100   200    20    -5

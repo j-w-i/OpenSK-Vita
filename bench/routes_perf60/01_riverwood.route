@@ -1,0 +1,14 @@
+# MQ Open World 01: Riverwood village, forge, bridge, and surrounding pine forest (Tamriel).
+route mq_riverwood
+mode free
+dt 0.0166667
+warmup 4
+hour 12.0
+weather 0x0000081A instant
+duration 16
+#  t      x       y        z      yaw   pitch
+wp 0      21600   -45600   120    20    -4
+wp 4      22050   -44700   140    path  -5
+wp 8      22750   -43500   140    path  -5
+wp 12     23500   -42100   120    200   -6
+wp 16     22000   -44600   180    35    -6

@@ -1,0 +1,15 @@
+# 1.0 suite: riding at a horse's gallop (about 900 u/s) through the pine forest from the Guardian Stones to Riverwood.
+route p60_forest_ride
+mode free
+dt 0.0166667
+warmup 6
+hour 16.0
+weather 0x0000081A instant
+duration 16
+#  t      x       y        z      yaw   pitch
+wp 0      16277   -51407   920    path  -8
+wp 4      14349   -48077   200    path  -7
+wp 7      16992   -47072   160    path  -5
+wp 10     19633   -46337   160    path  -5
+wp 13     21600   -45600   160    path  -5
+wp 16     22750   -43500   160    path  -5

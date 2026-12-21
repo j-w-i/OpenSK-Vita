@@ -1,0 +1,31 @@
+# MQ Open World 06: Solitude City (SolitudeWorld 0x00037EDF, 108 actors) - Gate, Market, Castle Dour, Blue Palace courtyard.
+route mq_solitude_city
+requires world
+world 0x00037EDF
+mode free
+dt 0.0166667
+warmup 4
+hour 13.5
+weather 0x0000081A instant
+duration 16
+#  t      x        y        z       yaw   pitch
+wp 0      -64700   104700   -8150   path  -5
+wp 4      -61500   107800   -7600   path  -5
+wp 8      -59500   108800   -7400   path  -6
+wp 12     -54500   103500   -8200   path  -6
+wp 16     -52200   101300   -8200   300   -6
+# MQ Open World 08: Karthspire Redoubt / Sky Haven exterior (KarthspireRedoubtWorld 0x00035699) in KarthspireRedoubtFog (0x00106635).
+route mq_karthspire
+requires world
+world 0x00035699
+mode free
+dt 0.0166667
+warmup 4
+hour 13.0
+weather 0x00106635 instant
+duration 14
+#  t      x        y       z      yaw   pitch
+wp 0      138000   -2800   2250   path  -5
+wp 5      133200   -2500   2750   path  -5
+wp 10     130400   -2100   3150   path  -4
+wp 14     128500   -2300   3300   90    -6
