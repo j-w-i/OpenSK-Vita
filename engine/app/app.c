@@ -14737,7 +14737,7 @@ const OskAppFrame *osk_app_frame(const OskInput *in, f32 dt) {
         if (s_late < 0) s_late = getenv("OSK_CONSOLE_LATE") ? atoi(getenv("OSK_CONSOLE_LATE")) : 0;
         if (s_late > 0 && DR.phase == OSK_APP_TRANSITION_NONE && --s_late == 0) {
             const char *e = strchr(getenv("OSK_CONSOLE_LATE"), ':');
-            char b[256];
+            static char b[8192];
             snprintf(b, sizeof b, "%s", e ? e + 1 : "");
             for (char *c = strtok(b, ";"); c; c = strtok(NULL, ";")) OSK_LOGI("app: console: %s: %s", c, osk_console_exec(c) ? "done" : "failed");
         }
