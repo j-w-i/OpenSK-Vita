@@ -1060,6 +1060,7 @@ int main(int argc, char **argv) {
                 const u32 n = save_now();
                 printf("HOST: mq save %s: %s\n", path, n && osk_save_write_file(path, g_save_buf, n) == OSK_OK ? "ok" : "FAILED");
             }
+            if (osk_app_mq_state() == 2 && getenv("OSK_MQ_QUIT")) break; /* the line is played through */
             static u32 nearly;
             if (dir && osk_app_mq_nearly_stuck() != nearly) { /* 30 s before a STUCK: DIR/stuck_<n>_<quest>.sav */
                 char path[512];
