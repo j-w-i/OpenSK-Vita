@@ -13,7 +13,7 @@ import struct
 import sys
 import zlib
 
-OTHER = re.compile(r'^(MQ|C0\d|CR\d|TG|DB|MG|CW|DA\d|FreeformCollege|CompanionsRadiant)')
+OTHER = re.compile(r'^(MQ|C0\d|CR\d|TG|DB|MG|CW|DA\d|FreeformCollege|Companions|DarkBrotherhood)', re.I)
 AREAS = [('MS', 'side'), ('dun', 'dungeon'), ('Favor', 'favour'), ('Freeform', 'freeform'), ('BQ', 'bounty'), ('T0', 'temple'),
          ('Relationship', 'marriage'), ('House', 'house'), ('Tutorial', 'tutorial'), ('BardSongs', 'bards'), ('WE', 'encounter')]
 

@@ -13255,6 +13255,10 @@ static u32 mq_line_target(OskQuestSys *qs, OskQuestTarget *t) {
                 break;
             }
         s_line.asked_q = q, s_line.stage = st, s_line.t = s_mq_clock, s_line.giver = n && g[0].ready ? g[0].ref : 0;
+        /* nobody would say it yet: the ones who will, to hear what else they have to say (Brand-Shei gives his after the
+         * talk about his name, which another quest holds) */
+        for (u32 i = 0; i < n && !s_line.giver; i++)
+            if (!mq_talked_out(g[i].ref)) s_line.giver = g[i].ref;
     }
     if (!s_line.giver) return 0;
     memset(t, 0, sizeof *t);
