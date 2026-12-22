@@ -33,7 +33,7 @@ static struct {
     SceGxmColorSurface colour[3], picture;
     SceGxmDepthStencilSurface depth;
     SceGxmSyncObject *sync[3];
-    void *screen[3], *picture_mem, *frame_ub, *mat_ub, *vb, *ib, *ring;
+    void *screen[3], *picture_mem, *frame_ub, *mat_ub, *vb, *ib, *ring, *vring;
     SceGxmTexture tex, cube;
     struct { const SceGxmProgram *g; SceGxmShaderPatcherId id; } reg[32];
     u32 nreg, frame, front, back;
@@ -96,7 +96,7 @@ static void start(const GxcOptions *opt) {
     cp.hostMem = T.host;
     cp.hostMemSize = sizeof T.host;
     cp.vdmRingBufferMem = mainmem(cp.vdmRingBufferMemSize = 32u << 10);
-    cp.vertexRingBufferMem = mainmem(cp.vertexRingBufferMemSize = VRING);
+    cp.vertexRingBufferMem = T.vring = mainmem(cp.vertexRingBufferMemSize = VRING);
     cp.fragmentRingBufferMem = mainmem(cp.fragmentRingBufferMemSize = 16u << 10);
     CHECK(sceGxmCreateContext(&cp, &T.ctx) >= 0);
     SceGxmShaderPatcherParams pp = {0};
@@ -639,6 +639,20 @@ int main(void) {
     /* waiting as it should be done is no fault */
     setup();
     vertex_reads_picture(SCE_GXM_SCENE_FRAGMENT_SET_DEPENDENCY, SCE_GXM_SCENE_VERTEX_WAIT_FOR_DEPENDENCY);
+    CHECK(!gxc_faults_total());
+    /* a ring that fills up to its last byte starts again at its first: 1024 buffers of 64 bytes are one round */
+    setup();
+    const Prog p = program("shadow_v", "shadow_f", NULL);
+    for (u32 f = 0; f < 50u; f++) {
+        begin(0), state(), bind(&p);
+        for (u32 i = 0; i < 99u; i++) {
+            void *b;
+            CHECK(sceGxmReserveVertexDefaultUniformBuffer(T.ctx, &b) >= 0);
+            CHECK((u8 *)b >= (u8 *)T.vring && (u8 *)b + 64 <= (u8 *)T.vring + VRING);
+            fill(p.vg, (f32 *)b), draw();
+        }
+        end();
+    }
     CHECK(!gxc_faults_total());
     CHECK(!bad);
     printf("%u cases\n", (u32)OSK_ARRAY_COUNT(k_case));

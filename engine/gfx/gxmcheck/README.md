@@ -19,13 +19,21 @@ Every option of osk-sim works (`--travel`, routes, `OSK_BOT`, saves). `OSK_QUALI
 m1. Any number of runs can go at the same time; give each its own `OSK_GXMCHECK_OUT` and put the lists together with
 `merge_faults.py *.tsv`. A run takes about 1.3 times as long as osk-sim's.
 
+The main quest, all chapters at once:
+
+    OSK_QUALITY=m3 OSK_GXMCHECK_OUT=/tmp/gxm-%p.tsv python3 scripts/mq_chapters.py --sim build/host-gxm/engine/app/osk-sim-gxm
+    python3 engine/gfx/gxmcheck/merge_faults.py /tmp/gxm-*.tsv
+
+A run that gets SIGTERM (`scripts/mq_chapters.py` ends its runs so) still writes its table and list at the next frame, and exits
+with 0. Only the check for objects that were never released is left out then: the game is still using its assets.
+
 The first configuration fetches VitaSDK's open headers (`vita_headers.cmake`, fixed version and checksums) into the build
 folder, or takes them from a VitaSDK on the machine. Nothing of Sony's SDK is needed. On processors other than ARM, SIMDe is
 fetched as well.
 
 | variable | |
 |---|---|
-| `OSK_GXMCHECK_OUT=FILE` | the faults as a tab separated list |
+| `OSK_GXMCHECK_OUT=FILE` | the faults as a tab separated list; `%p` in the name becomes the process id |
 | `OSK_GXMCHECK_STRICT=1` | exit code 4 when there was a fault |
 | `OSK_GXMCHECK_QUIET=1` | only the table at the end |
 | `OSK_GXMCHECK_LAG=N` | the GPU is N frames behind; 0 = always done at once. Without it, as late as SceGxm allows, which finds the most |

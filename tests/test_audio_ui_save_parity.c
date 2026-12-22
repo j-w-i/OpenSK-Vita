@@ -163,7 +163,14 @@ static void test_reverb_i3dl2_and_bench(void) {
     /* Upgraded full mixer + multi-tap reverb must stay well under real-time budget (< 50 ms for 1 s of audio)
      * and competitive with the legacy comb loop (zero integer divisions in inner loop). */
     CHECK(us_new < 50000u);
+#if defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define NO_TIMING 1 /* it slows the two loops by different amounts */
+#endif
+#endif
+#ifndef NO_TIMING
     CHECK(us_new <= us_old * 3u + 1500u);
+#endif
 
     osk_audio_shutdown();
 }

@@ -210,6 +210,20 @@ static void save_and_load(const OskAppFrame *F) {
     K.loads++;
     const OskInput in = {0};
     F = osk_app_frame(&in, 1.f / 30.f);
+    /* everybody has to be read in again first: wait for those who were about, 3 s at most */
+    u32 wait = 0, missing = 1;
+    for (; missing && wait < 90u; wait++) {
+        live_take(&K.now, F);
+        missing = 0;
+        for (u32 i = 0; i < K.was.nactors; i++) {
+            u32 k = 0;
+            while (k < K.now.nactors && K.now.a[k].ref_id != K.was.a[i].ref_id) k++;
+            const f32 dx = K.was.a[i].pos[0] - K.was.pos[0], dy = K.was.a[i].pos[1] - K.was.pos[1];
+            missing += k == K.now.nactors && dx * dx + dy * dy < 2500.f * 2500.f;
+        }
+        if (missing) F = osk_app_frame(&in, 1.f / 30.f);
+    }
+    if (wait > 1u) printf("soak: after %u frames %u of %u still missing\n", wait, missing, K.was.nactors);
     live_take(&K.now, F);
     printf("soak: load %u at t=%.0f, %u bytes, transition %u, %u actors\n", K.loads, K.clock, n, trans, K.was.nactors);
     if (!trans && live_compare(&K.was, &K.now)) K.differ++;

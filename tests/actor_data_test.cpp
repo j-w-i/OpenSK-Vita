@@ -788,6 +788,23 @@ static void a1_checks(OskCollisionWorld *col) {
         std::printf("a1 ridge escape: Gerdur moved %.1f u to (%.1f %.1f %.1f)\n", (double)moved, (double)gs.pos[0], (double)gs.pos[1], (double)gs.pos[2]);
         CHECK(moved > 300.f);
         osk_actors_set_directive(0x13489u, nullptr);
+        // Saved and loaded there: she stands where she had walked to, not back where the quest had put her; unless the quest
+        // puts her somewhere anew, then it is that.
+        const auto far_from = [](const OskActorState &g, f32 x, f32 y) { return std::hypot(g.pos[0] - x, g.pos[1] - y); };
+        run_frames(30, mv, mplayer, col, &dl);
+        CHECK(osk_actors_get(0x13489u, &gs));
+        const OskActorState was = gs;
+        std::vector<u8> blob(osk_actors_save_bound());
+        const u32 bn = osk_actors_save(blob.data(), (u32)blob.size());
+        for (int again = 0; again < 2; again++) {
+            CHECK(bn && osk_actors_load(blob.data(), bn) == OSK_OK);
+            br.place = (u8)(br.place + again);
+            run_frames(30, mv, mplayer, col, &dl);
+            CHECK(osk_actors_get(0x13489u, &gs) && gs.loaded);
+            std::printf("loaded%s: Gerdur %.0f from where she stood, %.0f from where the quest had put her\n", again ? ", placed anew" : "", (double)far_from(gs, was.pos[0], was.pos[1]),
+                        (double)far_from(gs, br.pos[0], br.pos[1]));
+            CHECK(again ? far_from(gs, br.pos[0], br.pos[1]) < 150.f : far_from(gs, was.pos[0], was.pos[1]) < 150.f);
+        }
         // She has a schedule and a quest has moved her here, so both know of her. The player goes into the inn and comes
         // out again: there is one of her (Helgen's riders were there twice, at one spot).
         osk_actors_set_location(0, 0x133C6);

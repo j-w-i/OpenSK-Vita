@@ -53,8 +53,13 @@ OskThread *osk_thread_create(const char *name, OskThreadFn fn, void *arg, int pr
     t->stack = stack_size ? stack_size : OSK_THREAD_DEFAULT_STACK;
     pthread_attr_t attr;
     pthread_attr_init(&attr);
+#ifdef OSK_QEMU_USER
+    /* scripts/arm32_tests.sh: the Vita's own size, so a thread that needs more faults there too (4 KiB for glibc's thread record) */
+    pthread_attr_setstacksize(&attr, t->stack + 4096u);
+#else
     /* Host libc needs more stack than the Vita budget figure; never go below 512 KiB. */
     pthread_attr_setstacksize(&attr, t->stack < 512u * 1024u ? 512u * 1024u : t->stack);
+#endif
     int rc = pthread_create(&t->handle, &attr, trampoline, t);
     pthread_attr_destroy(&attr);
     if (rc != 0) {

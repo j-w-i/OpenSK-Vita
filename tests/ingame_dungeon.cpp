@@ -399,8 +399,45 @@ static void save_and_load() {
     if (opened_) IG_CHECK(!gate_shut(), "the gate is still open to walk through");
 }
 
+// Karthspire's cave (MQ203), a world of its own, on the way to Sky Haven Temple: three pillars let a bridge down, a chain
+// behind the plates the next two. The pillars show their first symbols (1, 3, 2) when one comes near, and every turn counts.
+static void karthspire() {
+    static const u32 PILLAR[3] = {0x8E900, 0x8E901, 0x8E902}, BRIDGE = 0x4EFBA, CHAIN = 0x511A4, NEXT[2] = {0x4E862, 0x4E863};
+    IG_CHECK(ig_travel(0x35699, 0, {133471.f, -1938.f, 2344.f}, 4.7f), "Karthspire's cave loads");
+    ig_idle(240);
+    const auto symbol = [](u32 ref) { // the state its script is in: "position02" is the one asked for
+        OskScriptVM *vm = osk_quest_app_vm();
+        const OskScriptInst in = vm ? osk_script_instance_find(vm, ref, 0, osk_script_name(vm, "dunKarthspirePillarPuzzle")) : 0;
+        const std::string st = in ? osk_script_name_str(vm, osk_script_instance_state(vm, in)) : "";
+        return st.size() == 10 && !st.compare(0, 9, "position0") ? st[9] - '0' : 0;
+    };
+    IG_CHECK(symbol(PILLAR[0]) == 1 && symbol(PILLAR[1]) == 3 && symbol(PILLAR[2]) == 2, "the pillars show 1, 3, 2 before anybody touches them (%d %d %d)", symbol(PILLAR[0]), symbol(PILLAR[1]), symbol(PILLAR[2]));
+    IG_CHECK(osk_quest_door_open(ig_qs(), BRIDGE), "the bridge is up");
+    static const int turn[3] = {0, 1, 1};
+    for (int k : turn) {
+        const int was = symbol(PILLAR[k]);
+        IG_CHECK(ig_approach(PILLAR[k]), "pillar %d is offered (\"%s\")", k + 1, ig_prompt().c_str());
+        ig_press(OSK_BTN_CROSS, 4);
+        ig_until(300, [&] { const int now = symbol(PILLAR[k]); return now && now != was; });
+        IG_CHECK(symbol(PILLAR[k]) == was % 3 + 1, "one press turns it from %d to %d", was, symbol(PILLAR[k]));
+    }
+    ig_until(300, [&] { return !osk_quest_door_open(ig_qs(), BRIDGE); });
+    IG_CHECK(!osk_quest_door_open(ig_qs(), BRIDGE), "the right symbols let the bridge down");
+    ig_idle(240);
+    ig_stand({133139.f, -2350.f, 2380.f}, 3.14f);
+    ig_idle(60);
+    IG_CHECK(ig_player().z > 2300.f, "it carries the player (z %.0f; the ground is at 2030)", (double)ig_player().z);
+    ig_stand({131960.f, -3440.f, 2580.f}, 4.7f);
+    ig_idle(30);
+    IG_CHECK(ig_approach(CHAIN), "the chain behind the plates is offered (\"%s\")", ig_prompt().c_str());
+    ig_press(OSK_BTN_CROSS, 4);
+    ig_until(300, [&] { return !osk_quest_door_open(ig_qs(), NEXT[0]) && !osk_quest_door_open(ig_qs(), NEXT[1]); });
+    IG_CHECK(!osk_quest_door_open(ig_qs(), NEXT[0]) && !osk_quest_door_open(ig_qs(), NEXT[1]), "it lets the next two bridges down");
+}
 void ig_dungeon(const std::string &data) {
     if (!ig_boot(data, IG_TAMRIEL, {23260.f, -44476.f, -8.f}, 2.3f, 12.f)) { IG_CHECK(false, "the engine starts"); return; }
+    if (const char *only = std::getenv("OSK_INGAME_ONLY")) // one part by itself, while working on it
+        if (!std::strcmp(only, "karthspire")) { karthspire(); ig_shutdown(); return; }
     ig_read_boxes(true);
     ig_idle(60);
     puzzle();
@@ -410,4 +447,5 @@ void ig_dungeon(const std::string &data) {
     plate_and_chains();
     sanctum();
     ig_budget("temple");
+    karthspire();
 }
