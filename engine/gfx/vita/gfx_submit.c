@@ -215,6 +215,7 @@ static f32 s_nm_lod_px;
 static OskRunSpan s_draw_span[DRAW_SPANS_MAX]; /* the index ranges of the draw abi_draw is about to make (asset/mesh_runs.h) */
 static u32 s_draw_spans;                       /* 0 = all of it */
 static OskRunView s_sides;                     /* this frame's view */
+static u8 s_cut_off;                           /* the last frames were held up by this loop, not by the GPU: no cutting */
 static u16 s_draw_fade = 255;     /* active dither fade value for abi_draw */
 static u8 s_gov_drop[GFX_MAX_DRAWS];
 static u8 s_gov_fade[GFX_MAX_DRAWS];
@@ -1494,7 +1495,7 @@ static inline int run_item(const OskDrawItem *it, const GfxSubDraw *d) {
 /* The spans to draw of a piece that is cut at the edge of the view, 0 = nothing of it, -1 = draw it whole. */
 static int cut_runs(const OskDrawItem *it, const GfxMeshObj *m, const GfxSubDraw *d, u32 lod, int inside, OskRunSpan *span) {
     u32 n;
-    if (inside || !m->runs || !run_item(it, d) || (it->lod && it->lod_cell_mask)) return -1;
+    if (s_cut_off || inside || !m->runs || !run_item(it, d) || (it->lod && it->lod_cell_mask)) return -1;
     const OskMeshRun *run = sub_runs(m, it->submesh, lod, &n);
     if (!run || n < 2u) return -1;
     const u32 index_count = lod ? m->lod_ranges[(lod - 1u) * m->sub_count + it->submesh].index_count : d->index_count;
@@ -2079,7 +2080,7 @@ static int inst_better_apart(const OskDrawList *list, const u16 *ord, u32 r) {
     u32 n;
     s32 gain = 64;
     const OskMeshRun *run = sub_runs(m, sub, lod, &n);
-    if (!run || n < 2u || !(g_gfx.mesh_runs & 4u)) return 0;
+    if (!run || n < 2u || !(g_gfx.mesh_runs & 4u) || s_cut_off) return 0;
     const u32 ic = lod ? m->lod_ranges[(lod - 1u) * m->sub_count + sub].index_count : m->subs[sub].index_count;
     for (u32 j = 0; j < r; j++) {
         OskRunView v;
@@ -3651,6 +3652,9 @@ void osk_gfx_submit(const OskFrameView *view, OskDrawList *list) {
     for (u32 si = 0; si < nseg; si++) {
         const u32 at_phase = seg[si].ph;
         chunk_k = seg[si].a + 31u;
+        u32 next_cut_i = ~0u;
+        int next_cut = -1;
+        OskRunSpan next_span[DRAW_SPANS_MAX];
         u32 apart_to = 0; /* items before it are not drawn instanced (inst_better_apart) */
         for (u32 k = seg[si].a; k < seg[si].b; k++) {
             if (k >= chunk_k) {
@@ -3828,7 +3832,11 @@ void osk_gfx_submit(const OskFrameView *view, OskDrawList *list) {
                 /* T-NEON2 (Plan #6): merge adjacent identical-state submeshes of the same ref (static or GPU-skinned). */
                 const int mrg_skin = is_skinned_item(it, m);
                 /* cut at the edge of the view: drawn by itself */
-                const int cut = cut_runs(it, m, d, s_pi[ii].lod, s_pi[ii].inside, s_draw_span);
+                int cut;
+                if (next_cut_i == ii) { /* looked at already, as the one that ended a merge */
+                    cut = next_cut;
+                    if (cut > 0) memcpy(s_draw_span, next_span, (u32)cut * sizeof next_span[0]);
+                } else cut = cut_runs(it, m, d, s_pi[ii].lod, s_pi[ii].inside, s_draw_span);
                 if (g_gfx.inst_merge && at_phase == 0 && !at_split && !dbg && k + 1 < seg[si].b && frame_ub && d->mat_ub &&
                     !d->vb2 && (mrg_skin || !it->bones) && !it->lod_cell_mask && !it->particles && !s_pi[ii].cut_item && cut < 0) {
                     u32 stride = osk_vertex_stride(m->layout);
@@ -3859,8 +3867,10 @@ void osk_gfx_submit(const OskFrameView *view, OskDrawList *list) {
                             const u16 *ibj = dj->ib;
                             u32 icj = dj->index_count;
                             u32 lj = s_pi[ij].lod;
-                            OskRunSpan sj[DRAW_SPANS_MAX];
-                            if (!mrg_skin && cut_runs(itj, m, dj, lj, s_pi[ij].inside, sj) >= 0) break;
+                            if (!mrg_skin && (next_cut = cut_runs(itj, m, dj, lj, s_pi[ij].inside, next_span)) >= 0) {
+                                next_cut_i = ij;
+                                break;
+                            }
                             if (lj) {
                                 const OskMeshLodRange *rg = &(lodcpu ? m->lod_ranges : m->lod_ranges_gpu)[(lj - 1) * m->sub_count + itj->submesh];
                                 if (!rg->index_count) break;
@@ -4122,6 +4132,8 @@ void osk_gfx_submit(const OskFrameView *view, OskDrawList *list) {
     if (fp_mine) s_fp_items = NULL; /* consumed (a local map picture's submit leaves the game's range alone) */
     g_gfx_extra_building.draw_us += (u32)(gfx_time_us() - t_draw);
     st->visible_objects += n_all;
-    st->cpu_submit_ms += (float)(gfx_time_us() - t0) / 1000.0f;
+    const u32 took = (u32)(gfx_time_us() - t0);
+    st->cpu_submit_ms += (float)took / 1000.0f;
+    if (!localmap) s_cut_off = took > (s_cut_off ? 10500u : 12500u); /* of the 16.7 ms a frame has */
     if (lbox_pending) osk_jobs_par_end_r(1);
 }
