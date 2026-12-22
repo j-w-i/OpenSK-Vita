@@ -144,7 +144,9 @@ static u32 mock_runs(const MsObj *o, const OskDrawItem *it, u32 lv, u32 tris, u3
     if (!n) return 1;
     OskRunView v;
     OskRunSpan sp[16];
-    osk_run_view(&v, g_view->view_proj, it->world, h->pos_scale, h->pos_bias);
+    OskRunView sides;
+    osk_run_sides(&sides, g_view->view_proj);
+    osk_run_view(&v, &sides, it->world, h->pos_scale, h->pos_bias);
     const u32 ns = osk_mesh_runs_visible(&v, osk_mesh_runs_run(r) + a, n, tris * 3u, sp, 16);
     u32 drawn = 0;
     for (u32 i = 0; i < ns; i++) drawn += sp[i].count / 3u;

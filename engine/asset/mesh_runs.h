@@ -38,12 +38,16 @@ static inline const OskMeshRun *osk_mesh_runs_run(const OskMeshRuns *r) {
  * it), or NULL when the mesh is not static, its lists are cut up already or share a part. IO thread. */
 OskMeshRuns *osk_mesh_runs_build(void *payload, u32 size);
 
-/* The view's four sides and the plane of the eye, for the quantised positions of one mesh in one place. */
+/* The four sides of the view, inside = x*X + y*Y + z*Z + w > 0 (what lies behind the eye is beyond one of them). */
 typedef struct OskRunView {
-    f32 p[5][4];
+    f32 x[4], y[4], z[4], w[4];
 } OskRunView;
-/* world = row-major 3x4 (NULL = identity). */
-void osk_run_view(OskRunView *v, const f32 view_proj[16], const f32 *world, const f32 pos_scale[3], const f32 pos_bias[3]);
+/* In the world, once a frame; then for the quantised positions of one mesh in one place (world = row-major 3x4, NULL =
+ * identity). */
+void osk_run_sides(OskRunView *sides, const f32 view_proj[16]);
+void osk_run_view(OskRunView *v, const OskRunView *sides, const f32 *world, const f32 pos_scale[3], const f32 pos_bias[3]);
+/* 1 = a sphere in the world lies inside all four sides: nothing of it needs a test. */
+int osk_run_sphere_inside(const OskRunView *sides, const f32 c[3], f32 r);
 /* The same for a part of a sun shadow map: m = row-major 3x4 whose first two rows put a place of the mesh at -1..1 across the
  * map, rect = the part's x0, x1, y0, y1 there, half = units from the map's middle to its edge. */
 void osk_run_view_rect(OskRunView *v, const f32 m[12], const f32 rect[4], f32 half, const f32 pos_scale[3], const f32 pos_bias[3]);

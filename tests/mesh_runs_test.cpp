@@ -128,7 +128,9 @@ int main() {
             perspective(vp, cam, rnd(-3.2f, 3.2f), rnd(-0.6f, 0.4f));
             OskRunView v;
             OskRunSpan sp[16];
-            osk_run_view(&v, vp, world, h->pos_scale, h->pos_bias);
+            OskRunView sides;
+            osk_run_sides(&sides, vp);
+            osk_run_view(&v, &sides, world, h->pos_scale, h->pos_bias);
             const u32 cap = view % 5 ? 16 : 2, ns = osk_mesh_runs_visible(&v, run + first[k], nr, n, sp, cap);
             CHECK(ns <= cap && !!ns == osk_mesh_runs_any(&v, run + first[k], nr));
             std::vector<u8> drawn(n / 3);

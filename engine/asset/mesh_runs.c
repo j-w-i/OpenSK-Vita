@@ -179,45 +179,80 @@ OskMeshRuns *osk_mesh_runs_build(void *payload, u32 size) {
 #undef LIST
 }
 
-void osk_run_view(OskRunView *v, const f32 m[16], const f32 *w, const f32 scale[3], const f32 bias[3]) {
-    static const f32 k_id[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
-    if (!w) w = k_id;
-    for (int k = 0; k < 5; k++) {
-        f32 p[4];
-        const f32 sign = k & 1 ? -1.f : 1.f;
-        for (int i = 0; i < 4; i++) p[i] = k == 4 ? m[12 + i] : m[12 + i] + sign * m[(k >> 1) * 4 + i];
-        f32 d = p[3];
-        for (int a = 0; a < 3; a++) d += p[a] * w[a * 4 + 3];
-        for (int c = 0; c < 3; c++) {
-            const f32 q = p[0] * w[c] + p[1] * w[4 + c] + p[2] * w[8 + c];
-            v->p[k][c] = q * scale[c];
-            d += q * bias[c];
-        }
-        v->p[k][3] = d;
+void osk_run_sides(OskRunView *v, const f32 m[16]) {
+    for (int k = 0; k < 4; k++) { /* w + x, w - x, w + y, w - y */
+        const f32 sign = k & 1 ? -1.f : 1.f, *r = m + (k >> 1) * 4;
+        v->x[k] = m[12] + sign * r[0];
+        v->y[k] = m[13] + sign * r[1];
+        v->z[k] = m[14] + sign * r[2];
+        v->w[k] = m[15] + sign * r[3];
     }
 }
 
-void osk_run_view_rect(OskRunView *v, const f32 m[12], const f32 rect[4], f32 half, const f32 scale[3], const f32 bias[3]) {
+int osk_run_sphere_inside(const OskRunView *v, const f32 c[3], f32 r) {
     for (int k = 0; k < 4; k++) {
-        const f32 *r = m + (k >> 1) * 4, sign = k & 1 ? -half : half;
-        f32 d = sign * (r[3] - rect[k]);
-        for (int c = 0; c < 3; c++) {
-            v->p[k][c] = sign * r[c] * scale[c];
-            d += sign * r[c] * bias[c];
-        }
-        v->p[k][3] = d;
+        const f32 d = v->x[k] * c[0] + v->y[k] * c[1] + v->z[k] * c[2] + v->w[k];
+        if (!(d > 0.f) || d * d < r * r * (v->x[k] * v->x[k] + v->y[k] * v->y[k] + v->z[k] * v->z[k])) return 0;
     }
-    memset(v->p[4], 0, sizeof v->p[4]);
+    return 1;
+}
+
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+void osk_run_view(OskRunView *v, const OskRunView *s, const f32 *w, const f32 scale[3], const f32 bias[3]) {
+    static const f32 k_id[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    if (!w) w = k_id;
+    const float32x4_t x = vld1q_f32(s->x), y = vld1q_f32(s->y), z = vld1q_f32(s->z);
+    float32x4_t d = vld1q_f32(s->w);
+    d = vmlaq_n_f32(vmlaq_n_f32(vmlaq_n_f32(d, x, w[3]), y, w[7]), z, w[11]);
+    f32 *out[3] = {v->x, v->y, v->z};
+    for (int c = 0; c < 3; c++) {
+        const float32x4_t q = vmlaq_n_f32(vmlaq_n_f32(vmulq_n_f32(x, w[c]), y, w[4 + c]), z, w[8 + c]);
+        vst1q_f32(out[c], vmulq_n_f32(q, scale[c]));
+        d = vmlaq_n_f32(d, q, bias[c]);
+    }
+    vst1q_f32(v->w, d);
 }
 
 static inline int run_outside(const OskRunView *v, const OskMeshRun *r) {
-    for (int k = 0; k < 5; k++) {
-        const f32 *p = v->p[k];
-        f32 d = p[3];
-        for (int a = 0; a < 3; a++) d += p[a] * (f32)(p[a] > 0.f ? r->hi[a] : r->lo[a]);
-        if (d < -1.f) return 1; /* a unit to spare for rounding */
+    const float32x4_t x = vld1q_f32(v->x), y = vld1q_f32(v->y), z = vld1q_f32(v->z);
+    float32x4_t d = vld1q_f32(v->w);
+    d = vaddq_f32(d, vmaxq_f32(vmulq_n_f32(x, (f32)r->lo[0]), vmulq_n_f32(x, (f32)r->hi[0])));
+    d = vaddq_f32(d, vmaxq_f32(vmulq_n_f32(y, (f32)r->lo[1]), vmulq_n_f32(y, (f32)r->hi[1])));
+    d = vaddq_f32(d, vmaxq_f32(vmulq_n_f32(z, (f32)r->lo[2]), vmulq_n_f32(z, (f32)r->hi[2])));
+    const uint32x4_t o = vcltq_f32(d, vdupq_n_f32(-1.f)); /* a unit to spare for rounding */
+    const uint32x2_t t = vorr_u32(vget_low_u32(o), vget_high_u32(o));
+    return (vget_lane_u32(t, 0) | vget_lane_u32(t, 1)) != 0;
+}
+#else
+void osk_run_view(OskRunView *v, const OskRunView *s, const f32 *w, const f32 scale[3], const f32 bias[3]) {
+    static const f32 k_id[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    if (!w) w = k_id;
+    for (int k = 0; k < 4; k++) {
+        const f32 x = s->x[k], y = s->y[k], z = s->z[k];
+        f32 q[3];
+        for (int c = 0; c < 3; c++) q[c] = x * w[c] + y * w[4 + c] + z * w[8 + c];
+        v->w[k] = s->w[k] + x * w[3] + y * w[7] + z * w[11] + q[0] * bias[0] + q[1] * bias[1] + q[2] * bias[2];
+        v->x[k] = q[0] * scale[0], v->y[k] = q[1] * scale[1], v->z[k] = q[2] * scale[2];
+    }
+}
+
+static inline int run_outside(const OskRunView *v, const OskMeshRun *r) {
+    for (int k = 0; k < 4; k++) {
+        const f32 x = v->x[k], y = v->y[k], z = v->z[k];
+        if (v->w[k] + x * (f32)(x > 0.f ? r->hi[0] : r->lo[0]) + y * (f32)(y > 0.f ? r->hi[1] : r->lo[1]) +
+            z * (f32)(z > 0.f ? r->hi[2] : r->lo[2]) < -1.f) return 1; /* a unit to spare for rounding */
     }
     return 0;
+}
+#endif
+
+void osk_run_view_rect(OskRunView *v, const f32 m[12], const f32 rect[4], f32 half, const f32 scale[3], const f32 bias[3]) {
+    for (int k = 0; k < 4; k++) {
+        const f32 *r = m + (k >> 1) * 4, g = k & 1 ? -half : half;
+        v->x[k] = g * r[0] * scale[0], v->y[k] = g * r[1] * scale[1], v->z[k] = g * r[2] * scale[2];
+        v->w[k] = g * (r[3] - rect[k] + r[0] * bias[0] + r[1] * bias[1] + r[2] * bias[2]);
+    }
 }
 
 int osk_mesh_runs_any(const OskRunView *v, const OskMeshRun *run, u32 n) {
