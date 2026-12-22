@@ -11,11 +11,6 @@ typedef struct Tri {
     u32 id;
 } Tri;
 
-static int by_id(const void *a, const void *b) {
-    const u32 x = ((const Tri *)a)->id, y = ((const Tri *)b)->id;
-    return x < y ? -1 : x > y;
-}
-
 static inline int tri_less(const Tri *a, const Tri *b, int ax) { return a->c[ax] != b->c[ax] ? a->c[ax] < b->c[ax] : a->id < b->id; }
 
 /* The k smallest along the axis to the front (quickselect, middle of three). */
@@ -47,8 +42,7 @@ static void select_k(Tri *t, u32 n, u32 k, int ax) {
     }
 }
 
-/* Halves the triangles across their longest side, at a whole number of runs, until each part is one run; the triangles of
- * a run keep the order they had (made for the vertex cache). */
+/* Halves the triangles across their longest side, at a whole number of runs, until each part is one run. */
 static void split(Tri *t, u32 n) {
     while (n > OSK_RUN_TRIS) {
         s32 lo[3], hi[3];
@@ -67,7 +61,6 @@ static void split(Tri *t, u32 n) {
         t += k;
         n -= k;
     }
-    qsort(t, n, sizeof *t, by_id);
 }
 
 static void run_box(OskMeshRun *r, const u16 *ix, u32 count, const u8 *vb, u32 stride) {
@@ -126,13 +119,14 @@ OskMeshRuns *osk_mesh_runs_build(void *payload, u32 size) {
     if (!total) return NULL;
     const u32 nk = levels * ns, bytes = (u32)(sizeof(OskMeshRuns) + (nk + 1u) * 4u + total * sizeof(OskMeshRun));
     OskMeshRuns *r = (OskMeshRuns *)malloc(bytes);
-    Tri *tri = (Tri *)malloc(most / 3u * sizeof(Tri) + most * sizeof(u16));
+    Tri *tri = (Tri *)malloc(most / 3u * (sizeof(Tri) + sizeof(u32)) + most * sizeof(u16));
     if (!r || !tri) {
         free(r);
         free(tri);
         return NULL;
     }
-    u16 *copy = (u16 *)(tri + most / 3u);
+    u32 *place = (u32 *)(tri + most / 3u); /* the run of each triangle */
+    u16 *copy = (u16 *)(place + most / 3u);
     r->bytes = bytes;
     r->submeshes = (u16)ns;
     r->levels = (u16)levels;
@@ -167,8 +161,11 @@ OskMeshRuns *osk_mesh_runs_build(void *payload, u32 size) {
                 tri[t].id = t;
             }
             split(tri, n);
+            for (u32 t = 0; t < n; t++) place[tri[t].id] = t / OSK_RUN_TRIS;
+            /* the triangles of a run keep the order they had (made for the vertex cache); tri[] counts what each run has */
+            for (u32 t = 0; t < nr; t++) tri[t].id = t * OSK_RUN_TRIS;
             memcpy(copy, ix, count * sizeof *ix);
-            for (u32 t = 0; t < n; t++) memcpy(&ix[t * 3u], &copy[tri[t].id * 3u], 3u * sizeof *ix);
+            for (u32 t = 0; t < n; t++) memcpy(&ix[tri[place[t]].id++ * 3u], &copy[t * 3u], 3u * sizeof *ix);
         }
         const u32 len = nr == 1u ? count : OSK_RUN_TRIS * 3u;
         for (u32 i = 0; i < count; i += len) run_box(&run[at++], &ix[i], count - i < len ? count - i : len, vb, h->vertex_stride);
