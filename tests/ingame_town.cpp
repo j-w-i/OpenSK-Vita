@@ -693,6 +693,32 @@ static void law() {
     } else IG_CHECK(false, "putting the sword away is a yield: the arrest (bounty %u)", (unsigned)bounty());
     ig_menus_close();
 }
+// Riftweald Manor, Mercer Frey's house in Riften: its doors are barred by a script when the place loads (TG07BarDoorScript).
+static void barred_house() {
+    static const u32 FRONT = 0x4227E;
+    IG_CHECK(ig_travel(0x16BB4, 0, {174700.f, -95480.f, 11140.f}, 3.f), "Riften, before Mercer's house");
+    ig_idle(180);
+    IG_CHECK(ig_approach(FRONT), "his front door is offered (\"%s\")", ig_prompt().c_str());
+    ig_notices_clear();
+    ig_press(OSK_BTN_CROSS, 4);
+    ig_idle(120);
+    IG_CHECK(!ig_frame()->interior && ig_frame()->transition == OSK_APP_TRANSITION_NONE, "the first try does not open it either (\"%s\")", ig_notices().c_str());
+}
+// Esbern behind his door in the Ratway Warrens (MQ202): the player uses the door and he answers through it.
+static void esbern() {
+    static const u32 DOOR = 0x3B8B6, ESBERN = 0x19DFD;
+    ig_console("setstage MQ202 70");
+    IG_CHECK(ig_travel(0, 0x3B696, {1915.f, -2030.f, -345.f}, 3.14f), "the Ratway Warrens load");
+    ig_idle(240);
+    IG_CHECK(ig_approach(DOOR), "his door is offered (\"%s\")", ig_prompt().c_str());
+    ig_press(OSK_BTN_CROSS, 4);
+    ig_until(600, [] { return osk_dialogue_active() && osk_dialogue_view()->speaker == ESBERN; });
+    IG_CHECK(osk_dialogue_active() && osk_dialogue_view()->speaker == ESBERN, "Esbern answers through it");
+    ig_talk_choices();
+    ig_until(60, [] { return !ig_sel().empty(); }); // (the list is on the screen)
+    IG_CHECK(ig_talk_pick("Open the door"), "\"Esbern? Open the door. I'm a friend.\"");
+    ig_menus_close();
+}
 static void elsewhere() { // whose law is it? A tavern in Riften is the Rift's
     ig_console("player.setav health 100");
     const OskCrimeSave was = ig_crime();
@@ -761,6 +787,7 @@ void ig_town(const std::string &data) {
     if (!ig_boot(data, IG_TAMRIEL, {23260.f, -44476.f, -8.f}, 2.3f, 12.f)) { IG_CHECK(false, "the game starts in Riverwood"); return; }
     if (const char *only = std::getenv("OSK_INGAME_ONLY")) // one part by itself, while working on it
         if (!std::strcmp(only, "law")) { law(); ig_shutdown(); return; }
+        else if (!std::strcmp(only, "riften")) { barred_house(); esbern(); ig_shutdown(); return; }
     street_and_doors();
     if (ig_frame()->location_form == INN) {
         talk();
@@ -783,6 +810,7 @@ void ig_town(const std::string &data) {
     law();
     enchant();
     elsewhere();
+    barred_house();
     console();
     ig_budget("after a day in Riverwood");
     ig_shutdown();

@@ -38,6 +38,10 @@ else()
     set(CMAKE_BUILD_TYPE RelWithDebInfo)
   endif()
   enable_testing()
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_compile_definitions(_GNU_SOURCE=1) # glibc hides dladdr and others without it
+    link_libraries(m)
+  endif()
 endif()
 
 add_compile_options(-Wall -Wextra -Wno-unused-parameter)

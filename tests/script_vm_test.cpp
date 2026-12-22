@@ -396,6 +396,27 @@ static std::vector<Obj> make_scripts() {
         o.states.push_back(d);
         v.push_back(o);
     }
+    {  // a puzzle's part: its load event takes a while and puts it into the state where it can be used
+        Obj o;
+        o.name = "LoadsScript";
+        o.parent = "TestScript";
+        State d;
+        Fn f;
+        f.name = "OnLoad";
+        f.code = {call(CALLSTATIC, {I("utility"), I("Wait"), I("::NoneVar")}, {F(1.0f)}),
+                  call(CALLMETHOD, {I("GotoState"), I("self"), I("::NoneVar")}, {S("ready")})};
+        d.fns.push_back(f);
+        o.states.push_back(d);
+        State ready;
+        ready.name = "ready";
+        Fn use;
+        use.name = "OnActivate";
+        use.params = {{"ObjectReference", "akActionRef"}};
+        use.code = {report(N(7))};
+        ready.fns.push_back(use);
+        o.states.push_back(ready);
+        v.push_back(o);
+    }
     return v;
 }
 
@@ -886,6 +907,30 @@ static void test_many_timers() {
         CHECK(ran == N);
         osk_script_vm_destroy(e2.vm);
     }
+}
+
+// What is touched for the first time gets its load event only then: the touch waits until that is through, others do not
+// wait for it, and a load event that never ends holds it 5 s, no longer.
+static void test_use_waits_for_load() {
+    Env e;
+    CHECK(setup(e));
+    const OskScriptInst in = osk_script_instance_create(e.vm, 0x7000, 0, nm(e, "LoadsScript")), other = osk_script_instance_create(e.vm, 0x7001, 0, nm(e, "LoadsScript"));
+    CHECK(in && other);
+    OskScriptValue who = osk_script_obj(0x14, 0);
+    CHECK(osk_script_send_event_to(e.vm, in, nm(e, "OnLoad"), nullptr, 0) == OSK_OK);
+    for (int k = 0; k < 2; k++) CHECK(osk_script_send_event_to(e.vm, in, nm(e, "OnActivate"), &who, 1) == OSK_OK);
+    CHECK(osk_script_send_event_to(e.vm, other, nm(e, "OnLoad"), nullptr, 0) == OSK_OK);
+    osk_script_run(e.vm, 0, 0, 0);
+    osk_script_run(e.vm, 0.5f, 0, 0);
+    CHECK(e.reports.empty());
+    std::vector<u8> save(1 << 20); // saved while they wait: they are not lost
+    const u32 n = osk_script_save(e.vm, save.data(), (u32)save.size());
+    osk_script_run(e.vm, 0.6f, 0, 0);
+    osk_script_run(e.vm, 0, 0, 0);
+    CHECK(osk_script_instance_state(e.vm, in) == nm(e, "ready") && osk_script_instance_state(e.vm, other) == nm(e, "ready"));
+    CHECK(e.reports.size() == 2);
+    CHECK(n && osk_script_load(e.vm, save.data(), n) == OSK_OK);
+    osk_script_vm_destroy(e.vm);
 }
 
 // T-P4: async class loading. Engine calls on an object whose classes are loading queue in order (attach -> OnInit ->
@@ -1660,6 +1705,7 @@ int main() {
     test_async_classes();
     test_many_instances();
     test_many_timers();
+    test_use_waits_for_load();
     test_long_events();
     test_bound_setters();
     test_none_from_data();

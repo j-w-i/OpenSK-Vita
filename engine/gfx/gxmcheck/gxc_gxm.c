@@ -135,7 +135,8 @@ static void *ring_take(u32 k, u32 n) {
     Ring *r = &s_ring[k];
     static const char *const k_name[3] = {"vertex", "fragment", "command"};
     n = (n + 15u) & ~15u;
-    u32 waste = r->head + n > r->size ? r->size - r->head : 0;
+    const int wraps = r->head + n > r->size;
+    const u32 waste = wraps ? r->size - r->head : 0; /* 0 as well when the ring is filled to its last byte */
     int waited = 0;
     while (r->used + n + waste > r->size && s_done + 1u != s_now) complete_one(), waited = 1;
     gxc_st.ring[k].stalls += (u32)waited;
@@ -144,7 +145,7 @@ static void *ring_take(u32 k, u32 n) {
                   r->used >> 10, n);
         return NULL;
     }
-    if (waste) r->head = 0;
+    if (wraps) r->head = 0;
     void *p = r->base ? r->base + r->head : NULL;
     r->head += n;
     r->used += n + waste;

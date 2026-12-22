@@ -13,13 +13,16 @@
 #include "world/world_sunmap.h"
 
 #include <math.h>
+#include <signal.h>
 #include <osk/hud.h>
 #include <osk/pak.h>
 #include <stdlib.h>
+#include <unistd.h>
 
 static const OskAppFrame *s_f;
 static u32 s_frame;
 static int s_on, s_log, s_every;
+static volatile sig_atomic_t s_stop; /* SIGTERM: scripts/mq_chapters.py ends its runs with it */
 static int s_hud_img[4];
 
 static int env_int(const char *name, int def) {
@@ -201,9 +204,21 @@ static void hud_draw(void) {
     for (u32 i = 0; i < h->text_count; i++) osk_gfx_debug_text(h->texts[i].x, h->texts[i].y, h->texts[i].rgba, "%s", h->texts[i].text);
 }
 
+/* The next frame ends the run with its report. A second one, for a run that is stuck, ends it at once. */
+static void on_term(int sig) {
+    s_stop = 1;
+    signal(sig, SIG_DFL);
+}
+
 /* One frame, in the order of main_vita.c. */
 void gxs_frame(const OskAppFrame *F, u32 frame) {
     if (!s_on || !F) return;
+    if (!s_f) signal(SIGTERM, on_term); /* not before the first frame: a run that is still loading ends as ever */
+    if (s_stop) {
+        gxs_finish();
+        fflush(NULL);
+        _Exit(0);
+    }
     s_f = F;
     s_frame = frame;
     static u32 hidden;
@@ -265,14 +280,19 @@ void gxs_frame(const OskAppFrame *F, u32 frame) {
 int gxs_finish(void) {
     if (!s_on) return 0;
     osk_gfx_rt_sync();
-    s_f = NULL;
-    for (u32 i = 0; i < 4; i++)
-        if (s_hud_img[i] > 0) osk_gfx_ui_image_free(s_hud_img[i]);
-    osk_gfx_wait_frame(osk_gfx_frame_index() - 1u); /* what was released last is given back now */
-    osk_gfx_shutdown();
-    gxc_check_leaks();
+    osk_gfx_wait_frame(osk_gfx_frame_index() - 1u); /* what was released last is given back now, the last frames are compared */
+    if (!s_stop) { /* stopped in the middle of the game, its assets are still in use: no leaks */
+        s_f = NULL;
+        for (u32 i = 0; i < 4; i++)
+            if (s_hud_img[i] > 0) osk_gfx_ui_image_free(s_hud_img[i]);
+        osk_gfx_shutdown();
+        gxc_check_leaks();
+    }
     gxc_summary(stdout);
-    const char *out = getenv("OSK_GXMCHECK_OUT");
-    if (out && *out && gxc_write_faults(out) < 0) fprintf(stderr, "gxmcheck: cannot write %s\n", out);
+    const char *out = getenv("OSK_GXMCHECK_OUT"), *pid = out ? strstr(out, "%p") : NULL;
+    char path[1024];
+    if (pid) snprintf(path, sizeof path, "%.*s%d%s", (int)(pid - out), out, (int)getpid(), pid + 2); /* runs started together share the variable */
+    else snprintf(path, sizeof path, "%s", out ? out : "");
+    if (path[0] && gxc_write_faults(path) < 0) fprintf(stderr, "gxmcheck: cannot write %s\n", path);
     return env_int("OSK_GXMCHECK_STRICT", 0) && gxc_faults_total() ? 4 : 0;
 }

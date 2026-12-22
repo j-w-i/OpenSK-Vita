@@ -6,9 +6,9 @@
     { "name": "host-asan", "generator": "Ninja", "binaryDir": "${sourceDir}/build/host-asan",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-        "CMAKE_C_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer",
-        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer",
-        "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined"
+        "CMAKE_C_FLAGS": "-fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=undefined,float-cast-overflow -fno-omit-frame-pointer",
+        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=undefined,float-cast-overflow -fno-omit-frame-pointer",
+        "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined,float-cast-overflow"
       } },
     { "name": "host-tsan", "generator": "Ninja", "binaryDir": "${sourceDir}/build/host-tsan",
       "cacheVariables": {
@@ -18,6 +18,9 @@
         "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=thread"
       } },
     { "name": "host-gxm", "inherits": "host", "binaryDir": "${sourceDir}/build/host-gxm", "cacheVariables": { "OSK_GXMCHECK": "ON" } },
+    { "name": "arm32", "generator": "Ninja", "binaryDir": "${sourceDir}/build/arm32",
+      "toolchainFile": "${sourceDir}/cmake/arm-linux-gnueabihf.cmake",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo" } },
     { "name": "vita", "generator": "Ninja", "binaryDir": "${sourceDir}/build/vita",
       "cacheVariables": { "OSK_TARGET_VITA": "ON", "CMAKE_BUILD_TYPE": "Release" } }
   ],
@@ -26,6 +29,7 @@
     { "name": "host-asan", "configurePreset": "host-asan", "jobs": 8 },
     { "name": "host-tsan", "configurePreset": "host-tsan", "jobs": 8 },
     { "name": "host-gxm", "configurePreset": "host-gxm", "jobs": 8 },
+    { "name": "arm32", "configurePreset": "arm32", "jobs": 4 },
     { "name": "vita", "configurePreset": "vita", "jobs": 8 }
   ],
   "testPresets": [
@@ -36,6 +40,10 @@
       "filter": { "exclude": { "label": "^slow$" } },
       "output": { "outputOnFailure": true },
       "execution": { "jobs": 8 } },
+    { "name": "arm32", "configurePreset": "arm32",
+      "filter": { "exclude": { "label": "^slow$" } },
+      "output": { "outputOnFailure": true },
+      "execution": { "jobs": 4, "timeout": 900 } },
     { "name": "host-parity", "configurePreset": "host",
       "filter": { "include": { "name": "parity|combat|magic|quest|dialogue|actor_shutdown|oskc|game_stealth|game_skills|game_player|game_world|menus|inventory" } },
       "output": { "outputOnFailure": true },

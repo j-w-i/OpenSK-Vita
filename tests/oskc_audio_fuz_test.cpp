@@ -336,7 +336,9 @@ static void test_decode(const fs::path &tmp) {
     CHECK(!oskaud::ffmpeg_decode_xwm(stub.string(), x.data(), x.size(), p, &err));
     CHECK(err.find("48000 bit/s") != std::string::npos && err.find("Invalid data found") != std::string::npos);
     CHECK(!oskaud::ffmpeg_decode_xwm((tmp / "missing").string(), x.data(), x.size(), p, &err));
+#ifndef OSK_QEMU_USER // qemu-user's vfork is a fork, so posix_spawn cannot tell that the program is missing
     CHECK(err.find("cannot run") != std::string::npos);
+#endif
 }
 #endif
 

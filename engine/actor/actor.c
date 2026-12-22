@@ -489,7 +489,7 @@ typedef struct JobBatch {
     u32 animated, bones;
 } JobBatch;
 
-typedef struct Remember { u32 ref; f32 pos[3], heading; } Remember;
+typedef struct Remember { u32 ref; f32 pos[3], heading; u8 stood, place; } Remember; /* stood: as OSK_SIM_F_STOOD */
 
 static struct {
     int ok;
@@ -2252,6 +2252,7 @@ static void remember(u32 ref, const f32 pos[3], f32 heading) {
     r->ref = ref;
     memcpy(r->pos, pos, sizeof r->pos);
     r->heading = heading;
+    r->stood = r->place = 0;
 }
 
 static void actor_release(Actor *a) {
@@ -2408,15 +2409,19 @@ static int actor_spawn(Actor *a, u32 ref_id, const OskRecActorRef *r, const OskR
     a->heading = r->rot[2];
     a->home_radius = G.cfg.wander_radius;
     OskSimActor *sm = sim_of(a);
+    int stood = -1; /* where he stood in the loaded save: after this placement by a quest */
     if (sm) {
         memcpy(a->pos, sm->pos, sizeof a->pos);
         a->heading = sm->heading;
         sm->slot = (u8)(a - G.actors + 1);
+        if (sm->flags & OSK_SIM_F_STOOD) stood = sm->stood_place;
+        sm->flags &= (u8)~OSK_SIM_F_STOOD;
     } else {
         for (u32 k = 0; k < REMEMBER; k++)
             if (G.remember[k].ref == ref_id) {
                 memcpy(a->pos, G.remember[k].pos, sizeof a->pos);
                 a->heading = G.remember[k].heading;
+                if (G.remember[k].stood) stood = G.remember[k].place;
                 G.remember[k].ref = 0;
                 break;
             }
@@ -2425,10 +2430,12 @@ static int actor_spawn(Actor *a, u32 ref_id, const OskRecActorRef *r, const OskR
         OskActorRefState qst; /* Q3: a quest moved this actor: spawn at its position (unless already dead & placed by save) */
         ref_state(ref_id, &qst);
         if (ref_state_here(&qst) && !ref_dead(ref_id)) {
-            memcpy(a->pos, qst.pos, sizeof a->pos);
+            if (stood != qst.place) { /* (he may have walked far from there since: a guard of Whiterun on his way home) */
+                memcpy(a->pos, qst.pos, sizeof a->pos);
+                a->heading = qst.heading;
+            }
             memcpy(a->home, qst.pos, sizeof a->home);
             memcpy(a->q_pos, qst.pos, sizeof a->q_pos);
-            a->heading = qst.heading;
             a->q_moved = 1;
         }
         a->q_place = qst.place;
@@ -5151,7 +5158,7 @@ static void anim_job(void *arg) {
         if (a->rag == RAG_FALLS) {
             OskRagdoll *r = &G.rags[a->rag_slot - 1];
             f32 w[12];
-            static int timed = -1;
+            static _Atomic int timed = -1;
             if (timed < 0) timed = getenv("OSK_RAG_TRACE") != NULL;
             const u64 rt0 = timed ? osk_time_us() : 0;
             const f32 rdt = a->rag_placed ? (1.f / 30.f) : ((!a->visible || a->draw_culled) && a->dist > 1200.f ? G.dt * 2.f : G.dt);
@@ -5351,7 +5358,7 @@ static void anim_job(void *arg) {
             actor_world(a, a->model_w);
             a->model_t = G.clock;
 #ifndef OSK_VITA
-            static int jerk_on = -1;
+            static _Atomic int jerk_on = -1; /* (several anim jobs) */
             if (jerk_on < 0) jerk_on = getenv("OSK_JERK") != NULL;
             if (jerk_on) jerk_report(a, S, of);
 #endif
@@ -10301,6 +10308,17 @@ static void actr_add(ActrPos *p, u32 *n, u32 ref, u32 world, u32 cell, const f32
 #define ACTR_SCHED_MAGIC OSK_FOURCC('A', 'S', 'C', 'H')
 typedef struct ActrSchedTrailer { u32 magic, count; f32 hour; } ActrSchedTrailer;
 
+/* Where a loaded one stands, for the save: up at his furniture, the dead where they fell; whom a script has just put
+ * somewhere else (it happens a few frames later), there. */
+static ActrPos actr_stands(const Actor *a) {
+    const int up = a->furn_state >= FS_ENTER && !a->combat_dead;
+    ActrPos p = {a->ref_id, G.loc.world, G.loc.cell, {0}, up ? a->furn_from_h : a->heading};
+    memcpy(p.pos, up ? a->furn_from : a->pos, sizeof p.pos);
+    OskActorRefState qst;
+    ref_state(a->ref_id, &qst);
+    if (!a->combat_dead && ref_state_here(&qst) && (!a->q_moved || a->q_place != qst.place)) memcpy(p.pos, qst.pos, sizeof p.pos), p.heading = qst.heading;
+    return p;
+}
 u32 osk_actors_save(void *buf, u32 cap) {
     static ActrPos pos[ACTR_MAX_POS]; /* ~18 KB: off the (Vita) stack; main thread only */
     static u32 dead[DEAD_MAX];
@@ -10318,8 +10336,8 @@ u32 osk_actors_save(void *buf, u32 cap) {
         for (u32 i = 0; i < G.cfg.max_actors; i++) { /* loaded: unscheduled ones, and the dead where they fell */
             const Actor *a = &G.actors[i];
             if (!a->active || (a->sim >= 0 && !a->combat_dead)) continue;
-            int up = a->furn_state >= FS_ENTER && !a->combat_dead; /* stands up at the furniture; the dead lie where they fell */
-            actr_add(pos, &np, a->ref_id, G.loc.world, G.loc.cell, up ? a->furn_from : a->pos, up ? a->furn_from_h : a->heading);
+            const ActrPos p = actr_stands(a);
+            actr_add(pos, &np, a->ref_id, G.loc.world, G.loc.cell, p.pos, p.heading);
         }
         for (u32 k = 0; k < REMEMBER; k++) {
             const Remember *r = &G.remember[(G.remember_next + k) % REMEMBER]; /* oldest first */
@@ -10336,10 +10354,7 @@ u32 osk_actors_save(void *buf, u32 cap) {
     for (u32 i = 0; G.ok && i < G.cfg.max_actors && st.count < MAX_ACTORS; i++) {
         const Actor *a = &G.actors[i];
         if (!a->active || a->sim < 0 || a->combat_dead) continue;
-        const int up = a->furn_state >= FS_ENTER;
-        const ActrPos p = {a->ref_id, G.loc.world, G.loc.cell, {0}, up ? a->furn_from_h : a->heading};
-        about[st.count] = p;
-        memcpy(about[st.count++].pos, up ? a->furn_from : a->pos, sizeof p.pos);
+        about[st.count++] = actr_stands(a);
     }
     const u32 body = (u32)(sizeof(ActrHeader) + nd * 4u + np * sizeof(ActrPos));
     const u32 tsize = nd ? (u32)(sizeof(ActrDeadTrailer) + nd * 4u + ((nd + 3u) & ~3u)) : 0u;
@@ -10421,6 +10436,12 @@ OskResult osk_actors_load(const void *data, u32 size) {
             sm->heading = e.heading;
         } else {
             remember(e.ref, e.pos, e.heading);
+            if (e.world || e.cell) { /* one of those about the player */
+                OskActorRefState qst;
+                ref_state(e.ref, &qst);
+                Remember *r = &G.remember[(G.remember_next - 1u) % REMEMBER];
+                r->stood = 1, r->place = qst.place;
+            }
         }
     }
     { /* kill times + flags (saves without the trailer: the kill counts from the load, as before) */
@@ -10458,6 +10479,9 @@ OskResult osk_actors_load(const void *data, u32 size) {
                 memcpy(sm->pos, e.pos, sizeof sm->pos);
                 sm->heading = e.heading;
                 sm->last_hour = st.hour; /* the schedule was at work there a moment ago: it sends nobody off at once */
+                OskActorRefState qst;
+                ref_state(e.ref, &qst);
+                sm->flags |= OSK_SIM_F_STOOD, sm->stood_place = qst.place;
             }
         }
     }

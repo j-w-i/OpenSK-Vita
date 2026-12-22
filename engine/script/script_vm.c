@@ -79,6 +79,8 @@ typedef struct Stack {
     OskScriptInst init;      /* runs this instance's OnInit (IN_INIT goes after its first run) */
     u8 fresh;                /* started and not run yet: calls on one object begin in the order they were made */
     u32 ord;                 /* osk_script_load: its place in 'STK2' + 1 ('STKX' entries name it) */
+    OskScriptInst loads;     /* runs this instance's OnLoad / OnCellLoad / OnCellAttach (event_held) */
+    double loads_t;          /* since */
 } Stack;
 #define NO_WAKE 1e300        /* a latent wait without a time limit */
 
@@ -182,6 +184,7 @@ struct OskScriptVM {
     void (*trace)(void *, u32, u32, u32);
     void *trace_user;
     u32 bn[OSK_SCR_BN_COUNT];
+    u32 ev_load[3], ev_use[3];   /* names: OnLoad .., OnActivate .. (event_held) */
     int no_gc; /* Q3: set while osk_script_load restores values (half-built stacks are not GC roots yet) */
     /* T-P4 async classes */
     int async;          /* class loads go through cfg.class_request */
@@ -1853,6 +1856,8 @@ static u32 start_call(OskScriptVM *vm, OskScriptInst inst, u32 fname, const OskS
     st->seq = ++vm->start_seq;
     st->init = init ? inst : 0;
     if (init) in->flags |= IN_INIT;
+    st->loads = fname == vm->ev_load[0] || fname == vm->ev_load[1] || fname == vm->ev_load[2] ? inst : 0;
+    st->loads_t = vm->time;
     return id;
 }
 /* The events queued for the scripts of one form (its aliases too), started now and in order: a call the engine makes on it
@@ -1870,6 +1875,17 @@ static int events_first(OskScriptVM *vm, u32 form) {
         vm->st.events_dispatched++;
     }
     return 1;
+}
+/* What is used, stepped on or hit has long been loaded in the game. Here a thing out of doors gets its load events when it is
+ * first touched, so the touch waits until they are through: they set the state it answers in (Karthspire's pillars swallowed
+ * their first turn, ore veins and traps their first use). 5 s at most: some wait for something themselves. */
+#define LOAD_HOLD_S 5.0
+static int event_held(const OskScriptVM *vm, u32 n) {
+    const Event *e = &vm->events[(vm->ev_head + n) % vm->cfg.max_events];
+    if (e->name == OSK_SCR_NONE || (e->name != vm->ev_use[0] && e->name != vm->ev_use[1] && e->name != vm->ev_use[2])) return 0;
+    for (u32 i = 0; i < vm->cfg.max_stacks; i++)
+        if (vm->stacks[i].state != ST_FREE && vm->stacks[i].loads == e->inst && vm->time - vm->stacks[i].loads_t < LOAD_HOLD_S) return 1;
+    return 0;
 }
 static int stack_blocked(const OskScriptVM *vm, const Stack *st);
 /* The thread to begin next: new threads begin in the order they were made (a script sets the stages of two quests, and the
@@ -2270,19 +2286,15 @@ u64 osk_script_run(OskScriptVM *vm, f32 dt, u32 budget_us, u64 max_instructions)
     u64 budget = max_instructions ? max_instructions : ~0ull;
     for (;;) {
         /* dispatch events while stacks are free */
-        while (vm->ev_count) {
-            Event *e = &vm->events[vm->ev_head];
-            int has_free = 0;
-            for (u32 i = 0; i < vm->cfg.max_stacks && !has_free; i++) has_free = vm->stacks[i].state == ST_FREE;
-            if (!has_free) break;
-            if (e->inst) {
-                const Event now = *e; /* (starting it can queue others and move the queue) */
-                start_call(vm, now.inst, now.name, now.args, now.argc, 1);
-                vm->st.events_dispatched++;
-            }
-            vm->ev_head = (vm->ev_head + 1) % vm->cfg.max_events;
-            vm->ev_count--;
+        for (u32 n = 0; n < vm->ev_count && stack_free_any(vm); n++) {
+            Event *e = &vm->events[(vm->ev_head + n) % vm->cfg.max_events];
+            if (!e->inst || event_held(vm, n)) continue;
+            const Event now = *e; /* (starting it can queue others and move the queue) */
+            e->inst = 0;
+            start_call(vm, now.inst, now.name, now.args, now.argc, 1);
+            vm->st.events_dispatched++;
         }
+        while (vm->ev_count && !vm->events[vm->ev_head].inst) vm->ev_head = (vm->ev_head + 1) % vm->cfg.max_events, vm->ev_count--;
         int ran = 0;
         for (u32 n = 0; n < vm->cfg.max_stacks && budget; n++) {
             u32 i = (vm->rr + n) % vm->cfg.max_stacks;
@@ -3202,6 +3214,8 @@ OskScriptVM *osk_script_vm_create(const OskScriptConfig *in_cfg, const void *ind
     vm->mem_total = c.mem_size;
     vm->st.fixed_bytes = used;
     for (u32 i = 0; i < OSK_SCR_BN_COUNT; i++) vm->bn[i] = ix->builtin_names[i];
+    static const char *const kLoad[3] = {"onload", "oncellload", "oncellattach"}, *const kUse[3] = {"onactivate", "ontriggerenter", "onhit"};
+    for (u32 i = 0; i < 3; i++) vm->ev_load[i] = osk_script_name(vm, kLoad[i]), vm->ev_use[i] = osk_script_name(vm, kUse[i]);
     osk_mem_track(OSK_MEM_SCRIPT, (ptrdiff_t)c.mem_size);
     bind_builtins(vm);
     { /* Utility.Random*: a different sequence every session (the game's are not repeatable either); OSK_SCRIPT_SEED=n

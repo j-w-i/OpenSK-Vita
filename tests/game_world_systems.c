@@ -615,7 +615,7 @@ static void test_mount_sit_grab(void) {
     in.throttle = 1.0f;
     for (int i = 0; i < 60; i++) osk_mount_update(&m, &in, 1.f / 60.f, w);
     CHECK(m.pos[1] > 80.f && m.pos[2] > 30.f); /* climbed well up the 58-degree ramp! */
-    free(w);
+    /* w is not freed: it is the memory rounded up to 16 bytes, not the pointer malloc returned (which on 32-bit has 8) */
 
     /* --- Furniture Sitting (Chair, Bench, Throne, Bed) --- */
     OskSitState sit;
