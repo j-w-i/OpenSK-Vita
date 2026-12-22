@@ -200,6 +200,7 @@ static struct {
     int has_hold_sun;
     u32 last_render_frame;
     f32 hold_sun[3];            /* the sun direction of the newest layer (SH_SUN_STEP) */
+    f32 last_cam[3];            /* the camera of the frame before (its speed) */
     f32 view_cam[3], view_fwd[3]; /* this frame's camera (gfx_shadow_sphere_in_box) */
     volatile int want_casters_now;
     f32 strength;
@@ -1399,6 +1400,9 @@ static void shadow_render(void) {
     S.strength = str;
     const u64 t0 = gfx_time_us();
 
+    const f32 went[3] = {view->cam_pos[0] - S.last_cam[0], view->cam_pos[1] - S.last_cam[1], view->cam_pos[2] - S.last_cam[2]};
+    const f32 speed = sqrtf(dot3(went, went));
+    memcpy(S.last_cam, view->cam_pos, sizeof S.last_cam);
     if (S.stage == SH_READY) promote();
     S.far = shadow_far(view, S.far + SH_FAR_GROW);
 
@@ -1456,7 +1460,15 @@ static void shadow_render(void) {
             static_begin(view, list->shadow_casters, nst, dsun > SH_SUN_STEP);
             goto done; /* split static_begin() CPU sort/bucket off raw_scene() tile 0 */
         }
-    } else if (have && (S.stage == SH_MOVERS || g_gfx.frame - S.last_render_frame >= (S.quality >= 3u ? 3u : mv_gap))) {
+    }
+    int hurry = 0;
+    if (S.stage == SH_RAW || S.stage == SH_LIT) {
+        const f32 d[3] = {view->cam_pos[0] - N->cam[0], view->cam_pos[1] - N->cam[1], view->cam_pos[2] - N->cam[2]};
+        const u32 steps = (S.stage == SH_RAW ? 2u * SH_TILES : SH_TILES) - S.next_tile + 6u; /* and the movers of the new map */
+        hurry = osk_shadow_hurry(sqrtf(dot3(d, d)), speed, steps, mv_gap, N->radius) && g_gfx.frame - S.last_render_frame < 24u;
+    }
+    if (S.stage != SH_IDLE && !hurry &&
+        have && (S.stage == SH_MOVERS || g_gfx.frame - S.last_render_frame >= (S.quality >= 3u ? 3u : mv_gap))) {
         /* Never starve SH_RAW/SH_LIT background rebuilds even at quality 3 (wait >=3 frames between mover passes). */
         goto movers;
     }
