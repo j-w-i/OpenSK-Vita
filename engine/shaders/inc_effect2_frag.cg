@@ -25,7 +25,7 @@ half4 main(float2 vUV : TEXCOORD0, half4 vMul : TEXCOORD1,
     /* Skyrim: the palette's alpha alone (inc_effect_frag.cg). Where it is 0 (between the threads of cobwebs, thin steam) the
      * pixel leaves nothing behind in either blend mode: it stops here, before the grade and the blend. */
     c.a = (half)tex2D(uPalette, float2(b.a, vMul.a)).a;
-    if (c.a <= (half)0.0005) discard; /* a fifth of a colour step at most */
+    if (c.a <= (half)uFrame[OSK_F_EFFECT_LIGHT].w) discard; /* a fifth of a colour step at most */
 #endif
 #ifdef OSK_FIT
 #ifdef OSK_ADDITIVE
