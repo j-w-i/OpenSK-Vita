@@ -12,6 +12,7 @@
 #include "core/profile.h"
 #include "quest/quest.h"
 #include "script/script_vm.h"
+#include "ui/ui_console.h"
 #include "world/world.h"
 
 #define CELL 40.f          /* two places are the same within this */
@@ -117,10 +118,18 @@ int reach_run(const char *spec, const OskAppFrame *(*step)(void)) {
     const u32 world = place[0] == 'w' ? (u32)strtoul(place + 1, NULL, 16) : 0, cell = world ? 0 : (u32)strtoul(place, NULL, 16);
     f32 up[3] = {at[0], at[1], at[2] + 4.f};
     const OskAppFrame *F = step();
+    osk_console_exec("tgm"); /* nobody there is to end the search */
     const u32 done = F->transitions_done;
-    if (osk_app_travel(world, cell, up, 0.f) != OSK_OK) { printf("reach: no such place %s\n", place); return 2; }
+    f32 in_at[3];
+    const char *from = strstr(more, "from=");
+    const int entered = from && sscanf(from + 5, "%f/%f/%f", &in_at[0], &in_at[1], &in_at[2]) == 3;
+    if (osk_app_travel(world, cell, entered ? in_at : up, 0.f) != OSK_OK) { printf("reach: no such place %s\n", place); return 2; }
     for (int i = 0; i < 20000 && (F->transitions_done == done || F->transition != OSK_APP_TRANSITION_NONE); i++) F = step(), osk_thread_sleep_us(300);
     for (int i = 0, still = 0; i < 6000 && still < 240; i++) F = step(), still = F->static_cells_pending ? 0 : still + 1, osk_thread_sleep_us(300);
+    if (entered) { /* the place is awake before he gets to where the search begins (an ambush, a trap) */
+        osk_app_teleport(up, 0.f);
+        for (int i = 0; i < 300; i++) F = step();
+    }
     OskQuestSys *qs = osk_quest_app_sys();
     const OskWorldCell *cells[64];
     const u32 nc = osk_world_ready_cells(cells, 64);
@@ -140,7 +149,7 @@ int reach_run(const char *spec, const OskAppFrame *(*step)(void)) {
         for (int i = 0; i < 180; i++) step();
         printf("reach: used %08x", ref);
         OskScriptVM *vm = osk_quest_app_vm(); /* a puzzle's part: how it stands now (a thread still waiting leaves it "busy") */
-        static const char *const kPart[] = {"dunKarthspirePillarPuzzle", "dunKarthspirePuzzleMaster", "default2StateActivator"};
+        static const char *const kPart[] = {"dunKarthspirePillarPuzzle", "dunKarthspirePuzzleMaster", "default2StateActivator", "NorSarcophagusTopAnim01SCRIPT", "masterAmbushScript"};
         for (u32 k = 0; vm && k < OSK_ARRAY_COUNT(kPart); k++) {
             const OskScriptInst in = osk_script_instance_find(vm, ref, 0, osk_script_name(vm, kPart[k]));
             if (!in) continue;
@@ -219,6 +228,20 @@ int reach_run(const char *spec, const OskAppFrame *(*step)(void)) {
         u32 far_k = 0;
         for (u32 k = 1; k < s_nn; k++) if ((j & 1 ? s_n[k].p[j >> 1] - s_n[far_k].p[j >> 1] : s_n[far_k].p[j >> 1] - s_n[k].p[j >> 1]) > 0.f) far_k = k;
         printf("reach: farthest %s: (%.0f %.0f %.0f)\n", j == 0 ? "west" : j == 1 ? "east" : j == 2 ? "south" : "north", (double)s_n[far_k].p[0], (double)s_n[far_k].p[1], (double)s_n[far_k].p[2]);
+    }
+    for (int h = 0; h < 2; h++) { /* on the line from the start to the goal: all that is solid */
+        f32 o[3] = {at[0], at[1], at[2] + (h ? 90.f : 40.f)}, dir[3] = {goal[0] - at[0], goal[1] - at[1], goal[2] - at[2]};
+        const f32 l = sqrtf(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+        f32 gone = 0.f;
+        for (int j = 0; j < 3; j++) dir[j] /= l > 1.f ? l : 1.f;
+        OskRayHit hit;
+        for (int n = 0; n < 8 && gone < l && l < 1500.f && osk_collision_raycast(w, o, dir, l - gone, &hit); n++) {
+            const OskWorldCell *c = hit.owner == OSK_COL_OWNER_NONE ? NULL : osk_world_cell(hit.owner >> 16);
+            const OskCellRef *r = c && (hit.owner & 0xFFFFu) < c->ref_count ? &c->refs[hit.owner & 0xFFFFu] : NULL;
+            printf("reach: straight on at height %d: %08x base %08x after %.0f\n", h ? 90 : 40, r ? r->form_id : 0, r ? r->base_form_id : 0, (double)(gone + hit.distance));
+            gone += hit.distance + 6.f;
+            for (int j = 0; j < 3; j++) o[j] += dir[j] * (hit.distance + 6.f);
+        }
     }
     if (found < 0) { /* what stands before the nearest place, and what can be used about there */
         const f32 *p = s_n[best].p;
