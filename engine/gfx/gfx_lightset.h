@@ -204,17 +204,25 @@ static inline u32 osk_lset_count(OskLsetKey key) {
 static inline int osk_lset_settled_(const OskLightSets *s, u32 i) { return s->fade[i] >= 1.0f && s->age[i] >= 1.0f; }
 
 /* How much of its place the light at rank i has (0..1): it comes or goes (fade, age, its reach just touching the draw).
- * *next = the first settled light from there on, which holds the place meanwhile. */
-static inline f32 osk_lset_here_(const OskLightSets *s, const u8 *l, const f32 *w, u32 n, u32 i, u32 *next) {
-    f32 f = s->fade[l[i]];
-    const f32 e = (w[i] - s->eps) / s->eps;
-    if (f >= 1.0f && s->age[l[i]] >= 1.0f && e >= 1.0f) return 1.0f;
+ * *next = the first settled light from there on, which holds the place meanwhile. quick = 1: for the places per pixel. A mixed
+ * draw is dearer; a lamp's fade with the distance goes over 1200 units of walking and lamps come into the view all the time
+ * as the camera turns, so the place changes hands in the first quarter of either (0.15 s for a lamp that comes into the
+ * view); a lamp that only just touches the draw takes it at once (it adds next to nothing). HARDWARE, Solitude: with
+ * the whole fades 53 late frames of 960, without any 46. */
+static inline f32 osk_lset_here_(const OskLightSets *s, const u8 *l, const f32 *w, u32 n, u32 i, int quick, u32 *next) {
+    f32 f = s->fade[l[i]], age = s->age[l[i]];
+    const f32 e = quick ? 1.0f : (w[i] - s->eps) / s->eps;
+    if (quick) {
+        if (f > 0.0f) f = f < 0.25f ? 4.0f * f : 1.0f;
+        age = age < 0.25f ? 4.0f * age : 1.0f;
+    }
+    if (f >= 1.0f && age >= 1.0f && e >= 1.0f) return 1.0f;
     while (*next < n && !osk_lset_settled_(s, l[*next])) (*next)++;
     if (f < 0.0f) { /* moving light: takes the slot as its contribution passes the light it displaces */
         f = *next < n ? w[i] / (w[*next] + w[i]) : 1.0f;
         f = f < 1.0f / 3.0f ? 0.0f : (f - 1.0f / 3.0f) * 3.0f;
-    } else if (s->age[l[i]] < f) {
-        f = s->age[l[i]]; /* came into or leaves the view: the slot changes hands over its ramp */
+    } else if (age < f) {
+        f = age; /* came into or leaves the view: the slot changes hands over its ramp */
     }
     if (e < f) f = e;
     return f < 1.0f ? f : 1.0f;
@@ -276,7 +284,7 @@ static inline OskLsetKey osk_lset_pick_masked(const OskLightSets *s, u32 m, cons
         if (n > k && moving) { /* lead over the best dropped light: the two swap at 0 */
             a = (rv[i] - rv[k]) / (0.25f * rv[i]);
         } else if (n > k) {
-            const f32 f = osk_lset_here_(s, l, w, n, i, &spare);
+            const f32 f = osk_lset_here_(s, l, w, n, i, 0, &spare);
             if (f < 1.0f && spare < n) { /* crossfade: the dropped light leaves in the first half, the entering one comes in the second */
                 if (f < 0.5f) { pick = spare; a = 1.0f - 2.0f * f; }
                 else a = 2.0f * f - 1.0f;
@@ -302,7 +310,7 @@ static inline OskLsetKey osk_lset_pick_masked(const OskLightSets *s, u32 m, cons
             a = (rv[i] - rv[2]) / (0.25f * rv[i]);
             if (a > 1.0f) a = 1.0f;
         } else if (n > 2u) {
-            const f32 f = osk_lset_here_(s, l, w, n, i, &next);
+            const f32 f = osk_lset_here_(s, l, w, n, i, 1, &next);
             if (f < 1.0f && next < n) {
                 if (f < 0.5f) { pick = next; a = 1.0f - 2.0f * f; }
                 else a = 2.0f * f - 1.0f;

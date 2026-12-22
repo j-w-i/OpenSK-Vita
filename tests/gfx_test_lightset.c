@@ -426,7 +426,7 @@ static void test_pixel_lights(void) {
                     reach += x > s.eps;
                     near_ += x > 2.1f * s.eps;
                     if (f && fabsf(s.x[l] - was_x[l]) == 0) {
-                        CHECK(fabsf(p - was_p[l]) < 2.9f); /* of 15: a step of the ramp, not the whole light */
+                        CHECK(fabsf(p - was_p[l]) < 5.0f); /* of 15: a step of the handover, never the whole light */
                         swaps += p != was_p[l];
                     }
                     was_p[l] = p;
