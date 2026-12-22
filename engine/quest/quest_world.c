@@ -291,7 +291,6 @@ void osk_quest_item_stored(OskQuestSys *qs, u32 base, s32 count, u32 container) 
     const u32 ref = osk_q_carried_ref(qs, OSK_PLAYER_REF, base);
     if (ref) osk_q_ref_set_container(qs, ref, container);
     item_moved_events(qs, ref, base, count, OSK_PLAYER_REF, container);
-    osk_quest_story_item_removed(qs, OSK_PLAYER_REF, ref, 0, base, 0);
 }
 u32 osk_quest_item_taken(OskQuestSys *qs, u32 ref, u32 base, s32 count, u32 container, s32 acquire_type) {
     if (!qs || !base) return 0;
