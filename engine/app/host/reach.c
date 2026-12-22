@@ -215,6 +215,11 @@ int reach_run(const char *spec, const OskAppFrame *(*step)(void)) {
            (double)hi[2], (double)s_n[best].p[0], (double)s_n[best].p[1], (double)s_n[best].p[2], (double)s_n[best].g, s_nn >= NODES ? " (more places than there is room for)" : "");
     if (moves) printf("reach: he was moved along %u times\n", moves);
     way_print(found >= 0 ? found : (s32)best);
+    for (int j = 0; found < 0 && j < 4; j++) { /* how far it goes to each side */
+        u32 far_k = 0;
+        for (u32 k = 1; k < s_nn; k++) if ((j & 1 ? s_n[k].p[j >> 1] - s_n[far_k].p[j >> 1] : s_n[far_k].p[j >> 1] - s_n[k].p[j >> 1]) > 0.f) far_k = k;
+        printf("reach: farthest %s: (%.0f %.0f %.0f)\n", j == 0 ? "west" : j == 1 ? "east" : j == 2 ? "south" : "north", (double)s_n[far_k].p[0], (double)s_n[far_k].p[1], (double)s_n[far_k].p[2]);
+    }
     if (found < 0) { /* what stands before the nearest place, and what can be used about there */
         const f32 *p = s_n[best].p;
         for (u32 c = 0; c < nc; c++)
