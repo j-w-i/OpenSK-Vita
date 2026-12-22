@@ -101,6 +101,14 @@ static inline int osk_shadow_cam_jumped(const f32 cam[3], const f32 box_cam[3], 
     return dx * dx + dy * dy + dz * dz > radius * radius * 0.4f;
 }
 
+/* A new map takes `steps` more frames of its own, and the movers' passes (three frames each, every `gap` frames) go in
+ * between. 1 = at this speed (units a frame) the camera, `from` units away from where the new map was begun, would be too far
+ * before it is done (osk_shadow_cam_jumped: all of it in one frame, 30 ms of GPU time): the map goes first. */
+static inline int osk_shadow_hurry(f32 from, f32 speed, u32 steps, u32 gap, f32 radius) {
+    const f32 frames = (f32)steps * (gap > 3u ? (f32)gap / (f32)(gap - 3u) : 4.0f);
+    return from + speed * frames > 0.5f * radius; /* cam_jumped at 0.63 */
+}
+
 /* Frames of velocity the map's centre leads the camera by: about the frames a map takes to make, never more than half the
  * radius of travel. Ramps in between 0.5 and 1.5 units a frame (it used to switch on at 1: a cart rocking at about that
  * speed moved the centre 35 units back and forth). */

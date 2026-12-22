@@ -618,8 +618,9 @@ static void test_quest_alfe_and_nonpersist_refs() {
     }
 }
 
+// (boxed: the box in the record holds the first so many corners only)
 static Bytes make_nvnm(u32 cell_id, const std::vector<std::array<f32, 3>> &verts,
-                       const std::vector<std::array<u16, 3>> &tris) {
+                       const std::vector<std::array<u16, 3>> &tris, size_t boxed = SIZE_MAX) {
     Bytes b;
     put(b, (u32)12);      // version
     put(b, (u32)0);       // crc
@@ -637,8 +638,8 @@ static Bytes make_nvnm(u32 cell_id, const std::vector<std::array<f32, 3>> &verts
     put(b, (u32)0);  // ndoors
     put(b, (u32)0);  // ncover
     f32 mn[3] = {1e30f, 1e30f, 1e30f}, mx[3] = {-1e30f, -1e30f, -1e30f};
-    for (const auto &v : verts)
-        for (int k = 0; k < 3; k++) { mn[k] = std::min(mn[k], v[k]); mx[k] = std::max(mx[k], v[k]); }
+    for (size_t i = 0; i < verts.size() && i < boxed; i++)
+        for (int k = 0; k < 3; k++) { mn[k] = std::min(mn[k], verts[i][k]); mx[k] = std::max(mx[k], verts[i][k]); }
     put(b, (u32)1);  // grid divisor (1x1 grid)
     put(b, mx[0] - mn[0]); put(b, mx[1] - mn[1]);
     put(b, mn[0]); put(b, mn[1]); put(b, mn[2]);
@@ -666,23 +667,36 @@ static void test_navmesh_edge_cases() {
     Bytes nav2 = record("NAVM", 0, 0x911, make_nvnm(0x910, big_verts, {{32997, 32998, 32999}}));
     Bytes ch2 = group(0x910, esm::GRP_CELL_CHILDREN, group(0x910, esm::GRP_CELL_TEMPORARY, nav2));
 
+    // Case 3: a corner no triangle uses, far outside the box (Ustengrav01 and 32 more in Skyrim.esm): the mesh counts, the
+    // corner stretches nothing. One a triangle does use there: the record is not what we take it for.
+    Bytes icell3 = record("CELL", 0, 0x920, cat({sub("EDID", zs("StrayNavCell")), sub("DATA", pod((u16)1))}));
+    Bytes nav3 = record("NAVM", 0, 0x921, make_nvnm(0x920, {{0.f, 0.f, 0.f}, {100.f, 0.f, 0.f}, {0.f, 100.f, 0.f}, {1.07e8f, 0.f, 0.f}}, {{0, 1, 2}}, 3));
+    Bytes ch3 = group(0x920, esm::GRP_CELL_CHILDREN, group(0x920, esm::GRP_CELL_TEMPORARY, nav3));
+    Bytes icell4 = record("CELL", 0, 0x930, cat({sub("EDID", zs("WrongNavCell")), sub("DATA", pod((u16)1))}));
+    Bytes nav4 = record("NAVM", 0, 0x931, make_nvnm(0x930, {{0.f, 0.f, 0.f}, {100.f, 0.f, 0.f}, {0.f, 100.f, 0.f}, {1.07e8f, 0.f, 0.f}}, {{0, 1, 3}}, 3));
+    Bytes ch4 = group(0x930, esm::GRP_CELL_CHILDREN, group(0x930, esm::GRP_CELL_TEMPORARY, nav4));
+
     Bytes cells = group(label_tag("CELL"), 0,
-                        group(0, esm::GRP_INTERIOR_BLOCK, group(0, esm::GRP_INTERIOR_SUBBLOCK, cat({icell1, ch1, icell2, ch2}))));
+                        group(0, esm::GRP_INTERIOR_BLOCK,
+                              group(0, esm::GRP_INTERIOR_SUBBLOCK, cat({icell1, ch1, icell2, ch2, icell3, ch3, icell4, ch4}))));
     Bytes plg = cat({tes4(esm::REC_MASTER, {}), cells});
 
     esm::LoadOrder lo;
     std::string err;
     CHECK(lo.add_bytes("Base.esm", std::move(plg), &err) && lo.build(&err));
     nav::Options opt;
-    opt.interior_cells = {0x900u, 0x910u};
+    opt.interior_cells = {0x900u, 0x910u, 0x920u, 0x930u};
     opt.door_interiors = false;
     std::vector<nav::Payload> out;
     nav::Stats st;
     std::string rep;
     CHECK(nav::convert(lo, opt, out, st, rep, &err));
-    CHECK(out.size() == 2);
+    CHECK(st.navms == 3 && st.navm_parse_fail == 1);
+    int stray = 0;
     for (const auto &p : out) {
         const auto *h = (const OskNavHeader *)p.bytes.data();
+        if (h->cell == 0x920u) { stray++; CHECK(h->tri_count == 1 && h->bmax[0] == 100.f && h->bmax[1] == 100.f); }
+        if (h->cell == 0x930u) CHECK(h->tri_count == 0);
         CHECK(std::isfinite(h->grid_cell) && h->grid_cell > 0.f);
         if (h->cell == 0x900u) CHECK(h->grid_w == 1 && h->grid_h == 512);
         if (h->cell == 0x910u) {
@@ -691,6 +705,7 @@ static void test_navmesh_edge_cases() {
             CHECK(t->v[0] == 32997 && t->v[1] == 32998 && t->v[2] == 32999);
         }
     }
+    CHECK(stray == 1);
 }
 
 int main() {

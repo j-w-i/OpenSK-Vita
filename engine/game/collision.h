@@ -58,8 +58,10 @@ u32 osk_collision_revision(const OskCollisionWorld *w);
 
 /* Exterior worlds require terrain under the player: movement stops at unloaded cells. */
 void osk_collision_set_exterior(OskCollisionWorld *w, int exterior);
-/* 1 when the world is exterior and the terrain under (x,y) is not resident. */
+/* 1 when the world is exterior and the terrain under (x,y) is not resident (and not one that has none: set_landless). */
 int osk_collision_is_blocked_unloaded(const OskCollisionWorld *w, f32 x, f32 y);
+/* A cell that is there and has no land, only what is placed in it: one moves in it, on that. osk_collision_remove_cell drops it. */
+int osk_collision_set_landless(OskCollisionWorld *w, s32 grid_x, s32 grid_y); /* OskResult */
 
 /* Terrain payload (OskTerrainHeader). The triangle diagonals are taken from its index buffer so
  * heights match the rendered mesh. The payload is not referenced after the call. */

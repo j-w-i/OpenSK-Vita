@@ -552,9 +552,9 @@ static void leave() {
     EXPECT(march(-13278, -496, 1600, 120.f)); // down the tunnel
     EXPECT(stage(DUNGEON_QUEST) == 90);
     const u32 d = F->transitions_done;
-    EXPECT(march(-13900, -442, 1781, 60.f));
-    for (int i = 0; i < 400 && F->transitions_done == d && F->transition == OSK_APP_TRANSITION_NONE; i++) walk(-14185, -442, 1, 20.f); // out by itself
+    for (int i = 0; i < 600 && F->transitions_done == d && F->transition == OSK_APP_TRANSITION_NONE; i++) walk(-14185, -442, 1, 20.f); // out by itself, 600 units before the door's middle
     settle(d), idle(60);
+    EXPECT(F->transitions_done == d + 1); // (and not in again)
     EXPECT(!F->interior && F->location_form == 0x3C);
     EXPECT(std::hypot(F->player_pos[0] + 12906, F->player_pos[1] + 47802) < 200.f);
 }

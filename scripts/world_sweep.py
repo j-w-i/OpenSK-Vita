@@ -4,7 +4,7 @@
   scripts/world_sweep.py                          everything (hours; two processes side by side)
   scripts/world_sweep.py --match Bleak,Alftand    places whose editor id, name or cell form has one of these in it
   scripts/world_sweep.py --part 3/20              a part of them, to split the work; --seconds 60 stops after a minute
-  scripts/world_sweep.py --only floor,island      some checks: floor spawn island wake use take trap walk door
+  scripts/world_sweep.py --only floor,island      some checks: floor spawn island wake use take trap walk door auto
   scripts/world_sweep.py --out DIR                logs, results.tsv; what is in there already is not visited again
 
 Build it first: cmake --build --preset host --target world_sweep. What the checks look for is told at the top of
@@ -146,7 +146,7 @@ class Runner:
             lst, log = self.out / f"places.{n}.txt", self.out / f"log.{n}.{int(time.time())}.{turn}.txt"
             batch = places[: self.a.batch]  # (a fresh game now and then: what scripts did in one place does not pile up)
             lst.write_text("".join(p.text() for p in batch))
-            cmd = [str(self.a.exe), "--data", str(self.data), "--places", str(lst)] + (["--only", self.a.only] if self.a.only else [])
+            cmd = [str(self.a.exe), "--data", str(self.data), "--places", str(lst)] + (["--only", self.a.only] if self.a.only else []) + (["--save", str(self.a.save.expanduser())] if self.a.save else [])
             env = dict(os.environ, OSK_VISUAL_TIMEOUT_S="0.05")
             with open(log, "wb") as f:
                 p = subprocess.Popen(cmd, stdout=f, stderr=subprocess.STDOUT, env=env)
@@ -208,6 +208,7 @@ def main():
     ap.add_argument("--kind", choices=("interiors", "markers"))
     ap.add_argument("--part", help="i/n: every n-th place, from the i-th (1..n)")
     ap.add_argument("--only")
+    ap.add_argument("--save", type=Path, help="a saved game past the opening; without one its cart ride starts near Helgen")
     ap.add_argument("--jobs", type=int, default=2)
     ap.add_argument("--batch", type=int, default=12, help="places one game process visits")
     ap.add_argument("--seconds", type=float, help="stop after so long; the same --out goes on from there")

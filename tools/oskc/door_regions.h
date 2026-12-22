@@ -21,6 +21,7 @@ struct TeleportDoor {
     f32 dest_pos[3] = {};         // where travellers appear
     u32 navm = 0, tri = 0;        // XNDP: the triangle in front of it (navm 0 = the record has none)
     bool automatic = false;       // its base takes whoever touches it (DOOR FNAM 0x02: AutoLoadDoor01)
+    bool minimal = false;         // its base is for minimal use (DOOR FNAM 0x08)
 };
 
 // A locked door that is no teleport door, inside (a jail cell's gate): the navmesh under it parts its regions.

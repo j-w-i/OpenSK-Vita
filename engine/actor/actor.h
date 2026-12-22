@@ -325,7 +325,8 @@ int osk_actors_dragon_allow_flying(u32 ref_id, int allow);
 /* Fired at an attack clip's hit time (45% of the clip), main thread, during osk_actors_update. */
 typedef void (*OskActorAttackFn)(void *user, u32 ref_id);
 void osk_actors_set_attack_callback(OskActorAttackFn fn, void *user);
-/* Who hunts somebody has run up against the collision `owner`: 0 no door, 1 a door and it opens to them, 2 one shut to them. */
+/* Who hunts somebody has run up against the collision `owner`: 0 no door, 1 a door and it opens to them, 2 one shut to
+ * everybody, 3 only to them (an animal). */
 typedef int (*OskActorDoorFn)(void *user, u32 ref_id, u32 owner);
 void osk_actors_set_door_callback(OskActorDoorFn fn, void *user);
 /* T-CHARS4 dragon fight events (OSK_ASET_DRAGON sets; see dragon_behave in actor.c). pos: BREATH_TICK = mouth (breath

@@ -101,9 +101,9 @@ static struct {
     struct { f32 c[3], r, hh; u32 gen; u32 body_handle; u8 used; } obst[OSK_NAV_MAX_OBSTACLES];
     u32 obst_n, obst_gen;
     /* doors that hunts found shut: a line across each, until `until` updates have gone by */
-    struct { f32 a[2], b[2], z; u32 until; } shut[SHUT_DOORS];
+    struct { f32 a[2], b[2], z; u32 until; u8 locked; } shut[SHUT_DOORS];
     u32 updates;
-    int search_hunt;            /* the running search keeps out of them */
+    int search_hunt;            /* the running search keeps out of them: 1 of the locked ones, 2 of all */
     /* multi-cell door-link teleport graph stitching table */
     OskNavDoorEdge door_edges[OSK_NAV_MAX_DOOR_EDGES];
     u32 door_edge_n;
@@ -435,7 +435,7 @@ static u32 heap_pop(void) {
 /* Does the way from p to q lead through a door found shut? */
 static int shut_crossed(const f32 p[3], const f32 q[3]) {
     for (u32 i = 0; i < SHUT_DOORS; i++) {
-        if (N.shut[i].until <= N.updates || fabsf(0.5f * (p[2] + q[2]) - N.shut[i].z) > 160.f) continue;
+        if (N.shut[i].until <= N.updates || (N.search_hunt < 2 && !N.shut[i].locked) || fabsf(0.5f * (p[2] + q[2]) - N.shut[i].z) > 160.f) continue;
         const f32 *a = N.shut[i].a, *b = N.shut[i].b;
         const f32 dx = b[0] - a[0], dy = b[1] - a[1], ex = q[0] - p[0], ey = q[1] - p[1];
         const f32 s0 = dx * (p[1] - a[1]) - dy * (p[0] - a[0]), s1 = dx * (q[1] - a[1]) - dy * (q[0] - a[0]);
@@ -1095,24 +1095,26 @@ u32 osk_nav_request(const f32 from[3], const f32 to[3]) {
     }
     return 0;
 }
-u32 osk_nav_request_hunt(const f32 from[3], const f32 to[3]) {
+u32 osk_nav_request_hunt(const f32 from[3], const f32 to[3], int opens) {
     const u32 tk = osk_nav_request(from, to);
     int any = 0;
     for (u32 i = 0; i < SHUT_DOORS; i++) any |= N.shut[i].until > N.updates;
-    if (tk) N.tickets[(tk & 0xFFu) - 1u].hunt = (u8)any;
+    if (tk) N.tickets[(tk & 0xFFu) - 1u].hunt = (u8)(!any ? 0 : opens ? 1 : 2);
     return tk;
 }
-void osk_nav_shut_door(const f32 p[3], const f32 n[2]) {
+void osk_nav_shut_door(const f32 p[3], const f32 n[2], int locked) {
     const f32 l = sqrtf(n[0] * n[0] + n[1] * n[1]);
     if (!N.ok || l < 0.1f) return;
     u32 at = 0;
+    int again = 0;
     for (u32 i = 0; i < SHUT_DOORS; i++) {
         const f32 mx = 0.5f * (N.shut[i].a[0] + N.shut[i].b[0]) - p[0], my = 0.5f * (N.shut[i].a[1] + N.shut[i].b[1]) - p[1];
-        if (N.shut[i].until > N.updates && mx * mx + my * my < 64.f * 64.f && fabsf(N.shut[i].z - p[2]) < 100.f) { at = i; break; } /* that one again */
+        if (N.shut[i].until > N.updates && mx * mx + my * my < 64.f * 64.f && fabsf(N.shut[i].z - p[2]) < 100.f) { at = i, again = 1; break; } /* that one again */
         if (N.shut[i].until < N.shut[at].until) at = i;
     }
     const f32 tx = -n[1] / l * 200.f, ty = n[0] / l * 200.f; /* (the leaf of the widest: 260 across, found anywhere on it) */
     N.shut[at].a[0] = p[0] - tx, N.shut[at].a[1] = p[1] - ty, N.shut[at].b[0] = p[0] + tx, N.shut[at].b[1] = p[1] + ty;
+    N.shut[at].locked = (u8)(locked || (again && N.shut[at].locked));
     N.shut[at].z = p[2], N.shut[at].until = N.updates + SHUT_UPDATES;
 }
 

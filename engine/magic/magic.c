@@ -23,6 +23,7 @@ void osk_magic_gmst_defaults(OskMagicGmst *g) {
     g->light_height = -60.f;
     g->magicka_regen_delay = 0.5f;
     g->health_regen_delay = g->stamina_regen_delay = 0.5f;
+    g->shout_time1 = 0.2f, g->shout_time2 = 0.9f;
     g->regen_delay_max = 5.f;
     g->dual_cost_mult = 2.8f;
     g->dual_effect_mult = 2.2f;
@@ -64,6 +65,8 @@ static const MGmstField kFields[] = {
     {"fDamagedMagickaRegenDelay", offsetof(OskMagicGmst, magicka_regen_delay)},
     {"fDamagedHealthRegenDelay", offsetof(OskMagicGmst, health_regen_delay)},
     {"fDamagedStaminaRegenDelay", offsetof(OskMagicGmst, stamina_regen_delay)},
+    {"fShoutTime1", offsetof(OskMagicGmst, shout_time1)},
+    {"fShoutTime2", offsetof(OskMagicGmst, shout_time2)},
     {"fMagicDualCastingCostMult", offsetof(OskMagicGmst, dual_cost_mult)},
     {"fMagicDualCastingEffectivenessBase", offsetof(OskMagicGmst, dual_effect_mult)},
     {"fMagicDualCastingTimeMult", offsetof(OskMagicGmst, dual_time_mult)},
@@ -2147,12 +2150,12 @@ static void update_shout(OskMagic *m, const OskMagicFrameIn *in) {
     if (!maxl) { m->shout_hold = 0.f; return; } /* T-QUEST5: no word of it unlocked yet */
     if (in->shout_held) {
         m->shout_hold += in->dt;
-        if (m->shout_hold < 1.2f || maxl < 3) return; /* Skyrim: hold longer for more words; full shout fires itself */
+        if (m->shout_hold <= (maxl > 1 ? m->gmst.shout_time2 : m->gmst.shout_time1)) return; /* then it goes off by itself */
     } else if (m->shout_hold <= 0.f) {
         m->shout_hold = 0.f; /* let go of a shout that fired itself: the next hold counts again */
         return;
     }
-    u32 level = 1 + (m->shout_hold >= OSK_MAGIC_SHOUT_WORD2_S) + (m->shout_hold >= OSK_MAGIC_SHOUT_WORD3_S);
+    u32 level = in->shout_held ? maxl : m->shout_hold <= m->gmst.shout_time1 ? 1 : 2;
     if (level > maxl) level = maxl;
     m->shout_hold = in->shout_held ? -1e9f : 0.f; /* fired: ignore the rest of this hold */
     if (m->shout_cooldown > 0.f || !osk_magic_shout_ok(m)) { m->st.fizzles++; return; }

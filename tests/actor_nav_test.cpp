@@ -204,9 +204,13 @@ static void synthetic() {
             for (int f = 0; f < 1000 && (r = osk_nav_poll(tk, pts, OSK_NAV_MAX_PATH, &n)) == 0; f++) osk_nav_update(nullptr);
             return r;
         };
-        CHECK(way(osk_nav_request_hunt(a, b)) == 1 && n == 1);
-        osk_nav_shut_door(door, face);
-        CHECK(way(osk_nav_request_hunt(a, b)) == 1 && n >= 2);
+        CHECK(way(osk_nav_request_hunt(a, b, 1)) == 1 && n == 1);
+        osk_nav_shut_door(door, face, 0);  // only closed: shut to an animal, no matter to who can open it
+        CHECK(way(osk_nav_request_hunt(a, b, 0)) == 1 && n >= 2);
+        CHECK(way(osk_nav_request_hunt(a, b, 1)) == 1 && n == 1);
+        osk_nav_shut_door(door, face, 1);
+        osk_nav_shut_door(door, face, 0);  // (it stays locked when an animal comes to it)
+        CHECK(way(osk_nav_request_hunt(a, b, 1)) == 1 && n >= 2);
         bool through = false;
         f32 p[3] = {a[0], a[1], a[2]};
         for (u32 i = 0; i < n; i++) {
@@ -220,7 +224,7 @@ static void synthetic() {
         CHECK(way(osk_nav_request(a, b)) == 1 && n == 1);
         CHECK(osk_nav_find_path(a, b, pts, OSK_NAV_MAX_PATH) == 1);
         for (int f = 0; f < 901; f++) osk_nav_update(nullptr);
-        CHECK(way(osk_nav_request_hunt(a, b)) == 1 && n == 1);
+        CHECK(way(osk_nav_request_hunt(a, b, 1)) == 1 && n == 1);
     }
     {   // wall: path bends around (550, 800) corner, roughly the optimal length
         std::vector<u8> pl = build_grid(10, 10, wall_x5);

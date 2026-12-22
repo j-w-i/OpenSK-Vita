@@ -1762,7 +1762,9 @@ void osk_body_update(const OskBodyFrame *f, f32 dt) {
     }
     if (B.weapon.res) osk_res_touch(B.weapon.res, 1e6f);
     if (B.shield.res) osk_res_touch(B.shield.res, 1e6f);
-    body_hands_update(dr); /* M1 */
+    /* M1. First-person hands that are not posed (hidden by a script, or down) are nowhere: spells left from where they were
+     * last seen, in Riverwood for a player at Whiterun's tower */
+    body_hands_update(f->first_person && !r1_drawn ? NULL : dr);
     B.st.update_us = (u32)(osk_time_us() - t0);
 }
 

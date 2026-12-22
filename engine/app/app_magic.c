@@ -2742,7 +2742,7 @@ void app_magic_post_body(const AppMagicFrame *f, OskFrameView *view, OskDrawList
     /* issue #4: the player's shout words (VoicePowers lines of their race's voice type), as in the original: a held shout
      * says its first word drawn out ("Fus...") as it passes the second word, the release says the rest */
     if (M.m.shout_hold <= 0.f) M.shout_long_said = 0;
-    else if (!M.shout_long_said && M.m.shout_hold >= OSK_MAGIC_SHOUT_WORD2_S && M.m.shout && M.m.shout_cooldown <= 0.f &&
+    else if (!M.shout_long_said && M.m.shout_hold > M.m.gmst.shout_time1 && M.m.shout && M.m.shout_cooldown <= 0.f &&
              M.m.shout->word_count >= 2 && M.m.words_known >= 2) {
         M.shout_long_said = 1;
         osk_dialogue_shout_say(0x14u /* the player */, M.m.shout->form_id, OSK_SHOUT_BEGIN_LONG);

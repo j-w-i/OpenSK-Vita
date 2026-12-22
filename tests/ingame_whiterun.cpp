@@ -174,6 +174,67 @@ static void kill_the_dragon() { // Mirmulnir at the Western Watchtower
     IG_CHECK(soul, "its soul goes over to the player (%u)", (unsigned)osk_app_dragon_souls());
     IG_CHECK(osk_quest_stage_done(ig_qs(), MQ104, 90), "MQ104 knows (stage %d: \"%s\")", (int)stage(MQ104), objective().c_str());
 }
+// However a dragon is killed, it ends the same way: dead, on the ground (fallen, if it flew), and one soul for the player, once.
+static void dragons_die() {
+    static const u32 DRAGON = 0x1CA03u; // EncDragon01Fire
+    f32 at[3];
+    u32 w = 0, c = 0;
+    if (!osk_quest_ref_position(ig_qs(), 0x5A6D1, at, &w, &c)) return;
+    enum { BOW, SWORD, SPELL, KILL, FAR };
+    static const struct { int way; bool air; const char *name; u32 base = DRAGON, souls = 1; } W[] = {{BOW, false, "an arrow, on the ground"}, {BOW, true, "an arrow, in the air"}, {SWORD, false, "the sword"},
+        {SPELL, false, "a spell"}, {KILL, false, "the console, on the ground"}, {KILL, true, "the console, in the air"}, {FAR, true, "from 9500 units away, in the air"}, {KILL, false, "the skeletal dragon", 0x9192Cu, 0}};
+    ig_console("tim"), ig_console("tgm");
+    for (const auto &k : W) {
+        ig_travel(w ? w : IG_TAMRIEL, 0, {at[0] + 700.f, at[1], -2e9f}, 0.f);
+        ig_until(600, ig_arrived);
+        const IgV3 p = ig_player();
+        const f32 q[3] = {p.x + 900.f, p.y, p.z + 60.f};
+        const u32 ref = osk_quest_spawn(ig_qs(), k.base, q, 0.f, 0);
+        OskActorState d{};
+        ig_until(900, [&] { return osk_actors_get_loaded(ref, &d) && osk_combatant_get(ref); });
+        OskCombatant *cb = osk_combatant_get(ref);
+        IG_CHECK(cb != nullptr, "a dragon %08X for %s", (unsigned)ref, k.name);
+        if (!cb) continue;
+        const auto flies = [&] { return osk_actors_get_loaded(ref, &d) && d.dragon >= 3 && d.dragon <= 5; };
+        if (k.air) cb->flags |= OSK_CBT_F_HOSTILE | OSK_CBT_F_IN_COMBAT, IG_CHECK(ig_until(2400, flies), "it takes off (state %d)", d.dragon);
+        const u32 souls = osk_app_dragon_souls();
+        cb->av.cur[0] = 1.f;
+        const f32 from = d.pos[2];
+        if (k.way == SPELL) ig_console("player.setav magicka 5000"), ig_console("player.restoreav magicka 5000"), ig_arm(IG_SPELL, 0x2B96C); // (Ice Spike: it breathes fire)
+        for (int t = 0; t < 4 && k.way <= SPELL && !osk_actors_is_dead(ref); t++) {
+            cb->av.cur[0] = 1.f; // (it mends)
+            ig_fight(ref, k.way == BOW ? IG_BOW : k.way == SWORD ? IG_SWORD : IG_SPELL, k.way == SWORD ? 260.f : 400.f, 9, true);
+        }
+        if (k.way == FAR) { const f32 off[3] = {d.pos[0] + 9500.f, d.pos[1], -2e9f}; osk_app_teleport(off, 0.f); }
+        if (k.way >= KILL) {
+            char line[40];
+            std::snprintf(line, sizeof line, "prid %08x", ref);
+            ig_console(line), ig_console("kill"), ig_console("prid");
+        }
+        IG_CHECK(osk_actors_is_dead(ref), "%s kills it", k.name);
+        if (!osk_actors_is_dead(ref)) { osk_actors_command(ref, OSK_ACTOR_CMD_DIE); continue; }
+        ig_idle(30);
+        IG_CHECK(osk_actors_get_loaded(ref, &d), "%s: its body is there", k.name);
+        f32 z = 1e30f;
+        ig_until(900, [&] { const bool lies = osk_actors_get_loaded(ref, &d) && std::fabs(d.pos[2] - z) < 0.5f; z = d.pos[2]; return lies; });
+        ig_stand({d.pos[0] + 250.f, d.pos[1], -2e9f}, 0.f);
+        ig_until(600, [&] { return osk_app_dragon_souls() > souls; });
+        osk_actors_get_loaded(ref, &d);
+        IG_CHECK(std::fabs(d.pos[2] - ig_player().z) < 250.f, "%s: it lies on the ground (%.0f, the player %.0f, killed at %.0f)", k.name, (double)d.pos[2], (double)ig_player().z, (double)from);
+        IG_CHECK(osk_app_dragon_souls() == souls + k.souls, "%s: %u soul(s) (%u -> %u)", k.name, (unsigned)k.souls, (unsigned)souls, (unsigned)osk_app_dragon_souls());
+        // gone away and come back: the body is there again, but no second soul
+        const u32 have = osk_app_dragon_souls();
+        ig_stand({d.pos[0] + 24000.f, d.pos[1], -2e9f}, 0.f);
+        ig_idle(150);
+        const bool gone = !osk_actors_get_loaded(ref, &d);
+        ig_stand({at[0] + 700.f, at[1], -2e9f}, 0.f);
+        ig_idle(300);
+        IG_CHECK(gone && osk_app_dragon_souls() == have, "%s: no second soul for coming back (%u -> %u, unloaded %d)", k.name, (unsigned)have, (unsigned)osk_app_dragon_souls(), gone);
+        for (int i = 0; i < 4 && osk_ui_box_active(); i++) ig_box_answer(0), ig_idle(20);
+    }
+    ig_console("tim"), ig_console("tgm");
+    ig_console("player.setav magicka 100");
+}
 static void dragon_soul() {
     const u32 souls = osk_app_dragon_souls();
     osk_quest_set_word_state(ig_qs(), FUS, OSK_QWORD_LEARNED);
@@ -338,6 +399,12 @@ void ig_whiterun(const std::string &data) {
     IG_CHECK(ig_travel(TOWN, 0, SHOPS[0].in_front, 0.f), "Whiterun (%08X) loads", TOWN);
     ig_idle(120);
     IG_CHECK(ig_actors().size() >= 4, "its people are about (%zu)", ig_actors().size());
+    if (std::getenv("IG_DRAGONS")) { // (those alone)
+        ig_read_boxes(true), ig_console("tgm"), ig_console("tim");
+        dragonsreach(), kill_the_dragon(), dragons_die();
+        ig_shutdown();
+        return;
+    }
     ig_slowest(true);
     for (const Shop &s : SHOPS) shop_day_and_night(s);
     inn_is_open();
@@ -353,6 +420,7 @@ void ig_whiterun(const std::string &data) {
     ig_read_boxes(true);
     dragonsreach();
     dragon_soul();
+    dragons_die();
     ig_menus_close();
     IG_CHECK(ig_travel(0, 0x165A3, {-380.f, -330.f, -318.f}, 0.f), "back in Dragonsreach");
     ig_idle(60);

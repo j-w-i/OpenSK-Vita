@@ -80,7 +80,7 @@ const OskAppFrame *ig_hold(u32 buttons, int frames, f32 lx = 0.f, f32 ly = 0.f);
 bool ig_arrived(); // no loading screen up
 bool ig_until(int frames, const std::function<bool()> &done, OskInput in = OskInput{});
 
-bool ig_travel(u32 world, u32 cell, IgV3 at, f32 heading); // through the loading state; false: it never came
+bool ig_travel(u32 world, u32 cell, IgV3 at, f32 heading, bool came_out = false); // through the loading state; false: it never came. came_out: as by a door (an automatic one beside it waits)
 bool ig_settle(u32 done_before);             // a transition that has begun is over
 void ig_stand(IgV3 at, f32 heading);         // put down there (the one thing a player cannot do)
 

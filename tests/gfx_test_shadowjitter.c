@@ -347,7 +347,35 @@ static void sun_step_test(void) {
     CHECK(osk_shadow_sun_moved(b, a));
 }
 
+/* The new map's 32 frames of its own between the movers' passes (gfx_shadow.c), as the camera flies on: how far it is from
+ * where the map was begun when it is done, and how often the map went first. */
+static float outrun(float speed, unsigned gap, int with_hurry, int *hurried) {
+    float from = 0.0f;
+    unsigned step = 0, last = 0, pass = 0;
+    *hurried = 0;
+    for (unsigned f = 1; step < 38u && f < 1000u; f++) {
+        from += speed;
+        if (pass) { pass--; continue; } /* the movers' two blurs */
+        const int h = with_hurry && osk_shadow_hurry(from, speed, 38u - step, gap, 2350.0f) && f - last < 24u;
+        *hurried += h;
+        if (!h && f - last >= gap) { last = f, pass = 2u; continue; }
+        step++;
+    }
+    return from;
+}
+static void test_hurry(void) {
+    int h;
+    for (unsigned gap = 4; gap <= 6; gap += 2) {
+        outrun(3.0f, gap, 1, &h); /* on foot, 180 units a second */
+        CHECK(h == 0);
+        CHECK(outrun(3.0f, gap, 1, &h) == outrun(3.0f, gap, 0, &h));
+        for (float v = 1.0f; v <= 30.0f; v += 0.5f) CHECK(outrun(v, gap, 1, &h) * outrun(v, gap, 1, &h) <= 0.4f * 2350.0f * 2350.0f);
+    }
+    CHECK(outrun(16.0f, 4u, 0, &h) > 0.633f * 2350.0f); /* and without it, it does get away */
+}
+
 int main(void) {
+    test_hurry();
     sun_step_test();
     receiver_test();
     viewproj_test();
