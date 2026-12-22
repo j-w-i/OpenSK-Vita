@@ -19,6 +19,7 @@
 #include <osk/skin.h>
 #include <osk/textail.h>
 #include <osk/world.h>
+#include "asset/fx_trim.h"
 #include "asset/mesh_runs.h"
 #include "gfx/gfx_meshlod.h"
 
@@ -123,6 +124,7 @@ typedef struct ResSlot {
     u32 io_skin_mw_count;
     void *io_skin_vb;  /* IO-thread malloc'd cached bind-pose VB copy for CPU skinning (claimed by mesh_create) */
     u32 io_skin_vb_bytes;
+    OskFxTrim *io_fx;     /* what is needed to leave out the transparent parts of haze (claimed by mesh_create) */
     OskMeshRuns *io_runs; /* index lists cut into runs that a draw can leave out (claimed by mesh_create) */
     u32 io_ls_verts;   /* IO-thread lod_snow_patch vertex count (flushed to R.stats on main thread) */
     u16 io_at_mats;    /* IO-thread at_solid_patch material count */
@@ -975,6 +977,8 @@ static void slot_free_io(ResSlot *s) {
     if (s->io_skin_vb) { free(s->io_skin_vb); s->io_skin_vb = NULL; }
     free(s->io_runs);
     s->io_runs = NULL;
+    free(s->io_fx);
+    s->io_fx = NULL;
     s->io_btr_count = 0;
     s->io_skin_mw_count = 0;
     s->io_skin_vb_bytes = 0;
@@ -995,7 +999,7 @@ static void create_with_deps(u32 idx) {
     u32 gpu;
     if (s->type == OSK_RES_MESH) {
         build_mesh_textures(s->meta);
-        if (s->io_btr_cells || s->io_skin_mw || s->io_skin_vb || s->io_runs) {
+        if (s->io_btr_cells || s->io_skin_mw || s->io_skin_vb || s->io_runs || s->io_fx) {
             R.cur_io_hint.btr_cells = s->io_btr_cells;
             R.cur_io_hint.btr_cell_count = s->io_btr_count;
             R.cur_io_hint.skin_mw = s->io_skin_mw;
@@ -1003,6 +1007,7 @@ static void create_with_deps(u32 idx) {
             R.cur_io_hint.skin_vb_ptr = &s->io_skin_vb;
             R.cur_io_hint.skin_vb_bytes = s->io_skin_vb_bytes;
             R.cur_io_hint.runs_ptr = &s->io_runs;
+            R.cur_io_hint.fx_ptr = &s->io_fx;
             R.has_io_hint = 1;
         }
         gpu = R.gpu->mesh_create(R.gpu->user, s->cookie, R.mat_scratch);
@@ -1012,6 +1017,8 @@ static void create_with_deps(u32 idx) {
         if (s->io_skin_vb) { free(s->io_skin_vb); s->io_skin_vb = NULL; s->io_skin_vb_bytes = 0; }
         free(s->io_runs);
         s->io_runs = NULL;
+        free(s->io_fx);
+        s->io_fx = NULL;
     } else {
         OskGpuTexture lt[4][5];
         build_terrain_textures(s->meta, lt);
@@ -2038,6 +2045,7 @@ static void res_io_hook_mesh(void *user, void *cached_data, u32 size) {
             }
 #endif
             if (!is_ground_block(h, (const OskMaterial *)(pl + h->material_offset))) s->io_runs = osk_mesh_runs_build(pl, size);
+            s->io_fx = osk_fx_trim_build(pl, size);
         }
     }
     s->io_occ_done = 1;
@@ -2794,6 +2802,7 @@ static int issue(u32 idx, u32 *evictions_left) {
     s->io_skin_vb = NULL;
     s->io_skin_vb_bytes = 0;
     s->io_runs = NULL;
+    s->io_fx = NULL;
     s->io_ls_verts = 0;
     s->io_at_mats = 0;
     s->io_ls_patched = s->io_ls_stale = s->io_at_stale = s->io_patched = 0;

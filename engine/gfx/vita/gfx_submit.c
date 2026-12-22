@@ -15,6 +15,7 @@
 #include "gfx/gfx_governor.h"
 #include "gfx/gfx_lightset.h"
 #include "gfx/gfx_meshlod.h"
+#include "asset/fx_trim.h"
 #include "asset/mesh_runs.h"
 #include "gfx/gfx_sort.h"
 #include "shaders/shader_abi.h"
@@ -293,7 +294,7 @@ void osk_gfx_set_cpu_skin(int on) { g_gfx.cpu_skin = (on != 0 && g_gfx.cskin_bas
 void osk_gfx_set_fast_frag(int on) { g_gfx.fast_frag = on != 0 ? 1u : 0u; }
 void osk_gfx_set_pl1_spec(int on) { g_gfx.pl1_spec = on != 0 ? 1u : 0u; }
 void osk_gfx_set_foliage_nosoft(int on) { g_gfx.foliage_nosoft = on != 0 ? 1u : 0u; }
-void osk_gfx_set_mesh_runs(int on) { g_gfx.mesh_runs = on ? 7u : 0u; }
+void osk_gfx_set_mesh_runs(int on) { g_gfx.mesh_runs = on ? 15u : 0u; }
 void osk_gfx_set_inst_merge(int on) {
     g_gfx.inst_merge = on != 0 ? 1u : 0u;
     g_gfx.inst_max_tris = g_gfx.inst_merge ? 2048u : GFX_INST_DEFAULT_TRIS;
@@ -1494,6 +1495,26 @@ static inline int fp_item(const OskDrawItem *it);
 /* What the runs' boxes hold for: a mesh that stands still in its own place, drawn with the world's camera. */
 static inline int run_item(const OskDrawItem *it, const GfxSubDraw *d) {
     return d && !it->bones && !it->particles && !d->vb2 && it->pass != OSK_PASS_SKY && !fp_item(it);
+}
+
+/* Haze (asset/fx_trim.h): the triangles with any opacity from here, in the frame's ring; NULL = drawn as it is. */
+static const u16 *fx_seen(const OskDrawItem *it, const GfxMeshObj *m, const OskFrameView *view, u32 lod, u32 *n) {
+    if (!m->fx || lod || !(g_gfx.mesh_runs & 8u) || it->bones || it->particles || fp_item(it)) return NULL;
+    const OskFxTrimList *l = osk_fx_trim_list(m->fx, it->submesh);
+    if (!l) return NULL;
+    f32 eye[3] = {view->cam_pos[0], view->cam_pos[1], view->cam_pos[2]};
+    if (it->world) { /* into the mesh's own space (refs are uniformly scaled) */
+        const f32 *w = it->world, s2 = w[0] * w[0] + w[4] * w[4] + w[8] * w[8];
+        if (!(s2 > 1e-8f)) return NULL;
+        const f32 d[3] = {eye[0] - w[3], eye[1] - w[7], eye[2] - w[11]};
+        for (int a = 0; a < 3; a++) eye[a] = (w[a] * d[0] + w[4 + a] * d[1] + w[8 + a] * d[2]) / s2;
+    }
+    const u32 bytes = l->indices * (u32)sizeof(u16);
+    if (OSK_ALIGN_UP(g_gfx.ring_used, 16u) + bytes + GFX_INST_RING_RESERVE > g_gfx.ring_seg_size) return NULL;
+    u16 *out = (u16 *)gfx_frame_alloc(bytes, 16);
+    if (!out) return NULL;
+    *n = osk_fx_trim(m->fx, l, eye, out);
+    return out;
 }
 
 #define CUT_MIN_TRIS 256u /* fewer aren't worth a draw of its own: it stays with its neighbours (merged, instanced) */
@@ -3846,7 +3867,10 @@ void osk_gfx_submit(const OskFrameView *view, OskDrawList *list) {
                     cut = next_cut;
                     if (cut > 0) memcpy(s_draw_span, next_span, (u32)cut * sizeof next_span[0]);
                 } else cut = cut_runs(it, m, d, s_pi[ii].lod, s_pi[ii].inside, s_draw_span);
-                if (g_gfx.inst_merge && at_phase == 0 && !at_split && !dbg && k + 1 < seg[si].b && frame_ub && d->mat_ub &&
+                u32 fx_n = 0;
+                const u16 *fx_ib = m->fx && cut < 0 ? fx_seen(it, m, view, s_pi[ii].lod, &fx_n) : NULL;
+                if (fx_ib && fx_n + 48u > d->index_count) fx_ib = NULL; /* all of it, or nearly: as before */
+                if (g_gfx.inst_merge && !fx_ib && at_phase == 0 && !at_split && !dbg && k + 1 < seg[si].b && frame_ub && d->mat_ub &&
                     !d->vb2 && (mrg_skin || !it->bones) && !it->lod_cell_mask && !it->particles && !s_pi[ii].cut_item && cut < 0) {
                     u32 stride = osk_vertex_stride(m->layout);
                     if (stride) {
@@ -4006,6 +4030,15 @@ void osk_gfx_submit(const OskFrameView *view, OskDrawList *list) {
                     continue;
                 }
                 s_draw_spans = cut > 0 ? (u32)cut : 0u;
+                GfxSubDraw fx_d;
+                if (fx_ib) {
+                    g_gfx_extra_building.fx_tris_skipped += (d->index_count - fx_n) / 3u;
+                    if (!fx_n) continue;
+                    fx_d = *d;
+                    fx_d.ib = fx_ib;
+                    fx_d.index_count = fx_n;
+                    d = &fx_d;
+                }
                 if (dbg) {
                     if (gfx_program(prog)->dbg_skip & dbg) { g_gfx_extra_building.dbg_skipped++; s_draw_spans = 0; continue; }
                     prog = gfx_dbg_program(prog);

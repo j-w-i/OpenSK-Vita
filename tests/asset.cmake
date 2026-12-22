@@ -3,6 +3,7 @@ osk_add_test(test_asset_pak_stream asset_pak_stream_test.cpp LIBS osk_asset)
 osk_add_test(test_asset_resource asset_resource_test.cpp LIBS osk_asset)
 osk_add_test(test_asset_lowk asset_lowk_test.cpp LIBS osk_asset)
 osk_add_test(test_asset_mesh_runs mesh_runs_test.cpp LIBS osk_asset)
+osk_add_test(test_asset_fx_trim fx_trim_test.cpp LIBS osk_asset)
 # T-ALPHA: atsolid.osk sidecar -> OSK_MAT_AT_SOLID hint
 osk_add_test(test_asset_atsolid asset_atsolid_test.cpp LIBS osk_asset)
 # T-S1: texture mip-tail sidecar builder (oskc) + residency runtime + draw gate

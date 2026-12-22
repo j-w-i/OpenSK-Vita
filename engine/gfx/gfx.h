@@ -456,7 +456,7 @@ void osk_gfx_set_pl1_spec(int on);
 void osk_gfx_set_foliage_nosoft(int on);
 void osk_gfx_set_inst_merge(int on);
 /* asset/mesh_runs.h: 0 = large meshes are drawn whole when any of them is in the view (mesh_runs.txt: 1 cut at the edge of the
- * view + 2 in the tiles of the sun map + 4 instanced groups taken apart for it; default 7). */
+ * view + 2 in the tiles of the sun map + 4 instanced groups taken apart for it + 8 the fully transparent parts of haze left out, asset/fx_trim.h; default 15). */
 void osk_gfx_set_mesh_runs(int on);
 void osk_gfx_set_spec_dist(f32 dist);
 /* T-LIGHTSETS (gfx/gfx_lightset.h): 0 = ignore OskFrameView.light_sets and bind the frame-wide point lights (gpu_matrix). */

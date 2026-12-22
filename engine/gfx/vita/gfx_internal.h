@@ -353,6 +353,7 @@ typedef struct GfxExtraStats {
     u8 par_prep;             /* T-CPU60: this frame's prep path (0 serial, 1 parallel, 2 parallel + check) */
     u32 par_mismatch;        /* T-CPU60: cumulative parallel-vs-serial check mismatches (gfx_par_prep.txt 2) */
     u32 lod_range_draws, lod_range_tris_skipped; /* v1.9: actual ranges and covered triangles omitted */
+    u32 fx_tris_skipped; /* asset/fx_trim.h */
     u32 run_draws, run_out_draws, run_tris_skipped; /* asset/mesh_runs.h: draw calls added / dropped, triangles outside the view */
     u32 lod_cut_draws;       /* T-LODHOLE: draws with a cell-cut program twin */
     u32 particle_draws, particles_drawn, particle_ring_fail; /* T-PARTICLES */
@@ -481,6 +482,7 @@ typedef struct GfxMeshObj {
     f32 bmin[3], bmax[3];    /* object-space box (a distant LOD block's LOD distance) */
     const u8 *vb_base;       /* vertex 0 */
     u32 vertex_count;
+    struct OskFxTrim *fx;     /* asset/fx_trim.h: haze whose transparent parts are left out (malloc), NULL = none */
     struct OskMeshRuns *runs; /* asset/mesh_runs.h: large index lists in runs with their boxes (malloc), NULL = none */
     void *cpu_skin_vb;       /* T-NEON: cached MAIN-RAM bind-pose vertex copy for OSK_VF_SKINNED (0 B CDRAM) */
     u32 cpu_skin_vb_bytes;
