@@ -359,7 +359,7 @@ static f32 diag_toggle_f32(const char *file, const char *env, f32 def_on, int *f
 /* T-NEON: runtime toggle read from ux0:data/opensk/<file> and env var OSK_<NAME> (same contract as
  * engine/app/app.c's actor_detail_px.txt / OSK_ACTOR_DETAIL_PX); `def` applies when neither is set, and "0"
  * in the file or env turns a default-ON toggle off. */
-static u8 diag_toggle(const char *file, const char *env, u8 def, int *from_file, int *from_env) {
+static u8 diag_value(const char *file, const char *env, u8 def, int *from_file, int *from_env) {
     char path[96], buf[32] = {0};
     int fp = 0, fe = 0;
     u32 v = def;
@@ -382,7 +382,10 @@ static u8 diag_toggle(const char *file, const char *env, u8 def, int *from_file,
     }
     if (from_file) *from_file = fp;
     if (from_env) *from_env = fe;
-    return v != 0 ? 1u : 0u;
+    return (u8)(v < 255u ? v : 255u);
+}
+static u8 diag_toggle(const char *file, const char *env, u8 def, int *from_file, int *from_env) {
+    return diag_value(file, env, def, from_file, from_env) != 0;
 }
 
 #define CHECK(call, what) do { int _e = (call); if (_e < 0) { GFX_LOGE("%s: 0x%08X", what, _e); return OSK_ERR_GPU; } } while (0)
@@ -744,7 +747,7 @@ OskResult osk_gfx_init(const OskGfxConfig *cfg) {
         }
         /* T-M2: static instancing for the run, max triangles per instance ("0" = off; default GFX_INST_DEFAULT_TRIS) */
         g_gfx.inst_merge = diag_toggle("inst_merge.txt", "OSK_INST_MERGE", 1, NULL, NULL);
-        g_gfx.mesh_runs = diag_toggle("mesh_runs.txt", "OSK_MESH_RUNS", 7, NULL, NULL);
+        g_gfx.mesh_runs = diag_value("mesh_runs.txt", "OSK_MESH_RUNS", 7, NULL, NULL);
         g_gfx.inst_max_tris = g_gfx.inst_merge ? 2048u : GFX_INST_DEFAULT_TRIS;
         {
             SceUID fd = sceIoOpen("ux0:data/opensk/gfx_inst.txt", SCE_O_RDONLY, 0);
