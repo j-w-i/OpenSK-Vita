@@ -343,7 +343,25 @@ static void remembers(void) {
     G.remember_next = 0, G.ok = 0, G.loc.world = 0;
 }
 
+/* Somebody in the way turns a walker aside, not back, however hard he is pushed. */
+static void asides(void) {
+    for (int k = 0; k < 360; k += 5) {
+        const f32 h = (f32)k * 0.0174533f, u[2] = {sinf(h), cosf(h)};
+        for (int j = 0; j < 360; j += 10) {
+            const f32 g = (f32)j * 0.0174533f, push = 3.f;
+            f32 x = u[0], y = u[1];
+            step_aside(&x, &y, sinf(g) * push, cosf(g) * push);
+            CHECK(x * u[0] + y * u[1] > 0.99f);              /* on he goes */
+            CHECK(fabsf(x * u[1] - y * u[0]) < 1.01f);       /* 45 degrees at most */
+        }
+        f32 x = u[0], y = u[1];
+        step_aside(&x, &y, -u[0], -u[1]);
+        CHECK(x * u[1] - y * u[0] > 0.4f); /* straight ahead: past them on the right */
+    }
+}
+
 int main(void) {
+    asides();
     separates();
     remembers();
     table();

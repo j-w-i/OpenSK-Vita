@@ -4439,6 +4439,18 @@ static int bleed_behave_(Actor *a, AnimSet *S, f32 dt) {
 }
 
 static int scene_face(const Actor *a, f32 *dh);
+/* Round somebody ahead: the way (ux, uy; unit) gives to the side by what pushes against it, never back. Taken whole, the push of
+ * two people on Helgen's tower stairs was stronger than the way: Ralof turned round, went off, and came back, for five seconds.
+ * Straight ahead there is no side to it: he passes them on his right. */
+static void step_aside(f32 *ux, f32 *uy, f32 ax, f32 ay) {
+    const f32 along = ax * *ux + ay * *uy, px = ax - along * *ux, py = ay - along * *uy;
+    f32 side = px * *uy - py * *ux; /* + = to his right */
+    const f32 least = along < 0.f ? 0.5f * fminf(-along, 1.f) : 0.f;
+    if (fabsf(side) < least) side = side < -0.1f * least ? -least : least;
+    side = side > 1.f ? 1.f : side < -1.f ? -1.f : side;
+    const f32 x = *ux + *uy * side, y = *uy - *ux * side;
+    *ux = x, *uy = y;
+}
 static void behave(Actor *a, const f32 player[3], const OskCollisionWorld *col, f32 dt) {
     if (a->beheaded && !a->sever_tried && a->model_valid && G.rag_data) sever_begin(a); /* the axe has fallen */
     if (a->combat_dead) a->bl_on = 0, a->bl_st = BS_NONE, a->bl_w = 0.f; /* issue #4 */
@@ -4884,7 +4896,7 @@ static void behave(Actor *a, const f32 player[3], const OskCollisionWorld *col, 
                 a->timer = 2.f;
                 break;
             }
-            if (ax != 0.f || ay != 0.f) { dx = dx / (d + 1e-3f) + ax * 0.8f; dy = dy / (d + 1e-3f) + ay * 0.8f; }
+            if (ax != 0.f || ay != 0.f) { dx /= d + 1e-3f, dy /= d + 1e-3f; step_aside(&dx, &dy, ax * 0.8f, ay * 0.8f); }
         }
         f32 dh = wrap_pi(atan2f(dx, dy) - a->heading);
         if (fabsf(dh) > 1.0f && a->walk_w < 0.2f && (S->have[CLIP_TURN_L] || S->have[CLIP_TURN_R])) {
