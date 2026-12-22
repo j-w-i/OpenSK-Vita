@@ -1490,11 +1490,20 @@ static inline int run_item(const OskDrawItem *it, const GfxSubDraw *d) {
     return d && !it->bones && !it->particles && !d->vb2 && it->pass != OSK_PASS_SKY && !fp_item(it);
 }
 
-/* The runs a draw can be cut into (NULL = one piece). */
-static inline const OskMeshRun *cut_runs(const OskDrawItem *it, const GfxMeshObj *m, const GfxSubDraw *d, u32 lod, int inside, u32 *n) {
-    if (inside || !m->runs || !run_item(it, d) || (it->lod && it->lod_cell_mask)) return NULL;
-    const OskMeshRun *run = sub_runs(m, it->submesh, lod, n);
-    return run && *n > 1u ? run : NULL;
+#define CUT_MIN_TRIS 256u /* fewer aren't worth a draw of its own: it stays with its neighbours (merged, instanced) */
+/* The spans to draw of a piece that is cut at the edge of the view, 0 = nothing of it, -1 = draw it whole. */
+static int cut_runs(const OskDrawItem *it, const GfxMeshObj *m, const GfxSubDraw *d, u32 lod, int inside, OskRunSpan *span) {
+    u32 n;
+    if (inside || !m->runs || !run_item(it, d) || (it->lod && it->lod_cell_mask)) return -1;
+    const OskMeshRun *run = sub_runs(m, it->submesh, lod, &n);
+    if (!run || n < 2u) return -1;
+    const u32 index_count = lod ? m->lod_ranges[(lod - 1u) * m->sub_count + it->submesh].index_count : d->index_count;
+    OskRunView v;
+    osk_run_view(&v, &s_sides, it->world, m->pos_scale, m->pos_bias);
+    const u32 ns = osk_mesh_runs_visible(&v, run, n, index_count, span, DRAW_SPANS_MAX);
+    u32 kept = 0;
+    for (u32 i = 0; i < ns; i++) kept += span[i].count;
+    return index_count - kept >= CUT_MIN_TRIS * 3u || !ns ? (int)ns : -1;
 }
 
 /* T-V3 per-draw block of a draw (terrain's model_bias is its dequantisation bias, terrain_create): T-V3b or T-V3 builder */
@@ -2327,12 +2336,18 @@ static int item_outside(const PrepCtx *c, u32 i, PrepWorldCache *wc) {
     if (!wc->have_in) { /* most things lie inside the view as a whole: one test for all of their pieces */
         f32 ctr[3];
         const f32 r = m->sphere[3] > 0.f ? osk_draw_world_sphere(it->world, m->sphere, ctr) : 0.f;
-        wc->inside = r > 0.f && osk_run_sphere_inside(&s_sides, ctr, r);
+        wc->inside = r > 0.f && osk_run_sphere(&s_sides, ctr, r) == 1;
         wc->have_in = 1;
     }
-    if (wc->inside) {
-        s_pi[i].inside = 1;
-        return 0;
+    int in = wc->inside;
+    if (!in && d->sphere[3] > 0.f) { /* the sphere around this piece settles most of the rest */
+        f32 ctr[3];
+        const f32 r = osk_draw_world_sphere(it->world, d->sphere, ctr);
+        in = osk_run_sphere(&s_sides, ctr, r);
+    }
+    if (in) {
+        s_pi[i].inside = in > 0;
+        return in < 0;
     }
     for (u32 lv = 0; lv < m->runs->levels; lv++) {
         u32 n;
@@ -3812,10 +3827,10 @@ void osk_gfx_submit(const OskFrameView *view, OskDrawList *list) {
                 }
                 /* T-NEON2 (Plan #6): merge adjacent identical-state submeshes of the same ref (static or GPU-skinned). */
                 const int mrg_skin = is_skinned_item(it, m);
-                u32 run_n = 0; /* a large list: drawn by itself, without what is outside the view */
-                const OskMeshRun *run = cut_runs(it, m, d, s_pi[ii].lod, s_pi[ii].inside, &run_n);
+                /* cut at the edge of the view: drawn by itself */
+                const int cut = cut_runs(it, m, d, s_pi[ii].lod, s_pi[ii].inside, s_draw_span);
                 if (g_gfx.inst_merge && at_phase == 0 && !at_split && !dbg && k + 1 < seg[si].b && frame_ub && d->mat_ub &&
-                    !d->vb2 && (mrg_skin || !it->bones) && !it->lod_cell_mask && !it->particles && !s_pi[ii].cut_item && !run) {
+                    !d->vb2 && (mrg_skin || !it->bones) && !it->lod_cell_mask && !it->particles && !s_pi[ii].cut_item && cut < 0) {
                     u32 stride = osk_vertex_stride(m->layout);
                     if (stride) {
                         enum { MRG_MAX = 16, MRG_IC_MAX = 16384 };
@@ -3843,8 +3858,9 @@ void osk_gfx_submit(const OskFrameView *view, OskDrawList *list) {
                             }
                             const u16 *ibj = dj->ib;
                             u32 icj = dj->index_count;
-                            u32 lj = s_pi[ij].lod, nj;
-                            if (!mrg_skin && cut_runs(itj, m, dj, lj, s_pi[ij].inside, &nj)) break;
+                            u32 lj = s_pi[ij].lod;
+                            OskRunSpan sj[DRAW_SPANS_MAX];
+                            if (!mrg_skin && cut_runs(itj, m, dj, lj, s_pi[ij].inside, sj) >= 0) break;
                             if (lj) {
                                 const OskMeshLodRange *rg = &(lodcpu ? m->lod_ranges : m->lod_ranges_gpu)[(lj - 1) * m->sub_count + itj->submesh];
                                 if (!rg->index_count) break;
@@ -3966,15 +3982,11 @@ void osk_gfx_submit(const OskFrameView *view, OskDrawList *list) {
                     }
                 }
                 if (!frame_ub || !d->mat_ub) continue;
-                if (run) {
-                    OskRunView rv;
-                    osk_run_view(&rv, &s_sides, it->world, m->pos_scale, m->pos_bias);
-                    s_draw_spans = osk_mesh_runs_visible(&rv, run, run_n, d->index_count, s_draw_span, DRAW_SPANS_MAX);
-                    if (!s_draw_spans) {
-                        g_gfx_extra_building.run_tris_skipped += d->index_count / 3;
-                        continue;
-                    }
+                if (!cut) {
+                    g_gfx_extra_building.run_tris_skipped += d->index_count / 3;
+                    continue;
                 }
+                s_draw_spans = cut > 0 ? (u32)cut : 0u;
                 if (dbg) {
                     if (gfx_program(prog)->dbg_skip & dbg) { g_gfx_extra_building.dbg_skipped++; s_draw_spans = 0; continue; }
                     prog = gfx_dbg_program(prog);

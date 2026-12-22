@@ -186,12 +186,16 @@ void osk_run_sides(OskRunView *v, const f32 m[16]) {
     }
 }
 
-int osk_run_sphere_inside(const OskRunView *v, const f32 c[3], f32 r) {
+int osk_run_sphere(const OskRunView *v, const f32 c[3], f32 r) {
+    int in = 1;
     for (int k = 0; k < 4; k++) {
         const f32 d = v->x[k] * c[0] + v->y[k] * c[1] + v->z[k] * c[2] + v->w[k];
-        if (!(d > 0.f) || d * d < r * r * (v->x[k] * v->x[k] + v->y[k] * v->y[k] + v->z[k] * v->z[k])) return 0;
+        if (d * d >= r * r * (v->x[k] * v->x[k] + v->y[k] * v->y[k] + v->z[k] * v->z[k])) {
+            if (d < -1.f) return -1; /* a unit to spare for rounding */
+            in &= d > 0.f;
+        } else in = 0;
     }
-    return 1;
+    return in;
 }
 
 #if defined(__ARM_NEON)

@@ -159,6 +159,31 @@ int main() {
         }
     }
     CHECK(skipped > asked / 4); // it does leave things out
+    { // a sphere: inside, beyond or neither, against points on it
+        const f32 cam[3] = {0, 0, 0};
+        f32 vp[16];
+        perspective(vp, cam, 0.4f, 0.1f);
+        OskRunView sides;
+        osk_run_sides(&sides, vp);
+        u32 seen[3] = {0, 0, 0};
+        for (int i = 0; i < 4000; i++) {
+            auto rnd = [](f32 lo, f32 hi) { return lo + (hi - lo) * (f32)(rng() % 10001) / 10000.f; };
+            const f32 c[3] = {rnd(-2000, 2000), rnd(-2000, 2000), rnd(-2000, 2000)}, rad = rnd(1, i % 2 ? 600 : 90);
+            const int in = osk_run_sphere(&sides, c, rad);
+            seen[in + 1]++;
+            for (int k = 0; k < 40; k++) {
+                f32 d[3] = {rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)};
+                const f32 l = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                if (l < 0.1f) continue;
+                f32 cl[4];
+                for (int a = 0; a < 4; a++)
+                    cl[a] = vp[a * 4] * (c[0] + d[0] / l * rad) + vp[a * 4 + 1] * (c[1] + d[1] / l * rad) + vp[a * 4 + 2] * (c[2] + d[2] / l * rad) + vp[a * 4 + 3];
+                const bool vis = std::fabs(cl[0]) <= cl[3] && std::fabs(cl[1]) <= cl[3];
+                CHECK(!(in < 0 && vis) && !(in > 0 && std::fabs(cl[0]) > cl[3] + 0.5f) && !(in > 0 && std::fabs(cl[1]) > cl[3] + 0.5f));
+            }
+        }
+        CHECK(seen[0] > 100 && seen[1] > 100 && seen[2] > 100);
+    }
     { // a part of a sun map: whatever has a corner in it, or reaches across it, is there
         const f32 half = 500.f, lm[12] = {0.8f / half, 0.6f / half, 0, 0.1f, -0.36f / half, 0.48f / half, 0.8f / half, -0.05f, 0, 0, 0, 0};
         const u32 n = sm[0].index_count, nr = first[1] - first[0];

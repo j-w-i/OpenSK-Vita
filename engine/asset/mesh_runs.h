@@ -46,8 +46,8 @@ typedef struct OskRunView {
  * identity). */
 void osk_run_sides(OskRunView *sides, const f32 view_proj[16]);
 void osk_run_view(OskRunView *v, const OskRunView *sides, const f32 *world, const f32 pos_scale[3], const f32 pos_bias[3]);
-/* 1 = a sphere in the world lies inside all four sides: nothing of it needs a test. */
-int osk_run_sphere_inside(const OskRunView *sides, const f32 c[3], f32 r);
+/* A sphere in the world: 1 = inside all four sides, -1 = beyond one of them, 0 = its parts need a look. */
+int osk_run_sphere(const OskRunView *sides, const f32 c[3], f32 r);
 /* The same for a part of a sun shadow map: m = row-major 3x4 whose first two rows put a place of the mesh at -1..1 across the
  * map, rect = the part's x0, x1, y0, y1 there, half = units from the map's middle to its edge. */
 void osk_run_view_rect(OskRunView *v, const f32 m[12], const f32 rect[4], f32 half, const f32 pos_scale[3], const f32 pos_bias[3]);
