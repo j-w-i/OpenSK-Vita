@@ -482,6 +482,7 @@ typedef struct GfxMeshObj {
     f32 bmin[3], bmax[3];    /* object-space box (a distant LOD block's LOD distance) */
     const u8 *vb_base;       /* vertex 0 */
     u32 vertex_count;
+    struct OskSkinView *skv;  /* asset/skin_view.h: spheres around a body's pieces (malloc), NULL = none */
     struct OskFxTrim *fx;     /* asset/fx_trim.h: haze whose transparent parts are left out (malloc), NULL = none */
     struct OskMeshRuns *runs; /* asset/mesh_runs.h: large index lists in runs with their boxes (malloc), NULL = none */
     void *cpu_skin_vb;       /* T-NEON: cached MAIN-RAM bind-pose vertex copy for OSK_VF_SKINNED (0 B CDRAM) */

@@ -17,6 +17,7 @@
 #include "gfx/gfx_meshlod.h"
 #include "asset/fx_trim.h"
 #include "asset/mesh_runs.h"
+#include "asset/skin_view.h"
 #include "gfx/gfx_sort.h"
 #include "shaders/shader_abi.h"
 
@@ -2890,6 +2891,10 @@ static int prep_b_item(const PrepCtx *c, u32 i, int lazy) {
         return 1;
     }
     s_pi[i].scale = 255;
+    /* a boot, a glove, a shield beyond the edge of the picture (at full detail: the levels move triangles between pieces) */
+    if (!s_pi[i].lod && s_pi[i].mesh_of && s_pi[i].mesh_of->skv && (g_gfx.mesh_runs & 1u) && !g_gfx.in_localmap &&
+        is_skinned_item(it, s_pi[i].mesh_of) && !fp_item(it) && it->pass != OSK_PASS_SKY &&
+        osk_skin_view_outside(s_pi[i].mesh_of->skv, it->submesh, &s_sides, it->world, it->bones)) s_pi[i].out = 1;
     if (s_pi[i].out) {
         s_pi[i].pf |= PF_DROP;
         return 1;

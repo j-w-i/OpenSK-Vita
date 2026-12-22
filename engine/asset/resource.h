@@ -274,6 +274,7 @@ typedef struct OskResMeshIoHint {
     u32 skin_mw_count;
     void **skin_vb_ptr;      /* malloc'd bind-pose VB copy from cached IO buffer; renderer claims by nulling *skin_vb_ptr */
     u32 skin_vb_bytes;
+    struct OskSkinView **skv_ptr;  /* asset/skin_view.h: a body's pieces against the view (NULL = none); claimed the same way */
     struct OskFxTrim **fx_ptr;     /* asset/fx_trim.h: haze that is partly transparent (NULL = none); claimed the same way */
     struct OskMeshRuns **runs_ptr; /* asset/mesh_runs.h: the mesh's index lists cut into runs (NULL = none); claimed like skin_vb_ptr */
 } OskResMeshIoHint;

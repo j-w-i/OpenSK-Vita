@@ -1029,6 +1029,10 @@ static OskGpuMesh api_mesh_create(void *user, void *cookie, const OskMaterialTex
         }
     }
     const OskResMeshIoHint *io_hint = osk_res_mesh_io_hint();
+    if (io_hint && io_hint->skv_ptr) {
+        m->skv = *io_hint->skv_ptr;
+        *io_hint->skv_ptr = NULL;
+    }
     if (io_hint && io_hint->fx_ptr) {
         m->fx = *io_hint->fx_ptr;
         *io_hint->fx_ptr = NULL;
@@ -1357,6 +1361,7 @@ static void api_mesh_destroy(void *user, OskGpuMesh mesh) { osk_gfx_rt_sync();
     if (m->subs_node != GFX_NONE) gfx_range_free(&s_cpu_range, m->subs_node); /* CPU-only */
     free(m->runs);
     free(m->fx);
+    free(m->skv);
     if (m->cpu_skin_vb) {
         free(m->cpu_skin_vb);
         g_gfx.cskin_bind_bytes -= m->cpu_skin_vb_bytes;
