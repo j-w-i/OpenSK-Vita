@@ -1,6 +1,8 @@
 /* Where the player has been, for the local map's fog of war: a bit for every 256 units of every cell. */
 #include "ui/ui_internal.h"
 
+#include "core/log.h"
+
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,7 +31,11 @@ static int grow(u32 n) {
     if (n <= s_cap) return 1;
     const u32 cap = n + 64u;
     FogCell *p = n > MAX_CELLS ? NULL : realloc(s_cell, cap * sizeof *p);
-    if (!p) return 0;
+    if (!p) {
+        static int told;
+        if (!told++) OSK_LOGW("map: no room for more explored places (%u)", s_n);
+        return 0;
+    }
     s_cell = p;
     s_cap = cap;
     return 1;

@@ -223,7 +223,7 @@ typedef struct OskItemExtra { /* clear it first */
     u8 soul;
     char name[44];
 } OskItemExtra;          /* 80 B */
-#define OSK_XD_MAX 1023  /* items with extra data at a time, everywhere */
+#define OSK_XD_MAX 4095  /* items with extra data at a time, everywhere */
 
 typedef struct OskInventory {
     OskInvStack *s;

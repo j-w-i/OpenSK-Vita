@@ -255,6 +255,8 @@ u32 osk_crime_loot_chest(OskCrimeSys *c, OskHold hold, int is_evidence_chest,
                          OskConfiscatedItem *out_items, u32 max_items);
 u32 osk_crime_chest_count(const OskCrimeSys *c, OskHold hold, int is_evidence_chest);
 /* Confiscates stolen items from an inventory slice into the Hold's Evidence Chest (e.g. when paying a fine). */
+/* One stack into the module's own lists, for data without real chests (the app puts the things into those). 0 = no room. */
+int osk_crime_confiscate(OskCrimeSys *c, OskHold hold, const OskConfiscatedItem *it);
 u32 osk_crime_confiscate_stolen_to_evidence(OskCrimeSys *c, OskHold hold, const OskConfiscatedItem *items, u32 count);
 OskJailPhase osk_crime_jail_phase(const OskCrimeSys *c, OskHold *out_hold);
 /* After osk_crime_save_apply: 1 = the save was made in a jail cell (its hold in `out_hold`). The phase stays NONE until the
@@ -278,6 +280,8 @@ int osk_crime_pay_bribe(OskCrimeSys *c, OskHold hold, u32 player_gold, f32 speec
 
 /* ---- Lifecycle & Reporting ---- */
 void osk_crime_init(OskCrimeSys *c);
+/* A new or loaded game: nobody has done anything yet; the settings and the holds' laws read from the data stay. */
+void osk_crime_reset(OskCrimeSys *c);
 
 /* Reports a crime in `hold`:
  *   - For OSK_CRIME_THEFT: `amount` is the stolen item's gold value -> bounty = max(1, amount / 2).

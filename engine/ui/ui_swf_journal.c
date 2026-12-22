@@ -14,7 +14,7 @@
 #define J "QuestJournalFader.Menu_mc"
 #define QUESTS J ".QuestsFader.Page_mc"
 #define SAVES J ".SystemFader.Page_mc.SaveLoadPanel"
-#define MAX_Q 160
+#define MAX_Q 768
 #define MAX_T 48
 
 static struct {

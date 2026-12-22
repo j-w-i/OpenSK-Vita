@@ -3726,24 +3726,51 @@ static int app_crime_report_witnessed(OskHold hold, OskCrimeKind kind, u32 amoun
 }
 
 static void app_crime_calm_guards(void);
-static void app_crime_confiscate_stolen(OskHold hold) {
+/* The hold's chest for what is taken from a prisoner: FACT STOL (stolen goods) or PLCN (the rest). NULL: no such chest in
+ * the data (tools, unit tests); the crime module's own lists hold the things then. */
+static OskInventory *app_crime_chest(OskHold hold, int stolen, u32 *ref) {
+    const OskCrimeFactCrva *v = osk_crime_hold_crva(&s_crime, hold);
+    OskQuestSys *qs = osk_quest_app_sys();
+    *ref = !v ? 0 : stolen ? v->evidence_chest_ref : v->belongings_chest_ref;
+    const u32 base = *ref && qs ? osk_quest_ref_base(qs, *ref) : 0;
+    return base && osk_items_is_container(base) ? osk_loot_open(*ref, base, OSK_CONT_KIND_CONTAINER) : NULL;
+}
+/* Everything stolen (all = 0) or everything but one lockpick into the hold's chests, as it is: tempering, charge, names. */
+static void app_crime_take(OskHold hold, int all) {
     OskInventory *inv = osk_inv_player();
-    OskConfiscatedItem items[OSK_CRIME_CHEST_CAP];
-    u32 n = 0;
-    for (u32 i = inv->n; i > 0; i--) {
-        if (inv->s[i - 1].flags & OSK_INVF_STOLEN) {
-            if (n < OSK_CRIME_CHEST_CAP) {
-                items[n].form_id = inv->s[i - 1].form;
-                items[n].count = (u32)inv->s[i - 1].count;
-                items[n].value = 0;
-                items[n].stolen = 1;
-                items[n].pad[0] = items[n].pad[1] = items[n].pad[2] = 0;
-                n++;
-            }
-            osk_inv_remove(inv, inv->s[i - 1].form, inv->s[i - 1].count);
+    int pick = all;
+    for (u32 i = inv->n; i-- > 0;) {
+        if (i >= inv->n) continue;
+        const int stolen = (inv->s[i].flags & OSK_INVF_STOLEN) != 0;
+        const u32 form = inv->s[i].form;
+        s32 n = inv->s[i].count;
+        if (!stolen && !all) continue;
+        if (!stolen && pick && form == OSK_LOCKPICK_FORM_ID) {
+            pick = 0;
+            if (!--n) continue;
+        }
+        u32 ref = 0;
+        OskInventory *to = app_crime_chest(hold, stolen, &ref);
+        if (to) {
+            if (osk_inv_transfer(inv, i, n, to, 0) < n) OSK_LOGW("crime: %08x does not fit into chest %08x; the player keeps it", (unsigned)form, (unsigned)ref);
+            osk_loot_touch(ref);
+        } else {
+            OskConfiscatedItem it = {form, (u32)n, 0, (u8)stolen, {0, 0, 0}};
+            if (osk_crime_confiscate(&s_crime, hold, &it)) osk_inv_remove_at(inv, i, n);
         }
     }
-    if (n) osk_crime_confiscate_stolen_to_evidence(&s_crime, hold, items, n);
+}
+/* What the crime module's own lists hold (saves from before the things went into the real chests) into the chests. */
+static void app_crime_chests_fill(void) {
+    for (int h = 0; h < OSK_HOLD_COUNT; h++)
+        for (int stolen = 0; stolen < 2; stolen++) {
+            OskConfiscatedItem it;
+            u32 ref = 0;
+            OskInventory *to = osk_crime_chest_count(&s_crime, (OskHold)h, stolen) ? app_crime_chest((OskHold)h, stolen, &ref) : NULL;
+            while (to && osk_crime_loot_chest(&s_crime, (OskHold)h, stolen, &it, 1))
+                osk_inv_add(to, it.form_id, (s32)(it.count ? it.count : 1u), stolen ? OSK_INVF_STOLEN : 0);
+            if (to) osk_loot_touch(ref);
+        }
 }
 
 static void app_crime_calm_guards(void) {
@@ -3802,6 +3829,10 @@ static void app_jail_serve(void) {
     OskInventory *inv = osk_inv_player();
     for (u32 i = 0; inv && i < ret_n; i++)
         osk_inv_add(inv, ret[i].form_id, (s32)(ret[i].count ? ret[i].count : 1u), 0);
+    u32 ref = 0;
+    OskInventory *own = inv ? app_crime_chest(hold, 0, &ref) : NULL;
+    for (u32 i = own ? own->n : 0; i-- > 0;) osk_inv_transfer(own, i, own->s[i].count, inv, 0);
+    if (own) osk_loot_touch(ref);
     osk_crime_apply_jail_xp_loss(app_skills(), days);
     osk_blessings_advance_game_hours(&s_bless, (f32)(days * 24u));
     if (A.env_ok && days > 0) osk_env_set_time(&A.env, A.env.hour, A.env.day + days);
@@ -3955,7 +3986,7 @@ static int app_crime_pay(OskHold hold, int remove_stolen) {
     int confiscate = 0;
     if (!osk_crime_pay_fine(&s_crime, hold, (u32)(gold > 0 ? gold : 0), &paid, &confiscate)) return 0;
     if (paid > 0) osk_inv_remove(inv, OSK_FORM_GOLD, (s32)paid);
-    if (confiscate && remove_stolen) app_crime_confiscate_stolen(hold);
+    if (confiscate && remove_stolen) app_crime_take(hold, 0);
     app_law_mirror();
     if (qs && cfact) osk_quest_story_pay_fine(qs, 0x14u, s_arrest.guard, cfact, (s32)paid);
     app_crime_calm_guards();
@@ -3968,22 +3999,10 @@ static int app_crime_pay(OskHold hold, int remove_stolen) {
 static void app_crime_jail(OskHold hold) {
     OskQuestSys *qs = osk_quest_app_sys();
     const u32 cfact = osk_crime_hold_faction(hold);
-    OskInventory *inv = osk_inv_player();
-    OskConfiscatedItem items[OSK_CRIME_CHEST_CAP];
-    u32 n = 0;
-    for (u32 i = 0; i < inv->n && n < OSK_CRIME_CHEST_CAP; i++) {
-        items[n].form_id = inv->s[i].form;
-        items[n].count = (u32)inv->s[i].count;
-        items[n].value = 0;
-        items[n].stolen = (u8)((inv->s[i].flags & OSK_INVF_STOLEN) != 0);
-        items[n].pad[0] = items[n].pad[1] = items[n].pad[2] = 0;
-        n++;
-    }
     OskJailInfo jinfo;
     const u32 prev_bounty = s_crime.holds[hold].bounty;
-    if (!osk_crime_enter_jail(&s_crime, hold, items, n, &jinfo)) return;
-    /* osk_crime_enter_jail already moved stolen items into evidence and non-stolen into belongings; remove them from player. */
-    for (u32 i = 0; i < n; i++) osk_inv_remove(inv, items[i].form_id, (s32)items[i].count);
+    if (!osk_crime_enter_jail(&s_crime, hold, NULL, 0, &jinfo)) return;
+    app_crime_take(hold, 1);
     if (qs && cfact) osk_quest_story_jail(qs, s_arrest.guard, cfact, osk_quest_player_location(qs), (s32)prev_bounty);
     app_crime_calm_guards();
     if (!app_jail_go(hold)) app_jail_serve(); /* no cell to be put in: the days just go by */
@@ -9144,8 +9163,9 @@ static u8 s_save_hurry; /* a save waits for the quests still starting (osk_app_s
 static int s_quest_pristine; /* 1 after fresh quest_step(-1) until first play/start -> avoids 441 ms first-New-Game freeze */
 static void items_quest_hook(OskQuestSys *qs);
 void osk_app_new_game(int intro) {
+    world_sys_ensure();
     osk_blessings_init(&s_bless);
-    osk_crime_init(&s_crime);
+    osk_crime_reset(&s_crime);
     s_law_mirror.valid = 0, memset(&s_arrest, 0, sizeof s_arrest);
     osk_mount_init(&s_mount);
     osk_sit_init(&s_sit);
@@ -11026,7 +11046,8 @@ static int items_q_remove_all(void *u, u32 container, u32 transfer_to, int remov
         const s32 moved = to ? osk_inv_transfer(inv, (u32)i, n, to, 0) : 0;
         kept += (u32)(moved > 0 ? moved : 0);
         removed += (u32)(moved > 0 ? moved : 0);
-        if (moved < n && (u32)i < inv->n) removed += (u32)osk_inv_remove(inv, inv->s[i].form, n - (moved > 0 ? moved : 0));
+        if (!to && (u32)i < inv->n) removed += (u32)osk_inv_remove_at(inv, (u32)i, n);
+        else if (to && moved < n) OSK_LOGW("items: %08x does not fit into %08x; the player keeps it", (unsigned)inv->s[i].form, (unsigned)transfer_to);
     }
     if (to) osk_loot_touch(transfer_to);
     OSK_LOGI("items: script RemoveAllItems player -> %08x: %u items, %u of them into it", (unsigned)transfer_to, (unsigned)removed,
@@ -15665,8 +15686,9 @@ OskResult osk_app_load_state(const void *data, u32 size) {
         u32 n = 0;
         const void *st = osk_save_find(&img, OSK_STATS_CHUNK, &n, NULL);
         osk_stats_load(st, st ? n : 0);
+        world_sys_ensure();
         osk_blessings_init(&s_bless);
-        osk_crime_init(&s_crime);
+        osk_crime_reset(&s_crime);
         osk_mount_init(&s_mount);
         osk_sit_init(&s_sit);
         osk_grab_init(&s_grab);
@@ -15676,7 +15698,7 @@ OskResult osk_app_load_state(const void *data, u32 size) {
         if (bp) osk_blessings_save_apply(&s_bless, bp, n);
         app_magic_sync_afflictions(&s_bless);
         const void *cp = osk_save_find(&img, OSK_SAVE_CHUNK_CRIME, &n, NULL);
-        if (cp) osk_crime_save_apply(&s_crime, cp, n);
+        if (cp && osk_crime_save_apply(&s_crime, cp, n)) app_crime_chests_fill();
         s_law_mirror.valid = 0, memset(&s_arrest, 0, sizeof s_arrest); /* the quests hear the loaded bounties */
         OskHold hold = OSK_HOLD_WHITERUN;
         if (osk_crime_jail_pending(&s_crime, &hold) && app_jail_find(hold)) osk_crime_jail_resume(&s_crime); /* in the cell still */

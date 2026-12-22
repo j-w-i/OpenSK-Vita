@@ -2091,15 +2091,15 @@ static void test_extra_data(void) {
     }
 
     /* a full pool: the item comes without its data, nothing is lost or left behind */
-    OskInvStack *big = (OskInvStack *)calloc(1100, sizeof *big);
+    OskInvStack *big = (OskInvStack *)calloc(OSK_XD_MAX + 60, sizeof *big);
     OskInventory many;
-    osk_inv_init(&many, big, 1100);
+    osk_inv_init(&many, big, OSK_XD_MAX + 60);
     memset(&x, 0, sizeof x);
     x.has = OSK_XD_OWNER;
     s32 got = 0;
-    for (u32 i = 0; i < 1050; i++) x.owner = i + 1, got += osk_inv_add_extra(&many, SWORD, 1, 0, &x);
-    CHECK_EQ(got, 1050);
-    CHECK_EQ(osk_inv_count(&many, SWORD), 1050);
+    for (u32 i = 0; i < OSK_XD_MAX + 27; i++) x.owner = i + 1, got += osk_inv_add_extra(&many, SWORD, 1, 0, &x);
+    CHECK_EQ(got, OSK_XD_MAX + 27);
+    CHECK_EQ(osk_inv_count(&many, SWORD), OSK_XD_MAX + 27);
     CHECK_EQ(osk_inv_extra_used(), OSK_XD_MAX);
     osk_inv_clear(&many);
     CHECK_EQ(osk_inv_extra_used(), 0);
