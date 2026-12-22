@@ -114,9 +114,10 @@ The conversion itself is `scripts/convert_all.py` (`--help` lists its options an
 
 ## What works
 
-Work in progress. The whole map, the cities and the interiors load as you walk; scripts, dialogue and the opening
-quests run; the menus are being switched to Skyrim's own interface files (title, journal, inventory, containers,
-magic, shops, favorites, waiting and conversations are done). Swords and spells work; bows and staffs don't yet. Most places hold 60 fps on a Vita; Whiterun's streets and some crowded interiors still dip.
+The whole map, the cities and the interiors load as you walk. The main quest, Skyrim's own menus, and fighting with
+blades, bows, staffs, spells and shouts work. Many other quests haven't been tested yet, and text with accents or other
+alphabets still comes out wrong. Most places hold 60 fps on a Vita; High Hrothgar, Solitude and a few dungeons still
+drop frames.
 
 ## Feedback
 

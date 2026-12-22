@@ -7,6 +7,7 @@
  *   - from one region of a space to another that no navmesh joins ('RGNR': a drop leads one way only, so the way out at
  *     the end of Bleak Falls Barrow is no way in),
  *   - through a door no navmesh leads up to ('DNAV'), or a locked one (unless the target says markers ignore locks),
+ *   - through a door for minimal use ('DNAV'): Ustengrav's hidden back door lies behind a lever that hangs on its far side,
  *   - through a disabled door (the Black Door talks in its place until the Dark Brotherhood lets one in).
  * Without those tables (an older quest_ai.osk) every space counts as one region. */
 #include "quest/quest_internal.h"
@@ -18,6 +19,8 @@
 #include "core/log.h"
 #include "osk/records_ai.h"
 
+#define COST_MINIMAL 6.0e5f /* a back way ("minimal use"): only when there is no other. The way out at a dungeon's end has the flag on
+                             * its outer side alone, so from within it is a door like any */
 #define COST_LOCKED 1.0e6f  /* more than any walk: the worlds are 5e5 across */
 #define COST_NO_NAVMESH 4.0e6f
 #define COST_NO_WAY 1.6e7f
@@ -296,6 +299,7 @@ again:
             if (osk_quest_ref_disabled(qs, R.keys[d])) more += COST_DISABLED;
             if (!ignore_locks && osk_q_ref_is_locked(qs, R.keys[d])) more += COST_LOCKED;
             if ((R.nav[d]->flags & OSK_DNAV_F_NO_NAVMESH) != 0) more += COST_NO_NAVMESH;
+            if ((R.nav[d]->flags & OSK_DNAV_F_MINIMAL) != 0) more += COST_MINIMAL;
             n->state |= N_CHECKED;
             if (more > 0.f) { /* back in line behind the open ones */
                 n->cost += more;

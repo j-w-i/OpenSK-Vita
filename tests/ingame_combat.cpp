@@ -72,7 +72,7 @@ static bool in_the_open(const f32 p[3]) {
 // Pairs the navmesh joins; reached: near enough to strike, on the same floor.
 static void chases() {
     static const struct { u32 cell; const char *name; } D[] = {{0x371DEu, "Bleak Falls Temple"}, {0x371DDu, "Bleak Falls Sanctum"}, {0x152C3u, "Alftand"}};
-    int tried = 0, got = 0, walls = 0, off = 0;
+    int tried = 0, got = 0, walls = 0, off = 0, locked = 0;
     ig_console("tim");
     for (const auto &d : D) {
         u32 from = 0;
@@ -137,6 +137,19 @@ static void chases() {
                     there = r < 190.f && std::fabs(s.pos[2] - p.z) < 120.f;
                 }
                 if (ig_player().z < b[2] - 300.f) { ig_note("%s: no floor where the player was put (%.0f %.0f %.0f)", d.name, (double)b[0], (double)b[1], (double)b[2]); osk_actors_command(h, OSK_ACTOR_CMD_DIE), walls = w0, off = o0; continue; }
+                if (!there) { // is there a way but through a door that is locked?
+                    OskActorState at_door;
+                    osk_actors_get_loaded(h, &at_door);
+                    const u32 tk = osk_nav_request_hunt(at_door.pos, b, 1);
+                    int found = 0;
+                    ig_until(90, [&] { u32 k = 0; return (found = tk ? osk_nav_poll(tk, pts, 64, &k) : -1) != 0; });
+                    if (found < 0) {
+                        locked++;
+                        ig_note("%s: a locked door between them, it stands at %.0f %.0f %.0f", d.name, (double)at_door.pos[0], (double)at_door.pos[1], (double)at_door.pos[2]);
+                        osk_actors_command(h, OSK_ACTOR_CMD_DIE);
+                        continue;
+                    }
+                }
                 tried++, here++, got += there;
                 ig_note("chase %s: %4.0f away, %u corners, %.0f up: %s after %.1f s (nearest %.0f, %.0f up)", d.name, (double)dd, n, (double)(a[2] - b[2]),
                         there ? "there" : "NOT there", (double)f / 30., (double)near, (double)up);
@@ -147,8 +160,9 @@ static void chases() {
     }
     ig_console("tim");
     IG_CHECK(tried >= 8 && got * 10 >= tried * 9, "hunters reach the player: %d of %d", got, tried);
-    // (two: something thin on the navmesh's own way in Alftand is brushed now and then; without the chase's own looks it was 8)
-    IG_CHECK(walls <= 2 && off == 0, "none goes through a wall (%d) or stays off the floor (%d)", walls, off);
+    ig_note("%d could not: a locked door", locked);
+    // (one: a leaning wall of ice in Alftand that the navmesh's own way brushes)
+    IG_CHECK(walls <= 1 && off == 0, "none goes through a wall or a locked door (%d) or stays off the floor (%d)", walls, off);
 }
 
 // Beasts longer than they are wide: they come near enough to bite, do not stand in the player and do not push them along.
@@ -198,6 +212,47 @@ static void beasts() {
     }
     ig_console("tim");
 }
+// The Sleeping Giant's guest rooms have one way in, a door that is only closed: a bandit opens it, a wolf (RACE: Can't Open Doors)
+// stays outside, and neither goes through its leaf.
+static void doors() {
+    const u32 INN = 0x133C6u;
+    static const struct { u32 door; f32 x, y, into; } D[] = {{0xE3A79u, -1024.f, 415.f, 1.f}, {0xE3A7Bu, -768.f, -418.f, -1.f}};
+    ig_console("tim");
+    for (int wolf = 1; wolf >= 0; wolf--)
+        for (const auto &d : D) {
+            const char *who = wolf ? "wolf" : "bandit";
+            if (!ig_travel(0, INN, {d.x, d.y + d.into * 140.f, 10.f}, 0.f)) { IG_CHECK(false, "into the inn"); return; }
+            ig_until(600, ig_arrived);
+            const f32 room[3] = {d.x + (d.into > 0.f ? 50.f : -50.f), d.y + d.into * 140.f, 10.f}, hall[3] = {d.x + (d.into > 0.f ? 50.f : -50.f), d.y - d.into * 220.f, 10.f};
+            f32 z = 0.f, zh = 0.f;
+            IG_CHECK(osk_nav_locate(room, &z) && osk_nav_locate(hall, &zh), "floor on both sides of the door %06X", (unsigned)d.door);
+            ig_stand({room[0], room[1], z + 4.f}, 0.f);
+            for (const OskActorState &a : ig_actors()) if (!a.dead) put_away(a.ref_id);
+            if (osk_quest_door_open(ig_qs(), d.door)) osk_quest_door_use(ig_qs(), d.door, 0, 0x14u), ig_idle(60);
+            const bool shut = !osk_quest_door_open(ig_qs(), d.door);
+            const u32 h = spawn(wolf ? 0x23ABEu : BANDIT, {hall[0], hall[1], zh + 4.f}, d.into > 0.f ? 0.f : (f32)M_PI);
+            OskCombatant *c = osk_combatant_get(h);
+            IG_CHECK(shut && c, "the door is shut, a %s before it", who);
+            if (!c) continue;
+            c->flags |= OSK_CBT_F_HOSTILE | OSK_CBT_F_IN_COMBAT;
+            bool opened = false, in = false;
+            const u32 taken = me()->hits_taken;
+            for (int f = 0; f < 30 * 12; f++) {
+                c->last_hit_t = 0.f;
+                if (f % 30 == 0) alone_with(h);
+                ig_idle(1);
+                opened |= osk_quest_door_open(ig_qs(), d.door) != 0;
+                OskActorState s;
+                if (osk_actors_get_loaded(h, &s)) in |= (s.pos[1] - d.y) * d.into > 30.f;
+            }
+            const bool struck = me()->hits_taken > taken; // (a bandit's reach is enough from the doorway)
+            IG_CHECK(wolf ? !opened && !in && !struck : opened && struck, "the %s %s the door, %s, and %s the player", who, opened ? "opens" : "does not open",
+                     in ? "comes in" : "stays before it", struck ? "strikes" : "does not reach");
+            osk_actors_command(h, OSK_ACTOR_CMD_DIE);
+            c->flags |= OSK_CBT_F_DEAD, c->av.cur[0] = 0.f;
+        }
+    ig_console("tim");
+}
 static void categories(const char *when, const std::set<std::string> &want) {
     osk_ui_open(OSK_UI_MAGIC);
     IG_CHECK(ig_menu_up(OSK_UI_MAGIC), "%s: the magic menu opens", when);
@@ -214,8 +269,8 @@ static void categories(const char *when, const std::set<std::string> &want) {
 }
 
 void ig_combat(const std::string &data) {
-    if (std::getenv("IG_CHASE") || std::getenv("IG_BEASTS")) { // (that part alone)
-        if (ig_boot(data, IG_TAMRIEL, {23260.f, -44476.f, -8.f}, 2.3f, 12.f)) std::getenv("IG_CHASE") ? chases() : beasts();
+    if (std::getenv("IG_CHASE") || std::getenv("IG_BEASTS") || std::getenv("IG_DOORS")) { // (that part alone)
+        if (ig_boot(data, IG_TAMRIEL, {23260.f, -44476.f, -8.f}, 2.3f, 12.f)) std::getenv("IG_CHASE") ? chases() : std::getenv("IG_DOORS") ? doors() : beasts();
         ig_shutdown();
         return;
     }
@@ -351,7 +406,7 @@ void ig_combat(const std::string &data) {
         ig_idle(2);
         IG_CHECK(!bar_of(d), "and his bar is gone at once");
     }
-    if (!std::getenv("IG_NO_CHASE")) beasts(), chases();
+    if (!std::getenv("IG_NO_CHASE")) beasts(), doors(), chases();
     ig_budget("the fights");
     ig_shutdown();
 }

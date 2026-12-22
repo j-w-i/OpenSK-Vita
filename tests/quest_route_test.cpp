@@ -21,11 +21,11 @@ using namespace osk;
 namespace esm = osk::esm;
 
 enum : u32 {
-    WORLD = 0x3C, CITY = 0x50, PCELL = 0xD74, CITY_CELL = 0xD75, DOOR_BASE = 0x310,
-    FRONT = 0x800, INNER = 0x810, TUNNEL = 0x820, MINE = 0x830, PALACE = 0x840, HUT = 0x900, // HUT + i: 20 of them
+    WORLD = 0x3C, CITY = 0x50, PCELL = 0xD74, CITY_CELL = 0xD75, DOOR_BASE = 0x310, DOOR_BASE_MIN = 0x311,
+    FRONT = 0x800, INNER = 0x810, TUNNEL = 0x820, MINE = 0x830, PALACE = 0x840, CELLAR = 0x850, HUT = 0x900, // HUT + i: 20 of them
     // doors, named from -> to
     W_FRONT = 0x1000, FRONT_W, FRONT_INNER, INNER_FRONT, INNER_W, W_INNER, W_TUNNEL, TUNNEL_W, TUNNEL_W2, W2_TUNNEL,
-    W_MINE, MINE_W, MINE_SUMMIT, SUMMIT_MINE, W_CITY, CITY_W, CITY_PALACE, PALACE_CITY, W_HUT = 0x1100, HUT_W = 0x1200,
+    W_MINE, MINE_W, MINE_SUMMIT, SUMMIT_MINE, W_CITY, CITY_W, CITY_PALACE, PALACE_CITY, W_CELLAR, CELLAR_W, W_BACK, CELLAR_BACK, W_HUT = 0x1100, HUT_W = 0x1200,
     NAV = 0x2000
 };
 
@@ -67,12 +67,12 @@ static Bytes navm(u32 form, u32 world, u32 cell, Patch p, std::vector<Link> link
     put(b, (u32)0);
     return record("NAVM", 0, form, sub("NVNM", b));
 }
-struct D { u32 form, to; f32 x, y, z; f32 tx, ty, tz; u32 nav; bool locked = false; };
+struct D { u32 form, to; f32 x, y, z; f32 tx, ty, tz; u32 nav; bool locked = false; bool minimal = false; };
 static Bytes door(const D &d) {
     Bytes tel = pod(d.to);
     for (f32 v : {d.tx, d.ty, d.tz, 0.f, 0.f, 0.f}) put(tel, v);
     put(tel, (u32)0);
-    Bytes b = cat({sub("NAME", pod((u32)DOOR_BASE)), sub("XTEL", tel)});
+    Bytes b = cat({sub("NAME", pod((u32)(d.minimal ? DOOR_BASE_MIN : DOOR_BASE))), sub("XTEL", tel)});
     if (d.nav) { Bytes n = pod(d.nav); put(n, (u16)1); put(n, (u16)0); b = cat({b, sub("XNDP", n)}); }
     if (d.locked) b = cat({b, sub("XLOC", Bytes(20, 1))});
     return record("REFR", esm::REC_PERSISTENT, d.form, cat({b, sub("DATA", floats({d.x, d.y, d.z, 0, 0, 0}))}));
@@ -98,12 +98,13 @@ static Bytes worldspace(u32 form, u32 pcell, const char *edid, const std::vector
 // no navmesh leads up. TUNNEL joins two places far apart by a short way. MINE leads to a summit nobody can climb.
 static Bytes make_plugin() {
     const u32 nw = NAV, nsummit = NAV + 1, nfront = NAV + 2, ntop = NAV + 3, nledge = NAV + 4, ntunnel = NAV + 5, nmine = NAV + 6,
-              ncity = NAV + 7, npalace = NAV + 8, nhut = NAV + 0x20;
+              ncity = NAV + 7, npalace = NAV + 8, nhut = NAV + 0x20, ncellar = NAV + 9;
     std::vector<D> out = {
         {W_FRONT, FRONT_W, 0, 0, 0, 0, 0, 0, nw}, {W_INNER, INNER_W, 20000, 0, 500, 0, 3000, 0, 0},
         {W_TUNNEL, TUNNEL_W, 1000, 3000, 0, 0, 0, 0, nw}, {W2_TUNNEL, TUNNEL_W2, 29000, 3000, 0, 500, 0, 0, nw},
         {W_MINE, MINE_W, 5000, -5000, 0, 0, 0, 0, nw}, {SUMMIT_MINE, MINE_SUMMIT, 8000, 8000, 9000, 2000, 0, 0, nsummit},
-        {W_CITY, CITY_W, -20000, 0, 0, -20000, 500, 0, nw}};
+        {W_CITY, CITY_W, -20000, 0, 0, -20000, 500, 0, nw},
+        {W_CELLAR, CELLAR_W, -9000, -15000, 0, 0, 0, 0, nw}, {W_BACK, CELLAR_BACK, 25000, -15000, 0, 2000, 0, 0, nw, false, true}};
     std::vector<Bytes> cells;
     for (u32 i = 0; i < 20; i++) {
         out.push_back({W_HUT + i, HUT_W + i, -15000.f + 100.f * (f32)i, 9000, 0, 0, 0, 0, nw});
@@ -117,10 +118,13 @@ static Bytes make_plugin() {
                              {navm(ntunnel, 0, TUNNEL, {250, 0, 0, 400})}));
     cells.push_back(interior(MINE, {{MINE_W, W_MINE, 0, 0, 0, 5000, -4900, 0, nmine}, {MINE_SUMMIT, SUMMIT_MINE, 2000, 0, 0, 8000, 8100, 9000, nmine}},
                              {navm(nmine, 0, MINE, {1000, 0, 0, 1200})}));
+    cells.push_back(interior(CELLAR, {{CELLAR_W, W_CELLAR, 0, 0, 0, -9000, -14900, 0, ncellar}, {CELLAR_BACK, W_BACK, 2000, 0, 0, 25000, -14900, 0, ncellar}},
+                             {navm(ncellar, 0, CELLAR, {1000, 0, 0, 1200})}));
     cells.push_back(interior(PALACE, {{PALACE_CITY, CITY_PALACE, 0, 0, 0, -20000, 2900, 0, npalace}}, {navm(npalace, 0, PALACE, {0, 0, 0, 400})}));
     Bytes all;
     for (auto &c : cells) all = cat({all, c});
-    return cat({tes4(esm::REC_MASTER, {}), group(label_tag("DOOR"), 0, record("DOOR", 0, DOOR_BASE, sub("EDID", zs("TestDoor")))),
+    return cat({tes4(esm::REC_MASTER, {}), group(label_tag("DOOR"), 0, cat({record("DOOR", 0, DOOR_BASE, sub("EDID", zs("TestDoor"))),
+                                                    record("DOOR", 0, DOOR_BASE_MIN, cat({sub("EDID", zs("TestDoorMinUse")), sub("FNAM", Bytes(1, 0x0C))}))})),
                 group(label_tag("CELL"), 0, group(0, esm::GRP_INTERIOR_BLOCK, group(0, esm::GRP_INTERIOR_SUBBLOCK, all))),
                 group(label_tag("WRLD"), 0,
                       cat({worldspace(WORLD, PCELL, "Tamriel", out, {navm(nw, WORLD, 0, {0, 0, 0, 40000}), navm(nsummit, WORLD, 0, {8000, 8000, 9000, 400})}),
@@ -204,6 +208,17 @@ static void test_synthetic() {
     player(WORLD, 0, 8000, 8000, 9000);
     CHECK(at(0, FRONT, 0, 0, 0).door == SUMMIT_MINE);
 
+    // the cellar's second door is a back way in: by the other, however far, unless that is locked; out by it as by any
+    CHECK(nav(W_BACK).flags == OSK_DNAV_F_MINIMAL && nav(W_CELLAR).flags == 0);
+    player(WORLD, 0, 9500, -15000, 0);
+    CHECK(at(0, CELLAR, 1000, 0, 0).door == W_CELLAR);
+    player(WORLD, 0, 22000, -15000, 0);
+    CHECK(at(0, CELLAR, 1000, 0, 0).door == W_CELLAR);
+    osk_quest_ref_set_locked(g_qs, W_CELLAR, 1);
+    CHECK(at(0, CELLAR, 1000, 0, 0).door == W_BACK);
+    osk_quest_ref_set_locked(g_qs, W_CELLAR, 0);
+    player(0, CELLAR, 1900, 0, 0);
+    CHECK(at(WORLD, 0, 24000, -15000, 0).door == CELLAR_BACK);
     // out of a palace in a city, past the twenty huts outside (the old search looked at 16 spaces)
     player(0, PALACE, 0, 0, 0);
     CHECK(at(WORLD, 0, 25000, 0, 0).door == PALACE_CITY);
@@ -250,7 +265,8 @@ static int test_real(const std::string &root) {
     c.start_game_quests = 0;
     if (osk_quest_init(&c) != OSK_OK || !osk_quest_app_sys() || !osk_quest_app_sys()->t.dnav) return 77;
     g_qs = osk_quest_app_sys();
-    enum : u32 { BARROW1 = 0x371DE, BARROW2 = 0x371DD, BARROW_DOOR = 0x15DA5, INTO_2 = 0x38DFB, WAY_OUT = 0x31898, DRAGONSREACH = 0x165A3 };
+    enum : u32 { BARROW1 = 0x371DE, BARROW2 = 0x371DD, BARROW_DOOR = 0x15DA5, INTO_2 = 0x38DFB, WAY_OUT = 0x31898, DRAGONSREACH = 0x165A3,
+               USTENGRAV1 = 0x270AB, USTENGRAV2 = 0x152AA, USTENGRAV_ON = 0x2720C, USTENGRAV_OUT = 0x270AE };
     const f32 stone[3] = {-7168, -433, 604}; // the draugr who carries it (0009BCD6)
     const f32 from[][3] = {{19500, -44500, 600}, {-12906, -47801, 4180} /* at the way out */, {-67000, 100000, -9000}, {180000, -90000, 11500}};
     for (auto &p : from) {
@@ -265,6 +281,11 @@ static int test_real(const std::string &root) {
     CHECK(at(WORLD, 0, 19500, -44500, 600).door == WAY_OUT);
     player(0, DRAGONSREACH, 0, 0, 0);
     CHECK(last_way(at(0, BARROW2, stone[0], stone[1], stone[2]), WORLD) == BARROW_DOOR);
+    // Ustengrav: on by the door people use, not by the hidden one at the end of a passage that opens from its far side
+    player(0, USTENGRAV1, -4358, 2151, 506);
+    CHECK(at(0, USTENGRAV2, 10771, 2971, -826).door == USTENGRAV_ON);
+    player(0, USTENGRAV2, 9356, 4794, -704); // (at the hidden door's inner side: out by it)
+    CHECK(at(WORLD, 0, 19500, -44500, 600).door == USTENGRAV_OUT);
     osk_quest_shutdown();
     return 0;
 }

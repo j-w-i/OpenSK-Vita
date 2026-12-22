@@ -17,7 +17,7 @@
 
 typedef struct Cell {
     s32 gx, gy;
-    u8 used, has_terrain, has_water;
+    u8 used, has_terrain, has_water, landless;
     f32 water;
     f32 zmin, zmax;
     u32 diag[8];
@@ -453,7 +453,14 @@ int osk_collision_terrain_hole(const OskCollisionWorld *w, f32 x, f32 y) {
 int osk_collision_is_blocked_unloaded(const OskCollisionWorld *w, f32 x, f32 y) {
     if (!w->exterior) return 0;
     const Cell *c = find_cell(w, floor_div(x, OSK_CELL_SIZE), floor_div(y, OSK_CELL_SIZE));
-    return !c || !c->has_terrain;
+    return !c || !(c->has_terrain || c->landless);
+}
+
+int osk_collision_set_landless(OskCollisionWorld *w, s32 gx, s32 gy) {
+    Cell *c = get_cell(w, gx, gy);
+    if (!c) return OSK_ERR_NOMEM;
+    c->landless = 1;
+    return OSK_OK;
 }
 
 int osk_collision_set_water(OskCollisionWorld *w, s32 gx, s32 gy, f32 height) {

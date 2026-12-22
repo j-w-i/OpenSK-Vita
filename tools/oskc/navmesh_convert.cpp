@@ -135,9 +135,19 @@ bool parse_nvnm(const esm::LoadOrder &lo, const Record &r, const u8 *p, u32 n, S
     std::memcpy(mx, p + 24, 12);
     // sanity: the bounds block must enclose the vertices (catches a wrong link/door record size)
     if (divisor > 4096) return false;
-    for (u32 i = 0; i < nv && !stray; i++)
+    // (corners of a triangle only: 33 of Skyrim.esm's meshes, Ustengrav01's one among them, keep a corner no triangle has, far
+    // off, and were left out whole; it is put on one that is used, so that it does not stretch the cell's own box)
+    std::vector<u8> used(nv, 0);
+    for (const auto &t : m.tris)
+        for (int k = 0; k < 3; k++) used[t.v[k]] = 1;
+    for (u32 i = 0; i < nv && !stray; i++) {
+        if (!used[i]) {
+            if (!m.tris.empty()) std::memcpy(&m.verts[i * 3], &m.verts[(size_t)m.tris[0].v[0] * 3], 12);
+            continue;
+        }
         for (int k = 0; k < 2; k++)
             if (m.verts[i * 3 + k] < mn[k] - 1.f || m.verts[i * 3 + k] > mx[k] + 1.f) return false;
+    }
     for (const auto &t : m.tris)
         for (int k = 0; k < 3; k++)
             if ((u32)t.v[k] >= nv) return false;

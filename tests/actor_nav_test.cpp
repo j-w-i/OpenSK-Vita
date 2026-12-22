@@ -193,6 +193,39 @@ static void synthetic() {
         osk_nav_clear_obstacles();
         CHECK(osk_nav_obstacle_count() == 0);
     }
+    {   // a door a hunt found shut: hunts go round it (it counts 200 to each side), everybody else through; after a while it is tried again
+        std::vector<u8> pl = build_grid(10, 10, no_wall);
+        CHECK(osk_nav_load_memory(pl.data(), (u32)pl.size()) == OSK_OK);
+        const f32 a[3] = {50, 450, 0}, b[3] = {950, 450, 0}, door[3] = {500, 450, 0}, face[2] = {-1, 0};
+        f32 pts[OSK_NAV_MAX_PATH][3];
+        u32 n = 0;
+        const auto way = [&](u32 tk) {
+            int r = 0;
+            for (int f = 0; f < 1000 && (r = osk_nav_poll(tk, pts, OSK_NAV_MAX_PATH, &n)) == 0; f++) osk_nav_update(nullptr);
+            return r;
+        };
+        CHECK(way(osk_nav_request_hunt(a, b, 1)) == 1 && n == 1);
+        osk_nav_shut_door(door, face, 0);  // only closed: shut to an animal, no matter to who can open it
+        CHECK(way(osk_nav_request_hunt(a, b, 0)) == 1 && n >= 2);
+        CHECK(way(osk_nav_request_hunt(a, b, 1)) == 1 && n == 1);
+        osk_nav_shut_door(door, face, 1);
+        osk_nav_shut_door(door, face, 0);  // (it stays locked when an animal comes to it)
+        CHECK(way(osk_nav_request_hunt(a, b, 1)) == 1 && n >= 2);
+        bool through = false;
+        f32 p[3] = {a[0], a[1], a[2]};
+        for (u32 i = 0; i < n; i++) {
+            if ((p[0] < 500.f) != (pts[i][0] < 500.f)) {
+                const f32 y = p[1] + (pts[i][1] - p[1]) * (500.f - p[0]) / (pts[i][0] - p[0]);
+                through |= y > 320.f && y < 580.f; // (the widest door is 260; a corner may be cut beyond it)
+            }
+            std::memcpy(p, pts[i], sizeof p);
+        }
+        CHECK(!through);
+        CHECK(way(osk_nav_request(a, b)) == 1 && n == 1);
+        CHECK(osk_nav_find_path(a, b, pts, OSK_NAV_MAX_PATH) == 1);
+        for (int f = 0; f < 901; f++) osk_nav_update(nullptr);
+        CHECK(way(osk_nav_request_hunt(a, b, 1)) == 1 && n == 1);
+    }
     {   // wall: path bends around (550, 800) corner, roughly the optimal length
         std::vector<u8> pl = build_grid(10, 10, wall_x5);
         CHECK(osk_nav_load_memory(pl.data(), (u32)pl.size()) == OSK_OK);

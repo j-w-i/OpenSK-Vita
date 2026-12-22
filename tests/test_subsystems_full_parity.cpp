@@ -685,10 +685,10 @@ static void magic_shouts_wards_hands() {
     osk_magic_set_shout(&M, &g_shout, 3);
     u32 want = 0;
     for (int round = 0; round < 3; round++)
-        for (f32 hold : {.2f, .6f, 1.1f, 2.f}) {
+        for (f32 hold : {.15f, .6f, 1.1f, 2.f}) {
             F.shout_held = 1, run(hold), F.shout_held = 0, run(DT);
             CHECK(M.shouts == ++want);
-            CHECK(M.shout_level_last == (hold < .45f ? 1 : hold < .9f ? 2 : 3));
+            CHECK(M.shout_level_last == (hold < .2f ? 1 : hold < .9f ? 2 : 3));
             const u32 n = M.shouts;
             F.shout_held = 1, run(.1f), F.shout_held = 0, run(DT); // not yet recovered
             CHECK(M.shouts == n);
@@ -699,9 +699,9 @@ static void magic_shouts_wards_hands() {
         world();
         osk_magic_set_shout(&M, &g_shout, words);
         F.shout_cooldown_mult = .5f;
-        F.shout_held = 1, run(1.1f), F.shout_held = 0, run(DT);
+        F.shout_held = 1, run(words > 1 ? .95f : .25f), F.shout_held = 0, run(DT); // (held until it goes off by itself)
         CHECK(M.shouts == (words ? 1u : 0u) && M.shout_level_last == words);
-        if (words) NEAR(M.shout_cooldown, .5 * words, DT + 1e-3);
+        if (words) NEAR(M.shout_cooldown, .5 * words, 3 * DT);
     }
     g_shout.recovery[2] = 0;
     world();

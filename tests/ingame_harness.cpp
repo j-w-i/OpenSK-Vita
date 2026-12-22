@@ -354,10 +354,11 @@ bool ig_settle(u32 done_before) {
     }
     return false;
 }
-bool ig_travel(u32 world, u32 cell, IgV3 at, f32 heading) {
+bool ig_travel(u32 world, u32 cell, IgV3 at, f32 heading, bool came_out) {
     const u32 done = ig_step(OskInput{})->transitions_done;
     const f32 p[3] = {at.x, at.y, at.z};
     if (osk_app_travel(world, cell, p, heading) != OSK_OK) return false;
+    if (came_out) osk_app_arrival_hold(p);
     if (!ig_settle(done)) return false;
     ig_idle(30);
     return F->location_form == (cell ? cell : world);

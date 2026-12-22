@@ -66,6 +66,12 @@ int osk_nav_footing(const f32 p[3], f32 radius, int (*solid)(void *user, const f
 
 /* Path tickets. request returns 0 when there is no navmesh at either end (caller falls back to a straight walk). */
 u32 osk_nav_request(const f32 from[3], const f32 to[3]);
+/* The same for who hunts somebody: not through the shut doors found by osk_nav_shut_door. opens: it can open those that
+ * are only closed. */
+u32 osk_nav_request_hunt(const f32 from[3], const f32 to[3], int opens);
+/* A door found shut at p, its face looking along n: hunts look for another way for the next half minute. locked: all of
+ * them, else those who cannot open doors. */
+void osk_nav_shut_door(const f32 p[3], const f32 n[2], int locked);
 /* 0 pending, 1 done (pts/n filled; pts[0] = first waypoint after `from`, last = `to` projected), -1 failed/unknown. */
 int osk_nav_poll(u32 ticket, f32 pts[][3], u32 max, u32 *n);
 void osk_nav_cancel(u32 ticket);

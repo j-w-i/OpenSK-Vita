@@ -2719,7 +2719,7 @@ u32 osk_script_save(OskScriptVM *vm, void *out, u32 cap) {
     }
     free(w.seen);
     if (w.overflow) return 0;
-    ((OskScrSaveHeader *)out)->size = w.n;
+    memcpy((u8 *)out + offsetof(OskScrSaveHeader, size), &w.n, sizeof w.n); /* (`out` lies anywhere in a save) */
     return w.n;
 }
 

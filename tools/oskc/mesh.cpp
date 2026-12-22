@@ -1431,7 +1431,8 @@ bool build_mesh(const NifFile &nif, const std::string &path, const MeshOptions &
             std::memcpy(dst, q, 8);
             s8 n8[4] = {snorm8(v.n[0]), snorm8(v.n[1]), snorm8(v.n[2]), 0};
             std::memcpy(dst + 8, n8, 4);
-            u16 uv16[2] = {f32_to_f16(v.uv[0]), f32_to_f16(v.uv[1])};
+            // (a corner or two in Helgen's burnt rubble and a guard tower's scaffold lie past what a half can hold: no infinity)
+            u16 uv16[2] = {f32_to_f16(std::clamp(v.uv[0], -65504.f, 65504.f)), f32_to_f16(std::clamp(v.uv[1], -65504.f, 65504.f))};
             for (int k = 0; k < 2; k++) {
                 st.uv_min[k] = std::min(st.uv_min[k], v.uv[k]);
                 st.uv_max[k] = std::max(st.uv_max[k], v.uv[k]);

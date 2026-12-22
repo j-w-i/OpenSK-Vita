@@ -185,7 +185,8 @@ typedef struct OskRecDoor {
  * the way out at the end of a dungeon is no way in. A space whose doors all stand on one region has region 0
  * throughout: everything in it can be reached from everywhere in it. Region ids are unique over all spaces. */
 enum {
-    OSK_DNAV_F_NO_NAVMESH = 1u << 0 /* no navmesh leads up to this door (REFR without XNDP): people only come out of it */
+    OSK_DNAV_F_NO_NAVMESH = 1u << 0, /* no navmesh leads up to this door (REFR without XNDP): people only come out of it */
+    OSK_DNAV_F_MINIMAL = 1u << 1     /* its base is for minimal use (DOOR FNAM 0x08): a back way, taken when there is no other */
 };
 typedef struct OskRecDoorNav {
     u16 stand;         /* region in front of this door */

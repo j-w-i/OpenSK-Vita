@@ -31,15 +31,17 @@ from your own copy of the game.**
 
 ## Where it stands
 
-This is work in progress and can't be finished from start to end yet.
+The main quest can be played from Helgen to its end. Much around it works too, but not every quest and rule of the
+original has been checked yet.
 
 | Part | Progress | Notes |
 |---|---|---|
 | **World** | Done | All of Skyrim, the cities and the interiors are converted and load as you walk |
-| **Speed** | Partial | Goal: a steady 60 fps. Most test routes hold it on a real Vita; Whiterun's streets and some crowded interiors still dip |
-| **Quests** | Partial | The scripts, dialogue and opening quests run; the full main quest isn't proven yet |
-| **Menus** | Partial | Being switched to Skyrim's own menu files. Title, journal, inventory, containers, magic, shops, favorites, waiting and conversations are done; skills, map, crafting, lockpicking and books are not |
-| **Fighting** | Partial | Swords and spells work; bows and staffs don't yet |
+| **Main quest** | Done | Our test player finishes it on a computer without help from the test, again and again |
+| **Other quests** | Partial | The first half of the Dark Brotherhood and some side quests have been played. Most of the Thieves Guild, the Civil War and the Daedric quests haven't been tested |
+| **Speed** | Partial | Goal: a steady 60 fps. Most test routes hold it on a real Vita; High Hrothgar, Solitude and a few dungeons still drop frames |
+| **Menus** | Done | Skyrim's own menu files, in English. Accents and other alphabets still come out wrong |
+| **Fighting** | Partial | Blades, bows, staffs, spells and shouts work with the original's numbers; brawls and some perks don't yet |
 
 Every speed measurement, with its raw data, is in [BENCHMARK_RESULTS.md](BENCHMARK_RESULTS.md). Only results marked
 **HARDWARE** come from a real Vita.

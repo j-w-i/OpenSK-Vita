@@ -245,6 +245,22 @@ static void test_terrain_walk_and_water(void) {
     /* 600 frames would reach far past the cell: the unloaded neighbour stops the player */
     CHECK(p.pos[1] < 4096 && p.pos[1] > 3900);
 
+    /* a cell without land, a slab in it: he is held till that is known, then walks on the slab, and is held again without it */
+    OskCollisionWorld *r = test_world();
+    osk_collision_set_exterior(r, 1);
+    f32 r0[3] = {500, 500, 100}, r1[3] = {3500, 500, 100}, r2[3] = {3500, 3500, 100}, r3[3] = {500, 3500, 100};
+    test_quad(r, r0, r1, r2, r3, 1);
+    const f32 ledge[3] = {2000, 1000, 101};
+    OskPlayer lp = spawn(ledge, r);
+    test_run(&lp, &in, 60, 1.0f / 30, r);
+    CHECK_NEAR(lp.pos[1], 1000, 0.1);
+    CHECK(osk_collision_set_landless(r, 0, 0) == OSK_OK && !osk_collision_is_blocked_unloaded(r, 2000, 1000) && osk_collision_is_blocked_unloaded(r, 2000, 5000));
+    test_run(&lp, &in, 60, 1.0f / 30, r);
+    CHECK(lp.pos[1] > 1200 && lp.grounded);
+    CHECK_NEAR(lp.pos[2], 100.5, 1);
+    osk_collision_remove_cell(r, 0, 0);
+    CHECK(osk_collision_is_blocked_unloaded(r, 2000, 1000));
+
     /* water: the player floats at swim depth and can leave the state when it drains */
     static f32 bed[33 * 33];
     for (int i = 0; i < 33 * 33; i++) bed[i] = -1000;

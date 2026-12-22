@@ -262,6 +262,7 @@ void door_regions(const esm::LoadOrder &lo, const std::vector<TeleportDoor> &doo
         o.stand = region(sides[i].stand);
         o.arrive = region(sides[i].arrive);
         if (!sides[i].walked_up_to) o.flags |= OSK_DNAV_F_NO_NAVMESH;
+        if (doors[i].minimal) o.flags |= OSK_DNAV_F_MINIMAL;
         out.doors.emplace_back(doors[i].form, o);
     }
     for (auto &kv : id) { // over pieces without a door too

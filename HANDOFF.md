@@ -1491,3 +1491,18 @@ If the session dies: each agent's worktree branch holds its commits (`git worktr
       - Alftand Animonculory mean 61 vs Skyrim 67 (C5 68): darker than before; not investigated (the steam's colour
         now matches; Skuldafn's mist moved from 50 to 43 against Skyrim's 37).
     - Tests: ctest -L fast 116/117 (test_bleak_falls_live, flaky as on main).
+
+- **Release candidate for 1.0, lead/rc2 (2026-12-22).** Merges the open PRs from #50 on into lead/1.0's state, plus the lead's own fixes:
+    - Static collision: a piece the 6 MB heap has no hole for gets a block of its own (`SCOL_OWN_MAX` 4 MB in all). Before, Sky Haven
+      Temple and Solitude could load without a floor after hours of play: the arrival ran into the 20 s limit. `OSK_SCOL_KB` shrinks the
+      heap on the computer to test it.
+    - Test player: takes the main quest's own lines first; leaves alone a bystander who cannot die (Tonilia, Vex) and a door that only
+      opens from the other side.
+    - Magic menu: summoned creatures are among the active effects.
+    - HOST, four full main quest runs from Helgen to MQ305 (74ca06b2): all complete, 0 forced stages,
+      16,949 to 18,324 s of game time. Fast tests 122 of 122.
+    - Data: ~/OpenSK-Vita-data-v12. Against v10 the card needs atsolid, magicfx, magicfx_tex, meshes, particles, particles_tex, quest_ai,
+      soundscape, voices_generic and voices_quests (new): 3.1 GB to copy, 1.55 GB more on the card.
+    - Known and left for 1.1: story manager gaps, faction relations of allied soldiers, brawls, perks and lockpicking details, other
+      languages in the menus, the forge's high flames, effect shaders.
+
