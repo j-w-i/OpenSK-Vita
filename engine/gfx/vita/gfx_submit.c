@@ -3328,6 +3328,26 @@ static void gov_fade_update(const PrepCtx *c) {
 }
 
 /* Serial prep (the pre-T-CPU60 loop order): returns the kept count, *nblk = blocks built, *ncskin = CPU-skin jobs. */
+/* The pieces' data was last written by another core: asked for a few pieces ahead, the loops below don't wait for it. */
+static inline void prep_ahead(const PrepCtx *c, u32 i, int sub) {
+    if (i + 5u >= c->n) return;
+    const u8 *p = (const u8 *)&s_pi[i + 5u], *it = (const u8 *)&c->list->items[i + 5u];
+    __builtin_prefetch(p);
+    __builtin_prefetch(p + 32);
+    __builtin_prefetch(it);
+    __builtin_prefetch(it + 32);
+    const PrepItem *q = &s_pi[i + 2u];
+    if (sub && q->sub_of) {
+        __builtin_prefetch(q->sub_of);
+        __builtin_prefetch((const u8 *)q->sub_of + 32);
+    } else if (!sub && (q->pf & PF_WANT_LOD)) {
+        const OskDrawItem *b = &c->list->items[i + 2u];
+        __builtin_prefetch(&s_lod_cache.key[osk_meshlod_key(b->world, b->mesh) & (OSK_MESHLOD_CACHE - 1u)]);
+        __builtin_prefetch(&q->mesh_of->sphere);
+        __builtin_prefetch(&q->mesh_of->lod_err);
+    }
+}
+
 static u32 prep_serial(const PrepCtx *c, u32 *nblk, u32 *ncskin) {
     osk_lset_table_begin(&s_lst);
     osk_lcap_begin(&s_lcap);
@@ -3355,7 +3375,10 @@ static void par_a(void *vc, u32 b, u32 e) {
 }
 static void par_b(void *vc, u32 b, u32 e) {
     const PrepCtx *c = vc;
-    for (u32 i = b; i < e; i++) prep_b_item(c, i, 0);
+    for (u32 i = b; i < e; i++) {
+        prep_ahead(c, i, 1);
+        prep_b_item(c, i, 0);
+    }
 }
 static void par_blk(void *vc, u32 b, u32 e) {
     const PrepCtx *c = vc;
@@ -3375,6 +3398,7 @@ static u32 prep_parallel(const PrepCtx *c, u32 *nblk, u32 *ncskin) {
     osk_jobs_par_for_r(1, par_a, (void *)c, n, PREP_GRAIN, 2);
     PrepWorldCache wc = {.mesh = ~0u};
     for (u32 i = 0; i < n; i++) {
+        prep_ahead(c, i, 0);
         if (s_pi[i].pf & PF_DEF_A) prep_a_item(c, i, 1, 0, &wc);
         prep_a_finish(c, i);
     }
@@ -3383,6 +3407,7 @@ static u32 prep_parallel(const PrepCtx *c, u32 *nblk, u32 *ncskin) {
     osk_jobs_par_for_r(1, par_b, (void *)c, n, PREP_GRAIN, 2);
     PrepRun r = {0};
     for (u32 i = 0; i < n; i++) {
+        prep_ahead(c, i, 0);
         if (s_pi[i].pf & PF_DEF_B) prep_b_item(c, i, 1);
         prep_b_finish(c, i, &r, 0);
     }
