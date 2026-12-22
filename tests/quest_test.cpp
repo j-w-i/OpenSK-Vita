@@ -2790,6 +2790,13 @@ static void test_ghidra_audit_quest_fixes() {
         Obj o; o.name = "FilterPlayer"; o.parent = "Actor";
         o.vars = {{"Int", "heard", N(0)}};
         State s;
+        for (const char *off : {"OnUnequipped", "OnObjectUnequipped"}) {
+            Fn f; f.name = off;
+            f.params = {{"Form", "a"}, {"ObjectReference", "r"}};
+            if (!std::strcmp(off, "OnUnequipped")) f.params.pop_back();
+            f.code = {op(IADD, {I("heard"), I("heard"), N(100)})};
+            s.fns.push_back(f);
+        }
         {
             Fn f; f.name = "SetupFilters"; f.params = {{"Form", "ia"}, {"Form", "ib"}}; f.locals = {{"None", "::n"}};
             f.code = {call(CALLMETHOD, {I("AddInventoryEventFilter"), I("self"), I("::n")}, {I("ia")}),
@@ -3154,6 +3161,20 @@ static void test_ghidra_audit_quest_fixes() {
         osk_quest_item_stored(qs, ITEM_A, 0, cupboard);
         osk_quest_sys_update(qs, 0.01f, 0);
         CHECK(get_i(in, "heard") == 1);
+    }
+
+    // Item 7c3: a quest's own piece that the player takes off: its scripts hear it, and the player's
+    {
+        const u32 ring = osk_q_place(qs, ITEM_B, OSK_PLAYER_REF);
+        CHECK(ring != 0);
+        osk_q_ref_set_container(qs, ring, OSK_PLAYER_REF);
+        OskScriptInst in = osk_script_instance_create(vm, ring, 0, osk_script_name(vm, "FilterPlayer"));
+        OskScriptInst me = osk_script_instance_find(vm, OSK_PLAYER_REF, 0, osk_script_name(vm, "FilterPlayer"));
+        CHECK(in != 0 && me != 0);
+        const int was = get_i(me, "heard");
+        osk_quest_object_unequipped(qs, OSK_PLAYER_REF, ITEM_B, 0);
+        osk_quest_sys_update(qs, 0.01f, 0);
+        CHECK(get_i(in, "heard") == 100 && get_i(me, "heard") == was + 100);
     }
 
     // Item 7d: IsLocked / GetLocked falls back to ESM XLOC lock data, still honors Lock(false)
