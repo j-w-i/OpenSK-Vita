@@ -634,7 +634,7 @@ static s16 palette_program(const OskMaterial *m, int layout, int base_program, u
                ((m->flags & OSK_MAT_EFFECT) || m->shader_class == OSK_SHADER_EFFECT)) {
         /* Specialized branchless folded palette shaders (fires, braziers, torches, dragon breath, hot coals):
          * pixel-identical to effect_pal(_add)_f, -34%..-67% USSE instrs, -40% PA/SA, zero branches. */
-        const int pa = (m->flags & OSK_MAT_PALETTE_ALPHA) != 0;
+        const int pa = (m->flags & OSK_MAT_PALETTE_ALPHA) && blend != GFX_BLEND_NONE; /* (it drops what has no alpha) */
         const int add = blend_is_additive(blend);
         vs = synth == OSK_SYNTH_PARTICLE ? "particle2_pal_v" : "effect2_pal_v";
         fs = add ? (pa ? "effect2_pal_ca_add_f" : "effect2_pal_c_add_f")
