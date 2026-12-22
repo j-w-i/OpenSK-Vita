@@ -10915,6 +10915,10 @@ static void quest_step(f32 dt, const OskInput *in) {
         door_go(&l);
         s_door_default = 0;
     }
+    OskActorState person;
+    if (s_default_act && !osk_dialogue_active() && DR.phase == OSK_APP_TRANSITION_NONE && osk_actors_get(s_default_act, &person) && !person.dead &&
+        osk_dialogue_begin(s_default_act))
+        OSK_LOGI("app: a script has the player talk to %08x", (unsigned)s_default_act);
     s_default_act = 0;
     prop_anims_frame(dt);
     touches_frame(dt);

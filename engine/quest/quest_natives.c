@@ -656,7 +656,10 @@ static int r_activate(OskScriptCall *c, void *u) {
         else osk_script_send_event(qs->vm, osk_script_obj(f, 0), qs->n_onactivate, &who, 1);
         osk_q_alias_event(qs, f, qs->n_onactivate, &who, 1); /* the scripts of aliases holding it hear it too */
     }
-    if (f && ab(c, 1, 0) && qs->cb.default_activate) qs->cb.default_activate(qs->cb.user, f, aref(qs, c, 0));
+    /* What the engine itself does then is the app's: a held door lets the player through; a person talks to them, with or
+     * without scripts of their own (Esbern, whose door in the Ratway Warrens hands the player on to him, MQ202 70) */
+    const int person = f && osk_q_form_type(qs, f) == OSK_FOURCC('A', 'C', 'H', 'R');
+    if (f && (ab(c, 1, 0) || (person && !blocked)) && qs->cb.default_activate) qs->cb.default_activate(qs->cb.user, f, aref(qs, c, 0));
     if (f && (!blocked || ab(c, 1, 0))) {
         osk_q_activate_children(qs, f); /* T-QUEST7 */
         osk_q_door_swing(qs, f);

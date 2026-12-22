@@ -4869,11 +4869,14 @@ static void fx_onload_step(OskQuestSys *qs) {
 }
 
 /* Hold carriages (CartAndHorseTether / CartDriverScript): time-sliced exterior OnCellLoad in the 5x5 cell window
- * (at most 2 scripts/frame, zero stutter) without requiring OSK_EXT_CELL_PASS=1. And the parts of puzzles out of doors
- * (Karthspire's cave is a world of its own): they turn to their first symbol there, for the player to see. */
+ * (at most 2 scripts/frame, zero stutter) without requiring OSK_EXT_CELL_PASS=1. And what a load event out of doors
+ * makes of a thing before anybody touches it: the parts of puzzles turn to their first symbol (Karthspire's cave is a world
+ * of its own), doors are barred, locked or unlocked (one could walk into Mercer Frey's house by its front door). */
 static const char *const kLoadAhead[] = {"cartandhorsetether", "cartdriverscript", "dunkarthspirepillarpuzzle", "defaultpuzzlepillarscript",
-                                         "mq203puzzleringscript", "dunlabyrinthianmazetabletscript"};
-#define CARRIAGE_ONLOAD_MAX 64u
+                                         "mq203puzzleringscript", "dunlabyrinthianmazetabletscript", "tg07bardoorscript", "barreddoor", "doorbar",
+                                         "defaultunlockonload", "mq201embassyfrontdoorscript", "cwlockduringsiegescript", "defaultblockactivation",
+                                         "defaultaoepushonactivatedoonce", "riftencasketdoorscript", "mg07labyrinthiandoorscript", "da02pillarscript"};
+#define CARRIAGE_ONLOAD_MAX 192u
 #define CARRIAGE_ONLOAD_BUDGET 2u
 static struct {
     const OskQuestSys *qs;
@@ -4886,6 +4889,22 @@ static struct {
     u8 loaded[CARRIAGE_ONLOAD_MAX];
 } g_carriage;
 static int cx_in(s32 gx, s32 gy, u32 w, u32 cw, s32 cgx, s32 cgy);
+static int load_ahead(const OskQuestSys *qs, const OskScrBindForm *f, const u32 *cls, u32 n) { /* has it one of these scripts? */
+    const OskScrBindAttach *at = (const OskScrBindAttach *)((const u8 *)qs->bind + f->attach_off);
+    for (u32 k = 0; k < f->attach_count; k++)
+        for (u32 c = 0; at[k].alias == 0 && c < n; c++) if (cls[c] != OSK_SCR_NONE && at[k].class_name == cls[c]) return 1;
+    return 0;
+}
+static void load_ahead_add(u32 ref, const OskRecRefLoc *l) {
+    for (u32 i = 0; i < g_carriage.n; i++) if (g_carriage.ref[i] == ref) return;
+    if (g_carriage.n >= CARRIAGE_ONLOAD_MAX) { OSK_LOGW("quest: no room for %08x among what loads ahead (%u)", (unsigned)ref, CARRIAGE_ONLOAD_MAX); return; }
+    const u32 ci = g_carriage.n++;
+    g_carriage.loaded[ci] = 0;
+    g_carriage.ref[ci] = ref;
+    g_carriage.world[ci] = l->world;
+    g_carriage.rx[ci] = (s16)floorf(l->pos[0] / 4096.f);
+    g_carriage.ry[ci] = (s16)floorf(l->pos[1] / 4096.f);
+}
 static void carriage_onload_step(OskQuestSys *qs) {
     if (!qs->t.refl || !qs->bind) return;
     if (g_carriage.qs != qs || g_carriage.bind != qs->bind) {
@@ -4898,25 +4917,19 @@ static void carriage_onload_step(OskQuestSys *qs) {
         if (some) {
             const OskScrBindHeader *h = (const OskScrBindHeader *)qs->bind;
             const OskScrBindForm *f = (const OskScrBindForm *)((const u8 *)h + h->form_off);
-            for (u32 i = 0; i < h->form_count && g_carriage.n < CARRIAGE_ONLOAD_MAX; i++) {
-                if (f[i].kind != OSK_SCR_BK_REFR) continue;
+            u32 base[32], nbase = 0; /* things all of whose kind have it */
+            for (u32 i = 0; i < h->form_count; i++) {
+                if (!load_ahead(qs, &f[i], cls, OSK_ARRAY_COUNT(cls))) continue;
+                if (f[i].kind != OSK_SCR_BK_REFR) { if (nbase < OSK_ARRAY_COUNT(base)) base[nbase++] = f[i].form_id; continue; }
                 const OskRecRefLoc *l = osk_q_refl(qs, f[i].form_id);
-                if (!l || l->cell) continue;
-                const OskScrBindAttach *at = (const OskScrBindAttach *)((const u8 *)qs->bind + f[i].attach_off);
-                int match = 0;
-                for (u32 k = 0; k < f[i].attach_count && !match; k++) {
-                    if (at[k].alias != 0) continue;
-                    for (u32 c = 0; c < OSK_ARRAY_COUNT(cls); c++) match |= cls[c] != OSK_SCR_NONE && at[k].class_name == cls[c];
-                }
-                if (match) {
-                    const u32 ci = g_carriage.n++;
-                    g_carriage.loaded[ci] = 0;
-                    g_carriage.ref[ci] = f[i].form_id;
-                    g_carriage.world[ci] = l->world;
-                    g_carriage.rx[ci] = (s16)floorf(l->pos[0] / 4096.f);
-                    g_carriage.ry[ci] = (s16)floorf(l->pos[1] / 4096.f);
-                }
+                if (l && !l->cell) load_ahead_add(f[i].form_id, l);
             }
+            const OskRecTableHeader *rh = (const OskRecTableHeader *)qs->t.refl;
+            const u32 *keys = (const u32 *)((const u8 *)rh + rh->keys_offset);
+            const OskRecRefLoc *rows = (const OskRecRefLoc *)((const u8 *)rh + rh->rows_offset);
+            for (u32 i = 0; nbase && i < rh->count; i++)
+                for (u32 b = 0; !rows[i].cell && b < nbase; b++) if (rows[i].base == base[b]) load_ahead_add(keys[i], &rows[i]);
+            OSK_LOGI("quest: %u things out of doors get their load events when the player comes near", (unsigned)g_carriage.n);
         }
     }
     if (!g_carriage.n || qs->player_cell || !qs->player_world) return;
