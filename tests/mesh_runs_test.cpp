@@ -155,6 +155,23 @@ int main() {
         }
     }
     CHECK(skipped > asked / 4); // it does leave things out
+    { // a tree: its boxes leave room for the wind, also where a flat side has no scale and at the ends of the range
+        std::vector<u8> t = before;
+        OskMeshHeader *th = (OskMeshHeader *)t.data();
+        ((OskMaterial *)(t.data() + th->material_offset))[0].flags = OSK_MAT_TREE_ANIM;
+        th->pos_scale[1] = 0.f;
+        OskMeshRuns *w = osk_mesh_runs_build(t.data(), (u32)t.size());
+        CHECK(w && w->bytes == r->bytes);
+        const OskMeshRun *a0 = run, *b0 = w ? osk_mesh_runs_run(w) : run;
+        for (u32 i = first[0]; w && i < first[1]; i++)
+            for (int a = 0; a < 3; a++) {
+                const f32 g = a == 1 ? 1e9f : OSK_RUN_SWAY / h->pos_scale[a];
+                CHECK(b0[i].lo[a] == -32768 || (f32)(a0[i].lo[a] - b0[i].lo[a]) >= g);
+                CHECK(b0[i].hi[a] == 32767 || (f32)(b0[i].hi[a] - a0[i].hi[a]) >= g);
+            }
+        for (u32 i = first[1]; w && i < first[2]; i++) CHECK(!std::memcmp(&a0[i], &b0[i], sizeof a0[i])); // the other material: as it was
+        std::free(w);
+    }
     { // spans within a part of the list
         const OskRunSpan in[3] = {{0, 30}, {60, 30}, {120, 60}};
         OskRunSpan out[3];

@@ -19,6 +19,10 @@ extern "C" {
 #define OSK_RUN_TRIS 128u
 #define OSK_RUN_MIN_TRIS (OSK_RUN_TRIS + OSK_RUN_TRIS / 2u) /* smaller lists stay whole: one run */
 
+/* How far trees move in the wind, in the mesh's own units (osk_tree_sway: 1.1 along the normal at most); their boxes have it
+ * around them. */
+#define OSK_RUN_SWAY 1.2f
+
 typedef struct OskMeshRun { /* box of a run in the mesh's quantised positions; its triangles follow from its place */
     s16 lo[3], hi[3];
 } OskMeshRun;

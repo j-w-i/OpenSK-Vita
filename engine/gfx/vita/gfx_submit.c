@@ -2364,14 +2364,14 @@ static int item_outside(const PrepCtx *c, u32 i, PrepWorldCache *wc) {
     if (!wc->have_in) { /* most things lie inside the view as a whole: one test for all of their pieces */
         f32 ctr[3];
         const f32 r = m->sphere[3] > 0.f ? osk_draw_world_sphere(it->world, m->sphere, ctr) : 0.f;
-        wc->inside = r > 0.f && osk_run_sphere(&s_sides, ctr, r) == 1;
+        wc->inside = r > 0.f && osk_run_sphere(&s_sides, ctr, r + OSK_RUN_SWAY * r / m->sphere[3]) == 1;
         wc->have_in = 1;
     }
     int in = wc->inside;
     if (!in && d->sphere[3] > 0.f) { /* the sphere around this piece settles most of the rest */
         f32 ctr[3];
         const f32 r = osk_draw_world_sphere(it->world, d->sphere, ctr);
-        in = osk_run_sphere(&s_sides, ctr, r);
+        in = osk_run_sphere(&s_sides, ctr, r + OSK_RUN_SWAY * r / d->sphere[3]);
     }
     if (in) {
         s_pi[i].inside = in > 0;

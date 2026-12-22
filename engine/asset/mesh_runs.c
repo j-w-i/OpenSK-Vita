@@ -6,7 +6,7 @@
 
 #include "gfx/gfx_meshlod.h"
 
-static void run_box(OskMeshRun *r, const u16 *ix, u32 count, const u8 *vb, u32 stride) {
+static void run_box(OskMeshRun *r, const u16 *ix, u32 count, const u8 *vb, u32 stride, const s32 grow[3]) {
     s16 p[3];
     memcpy(p, vb + (size_t)ix[0] * stride, sizeof p);
     for (int a = 0; a < 3; a++) r->lo[a] = r->hi[a] = p[a];
@@ -16,6 +16,10 @@ static void run_box(OskMeshRun *r, const u16 *ix, u32 count, const u8 *vb, u32 s
             if (p[a] < r->lo[a]) r->lo[a] = p[a];
             if (p[a] > r->hi[a]) r->hi[a] = p[a];
         }
+    }
+    for (int a = 0; a < 3; a++) {
+        r->lo[a] = (s16)(r->lo[a] - grow[a] < -32768 ? -32768 : r->lo[a] - grow[a]);
+        r->hi[a] = (s16)(r->hi[a] + grow[a] > 32767 ? 32767 : r->hi[a] + grow[a]);
     }
 }
 
@@ -31,6 +35,7 @@ OskMeshRuns *osk_mesh_runs_build(const void *payload, u32 size) {
     if (size < sizeof *h || h->magic != OSK_MESH_MAGIC || h->version != OSK_MESH_VERSION || !h->submesh_count ||
         (h->vertex_format != OSK_VF_STATIC && h->vertex_format != OSK_VF_STATIC_NM) || h->vertex_stride < 8u ||
         (u64)h->submesh_offset + (u64)h->submesh_count * sizeof(OskSubmesh) > size ||
+        (u64)h->material_offset + (u64)h->material_count * sizeof(OskMaterial) > size ||
         (u64)h->vertex_offset + (u64)h->vertex_count * h->vertex_stride > size ||
         (u64)h->index_offset + (u64)h->index_count * 2u > size || (h->index_offset & 1u) || osk_mesh_cell_table(h, size))
         return NULL;
@@ -64,9 +69,16 @@ OskMeshRuns *osk_mesh_runs_build(const void *payload, u32 size) {
         LIST(k, first, count);
         firsts[k] = at;
         if (!count) continue;
+        const OskMaterial *mt = (const OskMaterial *)(pl + h->material_offset) + sm[k % ns].material;
+        const int sways = sm[k % ns].material < h->material_count && (mt->flags & OSK_MAT_TREE_ANIM);
+        s32 grow[3];
+        for (int a = 0; a < 3; a++) {
+            const f32 q = sways ? OSK_RUN_SWAY / h->pos_scale[a] : 0.f; /* (a flat mesh may have scale 0) */
+            grow[a] = !sways ? 0 : q < 65535.f ? (s32)q + 1 : 65535;
+        }
         const u8 *vb = pl + h->vertex_offset + (size_t)sm[k % ns].vertex_first * h->vertex_stride;
         const u32 len = list_runs(count) == 1u ? count : OSK_RUN_TRIS * 3u;
-        for (u32 i = 0; i < count; i += len) run_box(&run[at++], &ib[first + i], count - i < len ? count - i : len, vb, h->vertex_stride);
+        for (u32 i = 0; i < count; i += len) run_box(&run[at++], &ib[first + i], count - i < len ? count - i : len, vb, h->vertex_stride, grow);
     }
     firsts[nk] = at;
     return r;
