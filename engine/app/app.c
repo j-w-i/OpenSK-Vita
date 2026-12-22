@@ -9189,6 +9189,19 @@ void osk_app_new_game(int intro) {
         OSK_LOGI("app: new game: %s", qs ? "Riverwood debug start (no intro)" : "quests unavailable");
     }
 }
+static int is_mountable_horse(u32 ref, u32 npc_id);
+/* The race's "allow PC dialogue" flag, or what a script said since (Actor.AllowPCDialogue): nobody talks to a troll, a cow
+ * or a draugr, and there is no "Talk" over them. */
+static int may_talk(u32 ref, u32 npc_id) {
+    OskQuestSys *qs = osk_quest_app_sys();
+    const u32 st = qs ? osk_quest_actor_state(qs, ref) : 0;
+    OskRecNpc n;
+    OskRecRace r;
+    if (st & OSK_QAS_PC_DIALOGUE_OFF) return 0;
+    if ((st & OSK_QAS_PC_DIALOGUE_ON) || !CB.npc.ok || !osk_rec_lookup_row(&CB.npc, npc_id, &n, sizeof n) ||
+        !osk_rec_lookup_row(&CB.race, n.race, &r, sizeof r)) return 1;
+    return (r.flags & 0x00200000u) != 0;
+}
 /* Whom the player could talk to: somebody near the middle of the view, not behind a wall or a shut door. */
 static u32 talk_pick(const f32 eye[3], const f32 fwd[3], OskActorPick *out) {
     OskActorPick pk;
@@ -9197,6 +9210,7 @@ static u32 talk_pick(const f32 eye[3], const f32 fwd[3], OskActorPick *out) {
     if (out) *out = pk;
     if (!ref || !osk_actors_get(ref, &as)) return ref;
     if (as.dragon && (as.dragon != 255 || as.combat || ref == 0x00032db7u)) return 0; /* a dragon in a fight, Alduin at Helgen */
+    if (!as.dead && !as.dragon && !may_talk(ref, as.npc_id) && !is_mountable_horse(ref, as.npc_id)) return 0;
     f32 d[3] = {as.pos[0] - eye[0], as.pos[1] - eye[1], as.pos[2] + (as.cap_height > 0.f ? 0.8f * as.cap_height : 100.f) - eye[2]};
     const f32 l = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
     if (l < 60.f) return ref;

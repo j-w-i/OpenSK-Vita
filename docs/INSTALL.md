@@ -72,8 +72,8 @@ Linux is not packaged yet; from a checkout the same tools run there too (see the
 Unzip the new release and start its installer. It remembers your settings (`~/.opensk/installer.json`; on Windows
 `C:\Users\<you>\.opensk\installer.json`).
 
-- **Convert** again and choose "Convert everything again": a new release may convert things differently. Finished
-  stages are only skipped while their files are complete.
+- **Convert** again (menu 4). The first screen calls the converted files "outdated" when the new release needs newer
+  ones, and Copy waits for them. Only the outdated parts and what depends on them are made again.
 - **Copy to the Vita**: only files that changed are copied. If the game is already installed, the installer offers to
   replace its `eboot.bin` directly, so you don't need to install the VPK again.
 - **Remove test and old files** (menu 7) afterwards: it finds data files an older release made that the new one no

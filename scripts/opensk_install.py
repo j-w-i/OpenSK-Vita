@@ -51,7 +51,7 @@ CONF_PATH = os.path.join(os.path.expanduser("~"), ".opensk", "installer.json")
 TITLE_ID = "OSKV00001"
 VITA_DIR = "ux0:data/opensk/"
 NEEDED_GAME_FILES = ["Skyrim.esm", "Update.esm", "Skyrim - Meshes.bsa", "Skyrim - Textures.bsa", "Skyrim - Animations.bsa",
-                     "Skyrim - Interface.bsa", "Skyrim - Misc.bsa", "Skyrim - Sounds.bsa", "Skyrim - Voices.bsa", "Update.bsa"]
+                     "Skyrim - Interface.bsa", "Skyrim - Misc.bsa", "Skyrim - Sounds.bsa", "Update.bsa"]  # and the voices: convert_all.has_voices
 PAK_EXT = (".osk", ".oswf", ".oswz")
 # files the game keeps in its folder that are not test switches
 KEEP_ON_VITA = {"log.txt", "data_root.txt"}
@@ -145,6 +145,8 @@ def check_skyrim(path):
     if os.path.isfile(os.path.join(path, "Data", "Skyrim.esm")):
         return False, "choose the Data folder inside it: " + os.path.join(path, "Data")
     missing = [f for f in NEEDED_GAME_FILES if not os.path.isfile(os.path.join(path, f))]
+    if not convert_all.has_voices(path):
+        missing.append("Skyrim - Voices.bsa")
     if missing:
         if "Skyrim.esm" in missing:
             return False, "no Skyrim.esm here: this is not Skyrim's Data folder"
@@ -204,7 +206,8 @@ def read_manifest(out):
 
 
 def manifest_state(out):
-    """(files or None, problem or ''): files only when everything the game needs is converted and unchanged"""
+    """(files or None, problem or ''): files only when everything the game needs is converted, unchanged and in the
+    formats this version's game reads"""
     files, complete = read_manifest(out)
     if not files or not complete:
         stages = os.path.join(out, ".stages")
@@ -216,6 +219,10 @@ def manifest_state(out):
         p = os.path.join(out, name)
         if not os.path.isfile(p) or os.path.getsize(p) != size:
             return None, f"{name} changed or is missing: convert again"
+    old = convert_all.outdated_stages(out)
+    if old:
+        return None, (f"outdated: made by an older version ({len(old)} of {len(convert_all.STAGES)} parts). Convert "
+                      "again to update them; the others are kept")
     return files, ""
 
 
@@ -1028,6 +1035,8 @@ class UI:
                 return "install ffmpeg: choose Convert (4) and it offers to install it."
             return f"install ffmpeg ({'Terminal: ' if sys.platform == 'darwin' else ''}{FFMPEG_HOW}), then press r."
         if not st["Converted"]:
+            if any("outdated" in text for label, _, text in rows if label == "Converted"):
+                return "convert again (4): this version needs newer files."
             return "convert the game (4)."
         if not st["Game (VPK)"]:
             return "this folder has no OpenSKVita.vpk."
@@ -1128,15 +1137,19 @@ class UI:
             self.message("Convert", "ffmpeg is needed for Skyrim's music and voices.\n\n" + how, self.Y)
             return
         redo = ""
-        files, _ = manifest_state(self.conf["out"])
+        files, problem = manifest_state(self.conf["out"])
         if files:
             c = self.choose("Convert", [("Check and finish (only redo what is missing)", ""),
-                                        ("Convert everything again (after updating OpenSK-Vita)", "all"),
+                                        ("Convert everything again", "all"),
                                         ("Back", None)],
                             f"The converted files in {self.conf['out']} are complete.")
             if c is None:
                 return
             redo = c
+        elif problem.startswith("outdated"):
+            if not self.confirm("Convert", f"The converted files in {self.conf['out']} are {problem}.\n\nStart now?",
+                                default=True):
+                return
         elif not self.confirm("Convert", f"Convert Skyrim from\n  {self.conf['data']}\ninto\n  {self.conf['out']}\n\n"
                               "Everything the game needs takes about 5-10 minutes (Apple silicon) and uses all processor "
                               "cores. The optional last stage, city visibility, takes about 1-2 hours more; you can stop it "

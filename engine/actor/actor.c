@@ -6230,7 +6230,21 @@ void osk_actors_update(const OskFrameView *v, const f32 player_in[3], const OskC
             const OskRecActorRef *ar = achr_row(a->ref_id);
             const int placed = qst.place != a->q_place;
             const int disabled = ar ? !actor_enabled(ar, &qst) : qst.enable == 1;
-            if (disabled || (qst.moved && !ref_state_here(&qst) && (!a->talking || placed))) { actor_release(a); continue; }
+            if (disabled || (qst.moved && !ref_state_here(&qst) && (!a->talking || placed))) {
+                const int away = qst.moved && !ref_state_here(&qst);
+                if (away) memcpy(a->pos, qst.pos, sizeof a->pos), memcpy(a->furn_from, qst.pos, sizeof a->furn_from), a->heading = a->furn_from_h = qst.heading;
+                OskSimActor *sm = away ? sim_of(a) : NULL;
+                actor_release(a);
+                /* where the quest put him is where he is from now on. The dead are found again where they were last (Skjor,
+                 * moved to Gallows Rock and killed there in one go, C03 30: his body lay at the Underforge's spot in the
+                 * new cell, out in the void, and Aela waited beside it to talk) */
+                if (sm) {
+                    memcpy(sm->pos, qst.pos, sizeof sm->pos);
+                    sm->heading = qst.heading;
+                    sm->loc.world = qst.cell ? 0u : qst.world, sm->loc.cell = qst.cell;
+                }
+                continue;
+            }
             /* back where the editor put him (MoveToEditorLocation, Reset): this one, standing where the quest had him,
              * goes, and the cell he belongs in spawns him again (Balgruuf after the peace council, MQ301 70: left at
              * High Hrothgar's door, never on his throne, and the run stood in Dragonsreach 300 s) */

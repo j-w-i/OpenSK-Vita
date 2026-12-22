@@ -77,9 +77,10 @@ OPTIONAL_STAGES = ["pvs"]
 #   Skyforge, smelters, tanning racks, wall shackles; scripts/build_furniture_fix.sh patches a data folder without them).
 #   env v2 (skyfx.osk: the weathers' sky models, auroras and Sovngarde's sky, and the rain / snow textures).
 #   collision v5 / doors v5 / physics v5 (convex shapes: a hull of n points has at most 2n - 4 triangles; an altar had 12,444).
+#   occmesh v3 (made from the meshes and cells above: its converter is the same, its file is not).
 STAGE_FORMAT = {"env": 2, "records": 10, "scripts": 3, "doors": 5, "questai": 5, "actors": 7, "player": 4, "meshes": 4, "world": 3,
                 "world2": 3, "lodblk": 2, "anims": 4, "collision": 5, "effects": 4, "ui": 3, "audio": 4, "voices": 3,
-                "occmesh": 2, "physics": 5}
+                "occmesh": 3, "physics": 5}
 
 
 def merge_paks(out, paks):
@@ -132,6 +133,12 @@ def stage_format_done(mark):
     except (OSError, ValueError):
         pass
     return 1
+
+
+def outdated_stages(out):
+    """The stages the game needs whose files in OUT are from an older format, or that left no mark there."""
+    marks = {s: os.path.join(out, ".stages", s + ".done") for s in STAGES if s not in OPTIONAL_STAGES}
+    return [s for s, m in marks.items() if not os.path.isfile(m) or stage_format_done(m) < STAGE_FORMAT.get(s, 1)]
 
 
 STAGE_DESC = {
@@ -268,6 +275,11 @@ def steam_libraries():
 
 def skyrim_data_candidates():
     return [os.path.join(lib, "steamapps", "common", "Skyrim", "Data") for lib in steam_libraries()]
+
+
+def has_voices(data):
+    """Skyrim's voices: "Skyrim - Voices.bsa", or an archive named for its language ("Skyrim - Voices_de0.bsa")."""
+    return any(re.fullmatch(r"skyrim - voices([ _-].*)?\.bsa", n.lower()) for n in os.listdir(data))
 
 
 def default_data():
@@ -983,8 +995,7 @@ def main(argv):
         if len(found) > 1:
             print(f"convert_all: {' and '.join(found)} strings found; using English (pass --lang {found[1]} to select "
                   f"{found[1]})", file=sys.stderr, flush=True)
-    # "Skyrim - Voices.bsa" in the game's one language, or an archive of the chosen one (osk-audio --lang opens both)
-    if not any(re.fullmatch(r"skyrim - voices([ _-].*)?\.bsa", n.lower()) for n in os.listdir(data)):
+    if not has_voices(data):  # osk-audio --lang opens the neutral archive and the chosen language's
         die(f'"{data}" has no "Skyrim - Voices.bsa". OpenSK-Vita needs Skyrim (2011) with its original archives.')
     if not has_strings(data, lang):
         die(f"no Skyrim_{lang}.STRINGS found in {data}/Strings")

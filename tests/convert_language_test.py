@@ -72,6 +72,7 @@ while [ "$#" -gt 0 ]; do
   shift
 done
 if [ "$tool" = osk-audio ]; then for f in sounds music voices; do echo x > "$out/$f.osk"; done; fi
+if [ "$tool" = osk-occmesh ]; then echo new > "$out"; fi
 if [ "$tool" = osk-soundscape ]; then echo x > "$out/soundscape.osk"; fi
 ''')
         stub.chmod(0o755)
@@ -103,6 +104,22 @@ if [ "$tool" = osk-soundscape ]; then echo x > "$out/soundscape.osk"; fi
         self.assertEqual((code, told), (0, ['English']), out)
         code, out, told = self.convert(neutral, ['English', 'French'], '--lang', 'French')
         self.assertEqual((code, told), (0, ['French']), out)
+
+    def test_upgrade_remakes_the_occluders(self):
+        """v0.6.0 left occmesh at format 2; its file is made from meshes and cells that changed since."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cmd = self.make(root, ['Skyrim - Voices.bsa'], ['English'])
+            cmd[-1] = 'occmesh'
+            out = root / 'out'
+            (out / '.stages').mkdir(parents=True)
+            (out / 'occmesh.osk').write_text('old')
+            (out / '.stages' / 'occmesh.done').write_text('2026-12-19 10:00:00\nformat 2\n')
+            def run():
+                return subprocess.run(cmd, text=True, capture_output=True, check=True).stdout
+            self.assertIn('@@ DONE occmesh', run())
+            self.assertEqual((out / 'occmesh.osk').read_text(), 'new\n')
+            self.assertIn('@@ SKIP occmesh', run())
 
     def test_unclear_installs_are_refused(self):
         code, out, _ = self.convert(['Skyrim - Voices.bsa'], ['German', 'French'])

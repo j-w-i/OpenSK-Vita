@@ -3227,6 +3227,24 @@ static void test_ghidra_audit_quest_fixes() {
     osk_script_vm_destroy(vm);
 }
 
+// "Its place is in this hold" asked of a place itself, as the search for a location alias does (the bandit camp of
+// Eastmarch the ship captain sends him to): a town is in its hold, the hold is not in the town, a dungeon elsewhere is not.
+static void test_location_in_hold() {
+    Env e;
+    CHECK(setup(e));
+    if (!e.qs) return;
+    const struct { u32 place, in; int want; } k[] = {{LOC3, LOC2, 1}, {LOC2, LOC2, 1}, {LOC2, LOC3, 0}, {LOC, LOC2, 0}};
+    for (const auto &t : k) {
+        OskRecCond c{};
+        c.op = OSK_COND_EQ, c.func = OSK_CF_GET_IS_EDITOR_LOCATION, c.value.f = 1.f, c.param1 = t.in, c.param3 = -1;
+        OskCondCtx ctx{};
+        ctx.subject = t.place;
+        CHECK(osk_quest_cond_eval_list(e.qs, &c, 1, &ctx) == t.want);
+    }
+    osk_quest_sys_destroy(e.qs);
+    osk_script_vm_destroy(e.vm);
+}
+
 // A required alias that asks a fixed location for a reference of a type: the quest starts without it only when the tables
 // hold no references for that location at all (nothing could ever fill it); a list without that type still stops the start.
 static void test_location_without_list() {
@@ -3604,6 +3622,7 @@ int main() {
     test_issue10_greeters_and_world_acti();
     test_cart_ai_and_natives_fixes();
     test_ghidra_audit_quest_fixes();
+    test_location_in_hold();
     test_location_without_list();
     test_reference_rows_reused();
     test_levelled_lists();
