@@ -657,6 +657,7 @@ OskResult osk_gfx_init(const OskGfxConfig *cfg) {
         g_gfx.cpu_skin = diag_toggle("cpu_skin.txt", "OSK_CPU_SKIN", 0, &ff1, &fe1);
         g_gfx.fast_frag = diag_toggle("fast_frag.txt", "OSK_FAST_FRAG", 1, &ff2, &fe2);
         g_gfx.pl1_spec = diag_toggle("pl1_spec.txt", "OSK_PL1_SPEC", 1, NULL, NULL);
+        g_gfx.tree_shade = diag_toggle("tree_shade.txt", "OSK_TREE_SHADE", 1, NULL, NULL);
         g_gfx.foliage_nosoft = diag_toggle("foliage_nosoft.txt", "OSK_FOLIAGE_NOSOFT", 1, NULL, NULL);
         g_gfx.effect_fast = diag_toggle("effect_fast.txt", "OSK_EFFECT_FAST", 1, NULL, NULL); /* T-EFFECT2: hw29, -3.3 ms at waterfalls, same picture */
         GFX_LOGI("T-EFFECT2: effect_fast %s", g_gfx.effect_fast ? "ON" : "off");
@@ -750,7 +751,7 @@ OskResult osk_gfx_init(const OskGfxConfig *cfg) {
         }
         /* T-M2: static instancing for the run, max triangles per instance ("0" = off; default GFX_INST_DEFAULT_TRIS) */
         g_gfx.inst_merge = diag_toggle("inst_merge.txt", "OSK_INST_MERGE", 1, NULL, NULL);
-        g_gfx.mesh_runs = diag_value("mesh_runs.txt", "OSK_MESH_RUNS", 31, NULL, NULL);
+        g_gfx.mesh_runs = diag_value("mesh_runs.txt", "OSK_MESH_RUNS", 15, NULL, NULL);
         g_gfx.inst_max_tris = g_gfx.inst_merge ? 2048u : GFX_INST_DEFAULT_TRIS;
         {
             SceUID fd = sceIoOpen("ux0:data/opensk/gfx_inst.txt", SCE_O_RDONLY, 0);

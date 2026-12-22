@@ -1106,7 +1106,8 @@ static void capture_travel(const OskAppFrame *F) {
         return;
     }
     if (CAP.travel) return;
-    f32 pos[3] = {CAP.pos[0], CAP.pos[1], CAP.play ? CAP.pos[2] : 0.f};
+    const int zrel = CAPT.n && CAPT.s[CAPT.at].zrel;
+    f32 pos[3] = {CAP.pos[0], CAP.pos[1], CAP.play ? CAP.pos[2] : CAP.world && !zrel ? CAP.pos[2] - 100.f : 0.f};
     OskResult r = osk_app_travel(CAP.cell ? 0 : CAP.world, CAP.cell, pos, CAP.yaw);
     CAP.travel = 1;
     OSK_LOGI("capture: travel to %s %08x (%s)", CAP.cell ? "cell" : "world", (unsigned)(CAP.cell ? CAP.cell : CAP.world),
@@ -2193,7 +2194,9 @@ int main(void) {
             for (u32 k = 1; k < s_ffwd && F && F->transition == OSK_APP_TRANSITION_NONE && !osk_ui_active() && !osk_app_is_paused(); k++) {
                 OskInput again = in;
                 again.pressed = 0;
+                osk_app_undrawn(1);
                 F = osk_app_frame(&again, dt);
+                osk_app_undrawn(0);
                 if (intro_test && AUTO.intro_load_ready) AUTO.intro_t += dt;
             }
             F = osk_app_frame(&in, dt);
@@ -2429,6 +2432,12 @@ int main(void) {
             if (frame > 60 && (!CAPT.n || (frame > CAPT.start + 30 && (!osk_app_ground_pending() || frame > CAPT.start + 600))) && (!(CAP.cell || CAP.world) || CAP.travel == 2) && ws->res && !ws->res->pending && !ws->res->in_flight && !ws->pending_cell_requests &&
                 !ws->cells_detail_queued) {
                 CAP.settled = frame;
+            } else if (CAPT.n && !CAPT.done && frame > CAPT.start + 1500) { /* one place that never comes to rest does not hold up the tour */
+                CAP.settled = frame;
+                OSK_LOGW("capture tour: stop %u not at rest after 25 s (travel %u, %u waiting, %u read, %u cells)", (unsigned)CAPT.at, (unsigned)CAP.travel,
+                         ws->res ? (unsigned)ws->res->pending : 0u, ws->res ? (unsigned)ws->res->in_flight : 0u, (unsigned)ws->pending_cell_requests);
+            }
+            if (CAP.settled) {
                 OSK_LOGI("capture: settled at frame %u", (unsigned)frame);
                 OSK_LOGI("%s", osk_app_hud_text());
             }

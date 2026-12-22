@@ -123,6 +123,7 @@ int osk_app_mq_stage(void); /* that quest's stage, -1 none */
 void osk_app_watch(u32 ref, f32 every);
 int osk_app_watch_due(void);
 const OskAppFrame *osk_app_frame(const OskInput *input, f32 dt);
+void osk_app_undrawn(int on); /* the next frames are not drawn: the lists of what to draw stay empty (a test run in fast forward) */
 /* Instead of osk_app_frame while the map screen is up (the game is paused): the map's world seen from `eye`, in the
  * original's map weather. view and draws only; NULL until it has loaded. */
 const OskAppFrame *osk_app_map_frame(u32 world_form_id, const f32 eye[3], f32 yaw, f32 pitch);

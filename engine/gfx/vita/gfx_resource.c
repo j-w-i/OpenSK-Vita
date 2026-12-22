@@ -541,6 +541,7 @@ static void abi_pair_pl(const char *vs, const char *fs, const char **pvs, const 
 
 static int is_water(const OskMaterial *m) { return m->shader_class == OSK_SHADER_WATER || (m->flags & OSK_MAT_WATER); }
 
+#define PLANT_LOW_U 240.0f /* lower plants are left out of the shadow casters */
 static int material_program(const OskMaterial *m, int layout, u16 *state, s16 *program_pl, u32 synth, f32 height_u) {
     int at = (m->flags & OSK_MAT_ALPHA_TEST) != 0;
     int blend = (m->flags & OSK_MAT_ALPHA_BLEND) ? blend_from_ni(m->blend_src, m->blend_dst) : GFX_BLEND_NONE;
@@ -584,13 +585,13 @@ static int material_program(const OskMaterial *m, int layout, u16 *state, s16 *p
             if (!strcmp(fs, "lit_at_f")) fs = "lit_blend_at_f";
             else if (!strcmp(fs, "lit_at_nosh_f")) fs = "lit_blend_at_nosh_f";
         }
-        /* Low ground shrubs, ferns & Whiterun yellow tundra grass (height < 240 u, excluded from shadow casters)
-         * receive full real-time EVSM + macro sunmap shadows per vertex (0 fragment cost, zero pine self-shadow flicker!). */
-        if (!synth && height_u > 8.0f && height_u < 240.0f && !(m->flags & OSK_MAT_DECAL)) {
+        /* Plants receive the near sun shadow per vertex (0 fragment cost), as Skyrim's do: low ones (height < 240 u, not
+         * shadow casters) and the crowns of trees, which also shade themselves (OSK_TREE_SHADE_BIAS). */
+        if (!synth && height_u > 8.0f && !(m->flags & OSK_MAT_DECAL)) {
             if (!strcmp(vs, "foliage_v")) {
                 vs = "foliage_shv_v";
                 fs = at ? "lit_at_nosh_f" : "lit_nosh_f";
-            } else if (!strcmp(vs, "lit_v") && at && (m->flags & OSK_MAT_TWO_SIDED)) {
+            } else if (height_u < PLANT_LOW_U && !strcmp(vs, "lit_v") && at && (m->flags & OSK_MAT_TWO_SIDED)) {
                 vs = "lit_shv_v";
                 fs = "lit_at_nosh_f";
             }
@@ -634,7 +635,7 @@ static s16 palette_program(const OskMaterial *m, int layout, int base_program, u
                ((m->flags & OSK_MAT_EFFECT) || m->shader_class == OSK_SHADER_EFFECT)) {
         /* Specialized branchless folded palette shaders (fires, braziers, torches, dragon breath, hot coals):
          * pixel-identical to effect_pal(_add)_f, -34%..-67% USSE instrs, -40% PA/SA, zero branches. */
-        const int pa = (m->flags & OSK_MAT_PALETTE_ALPHA) && blend != GFX_BLEND_NONE; /* (it drops what has no alpha) */
+        const int pa = (m->flags & OSK_MAT_PALETTE_ALPHA) != 0;
         const int add = blend_is_additive(blend);
         vs = synth == OSK_SYNTH_PARTICLE ? "particle2_pal_v" : "effect2_pal_v";
         fs = add ? (pa ? "effect2_pal_ca_add_f" : "effect2_pal_c_add_f")
@@ -747,7 +748,7 @@ static const OskNmTilt *nm_tilt_find(const OskMaterial *m) {
 }
 
 static void build_material_block(OskShMaterial *b, const OskMaterial *m, const f32 pos_scale[3], const f32 pos_bias[3],
-                                 u32 synth) {
+                                 u32 synth, f32 height_u) {
     memset(b, 0, sizeof *b);
     for (int i = 0; i < 3; i++) { b->v[OSK_M_POS_SCALE][i] = pos_scale[i]; b->v[OSK_M_POS_BIAS][i] = pos_bias[i]; }
     b->v[OSK_M_POS_BIAS][3] = 1.0f;
@@ -811,6 +812,10 @@ static void build_material_block(OskShMaterial *b, const OskMaterial *m, const f
             for (int i = 0; i < 3; i++) b->v[OSK_M_SPEC][i] = e ? e->corner[0][i] / 255.0f : 1.0f;
         }
     }
+    /* foliage_shv_v's shadow bias over the shadow map's depth (~2350 u): 20 u clears roots sunk into the ground; a crown
+     * is a caster itself and sways, so what shades a branch is at least 60 u nearer to the sun */
+    if (!effect && !synth && (m->shader_class == OSK_SHADER_FOLIAGE || (m->flags & OSK_MAT_TREE_ANIM)))
+        b->v[OSK_M_EXTRA1][2] = height_u >= PLANT_LOW_U ? 0.0255f : 0.0085f;
     const OskNmTilt *nt = effect || synth ? NULL : nm_tilt_find(m);
     if (nt) { b->v[OSK_M_EXTRA1][0] = nt->x / 127.0f; b->v[OSK_M_EXTRA1][1] = nt->y / 127.0f; }
     if (!effect) osk_actorshade_block(b->v[OSK_M_EXTRA0], m); /* T-CHARS: HAIR tint / FACEGEN detail flag */
@@ -1213,6 +1218,7 @@ static OskGpuMesh api_mesh_create(void *user, void *cookie, const OskMaterialTex
         if (h->vertex_format == OSK_VF_SKINNED || !(d->sphere[3] > 0.0f)) d->sphere[3] = -1.0f; /* always point-lit */
         const f32 mesh_h = h->bounds_max[2] - h->bounds_min[2];
         d->program = (s16)material_program(mt, h->vertex_format, &d->state, &d->program_pl, osk_synth_kind(h), mesh_h);
+        d->tree_shade = mesh_h >= PLANT_LOW_U && d->program >= 0 && !strcmp(gfx_program(d->program)->vname, "foliage_shv_v");
         d->bone_count = 0;
         d->max_weights = 0;
         if (h->vertex_format == OSK_VF_SKINNED) {
@@ -1283,7 +1289,7 @@ static OskGpuMesh api_mesh_create(void *user, void *cookie, const OskMaterialTex
         } else if (is_water(mt)) d->xtex = GFX_XTEX_WATER;
         extra_textures(d, textures);
         OskShMaterial blk;
-        build_material_block(&blk, mt, h->pos_scale, h->pos_bias, osk_synth_kind(h));
+        build_material_block(&blk, mt, h->pos_scale, h->pos_bias, osk_synth_kind(h), h->bounds_max[2] - h->bounds_min[2]);
         d->nm_tilt = h->vertex_format == OSK_VF_STATIC_NM && !osk_synth_kind(h) && nm_tilt_find(mt) != NULL;
         d->anim = 0;
         d->mat_ub = gfx_matblock_acquire(&blk, &d->mat_slot);
@@ -1413,7 +1419,7 @@ void osk_gfx_set_water_types(const OskWaterHeader *table) {
             GfxSubDraw *d = &m->subs[k];
             if (d->mat_slot == GFX_MAT_SLOT_NONE) continue; /* private block (bring-up ABI) */
             OskShMaterial blk;
-            build_material_block(&blk, mt, h->pos_scale, h->pos_bias, osk_synth_kind(h));
+            build_material_block(&blk, mt, h->pos_scale, h->pos_bias, osk_synth_kind(h), h->bounds_max[2] - h->bounds_min[2]);
             u16 slot;
             const void *ub = gfx_matblock_acquire(&blk, &slot); /* shared blocks: swap, never write in place */
             if (!ub) continue;

@@ -1,5 +1,4 @@
-/* Ground shrub/yellow tundra grass foliage: wind sway + 0-fragment-cost per-vertex EVSM + macro sunmap shadows.
- * Only used for low non-casting plants (height < 240 u) so tall pine trees never self-shadow flicker! */
+/* Foliage inside the near shadow box: wind sway, soft light and the sun shadow per vertex (0 fragment cost). */
 #define OSK_TREE 1
 #define OSK_VERT_SHADOW 1
 #include "inc_lit_obj.cg"

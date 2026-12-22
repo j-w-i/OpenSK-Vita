@@ -19,7 +19,7 @@ FAR = 9000.0  # he does not walk across Skyrim: a longer way outdoors is skipped
 
 RULES = [("forced", re.compile(r"mq: FORCED (.*?) \(forced")), ("helped in a fight", re.compile(r"mq: ASSIST: (.*?)(?: \(assists \d+\))?$")),
          ("carried", re.compile(r"bot: lost at (\(.*?\)), put at")), ("crash", re.compile(r"(Assertion.*|.*AddressSanitizer.*|Segmentation.*)")),
-         ("triggered from afar", re.compile(r"mq: TRIGGER (.*? away)")), ("no arrival", re.compile(r"app: (arrival not fully loaded.*)"))]
+         ("triggered from afar", re.compile(r"mq: TRIGGER (.*? away)")), ("past a door", re.compile(r"mq: DOOR (\w+ on the way to \w+ could not be used)")), ("no arrival", re.compile(r"app: (arrival not fully loaded.*)"))]
 TRAVEL = re.compile(r"mq: TRAVEL to (\w+ obj \d+ ref \w+) .*?, (\d+) away, (.*?) \(travels")
 
 

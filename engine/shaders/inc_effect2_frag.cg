@@ -21,12 +21,6 @@ half4 main(float2 vUV : TEXCOORD0, half4 vMul : TEXCOORD1,
     if (b.r + b.g + b.b <= (half)0.002) discard;
 #endif
     half4 c;
-#ifdef OSK_PALETTE
-    /* Skyrim: the palette's alpha alone (inc_effect_frag.cg). Where it is 0 (between the threads of cobwebs, thin steam) the
-     * pixel leaves nothing behind in either blend mode: it stops here, before the grade and the blend. */
-    c.a = (half)tex2D(uPalette, float2(b.a, vMul.a)).a;
-    if (c.a <= (half)uFrame[OSK_F_EFFECT_LIGHT].w) discard; /* a fifth of a colour step at most */
-#endif
 #ifdef OSK_FIT
 #ifdef OSK_ADDITIVE
     c.rgb = b.g * vMul.rgb;
@@ -38,7 +32,9 @@ half4 main(float2 vUV : TEXCOORD0, half4 vMul : TEXCOORD1,
 #else
     c.rgb = osk_grade(b.rgb * vMul.rgb + vAdd);
 #endif
-#ifndef OSK_PALETTE
+#ifdef OSK_PALETTE
+    c.a = (half)tex2D(uPalette, float2(b.a, vMul.a)).a; /* Skyrim: the palette's alpha alone (inc_effect_frag.cg) */
+#else
     c.a = b.a * vMul.a;
 #endif
     return c;

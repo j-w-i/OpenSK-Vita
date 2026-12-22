@@ -981,7 +981,7 @@ int gfx_program_nosh(int idx) {
                 else if (!strcmp(p->fname, "lit_decal_at_f")) { vs = "lit_pl1_nosh_v"; fs = "lit_decal_at_nosh_f"; }
                 else if (!strcmp(p->fname, "lit_blend_at_f")) { vs = "lit_pl1_nosh_v"; fs = "lit_blend_at_nosh_f"; }
             } else if (!strcmp(p->vname, "foliage_shv_v")) {
-                vs = "foliage_nosoft_v"; fs = p->fname;
+                vs = "foliage_v"; fs = p->fname; /* keeps the soft light; foliage_nosoft_v follows for materials without */
             } else if (!strcmp(p->vname, "lit_shv_v")) {
                 vs = "lit_nosh_v"; fs = p->fname;
             } else if (!strcmp(p->vname, "grass_v")) {

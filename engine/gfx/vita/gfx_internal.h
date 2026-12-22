@@ -435,6 +435,7 @@ typedef struct GfxSubDraw {
     u32 vertex_count;        /* T-NEON: OskSubmesh.vertex_count */
     u8 hair_tint[4];         /* T-NEON: [0..2] NIF hair tint bytes (/128), [3] = 1 when HAIR tinted */
     u8 clamp;                /* OSK_CLAMP_* of the material (its diffuse texture does not repeat) */
+    u8 tree_shade;           /* a tree's crown: its foliage_shv_v shadow can be switched off (osk_gfx_set_tree_shade) */
     u8 no_soft_light;        /* T-NEON2 (Plan #5): 1 when material soft-light wrap == 0 (foliage_nosoft_v exact) */
     u8 max_weights;          /* skinned: max non-zero bone weights per vertex in this submesh (1, 2, or 4) */
     u8 nm_tilt;              /* 1 = the normal map leans on average (mat_ub EXTRA1.xy): the far twin keeps that lean */
@@ -687,6 +688,7 @@ typedef struct GfxState {
     /* T-NEON2 toggles (all default 0 = off) */
     u8 light_sets;            /* T-LIGHTSETS light_sets.txt / OSK_LIGHT_SETS (the frame view's flag decides per frame) */
     u8 pl1_spec;              /* pl1_spec.txt / OSK_PL1_SPEC */
+    u8 tree_shade;            /* tree_shade.txt / OSK_TREE_SHADE */
     u8 foliage_nosoft;        /* foliage_nosoft.txt / OSK_FOLIAGE_NOSOFT */
     u8 effect_fast;           /* T-EFFECT2: effect_fast.txt / OSK_EFFECT_FAST */
     u8 mesh_runs;             /* mesh_runs.txt / OSK_MESH_RUNS: leave out the parts of large meshes outside the view */

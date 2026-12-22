@@ -105,6 +105,7 @@ static const Variant k_variants[] = {
     {"governor", OSK_GFX_DBG_GOVERNOR, 0, "T-SPIKE: frame-cost governor on (normal play default; off for the other variants)"},
     /* T-V3b: positive = what the T-V3b submit CPU path saves (submit CPU ms; GPU scene time where submission paces it) */
     {"v3b_off", OSK_GFX_DBG_V3B_OFF, 0, "T-V3b off: T-V3 block builder per draw, no block cache / prefetch, LOD ranges from CDRAM"},
+    {"tree_shade_off", 0, 0, "no sun shadows on the crowns of trees"},
     {"inst_off", 0, 0, "T-M2 static instancing off (one draw per item)"},
     {"light_sets_off", 0, 0, "T-LIGHTSETS: frame-wide point lights (needs light_sets.txt 1, else same as baseline)"},
     {"gov_light_sets_off", OSK_GFX_DBG_GOVERNOR, 0, "T-LIGHTSETS: the governor row with frame-wide point lights (the point-lit draw cap needs the governor)"},
@@ -414,6 +415,7 @@ static void apply_variant_gfx(const Variant *v) {
     }
     osk_app_set_sun_scale(!strcmp(v->name, "sun_85") ? 0.85f : !strcmp(v->name, "sun_70") ? 0.7f : 0.f);
     osk_world_set_occlusion(strcmp(v->name, "occlusion_off") != 0); /* T-O1 */
+    osk_gfx_set_tree_shade(strcmp(v->name, "tree_shade_off") != 0);
     osk_gfx_set_instancing(strcmp(v->name, "inst_off") != 0);       /* T-M2 */
     osk_gfx_set_light_sets(strstr(v->name, "light_sets_off") == NULL); /* T-LIGHTSETS */
     osk_gfx_set_mesh_runs(strcmp(v->name, "runs_off") != 0);

@@ -14095,6 +14095,8 @@ static void mq_frame(f32 dt) {
         const OskDoorLink *l = osk_world_pick_door(o, down, 500.f, NULL, NULL, NULL);
         if (l && l->ref_form_id == via && door_go(l)) {
             OSK_LOGW("mq: TRAVEL through door %08x", (unsigned)via);
+            tried_door = 0; /* it did open (a scene sent him back in by it, MQ103 80: he then took it for barred and was put past the
+                             * whole barrow) */
             BOT.n = 0;
             return;
         }
@@ -15005,6 +15007,8 @@ static void player_no_clip(const OskInput *in, f32 dt) {
     osk_player_place(&A.player, p, A.camera.yaw);
 }
 
+static int s_undrawn; /* nobody sees this frame (the Vita's ffwd.txt): what only serves its picture is left out */
+void osk_app_undrawn(int on) { s_undrawn = on; }
 const OskAppFrame *osk_app_frame(const OskInput *in, f32 dt) {
     if (dt > 0.1f) dt = 0.1f;
     if (dt < 0.f) dt = 0.f;
@@ -15368,8 +15372,8 @@ const OskAppFrame *osk_app_frame(const OskInput *in, f32 dt) {
     moved_props_frame(); /* T-INTROVIS: quest-moved carts / props drawn where they are */
     phys_frame(dt);      /* loose things: shoved, thrown, fallen */
     osk_sunmap_update(F->view.cam_pos, F->view.sun_dir, F->view.interior); /* update BEFORE build_draws so draws read current sunmap */
-    osk_world_build_draws(&F->view, &F->draws);
-    if (F->draws.shadow_casters) osk_world_build_shadow_casters_ex(&F->view, F->view.shadow_radius, &F->draws, wsh);
+    if (!s_undrawn) osk_world_build_draws(&F->view, &F->draws);
+    if (F->draws.shadow_casters && !s_undrawn) osk_world_build_shadow_casters_ex(&F->view, F->view.shadow_radius, &F->draws, wsh);
     fill_point_lights(&F->view, dt); /* after build_draws so interior rooms_update() runs once per frame */
 #ifndef __vita__
     apply_fade(&F->view, fmaxf(DR.fade, QG.fade)); /* tools: no overlay pass. The Vita draws F->fade as a black overlay */
@@ -15377,7 +15381,7 @@ const OskAppFrame *osk_app_frame(const OskInput *in, f32 dt) {
     OSK_ZONE_END();
     OSK_ZONE_BEGIN("grass");
     scene_switches(F);
-    if (!s_grass_hidden) osk_grass_frame(&F->view, &F->draws, osk_world_mode() == 1 ? osk_world_current_form() : 0);
+    if (!s_grass_hidden && !s_undrawn) osk_grass_frame(&F->view, &F->draws, osk_world_mode() == 1 ? osk_world_current_form() : 0);
     OSK_ZONE_END();
     actors_frame(F, s_ai_disabled ? 0.f : dt); /* F3: living NPCs (update + skinned draws) */
     in = items_frame(F, in, dt); /* I1: equipment/effects, item + container + corpse activation (consumes CROSS) */
@@ -15392,7 +15396,7 @@ const OskAppFrame *osk_app_frame(const OskInput *in, f32 dt) {
         osk_particles_set_fill_budget(osk_ptc_budget_update(&s_ptc_budget, gx ? gx->flip_late_us : -1));
     }
 #endif
-    osk_particles_frame(app_paused() ? 0.f : dt, &F->view, &F->draws);
+    if (!s_undrawn) osk_particles_frame(app_paused() ? 0.f : dt, &F->view, &F->draws);
     OSK_ZONE_END();
 
     OSK_ZONE_BEGIN("audio");

@@ -9,13 +9,12 @@ half4 main(float2 vUV : TEXCOORD0, half4 vMul : TEXCOORD1, half4 vAdd : TEXCOORD
            uniform sampler2D uPalette : TEXUNIT1) : COLOR
 {
     half4 b = (half4)tex2D(uBase, vUV);
+    half3 p = (half3)tex2D(uPalette, float2(b.g, vAdd.a)).rgb;
 #ifdef OSK_PAL_ALPHA
     half a = (half)tex2D(uPalette, float2(b.a, saturate(vMul.a))).a; /* Skyrim: the palette's alpha alone (inc_effect_frag.cg) */
-    if (a <= (half)uFrame[OSK_F_EFFECT_LIGHT].w) discard; /* leaves nothing behind (inc_effect2_frag.cg) */
 #else
     half a = b.a * vMul.a;
 #endif
-    half3 p = (half3)tex2D(uPalette, float2(b.g, vAdd.a)).rgb;
 #ifdef OSK_ADDITIVE
     return half4(osk_grade(p * vMul.rgb), a);
 #else
