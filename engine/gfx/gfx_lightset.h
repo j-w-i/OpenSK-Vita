@@ -195,6 +195,22 @@ static inline u32 osk_lset_mixed(OskLsetKey key) {
 #endif
 }
 
+/* A mixed set of one or two lights: slots 2-3 are free, so they hold the part of the lights in slots 0-1 that is lit per
+ * vertex, and every _pl2 program can draw it, the fast _o ones too. */
+static inline int osk_lset_doubled(OskLsetKey key) {
+#ifdef OSK_LSET_MIXED
+    return osk_lset_mixed(key) && !((u32)key >> 16);
+#else
+    (void)key;
+    return 0;
+#endif
+}
+/* The slot's byte of the key as the program sees it (light index and weight; 0 = empty). */
+static inline u32 osk_lset_slot(OskLsetKey key, u32 slot) {
+    if (slot >= 2u && osk_lset_doubled(key)) slot -= 2u;
+    return (u32)(osk_lset_lights(key) >> (slot * 8u)) & 255u;
+}
+
 static inline u32 osk_lset_count(OskLsetKey key) {
     u32 n = 0;
     for (key = osk_lset_lights(key); key; key >>= 8) n++;
@@ -365,10 +381,12 @@ static inline OskLsetKey osk_lset_scale(OskLsetKey key, f32 level) {
 }
 
 /* The set's shader rows: out[slot * 2] = position relative to cam + 1 / radius, out[slot * 2 + 1] = colour (shader_abi.h
- * OSK_F_POINT_LIGHT); unused slots are zero. vtx (may be NULL): OSK_F_POINT_LIGHT_V, the part of slots 0-1 lit per vertex. */
+ * OSK_F_POINT_LIGHT); unused slots are zero. vtx (may be NULL): OSK_F_POINT_LIGHT_V, the part of slots 0-1 lit per vertex
+ * (0 for a doubled set, which has it in slots 2-3). */
 static inline void osk_lset_rows(const OskLightSets *s, OskLsetKey key, const f32 cam[3], f32 out[2 * OSK_LSET_SLOTS][4],
                                  f32 vtx[2][4]) {
     const u32 mix = vtx ? osk_lset_mixed(key) : 0;
+    const int twice = osk_lset_doubled(key);
     memset(out, 0, 2 * OSK_LSET_SLOTS * 4 * sizeof(f32));
     if (vtx) memset(vtx, 0, 2 * 4 * sizeof(f32));
     key = osk_lset_lights(key);
@@ -387,6 +405,11 @@ static inline void osk_lset_rows(const OskLightSets *s, OskLsetKey key, const f3
             const f32 pv = (f32)q * (1.0f / (f32)OSK_LSET_MIX_STEPS);
             for (int c = 0; c < 3; c++) vtx[i][c] = out[i * 2 + 1][c] * pv, out[i * 2 + 1][c] *= 1.0f - pv;
             vtx[i][3] = s->cone[l];
+            if (twice) {
+                memcpy(out[i * 2 + 4], out[i * 2], sizeof out[0]);
+                memcpy(out[i * 2 + 5], vtx[i], sizeof out[0]);
+                memset(vtx[i], 0, sizeof vtx[0]);
+            }
         }
 #endif
     }

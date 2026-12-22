@@ -1,0 +1,60 @@
+# Lamp light on still walls while the camera walks slowly, in five lamp-lit places (as keep_hearth.route; route_seq.txt =
+# "4 0 300", scripts/seq_flicker.py).
+route flick_high_hrothgar
+requires interior
+interior 0x00087764
+mode free
+dt 0.0166667
+warmup 5
+hour 12
+weather 0x0000081A instant
+duration 5
+wp 0    -692  -487  -763  90  -4
+wp 5    -472  -487  -763  90  -4
+
+route flick_blue_palace
+requires interior
+interior 0x00016A04
+mode free
+dt 0.0166667
+warmup 5
+hour 12
+weather 0x0000081A instant
+duration 5
+wp 0    -1178  -703  412  1  -4
+wp 5    -1174  -483  412  1  -4
+
+route flick_bleak_falls
+requires interior
+interior 0x000371DE
+mode free
+dt 0.0166667
+warmup 5
+hour 12
+weather 0x0000081A instant
+duration 5
+wp 0    -5132  1224  655  110  -4
+wp 5    -4925  1149  655  110  -4
+
+route flick_dragonsreach
+requires interior
+interior 0x000165A3
+mode free
+dt 0.0166667
+warmup 5
+hour 12
+weather 0x0000081A instant
+duration 5
+wp 0    -13  2500  100  129  -4
+wp 5    158  2362  100  129  -4
+
+route flick_market_night
+world 0x0001A26F
+mode free
+dt 0.0166667
+warmup 5
+hour 23
+weather 0x0000081A instant
+duration 5
+wp 0    23300  -7900  -3180  200  -4
+wp 5    23225  -8107  -3180  200  -4

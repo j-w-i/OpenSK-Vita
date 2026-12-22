@@ -1551,7 +1551,7 @@ static void write_pl_obj(f32 *out, u32 npl, const GfxProgram *p, const OskDrawIt
         const OskLsetKey key = s_lst.key[s_draw_lset_eff];
         const f32 tx = W ? W[3] : 0.0f, ty = W ? W[7] : 0.0f, tz = W ? W[11] : 0.0f;
         for (u32 j = 0; j < npl; j++) {
-            const u32 e = (u32)((key >> (j * 8u)) & 0xFFu);
+            const u32 e = osk_lset_slot(key, j);
             if (!e) { d_invr[j][0] = d_invr[j][1] = d_invr[j][2] = d_invr[j][3] = 0.0f; continue; }
             const u32 l = e >> OSK_LSET_WSHIFT;
             d_invr[j][0] = s_ls.x[l] - tx;
@@ -2364,11 +2364,12 @@ static int prep_a_item(const PrepCtx *c, u32 i, int lazy, int guess, PrepWorldCa
                 s_pi[i].pl = (u8)((1u << osk_lset_count(key)) - 1u); /* lights in slots 0.. */
                 if (!key) {
                     s_pi[i].plv = 0;
-                } else if (osk_lset_mixed(key)) { /* the general _pl2 program: it alone lights slots 0-1 per vertex as well */
+                } else if (osk_lset_mixed(key) && !osk_lset_doubled(key)) { /* the general _pl2 program: it alone lights slots 0-1 per vertex as well */
                     s_pi[i].pl_spot = 1;
                     s_pi[i].pl = 15u; /* no twin for fewer lights */
                 } else {
-                    for (OskLsetKey tk = key; tk; tk >>= 8) /* an empty slot (0) is not light 0 */
+                    if (osk_lset_mixed(key)) s_pi[i].pl = 15u;
+                    for (OskLsetKey tk = osk_lset_lights(key); tk; tk >>= 8) /* an empty slot (0) is not light 0 */
                         if ((tk & 255u) && c->ls->cone[(u32)(tk & 255u) >> OSK_LSET_WSHIFT] != 0.0f) { s_pi[i].pl_spot = 1; break; }
                 }
             } else if (is_skinned_item(it, m)) {

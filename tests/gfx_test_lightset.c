@@ -156,7 +156,12 @@ static void test_keys(void) {
 
     f32 whole_c = rows[1][0], vtx[2][4]; /* a mixed set: 3/8 of slot 0 per vertex, slot 1 empty */
     osk_lset_rows(&s, 0x25u | (OskLsetKey)3u << OSK_LSET_MIX_SHIFT, cam, rows, vtx);
+    CHECK(fabsf(rows[5][0] - whole_c * 0.375f) < 1e-6f && fabsf(rows[1][0] + rows[5][0] - whole_c) < 1e-6f); /* in the free slot 2 */
+    CHECK(rows[4][0] == rows[0][0] && rows[4][3] == rows[0][3] && vtx[0][0] == 0 && vtx[1][0] == 0 && rows[7][0] == 0);
+    const OskLsetKey k3 = 0x2F2F25u | (OskLsetKey)3u << OSK_LSET_MIX_SHIFT; /* three lights: no free slot */
+    osk_lset_rows(&s, k3, cam, rows, vtx);
     CHECK(fabsf(vtx[0][0] - whole_c * 0.375f) < 1e-6f && fabsf(rows[1][0] + vtx[0][0] - whole_c) < 1e-6f && vtx[1][0] == 0);
+    CHECK(osk_lset_slot(k3, 3) == 0 && osk_lset_slot(0x25u | (OskLsetKey)3u << OSK_LSET_MIX_SHIFT, 2) == 0x25u && osk_lset_slot(0x25u, 2) == 0);
 
     OskLightSetTable t;
     osk_lset_table_begin(&t);
