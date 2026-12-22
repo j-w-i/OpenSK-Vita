@@ -13,6 +13,7 @@ extern "C" {
 void offview_frame(const OskFrameView *view); /* before the draws of a frame are replayed */
 /* A static mesh's draw: its OSKM payload and the detail level drawn (0 = full). */
 void offview_draw(const void *payload, const OskDrawItem *it, u32 mesh_lod);
+void offview_fx(const OskFrameView *v, const void *payload, const OskDrawItem *it); /* OSK_FXCOVER */
 
 #ifdef __cplusplus
 }

@@ -1339,6 +1339,7 @@ void mock_submit_frame(const OskDrawList *list, MockSubmitStats *out) {
         if (!it->bones && rec[k].idx < s_drawn_cap) s_drawn[rec[k].idx] = 1; /* T-V3b block-run estimate */
         vcs_draw(it->mesh, o->kind, o->payload, it, lv);
         if (o->kind == 1) offview_draw(o->payload, it, lv);
+        if (o->kind == 1 && !it->bones && it->pass == OSK_PASS_TRANSLUCENT && g_view) offview_fx(g_view, o->payload, it);
         if (o->kind == 1 && !it->bones) {
             u32 skipped = 0;
             const u32 nr = mock_runs(o, it, lv, tris, &skipped);

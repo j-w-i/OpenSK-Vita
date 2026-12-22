@@ -140,3 +140,91 @@ void offview_draw(const void *payload, const OskDrawItem *it, u32 lv) {
     }
     free(w);
 }
+
+/* OSK_FXCOVER=N: at frame N, every blended mesh: how many times it covers the picture (nothing hides it here), and the share
+ * of that where all three corners are fully transparent, or too faint to change a colour by one step. */
+enum { FX_W = 240, FX_H = 136 };
+void offview_fx(const OskFrameView *v, const void *payload, const OskDrawItem *it) {
+    static int at = -2;
+    if (at == -2) { const char *e = getenv("OSK_FXCOVER"); at = e ? atoi(e) : -1; }
+    static u32 frame, seen;
+    static const OskFrameView *last;
+    static u64 last_t;
+    if (at < 0) return;
+    u64 t;
+    memcpy(&t, &v->time_seconds, 4), t &= 0xFFFFFFFFu;
+    if (v != last || t != last_t) last = v, last_t = t, frame++;
+    if (frame != (u32)at) return;
+    const u8 *base = (const u8 *)payload;
+    const OskMeshHeader *h = (const OskMeshHeader *)payload;
+    if ((h->vertex_format != OSK_VF_STATIC && h->vertex_format != OSK_VF_STATIC_NM) || it->submesh >= h->submesh_count) return;
+    const OskSubmesh *sm = (const OskSubmesh *)(base + h->submesh_offset) + it->submesh;
+    const OskMaterial *m = (const OskMaterial *)(base + h->material_offset) + sm->material;
+    const u16 *ix = (const u16 *)(base + h->index_offset) + sm->index_first;
+    const u8 *vb = base + h->vertex_offset + (size_t)sm->vertex_first * h->vertex_stride;
+    double all = 0, zero = 0, faint = 0;
+    for (u32 k = 0; k + 2 < sm->index_count; k += 3) {
+        f32 c[3][4], amax = 0.f;
+        for (int j = 0; j < 3; j++) {
+            const u8 *q = vb + (size_t)ix[k + j] * h->vertex_stride;
+            s16 qp[3];
+            memcpy(qp, q, sizeof qp);
+            f32 p[3], w[3], n[3];
+            const s8 *qn = (const s8 *)q + 8;
+            for (int a = 0; a < 3; a++) p[a] = qp[a] * h->pos_scale[a] + h->pos_bias[a];
+            for (int a = 0; a < 3; a++) {
+                const f32 *r = it->world ? it->world + a * 4 : NULL;
+                w[a] = r ? r[0] * p[0] + r[1] * p[1] + r[2] * p[2] + r[3] : p[a];
+                n[a] = r ? r[0] * qn[0] + r[1] * qn[1] + r[2] * qn[2] : qn[a];
+            }
+            for (int a = 0; a < 4; a++) c[j][a] = v->view_proj[a * 4] * w[0] + v->view_proj[a * 4 + 1] * w[1] + v->view_proj[a * 4 + 2] * w[2] + v->view_proj[a * 4 + 3];
+            f32 al = q[19] / 255.f * m->alpha;
+            if (m->flags & OSK_MAT_EFFECT_FALLOFF) {
+                const f32 d[3] = {w[0] - v->cam_pos[0], w[1] - v->cam_pos[1], w[2] - v->cam_pos[2]};
+                const f32 l = sqrtf((n[0] * n[0] + n[1] * n[1] + n[2] * n[2]) * (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]));
+                const f32 ndv = l > 0.f ? fabsf(n[0] * d[0] + n[1] * d[1] + n[2] * d[2]) / l : 0.f, cs = m->specular[0], ce = m->specular[1];
+                f32 fs = fabsf(cs - ce) > 1e-4f ? (ndv - ce) / (cs - ce) : ndv > cs;
+                fs = fs < 0.f ? 0.f : fs > 1.f ? 1.f : fs;
+                fs = fs * fs * (3.f - 2.f * fs);
+                al *= m->specular[3] + (m->specular[2] - m->specular[3]) * fs;
+            }
+            amax = fmaxf(amax, al);
+        }
+        f32 poly[4][4]; /* clipped at the near plane */
+        int np = 0;
+        for (int j = 0; j < 3; j++) {
+            const f32 *a = c[j], *b = c[(j + 1) % 3];
+            if (a[3] > 1.f) memcpy(poly[np++], a, 16);
+            if ((a[3] > 1.f) != (b[3] > 1.f)) {
+                const f32 s = (1.f - a[3]) / (b[3] - a[3]);
+                for (int e = 0; e < 4; e++) poly[np][e] = a[e] + s * (b[e] - a[e]);
+                np++;
+            }
+        }
+        if (np < 3) continue;
+        f32 x[4], y[4], lo = 1e9f, hi = -1e9f;
+        for (int j = 0; j < np; j++) {
+            x[j] = (poly[j][0] / poly[j][3] * .5f + .5f) * FX_W, y[j] = (.5f - poly[j][1] / poly[j][3] * .5f) * FX_H;
+            lo = fminf(lo, y[j]), hi = fmaxf(hi, y[j]);
+        }
+        double px = 0;
+        for (int yy = (int)fmaxf(lo, 0.f); yy < FX_H && yy <= hi; yy++) { /* span of the convex piece on this row */
+            f32 xa = 1e9f, xb = -1e9f;
+            const f32 yc = yy + .5f;
+            for (int j = 0; j < np; j++) {
+                const int j2 = (j + 1) % np;
+                if ((y[j] <= yc) == (y[j2] <= yc)) continue;
+                const f32 xx = x[j] + (yc - y[j]) / (y[j2] - y[j]) * (x[j2] - x[j]);
+                xa = fminf(xa, xx), xb = fmaxf(xb, xx);
+            }
+            xa = fmaxf(xa, 0.f), xb = fminf(xb, FX_W);
+            if (xb > xa) px += xb - xa;
+        }
+        all += px;
+        if (amax <= 0.f) zero += px;
+        else if (amax < 1.f / 510.f) faint += px;
+    }
+    if (!seen++) fprintf(stderr, "FXCOVER verts,sub,class,flags,radius,tris,layers,zero%%,faint%%,falloff\n");
+    if (all > 0) fprintf(stderr, "FXCOVER %u,%u,%u,%x,%.0f,%u,%.2f,%.0f,%.0f,%.2f %.2f %.2f %.2f a%.2f dst%u\n", h->vertex_count, it->submesh, m->shader_class, m->flags, (double)h->sphere[3], sm->index_count / 3,
+                         all / (FX_W * FX_H), 100 * zero / all, 100 * faint / all, (double)m->specular[0], (double)m->specular[1], (double)m->specular[2], (double)m->specular[3], (double)m->alpha, m->blend_dst);
+}
