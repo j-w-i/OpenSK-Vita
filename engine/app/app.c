@@ -13297,8 +13297,8 @@ static u32 mq_line_target(OskQuestSys *qs, OskQuestTarget *t) {
                 else OSK_LOGI("mq: HELD %s %d: %08x line %08x by condition %u (%x, %x) on %d: %g, op %u %g", osk_quest_edid(qs, q), st, (unsigned)g[i].ref, (unsigned)g[i].info,
                               (unsigned)g[i].func, (unsigned)g[i].p1, (unsigned)g[i].p2, g[i].run_on, (double)g[i].value, (unsigned)g[i].op, (double)g[i].want);
         }
-        /* the one thing missing is something to bring: a minute and a half for him to come by it, then it is put in his bag */
-        for (u32 i = 0; i < n && !(n && g[0].ready) && MQ.since > 90.f; i++)
+        /* the one thing missing is something to bring: three quarters of a minute for him to come by it, then it is put in his bag */
+        for (u32 i = 0; i < n && !(n && g[0].ready) && MQ.since > 45.f; i++)
             if (g[i].item) {
                 OSK_LOGW("mq: GIVES %d of %08x for %s %d (line %08x of %08x)", (int)g[i].count, (unsigned)g[i].item, osk_quest_edid(qs, q), st, (unsigned)g[i].info, (unsigned)g[i].ref);
                 osk_inv_add(osk_inv_player(), g[i].item, g[i].count, 0);
