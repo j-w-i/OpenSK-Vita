@@ -161,7 +161,6 @@ typedef struct PrepItem {
     u8 water_mode;
     u8 zero_sun : 1;
     u8 out : 1; /* none of it is in the view (asset/mesh_runs.h) */
-    u8 small : 1; /* the governor drops it for certain: nothing else was worked out (surely_dropped) */
     u8 inside : 1; /* the sphere around its mesh lies inside the view: drawn whole */
 } __attribute__((aligned(64))) PrepItem;
 static PrepItem s_pi[GFX_MAX_DRAWS] __attribute__((aligned(64)));
@@ -2416,41 +2415,6 @@ static void prep_a_outside(const PrepCtx *c, u32 i, u32 pass, PrepWorldCache *wc
     if (elig && osk_gov_far(k, c->proj_scale)) s_pi[i].rpx = m->sphere[3] * k * osk_gov_weight(m->sphere[3], m->plant);
 }
 
-/* What the governor kept in the last frame (one bit per hash; a false "kept" only costs the work below). */
-enum { KEPT_BITS = 1u << 15 };
-static u32 s_kept[2][KEPT_BITS / 32u];
-static u8 s_kept_cur; /* being filled; the other one is the last frame's */
-static inline u32 kept_hash(const OskDrawItem *it) {
-    const u32 h = osk_meshlod_key(it->world, it->mesh) ^ ((u32)(it->submesh + 1u) * 0x9E3779B1u); /* as gov_fade_update */
-    return (h ^ (h >> 15)) & (KEPT_BITS - 1u);
-}
-
-/* Up to half of a crowded view is too small for the governor and is dropped every frame, after its lights, programs and
- * detail level have been worked out: 2 to 3 ms in Karthspire and Bleak Falls. A piece that was not drawn in the last frame
- * and is smaller than the least the threshold can fall to in one frame is dropped for certain (gov_fade_update). */
-static int surely_dropped(const PrepCtx *c, u32 i, u32 pass, PrepWorldCache *wc) {
-    const OskDrawItem *it = &c->list->items[i];
-    const GfxMeshObj *m = s_pi[i].mesh_of;
-    const GfxSubDraw *d = s_pi[i].sub_of;
-    const f32 least = s_gov.cull_px - s_gov.cfg.fall_px - 0.01f;
-    if (!s_gov.on || g_gfx.in_localmap || !(least > 0.0f) || least > 110.0f || it->lod || !it->world || it->particles || it->bones || d->vb2 ||
-        is_skinned_item(it, m)) return 0;
-    if (pass == OSK_PASS_ALPHA_TEST && at_solid_on(d)) pass = OSK_PASS_OPAQUE;
-    if (pass != OSK_PASS_OPAQUE && pass != OSK_PASS_ALPHA_TEST && !(pass == OSK_PASS_TRANSLUCENT && m->sphere[3] < 160.0f)) return 0;
-    const f32 k = prep_wc_lod_k(wc, it, m, c);
-    if (!osk_gov_far(k, c->proj_scale)) return 0;
-    const f32 rpx = m->sphere[3] * k * osk_gov_weight(m->sphere[3], m->plant);
-    if (rpx >= least) return 0;
-    const u32 h = kept_hash(it);
-    if (s_kept[s_kept_cur ^ 1u][h >> 5] >> (h & 31u) & 1u) return 0;
-    const u32 lv = c->mesh_lod && m->lod_levels && c->lod_px > 0.0f ? osk_meshlod_select(m->lod_err, m->lod_levels, k, c->lod_px, ~0u) : 0u;
-    s_pi[i].small = 1;
-    s_pi[i].rpx = rpx;
-    s_pi[i].at = pass == OSK_PASS_ALPHA_TEST && !(d->state & GFX_ST_DECAL);
-    s_pi[i].tris = lv ? lod_range_tris(c, m, it->submesh, lv) : d->index_count / 3;
-    return 1;
-}
-
 /* Pass A, order-independent part. guess = also guess the per-mesh LOD level (read-only cache lookup). Returns 0 when the
  * item needs a program twin resolved on the game thread (lazy = 0 only). */
 static int prep_a_item(const PrepCtx *c, u32 i, int lazy, int guess, PrepWorldCache *wc) {
@@ -2488,7 +2452,6 @@ static int prep_a_item(const PrepCtx *c, u32 i, int lazy, int guess, PrepWorldCa
         prep_a_outside(c, i, pass, wc);
         return 1;
     }
-    if (surely_dropped(c, i, pass, wc)) return 1;
     /* T-E6 point-light reach (T-GOVPL: in pass A so the governor's model counts the point-light variant's cost).
      * Never switch daytime shadowed shrubs/grass (is_shv) to shadowless program_pl near street braziers! */
     const int skip_day_shv_pl = c->sh_active && d->program >= 0 && gfx_program(d->program)->is_shv;
@@ -2883,7 +2846,7 @@ static int prep_b_item(const PrepCtx *c, u32 i, int lazy) {
         s_pi[i].pf |= PF_DROP;
         return 1;
     }
-    if (s_gov_drop[i] || s_pi[i].small) { /* T-SPIKE governor drop (with 0.85x hysteresis from gov_fade_update) */
+    if (s_gov_drop[i]) { /* T-SPIKE governor drop (with 0.85x hysteresis from gov_fade_update) */
         s_pi[i].pf |= PF_DROP;
         return 1;
     }
@@ -3044,10 +3007,6 @@ static void prep_b_finish(const PrepCtx *c, u32 i, PrepRun *r, int build_now) {
     if (s_pi[i].pcache_miss && s_pi[i].prog_of >= 0) pcache_store_item(i, s_pi[i].sub_of, s_pi[i].prog_of);
     if (s_pi[i].rpx >= 0.0f && s_pi[i].tris && s_gov.on)
         osk_gov_count_ex(&s_gov, (f & PF_DROP) && !s_pi[i].out ? 0.0f : (f32)s_pi[i].scale / 255.0f, s_pi[i].tris, s_pi[i].plv ? 0u : s_pi[i].pl, s_pi[i].at);
-    if (s_pi[i].rpx >= 0.0f && !s_gov_drop[i] && c->list->items[i].world) {
-        const u32 h = kept_hash(&c->list->items[i]);
-        s_kept[s_kept_cur][h >> 5] |= 1u << (h & 31u);
-    }
     if (s_pi[i].out) { /* the governor's model counts it as drawn, as it always has: what it keeps doesn't change */
         g_gfx_extra_building.run_out_draws++;
         g_gfx_extra_building.run_tris_skipped += s_pi[i].tris;
@@ -3544,10 +3503,6 @@ void osk_gfx_submit(const OskFrameView *view, OskDrawList *list) {
      * it and defer items whose variant was never built (shader patcher = game thread). Before, any g_gfx.dbg bit forced
      * the serial prep (+2 ms CPU in the city), which skewed every frame-pacing A/B run with a dbg flag. */
     osk_run_sides(&s_sides, view->view_proj);
-    if (!localmap) {
-        s_kept_cur ^= 1u;
-        memset(s_kept[s_kept_cur], 0, sizeof s_kept[0]);
-    }
     gfx_dbg_remap_sync();
     pcache_sync_globals(pc.zero_sun);
     const int par = g_gfx.par_prep && (osk_jobs_worker_count() || g_gfx.par_prep == 2);
