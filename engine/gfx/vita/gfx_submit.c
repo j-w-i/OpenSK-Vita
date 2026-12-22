@@ -2443,14 +2443,11 @@ static int surely_dropped(const PrepCtx *c, u32 i, u32 pass, PrepWorldCache *wc)
     if (rpx >= least) return 0;
     const u32 h = kept_hash(it);
     if (s_kept[s_kept_cur ^ 1u][h >> 5] >> (h & 31u) & 1u) return 0;
-    if (c->mesh_lod && m->lod_levels && c->lod_px > 0.0f) { /* its triangles as for any other piece: they decide the threshold */
-        s_pi[i].k = k;
-        s_pi[i].pf |= PF_WANT_LOD;
-    }
+    const u32 lv = c->mesh_lod && m->lod_levels && c->lod_px > 0.0f ? osk_meshlod_select(m->lod_err, m->lod_levels, k, c->lod_px, ~0u) : 0u;
     s_pi[i].small = 1;
     s_pi[i].rpx = rpx;
     s_pi[i].at = pass == OSK_PASS_ALPHA_TEST && !(d->state & GFX_ST_DECAL);
-    s_pi[i].tris = d->index_count / 3;
+    s_pi[i].tris = lv ? lod_range_tris(c, m, it->submesh, lv) : d->index_count / 3;
     return 1;
 }
 
