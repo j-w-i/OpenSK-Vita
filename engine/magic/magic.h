@@ -110,6 +110,9 @@ typedef struct OskMagicGmst {
     /* appended: the pause a spell's damage starts (TESV.exe: Health's only for who has no CombatHealthRegenMult) */
     f32 health_regen_delay;  /* fDamagedHealthRegenDelay 0.5 */
     f32 stamina_regen_delay; /* fDamagedStaminaRegenDelay 0.5 */
+    /* TESV.exe FUN_006eb6c0: a shout let go before time 1 is its first word; held on, "Fus..." is said and it is two words at
+     * least, let go before time 2; held until then it goes off by itself with every word that is known. */
+    f32 shout_time1, shout_time2; /* fShoutTime1 0.2, fShoutTime2 0.9 */
     f32 regen_delay_max;     /* fHealthRegenDelayMax / fMagickaRegenDelayMax / fStaminaRegenDelayMax 5 */
 } OskMagicGmst;
 void osk_magic_gmst_defaults(OskMagicGmst *g);
@@ -484,10 +487,6 @@ typedef struct OskMagicFrameIn {
 #define OSK_MAGIC_SPELLFIRE_STAFF 0.341f
 f32 osk_magic_spellfire_delay(const OskMagicSpell *s);
 
-/* A held shout has its second word after this long held, its third after OSK_MAGIC_SHOUT_WORD3_S (the player's "Fus..."
- * is said as the hold passes the second word, issue #4). */
-#define OSK_MAGIC_SHOUT_WORD2_S 0.45f
-#define OSK_MAGIC_SHOUT_WORD3_S 0.9f
 
 /* A spell an NPC is casting over time (osk_magic_npc_cast): a concentration stream, a ward, a held self spell. */
 #define OSK_MAGIC_MAX_NPC 8

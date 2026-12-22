@@ -67,6 +67,7 @@
 #include "mock_submit.h"
 #include "occ_oracle.h"
 #include "vcache_stats.h"
+#include "gfx/gxmcheck/gxc_sim.h"
 #include "world/world.h"
 #include "asset/pak.h"
 
@@ -984,10 +985,12 @@ int main(int argc, char **argv) {
     osk_route_set_quality(q.name, q.frame_budget_ms, q.frame_dt);
     mock_submit_set_quality(q.mesh_lod_px, q.gov_budget_ms, q.gov_base_ms, q.gov_max_px, q.gov_lod_max);
     g_frame_dt = q.frame_dt;
+    if (gxs_init(&cfg, &q)) return 1; /* osk-sim-gxm: the real renderer, checked (engine/gfx/gxmcheck) */
     if (osk_app_init(&cfg) != OSK_OK) { fprintf(stderr, "init failed\n"); return save_test_dir ? 77 : 1; } /* 77 = ctest skip */
     osk_ui_map_load(data);
     if (people_levels) return people_census(people_levels, people_file);
     mock_submit_set_actor_lod(osk_app_actor_lod_px());
+    gxs_start(data);
 
     g_save_buf = (u8 *)malloc(SAVE_CAP);
     if (save_test_dir) {
@@ -1243,6 +1246,7 @@ int main(int argc, char **argv) {
         vcs_frame(&F->view);
         mock_submit_set_view(&F->view);
         mock_submit_frame(&F->draws, &ms_last);
+        gxs_frame(F, (u32)f);
         osk_route_set_host_submit(ms_last.draws, ms_last.triangles, &ms_last.gov); /* T-SPIKE route columns */
         osk_route_set_host_blocks(ms_last.blk_builds, ms_last.inst_draws, ms_last.inst_items); /* T-V3b / T-M2 */
         osk_route_set_host_gpu_kb(hgp_used_kb()); /* T-VMEM */
@@ -1413,5 +1417,5 @@ int main(int argc, char **argv) {
     }
     osk_app_shutdown();
     free(g_save_buf);
-    return 0;
+    return gxs_finish();
 }

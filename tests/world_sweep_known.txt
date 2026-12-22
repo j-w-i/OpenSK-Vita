@@ -1,0 +1,24 @@
+# What scripts/world_sweep.py finds and Skyrim has too, looked up in Skyrim.esm: <check> <reference or place> <why>. --all shows them.
+door 000368A0 Solitude: a hatch out of the jail, 178 units under the market's paving: only the way out
+door 000EF4D4 the same, the secret exit's
+door 00027EEC Riften: barred (TG07BarDoorScript: "This door is barred from the other side.")
+door 0004227E the same
+door 00065815 the same
+door 000EF933 a lift to Blackreach: "This needs to be powered before it can be used"
+door 000EF7AA the same
+door 000EF79B the same
+door 0010ACA7 Twilight Sepulcher: a hidden link without a model, for followers
+door 0010C5ED the same
+door 0010C5EE the same
+step TwilightSepulcher02 one is put at such a link, where nobody comes in
+door 000267E5 a prison marker, no door
+door 0003EF11 a prison marker, over the ground
+door 0003EF57 a prison marker, over the ground
+door 00025094 Fort Neugrad: one drops 787 units into the lake
+door 000A8F15 Riften's sewer porthole over the canal
+door 000C9E20 Fellglow Keep: rubble fills the way out till MG03 clears it
+door Katariah01 the ship is only there in its quest
+auto 000372BC Sightless Pit: the hole one falls in by, 1364 units up
+auto 000847E8 the E3 demo's cell
+door 000847E8 the E3 demo's cell
+step WarehouseBookshelves a test cell

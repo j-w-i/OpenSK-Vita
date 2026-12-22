@@ -531,7 +531,7 @@ static struct {
     void *ref_user;
     u32 dead_refs[DEAD_MAX];       /* G1: actors killed (respawn dead, stay on the ground); ring, oldest dropped */
     f32 dead_hours[DEAD_MAX];      /* cumulative game hours when dead_refs[k] was killed */
-    u8 dead_flags[DEAD_MAX];       /* bit 0: unique (never respawns), bit 1: cleared cell (720h vs 240h) */
+    u8 dead_flags[DEAD_MAX];    /* bit 0: unique (never respawns), bit 1: cleared cell (720h vs 240h), bit 2: DEAD_F_SOUL */
     u32 dead_next;
     u16 dead_hash[DEAD_HASH];      /* 1 + index into dead_refs, 0 empty */
     f32 game_hours;                /* cumulative game hours via osk_actors_set_game_hours() */
@@ -1318,6 +1318,7 @@ enum { IK_SUB_THIGH = 1, IK_SUB_CALF = 2, IK_SUB_FOOT = 4 };
 #define QUADRUPED_PITCH_MAX 0.5236f /* +-30 deg safe terrain slope pitch clamp */
 #define DEAD_F_UNIQUE 1u
 #define DEAD_F_CLEARED 2u
+#define DEAD_F_SOUL 4u /* a dragon whose soul the player has not had yet */
 #define ACTOR_RESPAWN_HOURS 240.0f         /* GMST iHoursToRespawnCell */
 #define ACTOR_RESPAWN_CLEARED_HOURS 720.0f /* GMST iHoursToRespawnCellCleared */
 static void ik_norm(f32 v[3]) {
@@ -2657,7 +2658,7 @@ static void spawn_update(const f32 cam[3], const OskCollisionWorld *col) {
             Actor *a = &G.actors[i];
             f32 dx = a->pos[0] - cam[0], dy = a->pos[1] - cam[1];
             const f32 d2 = dx * dx + dy * dy, far = DRAGON_SPAWN_R + 1000.f;
-            if (d2 > dr2 && !((G.sets[a->set].set_flags & OSK_ASET_DRAGON) && is_visitor(a->ref_id) && d2 < far * far)) actor_release(a);
+            if (d2 > dr2 && !((G.sets[a->set].set_flags & OSK_ASET_DRAGON) && (a->combat_dead || is_visitor(a->ref_id)) && d2 < far * far)) actor_release(a);
         }
     }
     /* who is in reach: every placement in the cells around and everybody on a schedule. Eight times a second will do,
@@ -3418,6 +3419,7 @@ static int d_breath(Actor *a, const AnimSet *S, int air, f32 dt) {
     return t >= dur;
 }
 
+static int dead_index(u32 ref);
 static int dragon_behave(Actor *a, const AnimSet *S, const f32 player[3], const OskCollisionWorld *col, f32 dt) {
     if (a->furn_state) furn_cancel(a);
     if (a->nav_ticket) { osk_nav_cancel(a->nav_ticket); a->nav_ticket = 0; }
@@ -3435,19 +3437,23 @@ static int dragon_behave(Actor *a, const AnimSet *S, const f32 player[3], const 
     int air = a->pos[2] - tz > 64.f;
     if (a->combat_dead) {
         a->combat = 2;
+        f32 known, kn[3];
+        const int ground = col && osk_collision_terrain_height(col, a->pos[0], a->pos[1], &known, kn); /* (not so far out) */
         if (!d_dying(a->dstate)) {
+            /* killed where the ground is not loaded: on the wing it falls all the same (it hung in the sky, never crashed) */
+            if (!ground && a->combat_t < 100.f) air = (a->q_dir == 1 && a->q_fly) || a->dstate == DS_CRASH || (a->dstate != DS_NONE && !d_on_ground(a->dstate));
             d_state(a, air ? DS_FALL : DS_DEAD);
             a->d_vz = 0.f;
             if (air) d_play(a, CLIP_D_DEATHAIR, 0); else d_stop(a);
         }
         a->walk_w = a->run_w = a->turn_w = 0.f;
         if (a->dstate == DS_FALL) {
-            a->d_vz -= 1200.f * dt;
+            a->d_vz = a->d_vz - 1200.f * dt > -4000.f ? a->d_vz - 1200.f * dt : -4000.f;
             a->speed *= 1.f - (dt > 1.f ? 1.f : dt) * 0.5f;
             a->pos[0] += sinf(a->heading) * a->speed * dt, a->pos[1] += cosf(a->heading) * a->speed * dt;
             a->pos[2] += a->d_vz * dt;
             f32 gz = ground_any(col, a->pos[0], a->pos[1], a->pos[2], &gok);
-            if (!gok) gz = d_terrain(col, a->pos[0], a->pos[1], gz);
+            if (!gok) gz = ground ? d_terrain(col, a->pos[0], a->pos[1], gz) : -30000.f; /* on until there is a ground */
             if (a->pos[2] <= gz) {
                 a->pos[2] = gz;
                 a->speed = 0.f;
@@ -3458,12 +3464,18 @@ static int dragon_behave(Actor *a, const AnimSet *S, const f32 player[3], const 
             }
             return 1;
         }
+        if (a->dstate == DS_DEAD && ground && a->pos[2] - known > 64.f && (G.frame + a->ref_id) % 15u == 0) {
+            (void)ground_any(col, a->pos[0], a->pos[1], a->pos[2], &gok);
+            if (!gok) { d_state(a, DS_FALL); a->d_vz = 0.f; return 1; } /* it was left up there before the ground was loaded */
+        }
         a->combat_t += dt;
         a->speed = 0.f;
-        if (a->dstate == DS_DEAD && !a->d_soul && a->d_t > 2.f && player) {
+        const int di = a->d_soul ? -1 : dead_index(a->ref_id); /* once, however often its body is loaded again */
+        if (a->dstate == DS_DEAD && di >= 0 && (G.dead_flags[di] & DEAD_F_SOUL) && a->d_t > 2.f && player) {
             f32 dx = player[0] - a->pos[0], dy = player[1] - a->pos[1];
             if (dx * dx + dy * dy < DRAGON_SOUL_RANGE * DRAGON_SOUL_RANGE) {
                 a->d_soul = 1;
+                G.dead_flags[di] &= (u8)~DEAD_F_SOUL;
                 G.stats.dragon_souls++;
                 d_state(a, DS_ABSORBED);
                 f32 dir[3] = {dx, dy, player[2] - a->pos[2]};
@@ -8477,7 +8489,7 @@ static void dead_clear(void) {
 void osk_actors_set_dead_respawn_flags(u32 ref_id, int is_unique, int is_cleared) {
     const int k = dead_index(ref_id);
     if (k < 0) return;
-    u8 fl = 0u;
+    u8 fl = G.dead_flags[k] & DEAD_F_SOUL;
     if (is_unique) fl |= DEAD_F_UNIQUE;
     if (is_cleared) fl |= DEAD_F_CLEARED;
     G.dead_flags[k] = fl;
@@ -8510,7 +8522,13 @@ void osk_actors_set_game_hours(f32 hours) {
 
 int osk_actors_command(u32 ref, u32 cmd) {
     Actor *a = find_actor(ref);
-    if (cmd == OSK_ACTOR_CMD_DIE) dead_add(ref); /* remembered even when not loaded */
+    if (cmd == OSK_ACTOR_CMD_DIE) { /* remembered even when not loaded */
+        const int anew = !dead_known(ref);
+        const OskRecActorRef *r = achr_row(ref);
+        dead_add(ref);
+        const int k = dead_index(ref);
+        if (anew && k >= 0 && (a ? (G.sets[a->set].set_flags & OSK_ASET_DRAGON) != 0 : r && look_dragon(look_row(r->npc)))) G.dead_flags[k] |= DEAD_F_SOUL;
+    }
     if (!a || a->combat_dead) return 0;
     switch (cmd) {
     case OSK_ACTOR_CMD_STAGGER:
@@ -10421,7 +10439,7 @@ OskResult osk_actors_load(const void *data, u32 size) {
                     const int idx = dead_index(ref);
                     if (idx < 0) continue;
                     if (isfinite(hr)) G.dead_hours[idx] = hr;
-                    G.dead_flags[idx] |= q[t.count * 4u + k] & (DEAD_F_UNIQUE | DEAD_F_CLEARED);
+                    G.dead_flags[idx] |= q[t.count * 4u + k] & (DEAD_F_UNIQUE | DEAD_F_CLEARED | DEAD_F_SOUL);
                 }
                 at += tn;
             }

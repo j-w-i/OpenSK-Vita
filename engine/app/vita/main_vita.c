@@ -241,6 +241,7 @@ static u32 rm_buttons(u32 b) {
     return o;
 }
 
+static u32 s_ffwd; /* ffwd.txt N, with bot.txt: N steps of 1/30 s of game for every picture (a main-quest run in a fraction of its time) */
 static int s_mq_run; /* bot.txt "mq": the run ends with the main quest (or intro_s), not with MQ101/MQ102 */
 static int s_intro_test; /* ux0:data/opensk/intro.txt: boot into New Game, race menu accepted after 5 s */
 
@@ -965,7 +966,7 @@ static struct { int on; f32 pos[3], yaw, pitch, hour; unsigned weather; u32 sett
  * stop needs no world= (it travels there from an interior, or moves the player under the camera). The pictures of stop S
  * are taken A, B, ... frames after it settled (default 90) as shot_7SSKK.bmp (S from 0, K the picture), and the log says
  * "capture tour: stop S (NAME) shot K -> FILE". The run ends after the last stop. */
-#define CAP_STOPS_MAX 48
+#define CAP_STOPS_MAX 96
 #define CAP_SHOTS_MAX 6
 typedef struct { f32 pos[3], yaw, pitch, hour; unsigned weather; u32 cell, world; u16 shots[CAP_SHOTS_MAX]; u8 nshots, zrel; char name[24]; } CapStop;
 static struct { CapStop s[CAP_STOPS_MAX]; u32 n, at, start, done; } CAPT;
@@ -1804,6 +1805,12 @@ int main(void) {
             }
             fclose(t);
             osk_app_set_bot(1); /* the test player follows the quest */
+            if ((t = fopen("ux0:data/opensk/ffwd.txt", "r"))) {
+                unsigned n = 0;
+                if (fscanf(t, "%u", &n) == 1 && n > 1u) s_ffwd = n < 32u ? n : 32u;
+                fclose(t);
+                OSK_LOGI("ffwd.txt: %u steps of game a picture (frame times mean nothing)", (unsigned)s_ffwd);
+            }
         }
         if ((t = fopen("ux0:data/opensk/watch.txt", "r"))) { /* "32DB7 5": a picture of that actor every 5 seconds */
             unsigned ref = 0;
@@ -1922,6 +1929,8 @@ int main(void) {
                 carry = 0.f;
             }
         }
+
+        if (s_ffwd) dt = 1.f / 30.f;
 
         /* T-RT: menus, loading and captures use gfx / the world outside osk_app_frame: serial frames
          * (RaceMenu only reads/writes CPU UI state in rm_frame and syncs via osk_gfx_rt_record before rm_draw). */
@@ -2180,6 +2189,13 @@ int main(void) {
                 if (map && mv.local) s_under_local = osk_gfx_local_map_under(&map->view, (OskDrawList *)&map->draws);
             }
         } else {
+            /* fast forward: the steps between two pictures, while nothing waits for the screens below */
+            for (u32 k = 1; k < s_ffwd && F && F->transition == OSK_APP_TRANSITION_NONE && !osk_ui_active() && !osk_app_is_paused(); k++) {
+                OskInput again = in;
+                again.pressed = 0;
+                F = osk_app_frame(&again, dt);
+                if (intro_test && AUTO.intro_load_ready) AUTO.intro_t += dt;
+            }
             F = osk_app_frame(&in, dt);
             if (F && F->hidden != app_hidden) { /* console: tws, tll, tt, ts */
                 app_hidden = F->hidden;

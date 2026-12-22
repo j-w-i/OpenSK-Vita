@@ -1,7 +1,7 @@
 // Every place in the game, looked at and walked through (scripts/world_sweep.py runs it, two processes side by side, and
 // starts it again after a crash). It stands on the in-game harness: the whole game on the converted data, moved with the pad.
 //
-//   world_sweep --data DIR --places FILE [--only checks]
+//   world_sweep --data DIR --places FILE [--only checks] [--save FILE: a game past the opening]
 //
 // FILE, one place after another:
 //   I <cell> <x> <y> <z> <heading> <editor id>     an interior and where one comes in (N: no way in, x y z is its middle)
@@ -11,7 +11,7 @@
 //   PROBLEM <tab> kind <tab> place <tab> ref <tab> x y z <tab> what was seen
 // The checks: floor (a hole under the navmesh), spawn (who is placed in the air or in a wall), island (the ways in are not
 // joined), wake (an enemy in plain view that does not mind), use (doors, levers, chains), take (containers, things),
-// trap (plates and what breaks), walk (from the entrance to everywhere, with the stick), door (through the load doors and back).
+// step (one can walk from where he arrives), auto (doors that open by themselves), trap (plates and what breaks), walk (from the entrance to everywhere, with the stick), door (through the load doors and back).
 #include "ingame_harness.h"
 
 #include <algorithm>
@@ -24,6 +24,7 @@
 extern "C" {
 #include "asset/pak.h"
 #include "game/collision.h"
+#include "save/save.h"
 #include "game/player.h"
 #include <osk/actors.h>
 #include <osk/mesh.h>
@@ -222,9 +223,7 @@ static void quiet() { // whatever has come up
 static bool back_in() { // to where one comes in, if he is somewhere else
     quiet();
     if (here()) return true;
-    const f32 p[3] = {P->at.x, P->at.y, P->at.z};
-    osk_app_arrival_hold(p); // (a cave's mouth beside it would take him out again)
-    return ig_travel(P->inside ? 0 : P->form, P->inside ? P->form : 0, P->at, P->heading);
+    return ig_travel(P->inside ? 0 : P->form, P->inside ? P->form : 0, P->at, P->heading, true); // (a cave's mouth beside it would take him out again)
 }
 template <class F> static void each_ref(F f) {
     const OskWorldCell *cells[64];
@@ -794,7 +793,7 @@ static void check_doors() {
         u32 i;
         if (!ig_ref(d.first, &pos, &cell, &i)) continue;
         const OskDoorLink *l = osk_world_door_for_ref(cell->id, i);
-        if (!l || osk_quest_parent_only(ig_qs(), d.first)) continue;
+        if (!l || osk_quest_parent_only(ig_qs(), d.first) || !osk_world_ref_enabled(cell->id, i)) continue; // (Solitude's gate has a twin, one of them is off)
         if (l->flags & OSK_DOORLINK_DEST_UNRESOLVED) { problem("door", d.first, pos, "it leads nowhere (its other side %08X is not in the data)", l->dest_door_form_id); continue; }
         const OskDoorLink want = *l;
         unlock(d.first);
@@ -807,10 +806,30 @@ static void check_doors() {
             if (ig_aim({pos.x, pos.y, pos.z + 60.f}, 25) == d.first) break;
         }
         if (ig_frame()->transition == OSK_APP_TRANSITION_NONE && ig_frame()->transitions_done == done) {
-            if (ig_offered() != d.first && !approach(d.first)) { problem("door", d.first, pos, "the crosshair never offers this load door"); continue; }
-            ig_press(OSK_BTN_CROSS, 0);
-            if (!ig_until(60, [&] { return ig_frame()->transition != OSK_APP_TRANSITION_NONE; })) {
-                problem("door", d.first, pos, "CROSS does not open it (\"%s\", %s)", ig_prompt().c_str(), ig_notices().c_str());
+            const auto goes = [&] { return ig_frame()->transition != OSK_APP_TRANSITION_NONE || ig_frame()->transitions_done != done; };
+            bool open = false, offered = false;
+            for (int k = 0; k < 9 && !open && ig_offered() != d.first; k++) { // one that opens by itself: walks into it, from all sides
+                if ((open = goes())) break;
+                const f32 h = (f32)k * (f32)M_PI / 4.f, r = k < 8 ? 140.f : 0.f;
+                IgV3 at = {pos.x + std::sin(h) * r, pos.y + std::cos(h) * r, pos.z};
+                at.z = floor_under(at, 120.f, 400.f);
+                if (at.z < -1e8f) continue;
+                ig_stand({at.x, at.y, at.z + 6.f}, h + (f32)M_PI);
+                for (int f = 0; f < 12 && !(open = goes()); f++) ig_walk_to(pos, 20.f, 5);
+            }
+            for (int k = 0; k < 3 && !open; k++) { // (a scene's word or a message in between is no fault of the door)
+                quiet();
+                if (k) ig_idle(60);
+                if ((open = goes())) break;
+                if (ig_offered() != d.first && !approach(d.first)) { open = goes(); continue; }
+                offered = true;
+                if (getenv("OSK_SWEEP_TRACE")) std::printf("  door %08X try %d from %.0f %.0f %.0f: \"%s\", offered %08X door %08X\n", d.first, k, (double)ig_player().x, (double)ig_player().y, (double)ig_player().z, ig_prompt().c_str(), ig_offered(), ig_frame()->door_target);
+                ig_press(OSK_BTN_CROSS, 0);
+                open = ig_until(60, goes);
+            }
+            if (!open) {
+                if (offered) problem("door", d.first, pos, "CROSS does not open it (\"%s\", %s, menu %d, talk %d)", ig_prompt().c_str(), ig_notices().c_str(), (int)osk_ui_active(), (int)osk_dialogue_active());
+                else problem("door", d.first, pos, "the crosshair never offers this load door and walking into it does nothing");
                 quiet();
                 continue;
             }
@@ -825,24 +844,102 @@ static void check_doors() {
             problem("door", d.first, pos, "he should come out at %.0f %.0f %.0f of %08X, is at %.0f %.0f %.0f", (double)to.x, (double)to.y, (double)to.z, there, (double)p.x, (double)p.y, (double)p.z);
         else { // and can he walk off?
             f32 most = 0.f;
-            for (int k = 0; k < 8 && most < 60.f; k++) {
+            for (int k = 0; k < 24 && most < 60.f; k++) {
+                if (!(k % 8)) quiet(), ig_idle(k ? 90 : 1);
                 ig_stand(p, 0.f);
                 const f32 h = (f32)k * (f32)M_PI / 4.f;
                 ig_walk_to({p.x + std::sin(h) * 200.f, p.y + std::cos(h) * 200.f, p.z}, 40.f, 25);
                 if (ig_frame()->transition != OSK_APP_TRANSITION_NONE) break;
                 most = std::fmax(most, std::hypot(ig_player().x - p.x, ig_player().y - p.y));
             }
-            if (most < 60.f && ig_frame()->transition == OSK_APP_TRANSITION_NONE) problem("door", d.first, pos, "behind it, at %.0f %.0f %.0f of %08X, he cannot walk away", (double)p.x, (double)p.y, (double)p.z, there);
+            if (most < 60.f && ig_frame()->transition == OSK_APP_TRANSITION_NONE) problem("door", d.first, pos, "behind it, at %.0f %.0f %.0f of %08X, he cannot walk away (%.0f units at most, menu %d, talk %d)", (double)p.x, (double)p.y, (double)p.z, there, (double)most, (int)osk_ui_active(), (int)osk_dialogue_active());
         }
         if (ig_frame()->transition != OSK_APP_TRANSITION_NONE) ig_settle(ig_frame()->transitions_done);
     }
+}
+
+// An automatic door (a cave's mouth): who has come out of it stands there in peace, and it takes him when he walks at it.
+static void check_auto() {
+    for (const auto &d : load_doors()) {
+        if (!back_in()) return;
+        IgV3 pos;
+        const OskWorldCell *cell;
+        u32 i;
+        if (!ig_ref(d.first, &pos, &cell, &i)) continue;
+        const u32 base = cell->refs[i].base_form_id;
+        if ((base != 0x31897 && base != 0x180D8 && base != 0x351EB) || osk_quest_parent_only(ig_qs(), d.first)) continue; // AutoLoadDoor01, ..MinUse01, ..HiddenMinUse01
+        const u32 done = ig_frame()->transitions_done;
+        const auto goes = [&] { return ig_frame()->transition != OSK_APP_TRANSITION_NONE || ig_frame()->transitions_done != done; };
+        const f32 at[3] = {d.second.x, d.second.y, d.second.z};
+        quiet();
+        osk_app_arrival_hold(at);
+        ig_stand({at[0], at[1], at[2] + 6.f}, std::atan2(pos.x - at[0], pos.y - at[1]));
+        ig_until(60, goes);
+        bool open = goes();
+        std::printf("AUTO %08X tried\n", d.first);
+        if (open) problem("auto", d.first, pos, "it takes one back who has just come out of it at %.0f %.0f %.0f", (double)at[0], (double)at[1], (double)at[2]);
+        f32 near = 1e9f;
+        for (int f = 0; f < 60 && !open; f++) {
+            ig_walk_to(pos, 20.f, 5);
+            if ((open = goes())) break;
+            near = std::fmin(near, std::hypot(ig_player().x - pos.x, ig_player().y - pos.y));
+            if (near < 20.f && ig_until(30, goes)) { open = true; break; }
+        }
+        if (!open && getenv("OSK_SWEEP_TRACE")) // what is right round him
+            for (f32 up : {6.f, 30.f, 60.f, 100.f, 125.f})
+                for (int k = 0; k < 8; k++) {
+                    const IgV3 p = ig_player();
+                    const f32 h = (f32)k * (f32)M_PI / 4.f, o[3] = {p.x, p.y, p.z + up}, dir[3] = {std::sin(h), std::cos(h), 0.f};
+                    OskRayHit hit;
+                    if (osk_collision_raycast(osk_app_collision(), o, dir, 60.f, &hit)) std::printf("  at %.0f %.0f %.0f: +%.0f to %d degrees: %.0f to %08X terrain %d normal %.2f %.2f %.2f\n", (double)p.x, (double)p.y, (double)p.z, (double)up, k * 45, (double)hit.distance, owner_ref(hit.owner), hit.terrain, (double)hit.normal[0], (double)hit.normal[1], (double)hit.normal[2]);
+                }
+        if (!open) problem("auto", d.first, pos, "walking straight at it does nothing, he came as near as %.0f (moved %.0f, dead %d, menu %d, talk %d, health %.0f)", (double)near, (double)std::hypot(ig_player().x - at[0], ig_player().y - at[1]), osk_app_player_dead(), (int)osk_ui_active(), (int)osk_dialogue_active(), (double)ig_health(0x14));
+        if (!goes()) continue;
+        ig_settle(done);
+        const u32 there = ig_frame()->location_form, n = ig_frame()->transitions_done;
+        ig_idle(90); // (nor does the one on the other side send him back)
+        if (ig_frame()->transition != OSK_APP_TRANSITION_NONE || ig_frame()->transitions_done != n) {
+            ig_settle(n);
+            problem("auto", d.first, pos, "through it he came to %08X and was sent on to %08X at once", there, ig_frame()->location_form);
+        }
+        std::printf("AUTO %08X THROUGH to %08X\n", d.first, there);
+    }
+}
+
+// Where one arrives he can walk away.
+static void check_step() {
+    if (!back_in()) return;
+    f32 most = 0.f;
+    const IgV3 p = ig_player();
+    for (int k = 0; k < 16 && most < 60.f; k++) {
+        if (k == 8) quiet(), ig_idle(90);
+        ig_stand({p.x, p.y, p.z + 4.f}, 0.f);
+        const f32 h = (f32)k * (f32)M_PI / 4.f;
+        ig_walk_to({p.x + std::sin(h) * 200.f, p.y + std::cos(h) * 200.f, p.z}, 40.f, 25);
+        if (ig_frame()->transition != OSK_APP_TRANSITION_NONE) { ig_settle(ig_frame()->transitions_done); return; }
+        most = std::fmax(most, std::hypot(ig_player().x - p.x, ig_player().y - p.y));
+    }
+    std::printf("  step: %.0f units from %.0f %.0f %.0f\n", (double)most, (double)p.x, (double)p.y, (double)p.z);
+    if (most < 60.f && getenv("OSK_SWEEP_TRACE")) {
+        f32 tz = 0.f;
+        const int land = osk_collision_terrain_height(osk_app_collision(), p.x, p.y, &tz, nullptr);
+        std::printf("  land %d at %.0f, held for land %d, no land drawn %d, floor below %.0f, above %.0f\n", land, (double)tz, osk_collision_is_blocked_unloaded(osk_app_collision(), p.x, p.y), osk_collision_terrain_hole(osk_app_collision(), p.x, p.y), (double)floor_under(p, 0.f, 20000.f), (double)floor_under({p.x, p.y, p.z + 20000.f}, 0.f, 40000.f));
+    }
+    if (most < 60.f && getenv("OSK_SWEEP_TRACE")) // what is right round him
+        for (f32 up : {6.f, 30.f, 60.f, 100.f, 125.f})
+            for (int k = 0; k < 10; k++) {
+                const f32 h = (f32)k * (f32)M_PI / 4.f, o[3] = {p.x, p.y, p.z + up}, dir[3] = {k < 8 ? std::sin(h) : 0.f, k < 8 ? std::cos(h) : 0.f, k < 8 ? 0.f : k == 8 ? 1.f : -1.f};
+                OskRayHit hit;
+                if (osk_collision_raycast(osk_app_collision(), o, dir, 90.f, &hit)) std::printf("  +%.0f %s %d: %.0f to %08X terrain %d normal %.2f %.2f %.2f\n", (double)up, k < 8 ? "side" : k == 8 ? "up" : "down", k * 45, (double)hit.distance, owner_ref(hit.owner), hit.terrain, (double)hit.normal[0], (double)hit.normal[1], (double)hit.normal[2]);
+            }
+    if (most < 60.f) problem("step", 0, p, "he cannot walk away from here (%.0f units at most, menu %d, talk %d)", (double)most, (int)osk_ui_active(), (int)osk_dialogue_active());
 }
 
 // ----------------------------------------------------------------
 static void visit() {
     static bool s_first = true;
     const IgV3 p0 = ig_player();
-    if (s_first || (here() && ig_dist(p0, P->at) > 200.f)) ig_travel(P->inside ? IG_TAMRIEL : P->form, 0, P->inside ? IgV3{21600.f, -45600.f, -1e30f} : P->at, P->heading);
+    if (s_first || (here() && ig_dist(p0, P->at) > 200.f)) ig_travel(P->inside ? IG_TAMRIEL : P->form, 0, P->inside ? IgV3{21600.f, -45600.f, -1e30f} : P->at, P->heading, true);
     s_first = false;
     if (!back_in()) { problem("load", P->form, P->at, "it never comes, he is in %08X", ig_frame()->location_form); return; }
     ig_idle(30);
@@ -866,17 +963,20 @@ static void visit() {
     if (wants("trap")) check_traps();
     if (wants("walk")) check_walk();
     if (wants("door")) check_doors();
+    if (wants("auto")) check_auto();
+    if (wants("step")) check_step();
 }
 
 int main(int argc, char **argv) {
-    std::string data, list;
+    std::string data, list, save;
     for (int i = 1; i + 1 < argc; i += 2) {
         const std::string a = argv[i];
         if (a == "--data") data = argv[i + 1];
         else if (a == "--places") list = argv[i + 1];
         else if (a == "--only") s_only = argv[i + 1];
+        else if (a == "--save") save = argv[i + 1];
     }
-    if (data.empty() || list.empty()) { std::fprintf(stderr, "world_sweep --data DIR --places FILE [--only floor,spawn,island,wake,use,take,trap,walk,door]\n"); return 2; }
+    if (data.empty() || list.empty()) { std::fprintf(stderr, "world_sweep --data DIR --places FILE [--only floor,spawn,island,wake,use,take,trap,walk,door,auto,step] [--save FILE]\n"); return 2; }
     if (data.back() != '/') data += '/';
     std::vector<Place> places;
     std::ifstream f(list);
@@ -898,6 +998,13 @@ int main(int argc, char **argv) {
     }
     if (places.empty()) { std::fprintf(stderr, "no places in %s\n", list.c_str()); return 2; }
     if (!ig_boot(data, IG_TAMRIEL, {21600.f, -45600.f, -1e30f}, 0.f, 12.f)) { std::fprintf(stderr, "the game does not start\n"); return 3; }
+    if (!save.empty()) { // a game past the opening: else its cart ride begins near Helgen and takes the pad away
+        std::vector<u8> d(8u << 20);
+        const s64 n = osk_save_read_file(save.c_str(), d.data(), (u32)d.size());
+        const u32 done = ig_idle(1)->transitions_done;
+        if (n <= 0 || osk_app_load_state(d.data(), (u32)n) != OSK_OK || !ig_settle(done)) { std::fprintf(stderr, "cannot load %s\n", save.c_str()); return 3; }
+        ig_idle(60);
+    }
     OskGameSettings gs;
     osk_game_settings_defaults(&gs);
     s_cap = {gs.radius, gs.height};

@@ -118,7 +118,7 @@ static Bytes make_plugin() {
                              {navm(ntunnel, 0, TUNNEL, {250, 0, 0, 400})}));
     cells.push_back(interior(MINE, {{MINE_W, W_MINE, 0, 0, 0, 5000, -4900, 0, nmine}, {MINE_SUMMIT, SUMMIT_MINE, 2000, 0, 0, 8000, 8100, 9000, nmine}},
                              {navm(nmine, 0, MINE, {1000, 0, 0, 1200})}));
-    cells.push_back(interior(CELLAR, {{CELLAR_W, W_CELLAR, 0, 0, 0, -9000, -14900, 0, ncellar}, {CELLAR_BACK, W_BACK, 2000, 0, 0, 25000, -14900, 0, ncellar, false, true}},
+    cells.push_back(interior(CELLAR, {{CELLAR_W, W_CELLAR, 0, 0, 0, -9000, -14900, 0, ncellar}, {CELLAR_BACK, W_BACK, 2000, 0, 0, 25000, -14900, 0, ncellar}},
                              {navm(ncellar, 0, CELLAR, {1000, 0, 0, 1200})}));
     cells.push_back(interior(PALACE, {{PALACE_CITY, CITY_PALACE, 0, 0, 0, -20000, 2900, 0, npalace}}, {navm(npalace, 0, PALACE, {0, 0, 0, 400})}));
     Bytes all;
@@ -208,12 +208,17 @@ static void test_synthetic() {
     player(WORLD, 0, 8000, 8000, 9000);
     CHECK(at(0, FRONT, 0, 0, 0).door == SUMMIT_MINE);
 
-    // the cellar's second door is a back way: in by the other though it is a little further, by it where it saves a lot
+    // the cellar's second door is a back way in: by the other, however far, unless that is locked; out by it as by any
     CHECK(nav(W_BACK).flags == OSK_DNAV_F_MINIMAL && nav(W_CELLAR).flags == 0);
     player(WORLD, 0, 9500, -15000, 0);
     CHECK(at(0, CELLAR, 1000, 0, 0).door == W_CELLAR);
     player(WORLD, 0, 22000, -15000, 0);
+    CHECK(at(0, CELLAR, 1000, 0, 0).door == W_CELLAR);
+    osk_quest_ref_set_locked(g_qs, W_CELLAR, 1);
     CHECK(at(0, CELLAR, 1000, 0, 0).door == W_BACK);
+    osk_quest_ref_set_locked(g_qs, W_CELLAR, 0);
+    player(0, CELLAR, 1900, 0, 0);
+    CHECK(at(WORLD, 0, 24000, -15000, 0).door == CELLAR_BACK);
     // out of a palace in a city, past the twenty huts outside (the old search looked at 16 spaces)
     player(0, PALACE, 0, 0, 0);
     CHECK(at(WORLD, 0, 25000, 0, 0).door == PALACE_CITY);
@@ -261,7 +266,7 @@ static int test_real(const std::string &root) {
     if (osk_quest_init(&c) != OSK_OK || !osk_quest_app_sys() || !osk_quest_app_sys()->t.dnav) return 77;
     g_qs = osk_quest_app_sys();
     enum : u32 { BARROW1 = 0x371DE, BARROW2 = 0x371DD, BARROW_DOOR = 0x15DA5, INTO_2 = 0x38DFB, WAY_OUT = 0x31898, DRAGONSREACH = 0x165A3,
-               USTENGRAV1 = 0x270AB, USTENGRAV2 = 0x152AA, USTENGRAV_ON = 0x2720C };
+               USTENGRAV1 = 0x270AB, USTENGRAV2 = 0x152AA, USTENGRAV_ON = 0x2720C, USTENGRAV_OUT = 0x270AE };
     const f32 stone[3] = {-7168, -433, 604}; // the draugr who carries it (0009BCD6)
     const f32 from[][3] = {{19500, -44500, 600}, {-12906, -47801, 4180} /* at the way out */, {-67000, 100000, -9000}, {180000, -90000, 11500}};
     for (auto &p : from) {
@@ -279,6 +284,8 @@ static int test_real(const std::string &root) {
     // Ustengrav: on by the door people use, not by the hidden one at the end of a passage that opens from its far side
     player(0, USTENGRAV1, -4358, 2151, 506);
     CHECK(at(0, USTENGRAV2, 10771, 2971, -826).door == USTENGRAV_ON);
+    player(0, USTENGRAV2, 9356, 4794, -704); // (at the hidden door's inner side: out by it)
+    CHECK(at(WORLD, 0, 19500, -44500, 600).door == USTENGRAV_OUT);
     osk_quest_shutdown();
     return 0;
 }

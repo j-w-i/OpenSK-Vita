@@ -5503,6 +5503,8 @@ static void cb_dragon(void *user, u32 ref, u32 ev, const f32 pos[3], const f32 d
     case OSK_DRAGON_EV_LAND: anim = "DragonLandEffect"; if (qs) osk_quest_dragon_grounded(qs, ref, 1); break;
     case OSK_DRAGON_EV_CRASH: anim = "flightCrashLandStart"; if (qs) osk_quest_dragon_grounded(qs, ref, 1); break;
     case OSK_DRAGON_EV_SOUL:
+        /* MQKillDragonScript's NoDragonAbsorb: the faction MQNoDragonAbsorb, Alduin and Labyrinthian's skeletal dragon */
+        if (qs && osk_quest_in_faction(qs, ref, 0x7A0DFu)) { OSK_LOGI("combat: dragon %08x gives no soul", (unsigned)ref); return; }
         if (app_skills()) app_skills()->dragon_souls++;
         OSK_LOGI("combat: dragon %08x soul absorbed (%u unspent)", (unsigned)ref, (unsigned)osk_app_dragon_souls());
         osk_hud_message(&CB.hud, "Dragon soul absorbed");
@@ -13208,21 +13210,25 @@ static void door_auto(void) {
                 const OskDoorLink *l = &cells[i]->doors[k];
                 if (l->ref_index >= cells[i]->ref_count || l->flags & OSK_DOORLINK_DEST_UNRESOLVED) continue;
                 const OskCellRef *r = &cells[i]->refs[l->ref_index];
-                const f32 dx = r->pos[0] - A.player.pos[0], dy = r->pos[1] - A.player.pos[1];
-                f32 dz = A.player.pos[2] - r->pos[2], front[3];
-                if (dx * dx + dy * dy > 256.f * 256.f || !ui_row("DAUT", r->base_form_id, &one, sizeof one)) continue;
-                /* its origin well under the street, where its own arrival spot is (Solitude's DoorToMarket, 610 units
-                 * below the market by the windmill: the way down to the docks): from that floor */
-                if ((dz < -128.f || dz > 256.f) && osk_quest_door_front(osk_quest_app_sys(), l->ref_form_id, front) &&
-                    hypotf(front[0] - r->pos[0], front[1] - r->pos[1]) < 256.f)
-                    dz = A.player.pos[2] - front[2];
-                if (dz < -128.f || dz > 256.f || !osk_world_ref_enabled(cells[i]->id, l->ref_index)) continue;
+                /* AutoLoadMarker01's box, 1200 x 1200 x 256 with the door's turn and scale: Skyrim puts who comes out right
+                 * outside of it, and its navmesh ends there (at 256 units, as this was, a wall came first in some caves) */
+                const f32 dx = r->pos[0] - A.player.pos[0], dy = r->pos[1] - A.player.pos[1], c = cosf(r->rot[2]), s = sinf(r->rot[2]), half = 600.f * r->scale;
+                f32 dz = A.player.pos[2] - r->pos[2], front[3], top = 256.f * r->scale;
+                if (fabsf(c * dx - s * dy) > half || fabsf(s * dx + c * dy) > half || !ui_row("DAUT", r->base_form_id, &one, sizeof one)) continue;
+                /* the floor well under its origin, or over it: from the spot its own travellers come out at (Haemar's Cavern
+                 * 355 lower). Solitude's DoorToMarket lies 610 units below its spot on the market, by the windmill: there
+                 * only right at the way down to the docks */
+                if ((dz < -128.f || dz > top) && osk_quest_door_front(osk_quest_app_sys(), l->ref_form_id, front)) {
+                    const f32 up = fabsf(front[2] - r->pos[2]), out = hypotf(front[0] - r->pos[0], front[1] - r->pos[1]);
+                    if (up < 420.f ? out < 1.5f * half : out < 256.f && dx * dx + dy * dy < 256.f * 256.f) dz = A.player.pos[2] - front[2];
+                }
+                if (dz < -128.f || dz > top || !osk_world_ref_enabled(cells[i]->id, l->ref_index)) continue;
                 in = l;
                 break;
             }
         /* let out by a door inside an auto door's reach (from the docks onto Solitude's market, the spot DoorToMarket's
-         * own travellers come out at), he is not sent straight back: that door waits until he has gone 300 units from
-         * where he came in or walked 48 nearer to it. So does one a save is loaded beside. Put down there any other way
+         * own travellers come out at), he is not sent straight back: that door waits until he has left its box
+         * or walked 24 nearer to it. So does one a save is loaded beside. Put down there any other way
          * (the run's travel), it takes him as Skyrim's trigger would. */
         static u32 arr_space;
         static f32 arr[3], arr_d, was[3];
@@ -13237,14 +13243,13 @@ static void door_auto(void) {
             }
             memcpy(was, A.player.pos, 12);
         }
-        if (!armed && hypotf(A.player.pos[0] - arr[0], A.player.pos[1] - arr[1]) > 300.f) armed = 1;
         if (!armed && in) {
             const OskCellRef *r = NULL;
             for (u32 i = 0; i < n && !r; i++)
                 if (in >= cells[i]->doors && in < cells[i]->doors + cells[i]->door_count) r = &cells[i]->refs[in->ref_index];
             const f32 d = r ? hypotf(r->pos[0] - A.player.pos[0], r->pos[1] - A.player.pos[1]) : 0.f;
             if (arr_d < 0.f) arr_d = d;
-            else if (d < arr_d - 48.f) armed = 1;
+            else if (d < arr_d - 24.f) armed = 1, inside = 0;
         } else if (!armed && n) armed = 1; /* came in clear of every auto door: nothing to hold */
         if (!in) inside = 0;
         else if (!armed) inside = in->ref_form_id;
@@ -13899,7 +13904,9 @@ static void mq_frame(f32 dt) {
     /* no progress for a minute: a stage trigger the quest waits for him to walk into (the foot of the 7,000 steps), or a
      * scene that waits for him to come near somebody. Carried there, as a player walking the quest's way would be. */
     static f32 hint_t;
-    if (MQ.since > 60.f && (hint_t -= dt) <= 0.f && !QG.ai_driven && DR.phase == OSK_APP_TRANSITION_NONE) {
+    /* (not while he still gets nearer to where he goes: Ustengrav's second level was skipped, 9,500 units of it) */
+    const int under_way = BOT.have && BOT.t.in_player_space && BOT.n && s_mq_nearer_t < 45.f;
+    if (MQ.since > 60.f && !under_way && (hint_t -= dt) <= 0.f && !QG.ai_driven && DR.phase == OSK_APP_TRANSITION_NONE) {
         hint_t = 30.f;
         const u32 w = DR.interior ? 0 : DR.cur_world, c = DR.interior ? DR.interior_cell : 0;
         f32 tp[3], within = 0.f;
@@ -14961,6 +14968,10 @@ static void player_step(const OskInput *mv, f32 dt) {
     for (int a = 0; a < 3; a++) d[a] = A.player.pos[a] - from[a], len += d[a] * d[a];
     len = sqrtf(len);
     if (len < 0.01f) return;
+    /* lifted onto the land from under it: where fast travel to Raldbthar and Cradle Stone Tower puts one (their markers lie
+     * 579 and 16,400 units below the ground; put back each step, he stayed there for good) */
+    f32 land;
+    if (d[2] > 0.f && osk_collision_terrain_height(A.col, from[0], from[1], &land, NULL) && from[2] < land - 2.f) return;
     f32 o[3] = {from[0], from[1], from[2] + 0.5f * osk_player_capsule(&A.player).height};
     for (int k = 0; k < 4 && len > 0.01f; k++) {
         OskRayHit h;
