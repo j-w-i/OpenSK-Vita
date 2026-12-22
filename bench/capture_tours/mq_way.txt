@@ -1,19 +1,19 @@
 # What the player sees on the way through the main quest: one picture a place, looking where they walk (made from a chapter run)
-14978 -81922 8353 251 0 9.0 shots=90 name=00_mq101
+14978 -81922 8353 251 0 9.0 world=3C shots=90 name=00_mq101
 2003 6211 555 119 0 12.0 cell=5DE24 shots=90 name=01_mq101
 -392 4460 499 245 0 12.0 cell=5DE24 shots=90 name=02_mq101
 925 2154 -11 197 0 12.0 cell=5DE24 shots=90 name=03_mq101
-11956 -71836 6074 308 0 9.0 shots=90 name=04_mq101
+11956 -71836 6074 308 0 9.0 world=3C shots=90 name=04_mq101
 -411 2818 138 72 0 12.0 cell=165A3 shots=90 name=05_mq102
 -265 -88 -203 185 0 12.0 cell=165A3 shots=90 name=06_mq103
-18918 -7832 -3526 212 0 21.0 shots=90 name=07_mq103
+18918 -7832 -3526 212 0 21.0 world=3C shots=90 name=07_mq103
 20263 -7435 -3533 249 0 9.0 world=1A26F shots=90 name=08_mq103
 -7621 -70 655 313 0 12.0 cell=371DD shots=90 name=09_mq103
 -10537 -641 1788 261 0 12.0 cell=371DD shots=90 name=10_mq103
 -13167 -452 1641 275 0 12.0 cell=371DD shots=90 name=11_mq103
-2893 -14131 -5348 262 0 9.0 shots=90 name=12_mq104
+2893 -14131 -5348 262 0 9.0 world=3C shots=90 name=12_mq104
 -550 -2212 -877 1 0 12.0 cell=87764 shots=90 name=13_mq104
-52073 -35249 23074 303 0 17.5 shots=90 name=14_mq104
+52073 -35249 23074 303 0 17.5 world=3C shots=90 name=14_mq104
 -3846 2148 520 83 0 12.0 cell=270AB shots=90 name=15_mq105ustengrav
 -1178 1877 109 109 0 12.0 cell=270AB shots=90 name=16_mq105ustengrav
 1426 1728 -159 126 0 12.0 cell=270AB shots=90 name=17_mq105ustengrav
@@ -22,8 +22,8 @@
 -899 -5509 -264 176 0 12.0 cell=152AA shots=90 name=20_mq105ustengrav
 -643 -188 136 274 0 12.0 cell=133C6 shots=90 name=21_mq105ustengrav
 -2775 -363 -737 292 0 12.0 cell=87764 shots=90 name=22_mq105ustengrav
-23063 -44039 -3 339 0 21.0 shots=90 name=23_mq106
-135498 10106 -11819 63 0 9.0 shots=90 name=24_mq106
+23063 -44039 -3 339 0 21.0 world=3C shots=90 name=23_mq106
+135498 10106 -11819 63 0 9.0 world=3C shots=90 name=24_mq106
 -64976 104874 -8303 48 0 13.0 world=37EDF shots=90 name=25_mq201
 7 -1059 115 41 0 12.0 cell=16A0E shots=90 name=26_mq201
 -286 -406 115 145 0 12.0 cell=7C98B shots=90 name=27_mq201

@@ -2110,14 +2110,17 @@ static u32 run_fragment(OskScriptVM *vm, const void *bindings, u32 form_id, u16 
                         const OskScriptValue *args, u32 argc);
 
 /* T-P4: runs queued engine calls whose classes have arrived, oldest first; a call still waiting blocks the later calls
- * on the same object only. */
+ * on the same object only, a quest stage's fragment all later ones of its kind (stage_queued). */
 static u32 process_deferred(OskScriptVM *vm, u64 t0, u32 budget_us) {
     u32 blocked[32], nb = 0, ran = 0;
+    int stages = 0; /* a stage's fragment waits */
     for (u32 i = 0; i < vm->defer_count;) {
         if (budget_us && osk_time_us() - t0 >= budget_us) break;
         Defer *d = &vm->defer[i];
         int blk = 0;
         for (u32 k = 0; k < nb && !blk; k++) blk = blocked[k] == d->form;
+        const int stage = d->kind == DF_FRAGMENT && d->alias == OSK_SCR_FK_STAGE;
+        if (stage && stages) blk = 1;
         int ready = 0;
         if (!blk) {
             if (d->kind == DF_FRAGMENT && !stack_free_any(vm)) ready = 0; /* every thread busy: keep it queued */
@@ -2129,6 +2132,7 @@ static u32 process_deferred(OskScriptVM *vm, u64 t0, u32 budget_us) {
             } else ready = 1;
         }
         if (!ready) {
+            stages |= stage;
             if (!blk) {
                 if (nb == 32) break; /* too many waiting objects: keep the rest in order for the next run */
                 blocked[nb++] = d->form;
@@ -2463,6 +2467,14 @@ void osk_script_reapply_bound(OskScriptVM *vm, const void *bindings, u32 form_id
     }
 }
 
+/* Stages set one after another begin their fragments in that order, whatever quest they belong to: the first may still
+ * have to come from the card. Out of Helgen's cave MQ102A's stage 10 names Hadvar MQ102's friend and MQ102's stage 14,
+ * whose class was there, asked for him first: he was not put outside and walked the whole way (Vita only). */
+static int stage_queued(const OskScriptVM *vm) {
+    for (u32 i = 0; i < vm->defer_count; i++)
+        if (vm->defer[i].kind == DF_FRAGMENT && vm->defer[i].alias == OSK_SCR_FK_STAGE) return 1;
+    return 0;
+}
 u32 osk_script_run_fragment(OskScriptVM *vm, const void *bindings, u32 form_id, u16 kind, u16 index) {
     return osk_script_run_fragment_args(vm, bindings, form_id, kind, index, NULL, 0);
 }
@@ -2483,7 +2495,7 @@ static u32 run_fragment(OskScriptVM *vm, const void *bindings, u32 form_id, u16 
     /* Queue it (in order per object) while its class is still loading (T-P4) or while every script thread is busy (a
      * new game starts hundreds of quests at once): a dropped stage fragment breaks the quest. */
     const int seats = events_first(vm, form_id) && stack_free_any(vm);
-    if (!vm->defer_bypass && (obj_deferred(vm, form_id) || !seats ||
+    if (!vm->defer_bypass && (obj_deferred(vm, form_id) || !seats || (kind == OSK_SCR_FK_STAGE && stage_queued(vm)) ||
                               (vm->async && (!class_ready(vm, fg->class_name) ||
                                              (f->attach_count && !bound_ready(vm, bindings, form_id)))))) {
         Defer *d = defer_push(vm, DF_FRAGMENT, form_id, args, argc);

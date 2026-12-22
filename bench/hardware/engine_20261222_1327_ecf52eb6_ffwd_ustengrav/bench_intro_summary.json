@@ -1,0 +1,8 @@
+{
+  "mq101_stage": 1000,
+  "mq102_stage": 200,
+  "elapsed_s": 1300.2,
+  "csv_rows": 5703,
+  "cutscene": {"frames": 0, "avg_ms": 0.00, "fps": 0.0, "p50_ms": 0.0, "p95_ms": 0.0, "p99_ms": 0.0, "max_ms": 0.0, "hitches25": 0, "hitches33": 0},
+  "post_cutscene": {"frames": 4761, "avg_ms": 86.89, "fps": 11.5, "p50_ms": 88.9, "p95_ms": 100.0, "p99_ms": 100.0, "max_ms": 748.8, "hitches25": 4759, "hitches33": 4756}
+}

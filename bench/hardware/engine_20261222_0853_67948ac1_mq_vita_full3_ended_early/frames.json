@@ -1,0 +1,28 @@
+{
+  "total_frames": 2034,
+  "total_hitches": 11,
+  "window": {"frames": 600, "avg_ms": 22.282, "median_ms": 16.683, "p95_ms": 16.882, "p99_ms": 17.552, "min_ms": 9.827, "max_ms": 3394.469, "low1_ms": 583.391, "avg_fps": 44.88, "low1_fps": 1.71, "hitches": 2},
+  "history_frames": 2034,
+  "zones": {
+    "frame_sim": {"avg_ms": 14.962, "max_ms": 157.666},
+    "game": {"avg_ms": 0.563, "max_ms": 34.032},
+    "env": {"avg_ms": 0.111, "max_ms": 0.422},
+    "world": {"avg_ms": 2.741, "max_ms": 80.178},
+    "physics": {"avg_ms": 0.052, "max_ms": 0.414},
+    "grass": {"avg_ms": 0.025, "max_ms": 1.554},
+    "actors": {"avg_ms": 2.055, "max_ms": 11.763},
+    "items": {"avg_ms": 0.178, "max_ms": 1.096},
+    "combat": {"avg_ms": 0.509, "max_ms": 8.098},
+    "magic": {"avg_ms": 0.097, "max_ms": 0.524},
+    "particles": {"avg_ms": 0.491, "max_ms": 23.970},
+    "audio": {"avg_ms": 0.085, "max_ms": 0.858},
+    "quest": {"avg_ms": 1.812, "max_ms": 38.021},
+    "rt_wait": {"avg_ms": 5.779, "max_ms": 12.554},
+    "rt_idle": {"avg_ms": 0.321, "max_ms": 9.494},
+    "stream": {"avg_ms": 0.107, "max_ms": 4.667},
+    "residency": {"avg_ms": 0.120, "max_ms": 1.042},
+    "gfx": {"avg_ms": 0.948, "max_ms": 10.822}
+  },
+  "counters": {
+  }
+}
