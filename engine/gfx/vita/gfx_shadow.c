@@ -961,7 +961,7 @@ static void mul34_palette_sh(float *dst, const f32 A[12], const float *bones, u3
 /* What of a large list lies in tile t (gfx_submit.c does the same with the view): spans, 0 = nothing, -1 = draw it whole. */
 static int tile_spans(const GfxMeshObj *m, u32 si, u32 lod, const f32 *lm, u32 t, OskRunSpan *out, u32 cap) {
     const OskMeshRuns *r = m->runs;
-    if (!r || !g_gfx.mesh_runs || t >= SH_TILES || lod >= r->levels || si >= r->submeshes) return -1;
+    if (!r || !(g_gfx.mesh_runs & 2u) || t >= SH_TILES || lod >= r->levels || si >= r->submeshes) return -1;
     const u32 *first = osk_mesh_runs_first(r) + lod * r->submeshes + si, n = first[1] - first[0];
     if (!n) return -1;
     const f32 g = 2.0f / (f32)SH_GRID, pad = 4.0f * 2.0f / (f32)S.res; /* as in tiles_of */

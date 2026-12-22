@@ -292,7 +292,7 @@ void osk_gfx_set_cpu_skin(int on) { g_gfx.cpu_skin = (on != 0 && g_gfx.cskin_bas
 void osk_gfx_set_fast_frag(int on) { g_gfx.fast_frag = on != 0 ? 1u : 0u; }
 void osk_gfx_set_pl1_spec(int on) { g_gfx.pl1_spec = on != 0 ? 1u : 0u; }
 void osk_gfx_set_foliage_nosoft(int on) { g_gfx.foliage_nosoft = on != 0 ? 1u : 0u; }
-void osk_gfx_set_mesh_runs(int on) { g_gfx.mesh_runs = on != 0; }
+void osk_gfx_set_mesh_runs(int on) { g_gfx.mesh_runs = on ? 7u : 0u; }
 void osk_gfx_set_inst_merge(int on) {
     g_gfx.inst_merge = on != 0 ? 1u : 0u;
     g_gfx.inst_max_tris = g_gfx.inst_merge ? 2048u : GFX_INST_DEFAULT_TRIS;
@@ -1478,7 +1478,7 @@ static void abi_draw(const OskDrawItem *it, const GfxMeshObj *m, const GfxSubDra
 /* The runs of level `lod` of a submesh, one = the box around all of it (NULL: none, drawn whole). */
 static inline const OskMeshRun *sub_runs(const GfxMeshObj *m, u32 sub, u32 lod, u32 *n) {
     const OskMeshRuns *r = m->runs;
-    if (!r || !g_gfx.mesh_runs || lod >= r->levels || sub >= r->submeshes) return NULL;
+    if (!r || !(g_gfx.mesh_runs & 1u) || lod >= r->levels || sub >= r->submeshes) return NULL;
     const u32 *first = osk_mesh_runs_first(r) + lod * r->submeshes + sub;
     *n = first[1] - first[0];
     return *n ? osk_mesh_runs_run(r) + first[0] : NULL;
@@ -2079,7 +2079,7 @@ static int inst_better_apart(const OskDrawList *list, const u16 *ord, u32 r) {
     u32 n;
     s32 gain = 64;
     const OskMeshRun *run = sub_runs(m, sub, lod, &n);
-    if (!run || n < 2u) return 0;
+    if (!run || n < 2u || !(g_gfx.mesh_runs & 4u)) return 0;
     const u32 ic = lod ? m->lod_ranges[(lod - 1u) * m->sub_count + sub].index_count : m->subs[sub].index_count;
     for (u32 j = 0; j < r; j++) {
         OskRunView v;
@@ -2332,7 +2332,7 @@ static int item_outside(const PrepCtx *c, u32 i, PrepWorldCache *wc) {
     const OskDrawItem *it = &c->list->items[i];
     const GfxMeshObj *m = s_pi[i].mesh_of;
     const GfxSubDraw *d = s_pi[i].sub_of;
-    if (!m->runs || !g_gfx.mesh_runs || !run_item(it, d)) return 0;
+    if (!m->runs || !(g_gfx.mesh_runs & 1u) || !run_item(it, d)) return 0;
     if (!wc->have_in) { /* most things lie inside the view as a whole: one test for all of their pieces */
         f32 ctr[3];
         const f32 r = m->sphere[3] > 0.f ? osk_draw_world_sphere(it->world, m->sphere, ctr) : 0.f;
