@@ -176,3 +176,13 @@ u32 osk_mesh_runs_visible(const OskRunView *v, const OskMeshRun *run, u32 n, u32
     }
     return ns;
 }
+
+u32 osk_mesh_runs_part(const OskRunSpan *spans, u32 n, u32 first, u32 count, OskRunSpan *out) {
+    u32 k = 0;
+    for (u32 i = 0; i < n; i++) {
+        const u32 a = spans[i].first > first ? spans[i].first : first;
+        const u32 ea = spans[i].first + spans[i].count, eb = first + count, e = ea < eb ? ea : eb;
+        if (a < e) out[k].first = a - first, out[k++].count = e - a;
+    }
+    return k;
+}

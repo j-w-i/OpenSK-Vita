@@ -58,6 +58,9 @@ typedef struct OskRunSpan { u32 first, count; } OskRunSpan; /* indices, relative
  * last one then takes in the rest). Returns their number. */
 int osk_mesh_runs_any(const OskRunView *v, const OskMeshRun *run, u32 n); /* 0 = none of them can be in the view */
 u32 osk_mesh_runs_visible(const OskRunView *v, const OskMeshRun *run, u32 n, u32 index_count, OskRunSpan *out, u32 cap);
+/* What of `spans` lies in the part [first, first + count) of the list, from the part's start; returns the number (at most
+ * n). */
+u32 osk_mesh_runs_part(const OskRunSpan *spans, u32 n, u32 first, u32 count, OskRunSpan *out);
 
 #ifdef __cplusplus
 }

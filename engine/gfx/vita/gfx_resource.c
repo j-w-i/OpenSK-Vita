@@ -1053,6 +1053,8 @@ static OskGpuMesh api_mesh_create(void *user, void *cookie, const OskMaterialTex
         /* Bucket L4 .btr terrain triangles into 4x4 cell index runs at load time so partially covered terrain LOD
          * skips covered cells on the CPU and draws 100% opaque (hardware TBDR HSR, ZERO lodmsn_cut_f discard!).
          * Outer loop over submeshes reads the uncached CDRAM vertex buffer ONCE instead of cell_levels (4) times! */
+        free(m->runs); /* their boxes are for the order the lists had */
+        m->runs = NULL;
         OskMeshCellRange *cpu = (OskMeshCellRange *)((u8 *)(subs + h->submesh_count) + lod_bytes + anim_bytes);
         u16 *ib_base = (u16 *)((u8 *)p->mem.ptr + h->index_offset);
         const f32 sx3 = h->pos_scale[0] * (1.0f / (3.0f * 4096.0f)), bx = h->pos_bias[0] * (1.0f / 4096.0f);

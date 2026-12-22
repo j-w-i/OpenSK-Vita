@@ -155,6 +155,14 @@ int main() {
         }
     }
     CHECK(skipped > asked / 4); // it does leave things out
+    { // spans within a part of the list
+        const OskRunSpan in[3] = {{0, 30}, {60, 30}, {120, 60}};
+        OskRunSpan out[3];
+        CHECK(osk_mesh_runs_part(in, 3, 0, 180, out) == 3 && out[2].first == 120 && out[2].count == 60);
+        CHECK(osk_mesh_runs_part(in, 3, 30, 30, out) == 0);
+        CHECK(osk_mesh_runs_part(in, 3, 15, 60, out) == 2 && !out[0].first && out[0].count == 15 && out[1].first == 45 && out[1].count == 15);
+        CHECK(osk_mesh_runs_part(in, 3, 150, 90, out) == 1 && !out[0].first && out[0].count == 30);
+    }
     { // a sphere: inside, beyond or neither, against points on it
         const f32 cam[3] = {0, 0, 0};
         f32 vp[16];

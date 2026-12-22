@@ -1827,11 +1827,6 @@ static void actor_lod_attach(u32 idx, u32 lod_size) {
     R.stats.actor_lod_bytes += s->pend_bytes - e->size;
 }
 
-/* The ground of a distant block: its triangles go into 4x4 cells instead (res_io_hook_mesh). */
-static int is_ground_block(const OskMeshHeader *h, const OskMaterial *mats) {
-    return h->material_count && mats[0].shader_class == OSK_SHADER_LOD && (mats[0].flags & OSK_MAT_MODEL_SPACE_NORMALS);
-}
-
 /* IO-thread hooks (run on writable cached S.bounce BEFORE copying to uncached CDRAM -> 0.00 ms main-thread CDRAM read!).
  * Only touch the dedicated R.mocc_scratch and the in-flight slot's io_* fields (never freed while in flight). */
 static void res_io_hook_mesh(void *user, void *cached_data, u32 size) {
@@ -2044,7 +2039,7 @@ static void res_io_hook_mesh(void *user, void *cached_data, u32 size) {
                 }
             }
 #endif
-            if (!is_ground_block(h, (const OskMaterial *)(pl + h->material_offset))) s->io_runs = osk_mesh_runs_build(pl, size);
+            s->io_runs = osk_mesh_runs_build(pl, size); /* (after the cells of a distant block's ground are in order) */
             s->io_fx = osk_fx_trim_build(pl, size);
         }
     }
