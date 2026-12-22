@@ -442,7 +442,7 @@ static struct { const f32 *world; u32 ms, frame; f32 lamp, lp[4][4], pp[4], top;
 static u8 g_pl_plv; /* the draw mock_pl_draw is given is lit per vertex */
 static OskFrustum g_fr, g_fr_prev;
 static struct {
-    unsigned long long frames, lit, lit_static, lit_actor, sets, blocks, switches, jumps, modes, mode_hard, sw_dist[3], lights, shed, ppx, plv, terr;
+    unsigned long long frames, lit, lit_static, lit_actor, sets, blocks, switches, jumps, modes, mode_hard, mixed, mixed3, sw_dist[3], lights, shed, ppx, plv, terr;
     u32 frame, from, lit_max, sets_max, blocks_max, init;
     double px, area;
 } g_plr;
@@ -453,13 +453,13 @@ static void pl_report(void) {
             "T-LIGHTSETS (HOST, %llu frames, light_sets %d): lights %.1f, point-lit draws %.1f/f (max %u; static %.1f actor %.1f), "
             "per pixel %.1f cover %.3f, per vertex %.1f + terrain %.1f, unlit by governor %.1f, cap px %.0f, sets %.1f (max %u), frame copies %.1f (max %u) | still draws: lamp light "
             "switched %llu, jumped %llu (lamp nearer than 1500: %llu, 1500-2500: %llu, farther: %llu) | more than 4 lights: %.2f%% of lit draws, max %u"
-            " | a lamp moved between per pixel and per vertex: %llu times, a third of it or more in one frame %llu\n",
+            " | a lamp moved between per pixel and per vertex: %llu times, a third of it or more in one frame %llu | fading between the two: %.1f/f, %.1f/f of them with 3 or 4 lamps\n",
             (unsigned long long)g_plr.frames, g_view ? (int)g_view->light_sets : 0, g_plr.lights / f, g_plr.lit / f, g_plr.lit_max,
             g_plr.lit_static / f, g_plr.lit_actor / f, g_plr.ppx / f, g_plr.area / f, (g_plr.lit - g_plr.ppx) / f, g_plr.terr / f,
             g_plr.shed / f, g_plr.px / f, g_plr.sets / f, g_plr.sets_max,
             g_plr.blocks / f, g_plr.blocks_max, g_plr.switches, g_plr.jumps, g_plr.sw_dist[0], g_plr.sw_dist[1], g_plr.sw_dist[2],
             g_l4.draws ? 100.0 * (double)g_l4.over / (double)g_l4.draws : 0.0, g_l4.most,
-            g_plr.modes, g_plr.mode_hard);
+            g_plr.modes, g_plr.mode_hard, g_plr.mixed / f, g_plr.mixed3 / f);
 }
 
 /* The draw's front-facing triangles on screen (either winding, halved), as a share of the screen. */
@@ -846,6 +846,8 @@ void mock_submit_frame(const OskDrawList *list, MockSubmitStats *out) {
                     const int pp = mock_pl_per_pixel(h, pmt);
                     lk = osk_lset_mode(&g_ls, lk, lpx, pp, &s_plv[i]);
                     if (!pp) lpx = -1.f;
+                    g_plr.mixed += osk_lset_mixed(lk) != 0;
+                    g_plr.mixed3 += osk_lset_mixed(lk) && osk_lset_count(lk) > 2u;
                     s_lkey[i] = lk;
                     s_pl[i] = (u8)((1u << osk_lset_count(lk)) - 1u);
                 }
