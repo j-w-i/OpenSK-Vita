@@ -17,6 +17,7 @@
 #define CELL 40.f          /* two places are the same within this */
 #define NODES 400000u
 #define DIRS 16
+#define REGION 2600.f
 #define FALL_MAX 900.f     /* deeper falls kill */
 
 typedef struct Node { f32 p[3], g; s32 from; u8 how; } Node;
@@ -163,9 +164,37 @@ int reach_run(const char *spec, const OskAppFrame *(*step)(void)) {
     u32 tried = 0, best = 0;
     int found = -1;
     const u64 t0 = osk_time_us();
-    while (found < 0) { /* the open one nearest to the goal first */
-        const s32 i = open_pop();
-        if (i < 0 || osk_time_us() - t0 > 400000000ull) break;
+    /* Out of doors only what is about the player is solid: the places farther than REGION from where he stands wait, until one
+     * of them is much nearer to the goal than all that is left here, or nothing is left here. Then he goes there. */
+    static s32 far[NODES];
+    u32 nfar = 0, moves = 0;
+    f32 mid[3], far_g = 1e30f;
+    memcpy(mid, at, sizeof mid);
+    while (found < 0 && osk_time_us() - t0 < 500000000ull) { /* the open one nearest to the goal first */
+        s32 i = open_pop();
+        if (world && i >= 0 && hypotf(s_n[i].p[0] - mid[0], s_n[i].p[1] - mid[1]) > REGION) {
+            if (nfar < NODES) far[nfar++] = i, far_g = fminf(far_g, s_n[i].g);
+            i = -2;
+        }
+        if (world && nfar && (i == -1 || (i >= 0 && s_n[i].g > far_g + 600.f))) {
+            if (i >= 0) open_push(i);
+            u32 b = 0;
+            for (u32 k = 1; k < nfar; k++) if (s_n[far[k]].g < s_n[far[b]].g) b = k;
+            memcpy(mid, s_n[far[b]].p, sizeof mid);
+            const f32 up2[3] = {mid[0], mid[1], mid[2] + 8.f};
+            osk_app_teleport(up2, 0.f);
+            for (int f = 0, still = 0; f < 4000 && still < 60; f++) F = step(), still = F->static_cells_pending ? 0 : still + 1, osk_thread_sleep_us(200);
+            far_g = 1e30f, moves++;
+            u32 kept = 0;
+            for (u32 k = 0; k < nfar; k++) {
+                if (hypotf(s_n[far[k]].p[0] - mid[0], s_n[far[k]].p[1] - mid[1]) <= REGION) open_push(far[k]);
+                else far_g = fminf(far_g, s_n[far[k]].g), far[kept++] = far[k];
+            }
+            nfar = kept;
+            continue;
+        }
+        if (i == -2) continue;
+        if (i < 0) break;
         tried++;
         for (int how = 0; how < hows && found < 0; how++)
             for (int d = 0; d < DIRS && found < 0; d++) {
@@ -184,6 +213,7 @@ int reach_run(const char *spec, const OskAppFrame *(*step)(void)) {
     printf("reach: %s: %u places, %u tried from, %.1f s; they span (%.0f %.0f %.0f) to (%.0f %.0f %.0f); nearest to the goal (%.0f %.0f %.0f), %.0f away%s\n",
            found >= 0 ? "REACHED" : "NOT REACHED", s_nn, tried, (double)(osk_time_us() - t0) / 1e6, (double)lo[0], (double)lo[1], (double)lo[2], (double)hi[0], (double)hi[1],
            (double)hi[2], (double)s_n[best].p[0], (double)s_n[best].p[1], (double)s_n[best].p[2], (double)s_n[best].g, s_nn >= NODES ? " (more places than there is room for)" : "");
+    if (moves) printf("reach: he was moved along %u times\n", moves);
     way_print(found >= 0 ? found : (s32)best);
     if (found < 0) { /* what stands before the nearest place, and what can be used about there */
         const f32 *p = s_n[best].p;
