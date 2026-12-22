@@ -4869,7 +4869,10 @@ static void fx_onload_step(OskQuestSys *qs) {
 }
 
 /* Hold carriages (CartAndHorseTether / CartDriverScript): time-sliced exterior OnCellLoad in the 5x5 cell window
- * (at most 2 scripts/frame, zero stutter) without requiring OSK_EXT_CELL_PASS=1. */
+ * (at most 2 scripts/frame, zero stutter) without requiring OSK_EXT_CELL_PASS=1. And the parts of puzzles out of doors
+ * (Karthspire's cave is a world of its own): they turn to their first symbol there, for the player to see. */
+static const char *const kLoadAhead[] = {"cartandhorsetether", "cartdriverscript", "dunkarthspirepillarpuzzle", "defaultpuzzlepillarscript",
+                                         "mq203puzzleringscript", "dunlabyrinthianmazetabletscript"};
 #define CARRIAGE_ONLOAD_MAX 64u
 #define CARRIAGE_ONLOAD_BUDGET 2u
 static struct {
@@ -4890,9 +4893,9 @@ static void carriage_onload_step(OskQuestSys *qs) {
         g_carriage.bind = qs->bind;
         g_carriage.n = 0;
         g_carriage.valid_cell = 0;
-        const u32 c_tether = osk_script_name(qs->vm, "cartandhorsetether");
-        const u32 c_driver = osk_script_name(qs->vm, "cartdriverscript");
-        if (c_tether != OSK_SCR_NONE || c_driver != OSK_SCR_NONE) {
+        u32 cls[OSK_ARRAY_COUNT(kLoadAhead)], some = 0;
+        for (u32 k = 0; k < OSK_ARRAY_COUNT(cls); k++) cls[k] = osk_script_name(qs->vm, kLoadAhead[k]), some |= cls[k] != OSK_SCR_NONE;
+        if (some) {
             const OskScrBindHeader *h = (const OskScrBindHeader *)qs->bind;
             const OskScrBindForm *f = (const OskScrBindForm *)((const u8 *)h + h->form_off);
             for (u32 i = 0; i < h->form_count && g_carriage.n < CARRIAGE_ONLOAD_MAX; i++) {
@@ -4903,9 +4906,7 @@ static void carriage_onload_step(OskQuestSys *qs) {
                 int match = 0;
                 for (u32 k = 0; k < f[i].attach_count && !match; k++) {
                     if (at[k].alias != 0) continue;
-                    if ((c_tether != OSK_SCR_NONE && at[k].class_name == c_tether) ||
-                        (c_driver != OSK_SCR_NONE && at[k].class_name == c_driver))
-                        match = 1;
+                    for (u32 c = 0; c < OSK_ARRAY_COUNT(cls); c++) match |= cls[c] != OSK_SCR_NONE && at[k].class_name == cls[c];
                 }
                 if (match) {
                     const u32 ci = g_carriage.n++;

@@ -11,6 +11,7 @@
 #include "platform/thread.h"
 #include "core/profile.h"
 #include "quest/quest.h"
+#include "script/script_vm.h"
 #include "world/world.h"
 
 #define CELL 40.f          /* two places are the same within this */
@@ -136,7 +137,21 @@ int reach_run(const char *spec, const OskAppFrame *(*step)(void)) {
         const u32 ref = (u32)strtoul(u += *u == '+' ? 1 : 4, NULL, 16);
         osk_quest_activate(qs, ref, 0x14u);
         for (int i = 0; i < 180; i++) step();
-        printf("reach: used %08x; open now: %d\n", ref, osk_quest_door_open(qs, ref));
+        printf("reach: used %08x", ref);
+        OskScriptVM *vm = osk_quest_app_vm(); /* a puzzle's part: how it stands now (a thread still waiting leaves it "busy") */
+        static const char *const kPart[] = {"dunKarthspirePillarPuzzle", "dunKarthspirePuzzleMaster", "default2StateActivator"};
+        for (u32 k = 0; vm && k < OSK_ARRAY_COUNT(kPart); k++) {
+            const OskScriptInst in = osk_script_instance_find(vm, ref, 0, osk_script_name(vm, kPart[k]));
+            if (!in) continue;
+            printf(", %s in state \"%s\"", kPart[k], osk_script_name_str(vm, osk_script_instance_state(vm, in)));
+            const OskScriptInst m = osk_script_instance_find(vm, 0x50FAFu, 0, osk_script_name(vm, "dunKarthspirePuzzleMaster"));
+            static const char *const kVar[] = {"::pillarAState_var", "::pillarBState_var", "::pillarCState_var", "::pillarSolved_var", "::questDone_var"};
+            for (u32 v = 0; m && v < OSK_ARRAY_COUNT(kVar); v++) {
+                OskScriptValue val = {0};
+                if (osk_script_instance_get_var(vm, m, osk_script_name(vm, kVar[v]), &val) == OSK_OK) printf(" %s=%d", kVar[v] + 2, val.v.i);
+            }
+        }
+        printf("\n");
     }
     const OskCollisionWorld *w = osk_app_collision();
     static OskGameSettings gs;
