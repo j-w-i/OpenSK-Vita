@@ -7231,10 +7231,13 @@ static int q3_ref_position(void *user, u32 ref, f32 pos[3], u32 *world, u32 *cel
     { /* an actor a quest package runs is the quest's: it moves it (logical position); the actor module follows (T-QUEST) */
         const OskQuestSys *qs = osk_quest_app_sys();
         OskActorState ds; /* (but a dragon in its fight flies and walks by the actor module: MQ301's trap volume sees Odahviing) */
-        /* (from the first step on: till then it stands where its day had it, not where the editor put it. Marise's body at her
-         * stall in Riften's market got the cell of her house, and nobody found her or bought from her again) */
-        if (qs && osk_quest_ai_current_package(qs, ref) && osk_quest_ref_moved(qs, ref, NULL, NULL, NULL, NULL) &&
-            !(osk_actors_get_loaded(ref, &ds) && ds.dragon && ds.dragon != 255)) return 0;
+        /* (one it has not moved yet is where the editor put it, but not when its day has it in another space by now: Marise's
+         * body at her stall in Riften's market got the cell of her house, and nobody found her or bought from her again) */
+        const OskRecRefLoc *home = qs ? (const OskRecRefLoc *)osk_rec_find(osk_quest_tables(qs)->refl, ref) : NULL;
+        const int loaded = osk_actors_get_loaded(ref, &ds);
+        const int away = loaded && home && !osk_quest_ref_moved(qs, ref, NULL, NULL, NULL, NULL) &&
+                         (DR.interior ? home->cell != DR.interior_cell : home->cell != 0);
+        if (qs && !away && osk_quest_ai_current_package(qs, ref) && !(loaded && ds.dragon && ds.dragon != 255)) return 0;
     }
     OskActorState as;
     (void)user;
