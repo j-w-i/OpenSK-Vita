@@ -1424,6 +1424,10 @@ static void shadow_render(void) {
             goto done;
         }
         const u32 b = S.cur ^ 1u;
+        if (S.active) {
+            const f32 d[3] = {view->cam_pos[0] - N->cam[0], view->cam_pos[1] - N->cam[1], view->cam_pos[2] - N->cam[2]};
+            GFX_LOGI("shadow: the whole map at once (camera %.0f units from the last one's, sun %.3f)", (double)sqrtf(dot3(d, d)), (double)dsun);
+        }
         static_begin(view, list->shadow_casters, nst, 1);
         raw_scene(SH_TILES, NULL);
         lit_scene(b, SH_TILES, -1, 1);
