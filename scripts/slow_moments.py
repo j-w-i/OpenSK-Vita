@@ -22,6 +22,7 @@ import argparse
 import csv
 import glob
 import os
+import re
 import statistics as st
 import sys
 
@@ -36,8 +37,14 @@ INTRO["z_res"] = "residency_ms"
 def load(path):
     """rows as dicts of floats, the new-game table under the names of the route tables (ms)"""
     out = []
+    # the new-game run stops for the pictures it takes: those are not the game's frames
+    log = os.path.join(os.path.dirname(path), "log.txt")
+    text = open(log, errors="replace").read() if os.path.exists(log) else ""
+    shots = set(map(int, re.findall(r"screenshot \S*shot_(\d+)\.bmp", text)))
     with open(path) as f:
         for r in csv.DictReader(f):
+            if "raw_us" in r and int(r["frame"]) in shots:
+                continue
             if "raw_us" in r:
                 x = {b: float(r[a]) / 1000 for a, b in INTRO.items() if a in r}
                 x.update(frame=float(r["frame"]), t_s=float(r["t_ms"]) / 1000, frame_ms=float(r["raw_us"]) / 1000,
