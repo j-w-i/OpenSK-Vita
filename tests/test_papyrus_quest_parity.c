@@ -1948,7 +1948,26 @@ static void town_things(void) {
     const u32 pup = N("objectreference", "placeactoratme", CHAIR, O(NPC_WOLF), I(4), O(0)).v.u;
     EXPECT(pup && N0u("objectreference", "getbaseobject", pup) == NPC_WOLF && !N0b("actor", "isdead", pup));
     EXPECT(!N0b("objectreference", "isdeleted", made));
+    { /* what the game has to draw because no cell holds it: made and enabled, of this cell, no people */
+        OskQuestThing th[8];
+        const f32 at[3] = {0.f, 200.f, 50.f};
+        const u32 n = osk_quest_dynamic_things(W.qs, at, 0, CELL, 4000.f, NULL, th, 8);
+        int saw = 0;
+        for (u32 i = 0; i < n; i++) saw |= th[i].ref == made ? 1 : th[i].ref == hidden ? 2 : th[i].ref == pup ? 4 : 0;
+        u32 step = 0, m = 0;
+        for (u32 i = 0; i < 16; i++) m += osk_quest_dynamic_things(W.qs, at, 0, CELL, 4000.f, &step, th, 8);
+        EXPECT(m == n); /* bit by bit: the same */
+        EXPECT(saw == 1 && osk_quest_dynamic_thing(W.qs, made, 0, CELL, th) && th[0].base == B_GEM && th[0].pos[1] == 200.f && th[0].scale == 1.f);
+        EXPECT(!osk_quest_dynamic_thing(W.qs, made, 0, CELL + 1, th) && !osk_quest_dynamic_thing(W.qs, GEM, 0, CELL, th));
+        EXPECT(!osk_quest_ref_elsewhere(W.qs, made) && !osk_quest_ref_elsewhere(W.qs, CHAIR));
+        /* a thing from outside brought in here: gone from its place, shown in this one; and back */
+        N("objectreference", "moveto", EXT, O(CHAIR), F(0.f), F(0.f), F(0.f), B(1));
+        EXPECT(osk_quest_ref_elsewhere(W.qs, EXT) && osk_quest_dynamic_thing(W.qs, EXT, 0, CELL, th) && th[0].pos[1] == 200.f && th[0].base == N0u("objectreference", "getbaseobject", EXT));
+        CALL0("objectreference", "movetomyeditorlocation", EXT);
+        EXPECT(!osk_quest_ref_elsewhere(W.qs, EXT) && !osk_quest_dynamic_thing(W.qs, EXT, 0, CELL, th));
+    }
     N("objectreference", "disable", made, B(0)), CALL0("objectreference", "delete", made);
+    { OskQuestThing th; EXPECT(!osk_quest_dynamic_thing(W.qs, made, 0, CELL, &th)); }
     tick(0.2f);
     EXPECT(N0b("objectreference", "isdeleted", made) && N0b("objectreference", "isdisabled", made) && !N0b("objectreference", "isdeleted", hidden));
     /* locks */

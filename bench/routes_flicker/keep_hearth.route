@@ -1,0 +1,25 @@
+# Lamp light on still stones while the camera moves slowly (Helgen Keep, CELL 0x5DE24, the fireplace at 1955 4366):
+# towards it at a walk, a step sideways, back. Take every frame with route_seq.txt = "4 0 300 0" and measure with
+# scripts/seq_flicker.py.
+route flick_hearth_in
+requires interior
+interior 0x0005DE24
+mode free
+dt 0.0166667
+warmup 5
+hour 12
+duration 5
+#  t    x      y      z    yaw  pitch
+wp 0    1250   3700   10   47   -4
+wp 5    1700   4120   10   47   -4
+
+route flick_hearth_side
+requires interior
+interior 0x0005DE24
+mode free
+dt 0.0166667
+warmup 3
+hour 12
+duration 5
+wp 0    1500   3500   10   20   -4
+wp 5    1960   3560   10   0    -4

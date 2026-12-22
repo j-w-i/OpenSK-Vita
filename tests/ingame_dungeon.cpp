@@ -77,6 +77,16 @@ static void puzzle() {
     IG_CHECK(ig_travel(0, TEMPLE, {5500.f, -1300.f, -760.f}, 0.f), "Bleak Falls Temple (cell %08X) loads and the player is in it", TEMPLE);
     ig_idle(60);
     cell_content();
+    // (the bandits who guard the gate come for the player and killed them there, at 100 health; the fights have their own part)
+    for (const OskActorState &a : ig_actors())
+        if (a.loaded && !a.dead && std::hypot(a.pos[0] - GATE_AT.x, a.pos[1] - GATE_AT.y) < 1500.f && std::fabs(a.pos[2] - GATE_AT.z) < 400.f) {
+            char line[40];
+            std::snprintf(line, sizeof line, "prid %08x", (unsigned)a.ref_id);
+            ig_console(line), ig_console("kill");
+            ig_note("%08X at the gate is out of the way", (unsigned)a.ref_id);
+        }
+    ig_console("prid");
+    ig_idle(30);
 
     IG_CHECK(osk_quest_parent_only(ig_qs(), GATE) == 1, "the gate %08X is Parent Activate Only (XAPD)", GATE);
     IG_CHECK(!ig_approach(GATE), "the crosshair never offers the gate itself");

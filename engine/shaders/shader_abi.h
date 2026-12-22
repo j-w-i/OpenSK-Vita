@@ -110,6 +110,8 @@
 #define OSK_MAX_POINT_LIGHTS 4
 #define OSK_F_SUNVERT 38      /* weights of the sun-share attribute aSun's four values (osk/sunshade.h OSK_SUNVERTS): where the
                                * light is on its way now (they add up to 1) */
+#define OSK_F_POINT_LIGHT_V 39 /* 39..40: colour rgb, w cone of point lights 0 and 1 for the part of them the _pl2 programs
+                               * light per VERTEX (gfx/gfx_lightset.h mixed sets); 0 = all of it per pixel */
 #endif
 #define OSK_F_SUN_DISC_DIR 34 /* xyz sun/moon disc direction (world, unit; OskFrameView.sun_disc_dir), w 0 */
 #define OSK_F_CAM_RIGHT 35    /* T-PARTICLES: xyz camera right (world, unit; view row 0), w 0 (particle_v billboards) */

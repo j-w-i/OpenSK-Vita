@@ -43,6 +43,7 @@ static std::string tmp_path(const char *name) {
     return b;
 }
 
+extern "C" int osk_app_player_summon(u32, u32 *, f32 *) { return 0; } // (app.c: the creatures about)
 extern "C" {
 void app_person_records(u32, u32, u32 *, u32 *, s32 *) {} /* everybody is their own record */
 int app_person_combat_style(u32, u32, struct OskCombatStyle *) { return 0; } /* no combat styles: the defaults */

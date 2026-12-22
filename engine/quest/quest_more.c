@@ -125,6 +125,7 @@ static void place(OskQuestSys *qs, u32 ref, const f32 pos[3], const f32 rot[3], 
     if (!rot && !(r->flags & RS_MOVED)) osk_q_ref_loc(qs, ref, NULL, r->rot, NULL, NULL);
     memcpy(r->pos, pos, 12);
     if (rot) memcpy(r->rot, rot, 12);
+    if (r->world != world || r->cell != cell || !(r->flags & RS_MOVED)) osk_q_bump_enable_gen(qs); /* it may leave the place it stood in */
     r->world = world;
     r->cell = cell;
     r->flags = RS_PLACE_NEXT(r->flags | RS_MOVED);

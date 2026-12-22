@@ -9,10 +9,15 @@
  *   - when more than K lights reach a draw: a still draw keeps the K best of the lights at full brightness, and one that
  *     fades in or out trades its slot with the light it displaces by crossfade; on a moving draw each kept light is
  *     scaled by its lead over the best dropped one, so two lights swap only when both are at 0;
+ *   - the program lights slots 0-1 per pixel and slots 2-3 per vertex: the draw's two strongest lights take 0-1, ranked
+ *     without their flicker, and a light that comes or goes hands its place over by crossfade;
  *   - the per-pixel cap (OskLightCap): the draws smallest on screen are lit per vertex instead of per pixel, at the
  *     fragment cost of an unlit draw; the two crossfade over a band of their size (osk_lset_mode).
- * A set is a 32-bit key: one byte per shader light slot, high nibble = light index, low nibble = weight 1..15 (0 = empty
- * slot). Draws with the same key share one copy of the frame block (gfx_submit.c lset_frame).
+ * A set is a key: one byte per shader light slot, high nibble = light index, low nibble = weight 1..15 (0 = empty slot).
+ * Above the four slots, bits 32-35 and 36-39: how many eighths of the light in slot 0 and 1 are lit per VERTEX (0 = all of
+ * it per pixel). Such a mixed set needs a program that also lights slots 0-1 per vertex, with the colours in
+ * OSK_F_POINT_LIGHT_V (the _pl2 programs without _o). Draws with the same key share one copy of the frame block
+ * (gfx_submit.c lset_frame).
  *
  * Header-only, no allocation, no Vita code: gfx_submit.c (job workers, read-only) and osk-sim's mock submit use the same
  * decisions. Unit test: tests/gfx_test_lightset.c. */
@@ -33,15 +38,21 @@
 #define OSK_LSET_SLOTS 8u
 #define OSK_LSET_WSHIFT 3u
 #define OSK_LSET_MAX 250u
+#define OSK_LSET_KEEP 0u
 #define OSK_LSET_HASH_BITS 10u
 typedef u64 OskLsetKey;
 #else
 #define OSK_LSET_WSHIFT 4u
-#define OSK_LSET_HASH_BITS 8u
-typedef u32 OskLsetKey;
+#define OSK_LSET_HASH_BITS 9u
+typedef u64 OskLsetKey;
+#define OSK_LSET_MIXED 1 /* the key says how much of slots 0-1 is lit per vertex */
+#define OSK_LSET_MIX_SHIFT 32u
+#define OSK_LSET_MIX_STEPS 8u
 #define OSK_LSET_SLOTS 4u     /* shader_abi.h OSK_MAX_POINT_LIGHTS: every _pl2 / _pl4 program evaluates all 4 slots (pl2:
                                * slots 0-1 per pixel, 2-3 per vertex), so 4 lights cost the GPU the same as 1 */
-#define OSK_LSET_MAX 120u     /* distinct sets a frame numbers (7 sort-key bits) */
+#define OSK_LSET_MAX 200u     /* distinct sets a frame numbers (Dragonsreach: ~130 with mixed ones, HOST) */
+#define OSK_LSET_KEEP 35u     /* the last ones only for sets of whole lights, as many before them not for mixed ones: in a
+                               * crowded frame a late draw loses the finer steps, not its lights */
 #endif
 #define OSK_LSET_WMAX ((1u << OSK_LSET_WSHIFT) - 1u) /* weight steps: 15 */
 #define OSK_LSET_EPS_REL 0.05f /* smallest useful contribution, as a share of the scene's ambient + part of the sun */
@@ -60,7 +71,8 @@ typedef struct OskLightSets {
     f32 lo[3], hi[3];            /* box around all the light spheres */
     f32 fade[OSK_VIEW_LIGHTS];   /* 1 still and full, 0..1 fading (already in rgb), -1 moving (magic) */
     f32 age[OSK_VIEW_LIGHTS];    /* OskFrameView.light_set_age: 0..1 entering or leaving the view unseen (not in rgb) */
-    f32 full[OSK_VIEW_LIGHTS];   /* peak without the fade */
+    f32 full[OSK_VIEW_LIGHTS];   /* peak without the fade and the flicker */
+    f32 calm[OSK_VIEW_LIGHTS];   /* peak without the flicker */
     f32 cone[OSK_VIEW_LIGHTS];   /* draw.h point_lights */
     u32 shadow;                  /* bit i: light i casts shadows in Skyrim (OskFrameView.light_set_shadow) */
     u32 n, k;                    /* lights, slots per draw (<= 4) */
@@ -121,7 +133,9 @@ static inline void osk_lset_begin(OskLightSets *s, const OskFrameView *v, u32 k)
         s->age[i] = v->light_set_age[ord[i]] < 1.0f ? v->light_set_age[ord[i]] : 1.0f;
         s->cone[i] = L[8];
         if (v->light_set_shadow >> ord[i] & 1u) s->shadow |= 1u << i;
-        s->full[i] = L[7] > 0.0f && L[7] < 1.0f ? p / L[7] : p;
+        const f32 lv = v->light_set_level[ord[i]];
+        s->calm[i] = lv > 0.0f && lv < 1.0f ? p / lv : p;
+        s->full[i] = L[7] > 0.0f && L[7] < 1.0f ? s->calm[i] / L[7] : s->calm[i];
     }
     for (u32 i = n; i < OSK_VIEW_LIGHTS; i++) s->r[i] = -1e18f; /* the 4-wide test never hits the unused lanes */
     s->n = n;
@@ -163,13 +177,48 @@ static inline u32 osk_lset_hits(const OskLightSets *s, const f32 c[3], f32 r) {
     return m;
 }
 
+/* The key's light slots alone: every light wholly in the program's own way (slots 0-1 of a _pl2 program per pixel). */
+static inline OskLsetKey osk_lset_lights(OskLsetKey key) {
+#ifdef OSK_LSET_MIXED
+    return (u32)key;
+#else
+    return key;
+#endif
+}
+/* Not 0: part of the light in slots 0-1 is lit per vertex. */
+static inline u32 osk_lset_mixed(OskLsetKey key) {
+#ifdef OSK_LSET_MIXED
+    return (u32)(key >> OSK_LSET_MIX_SHIFT);
+#else
+    (void)key;
+    return 0;
+#endif
+}
+
 static inline u32 osk_lset_count(OskLsetKey key) {
     u32 n = 0;
-    for (; key; key >>= 8) n++;
+    for (key = osk_lset_lights(key); key; key >>= 8) n++;
     return n;
 }
 
 static inline int osk_lset_settled_(const OskLightSets *s, u32 i) { return s->fade[i] >= 1.0f && s->age[i] >= 1.0f; }
+
+/* How much of its place the light at rank i has (0..1): it comes or goes (fade, age, its reach just touching the draw).
+ * *next = the first settled light from there on, which holds the place meanwhile. */
+static inline f32 osk_lset_here_(const OskLightSets *s, const u8 *l, const f32 *w, u32 n, u32 i, u32 *next) {
+    f32 f = s->fade[l[i]];
+    const f32 e = (w[i] - s->eps) / s->eps;
+    if (f >= 1.0f && s->age[l[i]] >= 1.0f && e >= 1.0f) return 1.0f;
+    while (*next < n && !osk_lset_settled_(s, l[*next])) (*next)++;
+    if (f < 0.0f) { /* moving light: takes the slot as its contribution passes the light it displaces */
+        f = *next < n ? w[i] / (w[*next] + w[i]) : 1.0f;
+        f = f < 1.0f / 3.0f ? 0.0f : (f - 1.0f / 3.0f) * 3.0f;
+    } else if (s->age[l[i]] < f) {
+        f = s->age[l[i]]; /* came into or leaves the view: the slot changes hands over its ramp */
+    }
+    if (e < f) f = e;
+    return f < 1.0f ? f : 1.0f;
+}
 
 /* The set (key) of a draw with precomputed hit mask `m` and world bounding sphere (c, r); 0 = no point light reaches it.
  * moving = its sphere changes from frame to frame (actors). bx = the boxes around its triangles (NULL = sphere only). */
@@ -196,7 +245,7 @@ static inline OskLsetKey osk_lset_pick_masked(const OskLightSets *s, u32 m, cons
             if (wi <= s->eps) continue;
             dc = sqrtf(dx * dx + dy * dy + dz * dz);
             const f32 d = dc / (r + s->r[i]);
-            f32 v = (moving ? s->peak[i] * s->age[i] : s->full[i]) * (1.0f - d * d);
+            f32 v = (moving ? s->calm[i] * s->age[i] : s->full[i]) * (1.0f - d * d);
             if (!moving && s->fade[i] < 0.0f) v += 1e6f;
             u32 j = n++;
             for (; j > 0 && rv[j - 1] < v; j--) { rv[j] = rv[j - 1]; w[j] = w[j - 1]; l[j] = l[j - 1]; }
@@ -211,7 +260,7 @@ static inline OskLsetKey osk_lset_pick_masked(const OskLightSets *s, u32 m, cons
         /* rank: distance to the centre, so the lamps in the middle of a large draw come first. A still draw ranks a
          * fading light at its full brightness (its fade crossfades the swap below). */
         d = dc / (r + s->r[i]);
-        f32 v = (moving ? s->peak[i] * s->age[i] : s->full[i]) * (1.0f - d * d);
+        f32 v = (moving ? s->calm[i] * s->age[i] : s->full[i]) * (1.0f - d * d);
         if (!moving && s->fade[i] < 0.0f) v += 1e6f;
         u32 j = n++;
         for (; j > 0 && rv[j - 1] < v; j--) { rv[j] = rv[j - 1]; w[j] = w[j - 1]; l[j] = l[j - 1]; }
@@ -226,17 +275,9 @@ static inline OskLsetKey osk_lset_pick_masked(const OskLightSets *s, u32 m, cons
         f32 a = 1.0f;
         if (n > k && moving) { /* lead over the best dropped light: the two swap at 0 */
             a = (rv[i] - rv[k]) / (0.25f * rv[i]);
-        } else if (n > k && (s->fade[l[i]] < 1.0f || s->age[l[i]] < 1.0f)) {
-            f32 f = s->fade[l[i]];
-            if (f < 0.0f) { /* moving light: takes the slot as its contribution passes the light it displaces */
-                while (spare < n && !osk_lset_settled_(s, l[spare])) spare++;
-                f = spare < n ? w[i] / (w[spare] + w[i]) : 1.0f;
-                f = f < 1.0f / 3.0f ? 0.0f : (f - 1.0f / 3.0f) * 3.0f;
-            } else if (s->age[l[i]] < f) {
-                f = s->age[l[i]]; /* came into or leaves the view: the slot changes hands over its ramp */
-            }
-            while (spare < n && !osk_lset_settled_(s, l[spare])) spare++;
-            if (spare < n) { /* crossfade: the dropped light leaves in the first half, the entering one comes in the second */
+        } else if (n > k) {
+            const f32 f = osk_lset_here_(s, l, w, n, i, &spare);
+            if (f < 1.0f && spare < n) { /* crossfade: the dropped light leaves in the first half, the entering one comes in the second */
                 if (f < 0.5f) { pick = spare; a = 1.0f - 2.0f * f; }
                 else a = 2.0f * f - 1.0f;
                 spare++;
@@ -246,15 +287,58 @@ static inline OskLsetKey osk_lset_pick_masked(const OskLightSets *s, u32 m, cons
         if (e < a) a = e;
         if (!(a > 0.0f)) continue;
         by[l[pick]] = a >= 1.0f ? OSK_LSET_WMAX : (u8)(a * (f32)OSK_LSET_WMAX + 0.5f);
-        used |= 1u << l[pick];
+        if (by[l[pick]]) used |= 1u << l[pick];
     }
-    /* slots in canonical light order: the key does not depend on which light is momentarily strongest */
     OskLsetKey key = 0;
     u32 sh = 0;
+#ifdef OSK_LSET_MIXED
+    /* the two strongest lights are lit per pixel; pix[] = eighths of the light, never more than two above 0 */
+    u8 pix[2] = {OSK_LSET_MIX_STEPS, OSK_LSET_MIX_STEPS}, pl[2] = {0, 0};
+    u32 np = n < 2u ? n : 2u;
+    for (u32 i = 0, next = 2u; i < np; i++) {
+        u32 pick = i;
+        f32 a = 1.0f;
+        if (n > 2u && moving) {
+            a = (rv[i] - rv[2]) / (0.25f * rv[i]);
+            if (a > 1.0f) a = 1.0f;
+        } else if (n > 2u) {
+            const f32 f = osk_lset_here_(s, l, w, n, i, &next);
+            if (f < 1.0f && next < n) {
+                if (f < 0.5f) { pick = next; a = 1.0f - 2.0f * f; }
+                else a = 2.0f * f - 1.0f;
+                next++;
+            }
+        }
+        pl[i] = l[pick];
+        pix[i] = a > 0.0f ? (u8)(a * (f32)OSK_LSET_MIX_STEPS + 0.5f) : 0;
+        if (!(used >> pl[i] & 1u)) pix[i] = 0;
+    }
+    if (np == 2u && pl[1] < pl[0]) { /* canonical order between the two: the key does not depend on which one leads */
+        const u8 t = pl[0], q = pix[0];
+        pl[0] = pl[1]; pix[0] = pix[1];
+        pl[1] = t; pix[1] = q;
+    }
+    u32 mix = 0;
+    for (u32 i = 0; i < np; i++)
+        if (pix[i]) {
+            mix |= (OSK_LSET_MIX_STEPS - pix[i]) << (sh >> 1);
+            key |= (OskLsetKey)(((u32)pl[i] << OSK_LSET_WSHIFT) | by[pl[i]]) << sh;
+            sh += 8;
+            used &= ~(1u << pl[i]);
+        }
+#endif
+    /* the other slots in canonical light order */
     for (; used; used &= used - 1u) {
         const u32 i = (u32)__builtin_ctz(used);
-        if (by[i]) { key |= (OskLsetKey)((i << OSK_LSET_WSHIFT) | by[i]) << sh; sh += 8; }
+#ifdef OSK_LSET_MIXED
+        if (sh < 16u) mix |= OSK_LSET_MIX_STEPS << (sh >> 1); /* in slot 0-1, but lit per vertex */
+#endif
+        key |= (OskLsetKey)((i << OSK_LSET_WSHIFT) | by[i]) << sh;
+        sh += 8;
     }
+#ifdef OSK_LSET_MIXED
+    key |= (OskLsetKey)mix << OSK_LSET_MIX_SHIFT;
+#endif
     return key;
 }
 
@@ -264,16 +348,16 @@ static inline OskLsetKey osk_lset_pick(const OskLightSets *s, const f32 c[3], f3
 
 /* An Effect_Lighting effect's set: the lights that do not cast shadows (OskFrameView.light_set_shadow). */
 static inline OskLsetKey osk_lset_pick_fx(const OskLightSets *s, const f32 c[3], f32 r) {
-    return osk_lset_pick_masked(s, osk_lset_hits(s, c, r) & ~s->shadow, c, r, 0, NULL);
+    return osk_lset_lights(osk_lset_pick_masked(s, osk_lset_hits(s, c, r) & ~s->shadow, c, r, 0, NULL));
 }
 
-/* The same set at `level` (0..1) of its brightness; 0 = nothing left. */
+/* The same set at `level` (0..1) of its brightness, no longer mixed; 0 = nothing left. */
 static inline OskLsetKey osk_lset_scale(OskLsetKey key, f32 level) {
     if (level >= 1.0f) return key;
     if (!(level > 0.0f)) return 0;
     OskLsetKey out = 0;
     u32 sh = 0;
-    for (; key; key >>= 8) {
+    for (key = osk_lset_lights(key); key; key >>= 8) {
         u32 q = (u32)((f32)(u32)(key & OSK_LSET_WMAX) * level + 0.5f);
         if (q) { out |= ((key & (255u - OSK_LSET_WMAX)) | q) << sh; sh += 8; }
     }
@@ -281,9 +365,13 @@ static inline OskLsetKey osk_lset_scale(OskLsetKey key, f32 level) {
 }
 
 /* The set's shader rows: out[slot * 2] = position relative to cam + 1 / radius, out[slot * 2 + 1] = colour (shader_abi.h
- * OSK_F_POINT_LIGHT); unused slots are zero. */
-static inline void osk_lset_rows(const OskLightSets *s, OskLsetKey key, const f32 cam[3], f32 out[2 * OSK_LSET_SLOTS][4]) {
+ * OSK_F_POINT_LIGHT); unused slots are zero. vtx (may be NULL): OSK_F_POINT_LIGHT_V, the part of slots 0-1 lit per vertex. */
+static inline void osk_lset_rows(const OskLightSets *s, OskLsetKey key, const f32 cam[3], f32 out[2 * OSK_LSET_SLOTS][4],
+                                 f32 vtx[2][4]) {
+    const u32 mix = vtx ? osk_lset_mixed(key) : 0;
     memset(out, 0, 2 * OSK_LSET_SLOTS * 4 * sizeof(f32));
+    if (vtx) memset(vtx, 0, 2 * 4 * sizeof(f32));
+    key = osk_lset_lights(key);
     for (u32 i = 0; key; key >>= 8, i++) {
         const u32 l = (u32)(key & 255u) >> OSK_LSET_WSHIFT;
         const f32 w = (f32)(u32)(key & OSK_LSET_WMAX) * (1.0f / (f32)OSK_LSET_WMAX);
@@ -293,6 +381,14 @@ static inline void osk_lset_rows(const OskLightSets *s, OskLsetKey key, const f3
         out[i * 2][3] = 1.0f / s->r[l];
         for (int c = 0; c < 3; c++) out[i * 2 + 1][c] = s->rgb[l][c] * w;
         out[i * 2 + 1][3] = s->cone[l];
+#ifdef OSK_LSET_MIXED
+        const u32 q = i < 2u ? mix >> (i * 4u) & 15u : 0u;
+        if (q) {
+            const f32 pv = (f32)q * (1.0f / (f32)OSK_LSET_MIX_STEPS);
+            for (int c = 0; c < 3; c++) vtx[i][c] = out[i * 2 + 1][c] * pv, out[i * 2 + 1][c] *= 1.0f - pv;
+            vtx[i][3] = s->cone[l];
+        }
+#endif
     }
 }
 
@@ -307,28 +403,30 @@ static inline void osk_lset_table_begin(OskLightSetTable *t) {
     t->n = 0;
     memset(t->hash, 0, sizeof t->hash);
 }
-static inline u32 osk_lset_lookup_(OskLightSetTable *t, OskLsetKey key) {
+/* The key's number, a new one while there are fewer than `max`; 0 = none. */
+static inline u32 osk_lset_lookup_(OskLightSetTable *t, OskLsetKey key, u32 max) {
     const u64 k64 = key;
     u32 h = (((u32)k64 ^ (u32)(k64 >> 32) * 0x85EBCA6Bu) * 0x9E3779B1u) >> (32u - OSK_LSET_HASH_BITS);
     for (; t->hash[h]; h = (h + 1u) & ((1u << OSK_LSET_HASH_BITS) - 1u))
         if (t->key[t->hash[h]] == key) return t->hash[h];
-    if (t->n >= OSK_LSET_MAX) return 0;
+    if (t->n >= max) return 0;
     t->hash[h] = (u8)++t->n;
     t->key[t->n] = key;
     return t->n;
 }
 /* The key's set number; 0 = the table is full (the draw keeps the frame block's own lights). */
 static inline u32 osk_lset_id(OskLightSetTable *t, OskLsetKey key) {
-    u32 id = osk_lset_lookup_(t, key);
+    u32 id = osk_lset_lookup_(t, key, OSK_LSET_MAX - (osk_lset_mixed(key) ? 2u : 1u) * OSK_LSET_KEEP);
     if (id) return id;
-    if (sizeof key == 4 && key >> 16) { /* osk_lset_mode's crossfade (a light in slots n and n + 2): the light once, per pixel */
-        const u32 a0 = key & 255u, a1 = (key >> 8) & 255u, b0 = (key >> 16) & 255u, b1 = (key >> 24) & 255u;
-        if ((!a0 || !b0 || a0 >> 4 == b0 >> 4) && (!a1 || !b1 || a1 >> 4 == b1 >> 4)) key = (a0 ? a0 : b0) | (a1 ? a1 : b1) << 8;
+    if (osk_lset_mixed(key)) { /* the lights once, in the program's own way */
+        key = osk_lset_lights(key);
+        id = osk_lset_lookup_(t, key, OSK_LSET_MAX - OSK_LSET_KEEP);
+        if (id) return id;
     }
     OskLsetKey full = key; /* full: the set without its fades is more likely there already */
     for (u32 b = 0; b < 8 * sizeof key; b += 8)
         if ((key >> b) & 255u) full |= (OskLsetKey)OSK_LSET_WMAX << b;
-    return osk_lset_lookup_(t, full);
+    return osk_lset_lookup_(t, full, OSK_LSET_MAX);
 }
 
 /* ---- per-pixel point-lit draw cap ---------------------------------------------------------------------------------
@@ -352,7 +450,7 @@ typedef struct OskLightCap {
  * smaller one, at the distance to the sphere's surface. */
 static inline f32 osk_lset_px(const OskLightSets *s, OskLsetKey key, const f32 c[3], f32 r, const f32 cam[3], f32 proj_scale) {
     f32 reach = 0.0f;
-    for (; key; key >>= 8) {
+    for (key = osk_lset_lights(key); key; key >>= 8) {
         const f32 q = s->r[(u32)(key & 255u) >> OSK_LSET_WSHIFT] * (f32)(u32)(key & OSK_LSET_WMAX) * (1.0f / (f32)OSK_LSET_WMAX);
         if (q > reach) reach = q;
     }
@@ -401,29 +499,30 @@ static inline f32 osk_lcap_level(f32 px, f32 r_px) {
 }
 
 /* How a lit draw of lit patch size r_px is drawn: returns its key, *vertex = 1 = with the per-vertex (_plv) program.
- * per_pixel = its program lights slots 0-1 per pixel and slots 2-3 per vertex (_pl2) and has a _plv twin. Draws too small
- * to see the difference fade out altogether. */
+ * per_pixel = its program lights slots 0-1 per pixel and slots 2-3 per vertex (_pl2) and has a _plv twin; it may get a mixed
+ * key, whatever the number of lights. Draws too small to see the difference fade out altogether. */
 #define OSK_LSET_OUT_PX 6.0f
 #define OSK_LSET_PIXEL_PX 48.0f /* smaller lit patches are per vertex even under the cap */
 static inline OskLsetKey osk_lset_mode(const OskLightSets *s, OskLsetKey key, f32 r_px, int per_pixel, u8 *vertex) {
     *vertex = 0;
     if (r_px < 2.0f * OSK_LSET_OUT_PX) key = osk_lset_scale(key, (r_px - OSK_LSET_OUT_PX) * (1.0f / OSK_LSET_OUT_PX));
-    if (!key || !per_pixel || s->px < 0.0f) return key;
-    const f32 a = osk_lcap_level(s->px > OSK_LSET_PIXEL_PX ? s->px : OSK_LSET_PIXEL_PX, r_px);
-    if (a >= 1.0f) return key;
-    if (!(a > 0.0f)) {
-        *vertex = 1;
-        return key;
+    if (!key || !per_pixel) return osk_lset_lights(key);
+    f32 a = s->px < 0.0f ? 1.0f : osk_lcap_level(s->px > OSK_LSET_PIXEL_PX ? s->px : OSK_LSET_PIXEL_PX, r_px);
+    if (a >= 1.0f) a = 1.0f;
+#ifdef OSK_LSET_MIXED
+    const u32 was = osk_lset_mixed(key);
+    u32 mix = 0, pixel = 0;
+    for (u32 i = 0; i < 2u && a > 0.0f && ((u32)key >> (i * 8u) & 255u); i++) {
+        const u32 p = (u32)((f32)(OSK_LSET_MIX_STEPS - (was >> (i * 4u) & 15u)) * a + 0.5f);
+        mix |= (OSK_LSET_MIX_STEPS - p) << (i * 4u);
+        pixel |= p;
     }
-    if (key >> 16) return key; /* 3 or 4 lights: no spare slots to crossfade with */
-    const u32 q4 = (u32)(a * 4.0f + 0.5f); /* quarter steps: few distinct sets */
-    OskLsetKey out = 0;
-    for (u32 sh = 0; sh < 16u && (key >> sh); sh += 8) { /* the light in slot n per pixel and in slot n + 2 per vertex */
-        const u32 w = (u32)(key >> sh) & OSK_LSET_WMAX, l = (u32)(key >> sh) & (255u - OSK_LSET_WMAX), v = (w * q4 + 2u) / 4u;
-        if (v) out |= (OskLsetKey)(l | v) << sh;
-        if (w > v) out |= (OskLsetKey)(l | (w - v)) << (sh + 16u);
-    }
-    return out;
+    if (pixel) return osk_lset_lights(key) | (OskLsetKey)mix << OSK_LSET_MIX_SHIFT;
+    *vertex = 1;
+#else
+    if (!(a > 0.0f)) *vertex = 1;
+#endif
+    return osk_lset_lights(key);
 }
 /* Next frame's threshold for at most `max` lit draws (0 = no cap). */
 static inline void osk_lcap_end(OskLightCap *c, u32 max) {

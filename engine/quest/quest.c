@@ -2125,7 +2125,7 @@ int osk_quest_vm_attach_on_demand(void *user, OskScriptVM *vm, u32 form, u16 ali
 
 /* ---------------------------------------------------------------- persistence */
 #define QSAVE_MAGIC OSK_FOURCC('O', 'S', 'Q', 'S')
-#define QSAVE_VERSION 2 /* 2: KvSlot (kind, a, b) keys; runtime extension chunks after the VM blob */
+#define QSAVE_VERSION 3 /* 2: KvSlot (kind, a, b) keys; runtime extension chunks after the VM blob; 3: reference states without their zeros */
 #define QSAVE_VERSION_MIN 1
 
 /* Version 2 extension chunks (tag, size, bytes): runtime state that used to be dropped on load. A chunk whose size
@@ -2260,6 +2260,18 @@ void osk_quest_set_save_extra(OskQuestSys *qs, u32 (*save)(void *user, void *out
     qs->xsave = save, qs->xload = load, qs->xsave_user = user;
 }
 
+/* A reference state: which of its words are not 0 (bit 0 = form), then those. Most say little more than "its scripts run". */
+#define REF_WORDS (u32)(sizeof(RefState) / 4u)
+OSK_STATIC_ASSERT(sizeof(RefState) / 4u <= 16u, "RefState words");
+static void qw_ref(QW *w, const RefState *s) {
+    u32 v[REF_WORDS];
+    u16 set = 0;
+    memcpy(v, s, sizeof v);
+    for (u32 i = 0; i < REF_WORDS; i++) set |= (u16)((v[i] != 0u) << i);
+    qw(w, &set, 2);
+    for (u32 i = 0; i < REF_WORDS; i++) if (v[i]) qw32(w, v[i]);
+}
+
 u32 osk_quest_save(OskQuestSys *qs, void *out, u32 cap) {
     osk_q_start_complete_all(qs); /* T-QSPIKE: no half-started quests in a save (saving blocks anyway) */
     QW w = {(u8 *)out, 0, cap, 0};
@@ -2306,7 +2318,7 @@ u32 osk_quest_save(OskQuestSys *qs, void *out, u32 cap) {
         if (qs->glob_val[i] != g[i].value) { qw32(&w, gk[i]); qw(&w, &qs->glob_val[i], 4); }
     /* reference states and key-values (raw) */
     qw32(&w, qs->ref_used);
-    for (u32 i = 0; i < qs->ref_cap; i++) if (qs->refs[i].form) qw(&w, &qs->refs[i], sizeof(RefState));
+    for (u32 i = 0; i < qs->ref_cap; i++) if (qs->refs[i].form) qw_ref(&w, &qs->refs[i]);
     qw32(&w, qs->kv_used);
     for (u32 i = 0; i < qs->kv_cap; i++) if (qs->kv[i].kind) qw(&w, &qs->kv[i], sizeof(KvSlot));
     /* VM blob */
@@ -2335,6 +2347,15 @@ static void qr_skip(QR *r, u64 k) {
     if (r->bad || k > r->n - r->pos) r->bad = 1;
     else r->pos += (u32)k;
 }
+static void qr_ref(QR *r, u32 version, RefState *s) {
+    if (version < 3u) { qr(r, s, sizeof *s); return; }
+    u32 v[REF_WORDS];
+    u16 set = 0;
+    qr(r, &set, 2);
+    if (set >> REF_WORDS) r->bad = 1;
+    for (u32 i = 0; i < REF_WORDS; i++) v[i] = !r->bad && (set >> i & 1u) ? qr32(r) : 0u;
+    memcpy(s, v, sizeof *s);
+}
 OskResult osk_quest_save_check(const void *data, u32 size) {
     QR r = {(const u8 *)data, size, 0, 0};
     if (qr32(&r) != QSAVE_MAGIC) return OSK_ERR_FORMAT;
@@ -2349,7 +2370,10 @@ OskResult osk_quest_save_check(const void *data, u32 size) {
         qr_skip(&r, (u64)qr32(&r) * 8u);
     }
     qr_skip(&r, (u64)qr32(&r) * 8u);
-    qr_skip(&r, (u64)qr32(&r) * sizeof(RefState));
+    for (u32 n = qr32(&r); n && !r.bad; n--) {
+        RefState rs;
+        qr_ref(&r, version, &rs);
+    }
     qr_skip(&r, (u64)qr32(&r) * (version == 1u ? 16u : sizeof(KvSlot)));
     const u32 vm_bytes = qr32(&r);
     if (r.bad || r.pos > total || vm_bytes > total - r.pos) return OSK_ERR_FORMAT;
@@ -2452,11 +2476,13 @@ OskResult osk_quest_load(OskQuestSys *qs, const void *data, u32 size) {
     for (int k = 0; k < 6; k++) qs->clock_written[k] = qs->clock_glob[k] >= 0 ? qs->glob_val[qs->clock_glob[k]] : 0.f;
     u32 nref = qr32(&r);
     if (!r.bad && nref <= OSK_Q_TABLE_MAX) refs_make_room(qs, nref);
+    u32 nlost = 0;
     for (u32 i = 0; i < nref && !r.bad; i++) {
         RefState rs;
-        qr(&r, &rs, sizeof rs);
-        RefState *d = osk_q_ref(qs, rs.form, 1);
+        qr_ref(&r, version, &rs);
+        RefState *d = r.bad || !rs.form ? NULL : osk_q_ref(qs, rs.form, 1);
         if (d) *d = rs;
+        else if (!r.bad) nlost++;
     }
     u32 nkv = qr32(&r);
     if (!r.bad && nkv <= OSK_Q_TABLE_MAX) kv_make_room(qs, nkv);
@@ -2472,8 +2498,9 @@ OskResult osk_quest_load(OskQuestSys *qs, const void *data, u32 size) {
             qr(&r, &s, sizeof s);
             if (!s.kind) continue;
         }
-        if (qs->kv_used * 4 < qs->kv_cap * 3) kv_insert_raw(qs, &s);
+        if (qs->kv_used * 4 >= qs->kv_cap * 3 || !kv_insert_raw(qs, &s)) nlost++;
     }
+    if (nlost) OSK_LOGE("quest: %u references or values of the save do not fit (%u, %u)", (unsigned)nlost, (unsigned)nref, (unsigned)nkv);
     u32 vm_bytes = qr32(&r);
     if (r.bad || r.pos > size || r.pos > total || vm_bytes > size - r.pos || vm_bytes > total - r.pos) return OSK_ERR_FORMAT;
     if (version >= 2) {

@@ -462,7 +462,7 @@ static OskVoice play_voice(u32 info, u32 number, u32 speaker, u64 *key_out, int 
     f32 clip = osk_audio_clip_duration_cached(key);
     if (!v && scene) return 0;
     OSK_LOGI("dialogue: voice start %s (%.2f s) at (%.0f %.0f %.0f) -> %s", path, (double)clip, (double)p.pos[0], (double)p.pos[1],
-             (double)p.pos[2], v ? "queued" : clip < 0 ? "not in a mounted voice pack" : "rejected (out of earshot or no voice slot)");
+             (double)p.pos[2], v ? "queued" : !osk_audio_clip_exists(key) ? "not in a mounted voice pack" : "rejected (out of earshot or no voice slot)");
     return v;
 }
 

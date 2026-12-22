@@ -10,10 +10,20 @@ extern "C" {
 
 static const u32 INN = 0x133C6, TRADER = 0x133C9, INN_DOOR = 0x13424, INN_EXIT = 0x13419, TRADER_DOOR = 0x1341F, TRADER_EXIT = 0x133E9;
 static const u32 LUCAN = 0x13487, CAMILLA = 0x13488, ORGNAR = 0x13486;
-static const u32 GOLD = 0xF, IRON = 0x5ACE4, STRIPS = 0x800E4, LEATHER = 0xDB5D2, DAGGER = 0x1397E;
+static const u32 GOLD = 0xF, IRON = 0x5ACE4, STRIPS = 0x800E4, LEATHER = 0xDB5D2, DAGGER = 0x1397E; // (0xA: lockpick)
 static const u32 SPEECH = 17; // actor value
 
 static s32 have(u32 form) { return osk_inv_count(osk_inv_player(), form); }
+struct Goods { u32 plain, stolen, fine; }; // pieces that are his, that are stolen, that are tempered to 1.3
+static Goods goods(const OskInventory *inv) {
+    Goods g{};
+    for (u32 i = 0; inv && i < inv->n; i++) {
+        OskItemExtra x;
+        (inv->s[i].flags & OSK_INVF_STOLEN ? g.stolen : g.plain) += (u32)inv->s[i].count;
+        g.fine += (osk_inv_stack_extra(&inv->s[i], &x) & OSK_XD_HEALTH) && x.health > 1.29f && x.health < 1.31f;
+    }
+    return g;
+}
 static void need(u32 form, s32 n) { if (have(form) < n) osk_inv_add(osk_inv_player(), form, n - have(form), 0); }
 
 // nobody inside of anybody else
@@ -561,6 +571,7 @@ static void law() {
     IG_CHECK(g, "a guard is about (%08X %s)", g, g ? osk_quest_ref_name(ig_qs(), g) : "");
     if (!g) return;
     need(GOLD, 2000);
+    if (!bounty()) osk_app_item_acquired(DAGGER, 40, 0, 1), ig_idle(10);
     u32 owed = bounty();
     if (owed && owed < 40) {
         IG_GAP("small-bounty", arrested(g), "a guard stops whoever owes anything (DialogueCrimeGuards, topic 000267DE, asks GetCrimeGold > 0). Seen: with a bounty of %u, under the 40 of an assault, guards do nothing: osk_crime_guard_check says OSK_GUARD_WARN and app.c acts on ARREST and ATTACK only", (unsigned)owed);
@@ -620,12 +631,21 @@ static void law() {
     IG_CHECK(osk_app_combat_info()->in_combat, "it comes to a fight");
     if (osk_ui_box_active()) ig_box_answer(2);
     else if (osk_dialogue_active() && osk_dialogue_view()->speaker == g) answer(g, RESIST);
-    ig_press(OSK_BTN_SQUARE, 60); // the weapon put away: the yield
     const auto stopped = [] { return osk_ui_box_active() || osk_dialogue_active(); };
+    ig_until(600, [&] { return !stopped(); }); // (the refusal is said to its end: it is not the arrest that follows the yield)
+    ig_press(OSK_BTN_SQUARE, 60); // the weapon put away: the yield
     if (!stopped()) arrested(g);
     if (stopped()) {
         IG_CHECK(true, "putting the sword away is a yield: the arrest (%s)", osk_ui_box_active() ? "a box" : "the guard talks");
         const u32 done = ig_frame()->transitions_done;
+        // more kinds than the old lists of 48 held, a tempered blade and stolen goods among them
+        for (u32 k = 0, n = 0; k < 0x40000 && n < 60; k++)
+            if (osk_items_kind(k) == OSK_ITEM_BOOK && have(k) == 0) n += osk_inv_add(osk_inv_player(), k, 1, n % 3 == 0 ? OSK_INVF_STOLEN : 0) > 0;
+        OskItemExtra fine{};
+        fine.has = OSK_XD_HEALTH, fine.health = 1.3f;
+        osk_inv_add_extra(osk_inv_player(), DAGGER, 1, 0, &fine);
+        const Goods before = goods(osk_inv_player());
+        const OskRecFacx *fx = osk_rec_facx(osk_crime_hold_faction(OSK_HOLD_WHITERUN));
         const size_t kinds = osk_inv_player()->n;
         if (osk_ui_box_active()) ig_box_answer(1);
         else answer(osk_dialogue_view()->speaker, JAIL);
@@ -633,6 +653,13 @@ static void law() {
         ig_idle(60);
         OskCrimeSave cr = ig_crime();
         IG_CHECK(cr.jail_phase == 1, "\"Go to jail\" (phase %u)", (unsigned)cr.jail_phase);
+        if (fx) {
+            const OskInventory *kept = osk_loot_open(fx->player_chest, osk_quest_ref_base(ig_qs(), fx->player_chest), OSK_CONT_KIND_CONTAINER);
+            const OskInventory *taken = osk_loot_open(fx->stolen_chest, osk_quest_ref_base(ig_qs(), fx->stolen_chest), OSK_CONT_KIND_CONTAINER);
+            const Goods k = goods(kept), t = goods(taken);
+            IG_CHECK(before.fine == 1 && k.fine == 1 && k.plain + (u32)have(0xA) >= before.plain && t.stolen >= before.stolen && before.stolen >= 20,
+                     "all of it is in the jail's two chests: %u things of his own (%u there), %u stolen (%u there), the tempered dagger still is", before.plain, k.plain, before.stolen, t.stolen);
+        }
         IG_GAP("jail-belongings", !have(0x12EB7), "a prisoner's things go into the chest (FACT PLCN / STOL) until the release; he wears the prison clothes (JOUT). Seen: %zu kinds before, %u after, the sword among them: app.c app_crime_arrest_choice copies them into the jail's chest and takes away what was stolen only", kinds, (unsigned)osk_inv_player()->n);
         const bool cell = IG_GAP("jail-cell", in && ig_frame()->location_form == 0x4A376, "\"Go to jail\" puts the player into a cell of the Dragonsreach Dungeon (0004A376). Seen: in %08X at %.0f %.0f %.0f, outside by its door: FACT JAIL names the prison marker outside (000267E5); the place inside is the marker its XTEL leads to (000267E4, 618 -334 -64). app.c app_jail_go takes the position of the first. There is no bed to serve the time in, walking off counts as an escape; the same for every hold", (unsigned)ig_frame()->location_form, (double)ig_player().x, (double)ig_player().y, (double)ig_player().z);
         if (cell) {
@@ -659,6 +686,8 @@ static void law() {
             cr = ig_crime();
             IG_CHECK(cr.holds[OSK_HOLD_WHITERUN].bounty == 0 && cr.jail_phase != 1, "served: no bounty (%u), phase %u", (unsigned)cr.holds[OSK_HOLD_WHITERUN].bounty, (unsigned)cr.jail_phase);
             IG_CHECK(osk_app_game_days() > day + 0.5f, "days have gone by (%.1f)", (double)(osk_app_game_days() - day));
+            const Goods after = goods(osk_inv_player());
+            IG_CHECK(after.plain >= before.plain && after.fine == 1 && after.stolen == 0, "his own things are back (%u of %u, the tempered dagger %u), the stolen ones are not (%u)", after.plain, before.plain, after.fine, after.stolen);
             IG_CHECK(!ig_frame()->interior, "outside the jail (%08X)", (unsigned)ig_frame()->location_form);
         }
     } else IG_CHECK(false, "putting the sword away is a yield: the arrest (bounty %u)", (unsigned)bounty());
@@ -730,6 +759,8 @@ static void console() {
 
 void ig_town(const std::string &data) {
     if (!ig_boot(data, IG_TAMRIEL, {23260.f, -44476.f, -8.f}, 2.3f, 12.f)) { IG_CHECK(false, "the game starts in Riverwood"); return; }
+    if (const char *only = std::getenv("OSK_INGAME_ONLY")) // one part by itself, while working on it
+        if (!std::strcmp(only, "law")) { law(); ig_shutdown(); return; }
     street_and_doors();
     if (ig_frame()->location_form == INN) {
         talk();

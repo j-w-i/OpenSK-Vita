@@ -77,6 +77,7 @@ void ig_hurry(bool on);                       // no pause for the IO thread afte
 double ig_slowest(bool reset = false);        // ms: the longest osk_app_frame outside loading since the last reset
 const OskAppFrame *ig_press(u32 button, int after = 6); // down for one frame, up again
 const OskAppFrame *ig_hold(u32 buttons, int frames, f32 lx = 0.f, f32 ly = 0.f);
+bool ig_arrived(); // no loading screen up
 bool ig_until(int frames, const std::function<bool()> &done, OskInput in = OskInput{});
 
 bool ig_travel(u32 world, u32 cell, IgV3 at, f32 heading); // through the loading state; false: it never came

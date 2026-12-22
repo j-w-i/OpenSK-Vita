@@ -438,11 +438,11 @@ static u8 mock_point_lit(const OskDrawItem *it, const OskMeshHeader *h, const Os
  * outside the view before or is after lights nothing on screen: not counted. per-pixel = draws with a _pl2 program; cover
  * = their projected front-facing triangles as a share of the screen (OSK_PL_AREA=1; overdraw counted, so an upper bound). */
 #define MS_POP_SET 65536u
-static struct { const f32 *world; u32 ms, frame; f32 lamp, lp[4][4], top; OskLsetKey key; u8 on, plv; } g_pop[MS_POP_SET];
+static struct { const f32 *world; u32 ms, frame; f32 lamp, lp[4][4], pp[4], top; OskLsetKey key; u8 on, plv; } g_pop[MS_POP_SET];
 static u8 g_pl_plv; /* the draw mock_pl_draw is given is lit per vertex */
 static OskFrustum g_fr, g_fr_prev;
 static struct {
-    unsigned long long frames, lit, lit_static, lit_actor, sets, blocks, switches, jumps, sw_dist[3], lights, shed, ppx, plv, terr;
+    unsigned long long frames, lit, lit_static, lit_actor, sets, blocks, switches, jumps, modes, mode_hard, sw_dist[3], lights, shed, ppx, plv, terr;
     u32 frame, from, lit_max, sets_max, blocks_max, init;
     double px, area;
 } g_plr;
@@ -452,12 +452,14 @@ static void pl_report(void) {
     fprintf(stderr,
             "T-LIGHTSETS (HOST, %llu frames, light_sets %d): lights %.1f, point-lit draws %.1f/f (max %u; static %.1f actor %.1f), "
             "per pixel %.1f cover %.3f, per vertex %.1f + terrain %.1f, unlit by governor %.1f, cap px %.0f, sets %.1f (max %u), frame copies %.1f (max %u) | still draws: lamp light "
-            "switched %llu, jumped %llu (lamp nearer than 1500: %llu, 1500-2500: %llu, farther: %llu) | more than 4 lights: %.2f%% of lit draws, max %u\n",
+            "switched %llu, jumped %llu (lamp nearer than 1500: %llu, 1500-2500: %llu, farther: %llu) | more than 4 lights: %.2f%% of lit draws, max %u"
+            " | a lamp moved between per pixel and per vertex: %llu times, a third of it or more in one frame %llu\n",
             (unsigned long long)g_plr.frames, g_view ? (int)g_view->light_sets : 0, g_plr.lights / f, g_plr.lit / f, g_plr.lit_max,
             g_plr.lit_static / f, g_plr.lit_actor / f, g_plr.ppx / f, g_plr.area / f, (g_plr.lit - g_plr.ppx) / f, g_plr.terr / f,
             g_plr.shed / f, g_plr.px / f, g_plr.sets / f, g_plr.sets_max,
             g_plr.blocks / f, g_plr.blocks_max, g_plr.switches, g_plr.jumps, g_plr.sw_dist[0], g_plr.sw_dist[1], g_plr.sw_dist[2],
-            g_l4.draws ? 100.0 * (double)g_l4.over / (double)g_l4.draws : 0.0, g_l4.most);
+            g_l4.draws ? 100.0 * (double)g_l4.over / (double)g_l4.draws : 0.0, g_l4.most,
+            g_plr.modes, g_plr.mode_hard);
 }
 
 /* The draw's front-facing triangles on screen (either winding, halved), as a share of the screen. */
@@ -502,21 +504,31 @@ static int pop_unseen(f32 now[4][4], f32 was[4][4]) {
     }
     return changed;
 }
+/* The largest part of one lamp's light that went from per pixel to per vertex or back since the frame before (0..1): the two
+ * look different on a rough surface, so a large part at once is a flicker. pp = each slot's part lit per pixel. */
+static f32 mock_mode_step(f32 now[4][4], const f32 pp[4], f32 was[4][4], const f32 wpp[4]) {
+    f32 most = 0.f;
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4 && now[i][3] > 0.f; j++)
+            if (!memcmp(now[i], was[j], sizeof now[i]) && fabsf(pp[i] - wpp[j]) > most) most = fabsf(pp[i] - wpp[j]);
+    return most;
+}
 static void mock_pl_draw(const OskDrawItem *it, const OskMeshHeader *h, u8 mask, OskLsetKey key) {
     if (it->bones || !it->world) return;
-    f32 c[3], rgb[3] = {0, 0, 0}, lamp = 0.f, lamp_a = 0.f, lp[4][4];
+    f32 c[3], rgb[3] = {0, 0, 0}, lamp = 0.f, lamp_a = 0.f, lp[4][4], pp[4] = {0, 0, 0, 0};
     memset(lp, 0, sizeof lp);
     const f32 r = mock_pl_sphere(it, h, c);
     OskLightBoxDraw bd;
     const OskLightBoxDraw *bx = NULL;
     if (mask && r >= OSK_LBOX_MIN_R && !(bx = mock_light_boxes(it, h, r, &bd))) return; /* not known yet */
-    for (u32 l = 0, k = key; l < OSK_LSET_SLOTS && mask; l++, k >>= 8) {
+    for (u32 l = 0, k = (u32)key; l < OSK_LSET_SLOTS && mask; l++, k >>= 8) {
         f32 P[3], R, col[3];
         if (g_view->light_sets) {
             if (!k) break;
             const u32 i = (k >> 4) & 15u;
             P[0] = g_ls.x[i]; P[1] = g_ls.y[i]; P[2] = g_ls.z[i]; R = g_ls.r[i];
             for (int j = 0; j < 3; j++) col[j] = g_ls.rgb[i][j] * (f32)(k & 15u) / 15.f;
+            if (l < 2 && !g_pl_plv) pp[l] = 1.f - (f32)(osk_lset_mixed(key) >> (l * 4u) & 15u) * (1.f / 8.f);
         } else {
             if (l >= g_view->point_light_count) break;
             memcpy(P, g_view->point_lights[l], sizeof P);
@@ -557,6 +569,9 @@ static void mock_pl_draw(const OskDrawItem *it, const OskMeshHeader *h, u8 mask,
                 if (b < 3u) g_plr.sw_dist[b]++;
             }
             g_pop[s].on = on;
+            const f32 step = mock_mode_step(lp, pp, g_pop[s].lp, g_pop[s].pp);
+            g_plr.modes += step > 0.f;
+            g_plr.mode_hard += step > 0.3f;
             /* jump: the lamp light of a still draw changed by more than 0.1 from one frame to the next */
             if (fabsf(top - g_pop[s].top) > 0.1f && !pop_unseen(lp, g_pop[s].lp)) {
                 static int log = -1;
@@ -590,6 +605,7 @@ static void mock_pl_draw(const OskDrawItem *it, const OskMeshHeader *h, u8 mask,
         g_pop[s].key = key;
         g_pop[s].plv = g_pl_plv;
         memcpy(g_pop[s].lp, lp, sizeof lp);
+        memcpy(g_pop[s].pp, pp, sizeof pp);
         g_pop[s].frame = g_plr.frame;
         return;
     }

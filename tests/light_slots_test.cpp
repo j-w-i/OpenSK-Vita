@@ -111,21 +111,21 @@ int main() {
         f32 out[4][9], age[4];
         auto mk = [](u64 id, f32 score) { OskLightCand c{}; c.id = id; c.score = score; c.l[0] = (f32)id; c.l[3] = 100; c.l[4] = 1; c.l[7] = 1; return c; };
         OskLightCand a[2] = {mk(1, 3), mk(2, 2)};
-        CHECK(osk_light_slots_update3(&t, a, 1, 4, -1.f, 1, out, age) == 1 && age[0] == 1.f);
-        u32 n = osk_light_slots_update3(&t, a, 2, 4, kDt, 1, out, age); // 2 comes into view
+        CHECK(osk_light_slots_update3(&t, a, 1, 4, -1.f, 1, out, age, nullptr) == 1 && age[0] == 1.f);
+        u32 n = osk_light_slots_update3(&t, a, 2, 4, kDt, 1, out, age, nullptr); // 2 comes into view
         CHECK(n == 2);
         for (u32 i = 0; i < n; i++)
             if (out[i][0] == 2.f) CHECK(out[i][4] == 1.f && out[i][7] == 1.f && age[i] > 0.f && age[i] < 0.1f);
-        for (int f = 0; f < 40; f++) n = osk_light_slots_update3(&t, a, 2, 4, kDt, 1, out, age);
+        for (int f = 0; f < 40; f++) n = osk_light_slots_update3(&t, a, 2, 4, kDt, 1, out, age, nullptr);
         CHECK(n == 2 && age[0] == 1.f && age[1] == 1.f); // settled
-        n = osk_light_slots_update3(&t, a, 1, 4, kDt, 1, out, age); // 2 leaves the view: kept at full colour, ramping out
+        n = osk_light_slots_update3(&t, a, 1, 4, kDt, 1, out, age, nullptr); // 2 leaves the view: kept at full colour, ramping out
         CHECK(n == 2);
         f32 last = 1.f;
         for (u32 i = 0; i < n; i++)
             if (out[i][0] == 2.f) CHECK(out[i][4] == 1.f && age[i] < 1.f && (last = age[i]) > 0.9f);
         int gone = 0;
         for (int f = 0; f < 40 && !gone; f++) {
-            n = osk_light_slots_update3(&t, a, 1, 4, kDt, 1, out, age);
+            n = osk_light_slots_update3(&t, a, 1, 4, kDt, 1, out, age, nullptr);
             gone = 1;
             for (u32 i = 0; i < n; i++)
                 if (out[i][0] == 2.f) { gone = 0; CHECK(age[i] < last && out[i][4] == 1.f); last = age[i]; }
@@ -133,18 +133,18 @@ int main() {
         CHECK(gone && n == 1);
         // slots full: a newcomer in view takes the slot of one ramping out unseen at once, at full colour
         OskLightCand b[3] = {mk(5, 3), mk(6, 2), mk(7, 4)};
-        osk_light_slots_update3(&t, b, 2, 2, -1.f, 1, out, age);
-        osk_light_slots_update3(&t, b, 1, 2, kDt, 1, out, age); // 6 leaves the view
+        osk_light_slots_update3(&t, b, 2, 2, -1.f, 1, out, age, nullptr);
+        osk_light_slots_update3(&t, b, 1, 2, kDt, 1, out, age, nullptr); // 6 leaves the view
         OskLightCand b2[2] = {b[2], b[1]};                         // best first: 7 (4) arrives, 6 is back, 5 left
-        n = osk_light_slots_update3(&t, b2, 2, 2, kDt, 1, out, age); // 7 outscores 5: takes its slot at once
+        n = osk_light_slots_update3(&t, b2, 2, 2, kDt, 1, out, age, nullptr); // 7 outscores 5: takes its slot at once
         int seven = 0;
         for (u32 i = 0; i < n; i++) seven |= out[i][0] == 7.f && out[i][4] == 1.f;
         CHECK(seven);
         // a weaker newcomer waits for a departing light's ramp instead of cutting it off
         OskLightCand e[3] = {mk(8, 5), mk(9, 4), mk(10, 1)};
-        osk_light_slots_update3(&t, e, 2, 2, -1.f, 1, out, age);
+        osk_light_slots_update3(&t, e, 2, 2, -1.f, 1, out, age, nullptr);
         OskLightCand e2[2] = {e[0], e[2]};                           // 9 leaves the view, 10 (weaker) arrives
-        n = osk_light_slots_update3(&t, e2, 2, 2, kDt, 1, out, age);
+        n = osk_light_slots_update3(&t, e2, 2, 2, kDt, 1, out, age, nullptr);
         int nine = 0, ten = 0;
         for (u32 i = 0; i < n; i++) nine |= out[i][0] == 9.f && age[i] < 1.f, ten |= out[i][0] == 10.f;
         CHECK(nine && !ten);

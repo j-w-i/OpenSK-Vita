@@ -82,7 +82,7 @@ the time-of-day column order, the cinematic matrix (exact, SKYRIM_RENDERING.md "
     1.05 there). Per pixel the ratio stays within 0.96 to 1.09 for L ≤ 1 with the shipped whites, so the error of
     one scalar is at most about 4 % (white 0.85, sunlit highlights).
   - pivot: Skyrim's Avg.x, the slow channel of the eye adaptation (env.c `adapt_from_raw`, at the rates of §1.4),
-    which chases the scene luminance measured on the Vita's screen (`osk_gfx_screen_luma`, the grade inverted), with
+    which chases the scene luminance measured on the Vita's screen (`osk_gfx_scene_luma`: every picture turned back with the grade it was drawn with, engine/gfx/gfx_luma.h), with
     no bounds (2026-12-21; it was held within 0.13..0.27 before). A load door snaps it to the new place
     (`osk_env_adapt_reset`). Before the first measurement, and on the host, it is a CPU estimate of the adapted
     luminance:

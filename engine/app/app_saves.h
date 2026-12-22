@@ -12,7 +12,8 @@
 extern "C" {
 #endif
 
-/* img: where a save is put together, `cap` bytes, also used by the caller between frames. extra: more chunks (the map). */
+/* img: where a save is put together, `cap` bytes. NULL: it is made here. When a save does not fit, a larger one takes its
+ * place (up to 32 MB; the caller's own is left alone). extra: more chunks (the map). */
 void osk_app_saves_init(u8 *img, u32 cap, OskAppSaveExtraFn extra, void *user);
 
 typedef struct OskAppSavesFrame {
@@ -33,6 +34,10 @@ void osk_app_saves_quick(void);
  * settings; 0 = not possible now. */
 int osk_app_saves_now(OskAutosaveReason why);
 void osk_app_saves_written(const OskSaveIoResult *r);
+/* The buffer as it is now, for the caller's use between frames (settings, a file read at start); NULL = no memory. Ask each
+ * time: a save can replace it. */
+u8 *osk_app_saves_image(u32 *cap);
+u32 osk_app_saves_put(const OskSaveMeta *m); /* the game into the buffer: its size, 0 = failed. Nothing is written. */
 int osk_app_saves_busy(void);            /* one is being written */
 int osk_app_saves_allowed(void);         /* 0: the dead, and where a script forbids it (Game.SetInChargen) */
 void osk_app_saves_index(u32 highest);   /* save numbers go on above this one */

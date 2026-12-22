@@ -8,7 +8,7 @@
 #   --matrix  creates an empty ux0:data/opensk/gpu_matrix.txt (E5 GPU attribution matrix after the routes)
 #   --paks    copies converted paks from $OSK_DATA (default /Users/jwalr/OpenSK-Vita-data) whose size or content differs
 #             (temp name + rename; personal-use copy to the user's own device, never redistributed);
-#             voices_generic.osk (841 MB) only with --voices; --pak NAME (repeatable) always copies that pak, even at the
+#             voices_quests.osk + voices_generic.osk (about 2.3 GB) only with --voices; --pak NAME (repeatable) always copies that pak, even at the
 #             same size (T-R2 re-laid-out paks keep their size)
 #   always removes bench_emulator / bench_predicted markers (they would mislabel a hardware run) and the T-P3 A/B
 #   markers log_sync / gfx_gpu_timing_raw; with routes, creates gfx_gpu_timing (30) if missing
@@ -16,7 +16,7 @@
 #             ux0:data/opensk_full/ (the slice paks in ux0:data/opensk stay untouched), writes
 #             ux0:data/opensk/data_root.txt = ux0:data/opensk_full/ (the app then mounts the whole-game paks) and, with
 #             routes, the whole-map routes (OSK_ROUTES_DIR default bench/routes_full). Without --full, data_root.txt is
-#             removed (slice paks again). ~4 GB; voices_generic.osk only with --voices.
+#             removed (slice paks again). ~4 GB; voices_quests / voices_generic.osk only with --voices.
 # Collect afterwards: copy ux0:data/opensk/{log.txt,bench_*,gpu_matrix*}.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -54,7 +54,7 @@ copied=()
 if [ "$paks" = 1 ]; then
   if [ "$full" = 1 ]; then SRC="${OSK_DATA:-$HOME/OpenSK-Vita-data-full}"; else SRC="${OSK_DATA:-/Users/jwalr/OpenSK-Vita-data}"; fi
   for f in "$SRC"/*.osk; do
-    b=$(basename "$f"); case "$b" in *batched*) continue ;; voices_generic.osk) [ "$voices" = 1 ] || continue ;; esac
+    b=$(basename "$f"); case "$b" in *batched*) continue ;; voices_quests.osk|voices_generic.osk) [ "$voices" = 1 ] || continue ;; esac
     a=$(stat -Lf %z "$f"); c=$(stat -f %z "$PD/$b" 2>/dev/null || echo -1)
     # same size is not same content: re-laid-out paks (textures.osk <-> textures_tail.osk) are permutations. Compare the
     # first and last MB too (the index is at the end) and always the small paks in full.

@@ -1,5 +1,6 @@
 #include "app/app_saves.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "game/skills.h"
@@ -9,11 +10,13 @@
 #include "quest/quest.h"
 #include "ui/ui_data.h"
 
+#define IMG_MAX (32u << 20)
 #define WAIT_MAX_S 10.f /* for quests still starting; then their rest is done on the game thread */
 
 static struct {
     u8 *img;
     u32 cap;
+    int own;          /* img was made here */
     OskAppSaveExtraFn extra;
     void *user;
     const OskUiContext *ctx;
@@ -24,10 +27,27 @@ static struct {
 } S = {.writing = -1};
 
 void osk_app_saves_init(u8 *img, u32 cap, OskAppSaveExtraFn extra, void *user) {
+    if (S.own) free(S.img);
     memset(&S, 0, sizeof S);
-    S.img = img, S.cap = cap, S.extra = extra, S.user = user;
+    if (!img) img = (u8 *)malloc(cap), S.own = img != NULL;
+    S.img = img, S.cap = img ? cap : 0, S.extra = extra, S.user = user;
     S.writing = -1;
     S.off = 1;
+}
+u8 *osk_app_saves_image(u32 *cap) {
+    if (cap) *cap = S.cap;
+    return S.img;
+}
+u32 osk_app_saves_put(const OskSaveMeta *m) {
+    for (;;) {
+        const u32 n = S.img ? osk_app_save_state(S.img, S.cap, m, S.extra, S.user) : 0;
+        if (n || !S.img || S.cap > IMG_MAX / 2u) return n;
+        u8 *more = (u8 *)malloc(S.cap * 2u);
+        if (!more) return 0;
+        if (S.own) free(S.img);
+        S.img = more, S.own = 1, S.cap *= 2u;
+        OSK_LOGI("save: image buffer %u KB", (unsigned)(S.cap >> 10));
+    }
 }
 int osk_app_saves_busy(void) { return S.writing >= 0; }
 void osk_app_saves_index(u32 highest) { if (highest > S.index) S.index = highest; }
@@ -62,7 +82,7 @@ int osk_app_saves_make(int slot, const OskUiContext *c) {
     m.level = sk ? sk->level : 1;
     m.flags = slot == OSK_SAVE_SLOT_QUICK ? OSK_SAVEF_QUICK : osk_save_slot_is_auto(slot) ? OSK_SAVEF_AUTO : 0;
     const u64 t0 = osk_time_us();
-    const u32 n = osk_app_save_state(S.img, S.cap, &m, S.extra, S.user);
+    const u32 n = osk_app_saves_put(&m);
     S.serialise_us = (u32)(osk_time_us() - t0);
     if (!n) {
         say_failed(OSK_ERR_GENERIC);

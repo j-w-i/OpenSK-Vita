@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Plays the in-game parity suite (test_ingame_quests_parity) on the real converted Skyrim data and sums it up.
 
-  python3 scripts/ingame_parity_test.py                   build, then all nine scenarios side by side
+  python3 scripts/ingame_parity_test.py                   build, then all scenarios side by side
   python3 scripts/ingame_parity_test.py --scenario 3 -v   one of them, with everything it saw
   python3 scripts/ingame_parity_test.py --asan            under ASan + UBSan (build/host-asan)
   python3 scripts/ingame_parity_test.py --report FILE     the known gaps and failures as Markdown
 
-Scenarios: 1 Bleak Falls Barrow, 2 Riverwood, 3 Whiterun and its shops at night, 4 the quest lines.
+Scenarios: 1 Bleak Falls Barrow, 2 Riverwood, 3 Whiterun and its shops at night, 4 the quest lines, 5 mages, 6 combat, 7 enchanting and values, 8 guild work, 11 voices of people all over
+Skyrim.
 
 The data is ~/OpenSK-Vita-data (or --data, $OSK_INGAME_DATA, $OSK_DATA) and is only read. The record tables in it may be
 older than this checkout's converters; when Skyrim is installed they are converted again, into a directory below build/
@@ -25,7 +26,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 STEAM = Path.home() / "Library/Application Support/Steam/steamapps/common/Skyrim/Data"
-NAMES = {1: "Bleak Falls Barrow", 2: "Riverwood", 3: "Whiterun, shops at night", 4: "quest lines", 5: "mages", 6: "combat", 7: "enchanting and values", 8: "guild work", 9: "menus and saves"}
+NAMES = {1: "Bleak Falls Barrow", 2: "Riverwood", 3: "Whiterun, shops at night", 4: "quest lines", 5: "mages", 6: "combat", 7: "enchanting and values", 8: "guild work", 9: "menus and saves", 10: "things quests place", 11: "voices"}
 NEEDED = ("records.osk", "interiors.osk", "world_tamriel.osk", "scripts.osk")
 # what is converted again: file (and what comes with it), tool, its arguments
 TABLES = (

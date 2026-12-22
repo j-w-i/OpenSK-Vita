@@ -4815,11 +4815,12 @@ u32 osk_world_light_candidates(const f32 cam[3], f32 range_pad, const f32 *view_
             if (unseen_room) sc *= 0.25f;
             if (!(sc > 0.f) || !max) continue;
             if (n == max && sc <= out[n - 1].score) continue;
+            f32 level = 1.f;
             if (l->color[3] & 0xC8u) { /* flicker, slow flicker, pulse */
                 const OskLightFixEntry *e = light_fix_find(l->form_id);
                 if (e && e->flicker > 0.f) {
-                    f32 q = light_flicker(e, dist);
-                    for (int a = 0; a < 3; a++) rgb[a] *= q;
+                    level = light_flicker(e, dist);
+                    for (int a = 0; a < 3; a++) rgb[a] *= level;
                 }
             }
             u32 j = n < max ? n++ : n - 1;
@@ -4828,6 +4829,7 @@ u32 osk_world_light_candidates(const f32 cam[3], f32 range_pad, const f32 *view_
             /* the REFR form id; a light record without one falls back to its position */
             o->id = l->form_id ? (u64)l->form_id : ((u64)1 << 32 | (u32)((s32)l->pos[0] * 73856093 ^ (s32)l->pos[1] * 19349663));
             o->score = sc;
+            o->level = level;
             for (int a = 0; a < 3; a++) o->l[a] = l->pos[a], o->l[4 + a] = rgb[a];
             o->l[3] = l->radius;
             f32 f = range_pad > 0.f ? (l->radius + range_pad - dist) / (0.4f * range_pad) : 1.f;

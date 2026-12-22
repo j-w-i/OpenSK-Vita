@@ -1,4 +1,4 @@
-// Slice voice selection (H3). See voice_select.h.
+// Voice selection (H3). See voice_select.h.
 #include "voice_select.h"
 
 #include "pak_read.h"
@@ -16,6 +16,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -78,6 +79,7 @@ struct Selector {
     std::set<u32> loc_closure;   // slice locations + their ancestors: a slice actor can only be in one of these
     std::set<u32> worlds;        // worldspaces of the slice exteriors
     size_t loc_rejects = 0;
+    bool whole = false;          // no slice: an actor can be anywhere
 
     const OskRecNpc *npc_row(u32 f) const { return (const OskRecNpc *)npc.find(f); }
 
@@ -105,9 +107,13 @@ struct Selector {
         if (c.run_on != OSK_COND_RUN_SUBJECT || (c.flags & (OSK_COND_F_SWAP | OSK_COND_F_USE_GLOBAL))) return U;
         f32 v;
         switch (c.func) {
-        case OSK_CF_GET_IS_ID: v = (f32)(a.base == c.param1 || a.npc == c.param1); break;
+        case OSK_CF_GET_IS_ID:
+            // not a person at all: a statue, a well, a door that speaks (talking activator), with whoever's voice
+            if (whole && (!a.base || (!npc.find(c.param1) && !lvln.find(c.param1)))) return U;
+            v = (f32)(a.base == c.param1 || a.npc == c.param1); break;
         case OSK_CF_GET_IS_REFERENCE:
             if (c.flags & OSK_COND_F_USE_ALIASES) return U;
+            if (!a.ref || (whole && !achr.find(c.param1))) return U; // not placed (brought by a script or a list); a thing that speaks
             v = (f32)(a.ref == c.param1);
             break;
         case OSK_CF_GET_IS_SEX:
@@ -125,17 +131,17 @@ struct Selector {
         case OSK_CF_GET_IN_CURRENT_LOC:
         case OSK_CF_GET_IS_EDITOR_LOCATION:
             if (c.flags & OSK_COND_F_USE_ALIASES) return U;
-            if (loc_closure.count(c.param1) || !lctn.find(c.param1)) return U;
+            if (whole || loc_closure.count(c.param1) || !lctn.find(c.param1)) return U;
             v = 0; // a location outside the slice: a slice actor is not there
             break;
         case OSK_CF_GET_IS_ALIAS_REF: {
             auto it = fixed_alias.find({quest, c.param1});
-            if (it == fixed_alias.end()) return U;
+            if (it == fixed_alias.end() || !a.ref) return U;
             v = (f32)(a.ref == it->second);
             break;
         }
         case OSK_CF_GET_IN_WORLDSPACE:
-            if (worlds.count(c.param1)) return U;
+            if (whole || worlds.count(c.param1)) return U;
             v = 0;
             break;
         default: return U;
@@ -155,6 +161,7 @@ struct Selector {
     }
     // A scene line can only come from the scene actions' actor aliases: false when every one is a fixed other ref.
     bool scene_speaker_ok(const std::vector<std::pair<u32, u32>> &spk, const Actor &a) const {
+        if (!a.ref) return true;
         for (const auto &qa : spk) {
             auto it = fixed_alias.find(qa);
             if (it == fixed_alias.end() || it->second == a.ref) return true;
@@ -198,6 +205,7 @@ bool select_slice_voices(const VoiceSelectConfig &cfg, VoiceSelectResult &out, s
     }
     auto S = std::make_unique<Selector>();
     Selector &s = *S;
+    s.whole = cfg.locations.empty();
     struct Need { u32 cc; Table *t; bool req; } need[] = {
         {OSK_FOURCC('R', 'E', 'F', 'L'), &s.refl, true},  {OSK_FOURCC('N', 'P', 'C', '_'), &s.npc, true},
         {OSK_FOURCC('L', 'V', 'L', 'N'), &s.lvln, false}, {OSK_FOURCC('L', 'C', 'T', 'N'), &s.lctn, true},
@@ -280,8 +288,9 @@ bool select_slice_voices(const VoiceSelectConfig &cfg, VoiceSelectResult &out, s
     for (u32 i = 0; i < s.achr.count(); i++) {
         u32 ref = s.achr.key_at(i);
         const OskRecActorRef *r = (const OskRecActorRef *)s.achr.row_at(i);
-        bool in = false;
-        if (r->world) {
+        bool in = s.whole;
+        if (s.whole) {
+        } else if (r->world) {
             for (const auto &g : cfg.regions)
                 if (g.world == r->world && (g.x0 > g.x1 || (r->grid_x >= g.x0 && r->grid_x <= g.x1 && r->grid_y >= g.y0 && r->grid_y <= g.y1))) {
                     in = true;
@@ -301,6 +310,8 @@ bool select_slice_voices(const VoiceSelectConfig &cfg, VoiceSelectResult &out, s
         if (look && look->traits_npc) tr.push_back(look->traits_npc);
         else if (r->npc) s.traits(r->npc, tr);
         else { std::vector<u32> n; s.expand(r->base, n); for (u32 f : n) s.traits(f, tr); }
+        if (s.whole && look && look->traits_npc && !s.npc_row(r->base)) // a levelled list: whoever it may give at another level
+            { std::vector<u32> n; s.expand(r->base, n); for (u32 f : n) s.traits(f, tr); }
         std::set<u32> seen; // voice types of this ref
         bool any = false;
         for (u32 t : tr) {
@@ -311,14 +322,38 @@ bool select_slice_voices(const VoiceSelectConfig &cfg, VoiceSelectResult &out, s
         }
         if (!any) no_voice++;
     }
+    if (s.whole) { // everybody, placed or not: those a script, an alias or a list puts into the world have no ACHR
+        for (u32 i = 0; i < s.npc.count(); i++) {
+            const u32 f = s.npc.key_at(i);
+            std::vector<u32> tr;
+            s.traits(f, tr);
+            std::set<u32> seen;
+            for (u32 t : tr) {
+                const OskRecNpc *tn = s.npc_row(t);
+                if (tn && tn->voice && seen.insert(tn->voice).second) actors.push_back({0, f, f, tn->voice, tn->race, (int)(tn->acbs_flags & 1)});
+            }
+        }
+        // the voices no person has: Azura, the Augur of Dunlain, the Night Mother speak out of activators
+        std::set<u32> owned;
+        for (const auto &a : actors) owned.insert(a.voice);
+        for (u32 i = 0; i < s.vtyp.count(); i++)
+            if (!owned.count(s.vtyp.key_at(i))) actors.push_back({0, 0, 0, s.vtyp.key_at(i), 0, -1});
+        // the same person many times over (guards, bandits) is one speaker; a placed one goes by its reference too
+        std::set<std::tuple<u32, u32, u32, u32, u32, int>> had;
+        std::vector<Actor> one;
+        for (const auto &a : actors)
+            if (had.insert({a.ref, a.base, a.npc, a.voice, a.race, a.sex}).second) one.push_back(a);
+        actors.swap(one);
+    }
     std::map<u32, size_t> per_voice;
     std::set<u32> actor_refs;
-    for (const auto &a : actors) { per_voice[a.voice]++; actor_refs.insert(a.ref); }
+    for (const auto &a : actors) { per_voice[a.voice]++; if (a.ref) actor_refs.insert(a.ref); }
     appendf(rep, "aliases with a fixed fill: %zu; scene dialogue actions: %zu over %zu topics\n", nfixed, nscene,
             s.scene_speakers.size());
-    appendf(rep, "slice: %zu locations (%zu roots), %zu location actors, %zu interior cells\n", locs.size(), roots.size(),
+    if (s.whole) appendf(rep, "the whole game\n");
+    else appendf(rep, "slice: %zu locations (%zu roots), %zu location actors, %zu interior cells\n", locs.size(), roots.size(),
             loc_actors.size(), cells.size());
-    appendf(rep, "slice actors: %zu refs (%zu by exterior region, %zu by interior cell, %zu by location only), %zu without "
+    appendf(rep, "actors: %zu refs (%zu by exterior region, %zu by interior cell, %zu by location only), %zu without "
                  "a voice type; %zu (actor, voice type) variants\n",
             actor_refs.size(), by_region, by_cell, by_loc, no_voice, actors.size());
     appendf(rep, "voice types (%zu):", per_voice.size());
@@ -331,6 +366,7 @@ bool select_slice_voices(const VoiceSelectConfig &cfg, VoiceSelectResult &out, s
     // actors grouped by voice type (the expensive loop runs per voice type until one actor passes)
     std::map<u32, std::vector<const Actor *>> by_voice;
     for (const auto &a : actors) by_voice[a.voice].push_back(&a);
+    size_t no_file = 0;
 
     // ---- lines ----
     std::map<std::string, std::string> paths; // path -> tag
@@ -367,9 +403,20 @@ bool select_slice_voices(const VoiceSelectConfig &cfg, VoiceSelectResult &out, s
         bool spoken = false;
         for (const auto &kv : by_voice) {
             pairs++;
+            const OskRecVtyp *v = (const OskRecVtyp *)s.vtyp.find(kv.first);
+            if (!v) continue;
+            std::vector<std::string> files;
+            for (u32 k = 0; k < src->responses.count; k++) {
+                char path[512];
+                std::snprintf(path, sizeof path, "sound/voice/%.*s/%s/%s_%u.fuz", (int)(colon - stem), stem, s.strd.str(v->edid),
+                              colon + 1, (unsigned)resp[k].number);
+                if (!cfg.exists || cfg.exists(path)) files.push_back(path);
+                else no_file++;
+            }
+            if (files.empty()) continue; // never recorded in this voice
             bool ok = false;
             for (const Actor *a : kv.second) {
-                if (in->speaker && a->base != in->speaker && a->npc != in->speaker) continue;
+                if (in->speaker && a->base && a->base != in->speaker && a->npc != in->speaker) continue;
                 if (spk && !s.scene_speaker_ok(*spk, *a)) continue;
                 if (s.eval(in->cond, *a, quest) == F) continue;
                 if (qc && s.eval(qc->dialogue, *a, quest) == F) continue;
@@ -378,21 +425,14 @@ bool select_slice_voices(const VoiceSelectConfig &cfg, VoiceSelectResult &out, s
             }
             if (!ok) { pairs_rejected++; continue; }
             spoken = true;
-            const OskRecVtyp *v = (const OskRecVtyp *)s.vtyp.find(kv.first);
-            if (!v) continue;
-            for (u32 k = 0; k < src->responses.count; k++) {
-                char path[512];
-                std::snprintf(path, sizeof path, "sound/voice/%.*s/%s/%s_%u.fuz", (int)(colon - stem), stem, s.strd.str(v->edid),
-                              colon + 1, (unsigned)resp[k].number);
-                paths.emplace(path, tag);
-            }
+            for (auto &f : files) paths.emplace(f, tag);
         }
         infos_spoken += spoken;
         (void)form;
     }
-    appendf(rep, "lines: %zu voiced INFOs, %zu speakable by a slice voice type; (INFO, voice type) pairs %zu, rejected by "
-                 "speaker-static conditions %zu; candidate files %zu\n",
-            infos_voiced, infos_spoken, pairs, pairs_rejected, paths.size());
+    appendf(rep, "lines: %zu voiced INFOs, %zu speakable by one of these voice types; (INFO, voice type) pairs %zu, rejected by "
+                 "speaker-static conditions %zu; not in the archives %zu; files %zu\n",
+            infos_voiced, infos_spoken, pairs, pairs_rejected, no_file, paths.size());
     for (const auto &kv : paths) {
         out.paths.push_back(kv.first);
         out.tags.push_back(kv.second);

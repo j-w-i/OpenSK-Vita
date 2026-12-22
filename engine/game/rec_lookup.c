@@ -195,7 +195,7 @@ const void *osk_rec_lookup_list_ptr(const OskRecLookup *t, OskRecList l, u32 eu,
 /* ------------------------------------------------------------------ shared tables */
 enum {
     S_RELA, S_RELX, S_ASTP, S_LCRT, S_AACT, S_BPTD, S_DUAL, S_EFSH, S_RFCT, S_ANIO, S_CAMS, S_CPTH, S_FSTP, S_FSTS, S_EYES,
-    S_FACX, S_DISE, S_DOBJ, S_PRKE, S_GMST, S_STRP, S_FLST, S_VEND, S_COBJ, S_ECZN, S_COUNT
+    S_FACX, S_DISE, S_DOBJ, S_PRKE, S_GMST, S_STRP, S_FLST, S_VEND, S_COBJ, S_ECZN, S_PLCM, S_COUNT
 };
 static const struct { char tag[5]; u16 row; } kShared[S_COUNT] = {
     {"RELA", sizeof(OskRecRela)}, {"RELX", sizeof(OskRecRelx)}, {"ASTP", sizeof(OskRecAstp)}, {"LCRT", sizeof(OskRecLcrt)},
@@ -204,7 +204,7 @@ static const struct { char tag[5]; u16 row; } kShared[S_COUNT] = {
     {"FSTP", sizeof(OskRecFstp)}, {"FSTS", sizeof(OskRecFsts)}, {"EYES", sizeof(OskRecEyes)}, {"FACX", sizeof(OskRecFacx)},
     {"DISE", sizeof(OskRecDise)}, {"DOBJ", sizeof(OskRecDobj)}, {"PRKE", 0 /* records_ext.h checks it */},
     {"GMST", sizeof(OskRecGmst)}, {"STRP", 0}, {"FLST", sizeof(OskRecFlst)}, {"VEND", sizeof(OskRecVend)},
-    {"COBJ", sizeof(OskRecCobj)}, {"ECZN", sizeof(OskRecEczn)}};
+    {"COBJ", sizeof(OskRecCobj)}, {"ECZN", sizeof(OskRecEczn)}, {"PLCM", sizeof(OskRecPlcm)}};
 static struct { OskRecLookup t; u32 mounts; } s_shared[S_COUNT]; /* mounts: osk_pak_mount_count + 1 when last resolved */
 u32 osk_rec_gmst_generation = 1;
 static u32 s_dobj[OSK_DOBJ_COUNT];
@@ -276,6 +276,8 @@ ROW(OskRecBptd, osk_rec_bptd, S_BPTD)
 ROW(OskRecDual, osk_rec_dual, S_DUAL)
 ROW(OskRecEfsh, osk_rec_efsh, S_EFSH)
 ROW(OskRecRfct, osk_rec_rfct, S_RFCT)
+ROW(OskRecPlcm, osk_rec_plcm, S_PLCM)
+int osk_rec_plcm_ready(void) { return shared(S_PLCM) != NULL; }
 ROW(OskRecAnio, osk_rec_anio, S_ANIO)
 ROW(OskRecCams, osk_rec_cams, S_CAMS)
 ROW(OskRecCpth, osk_rec_cpth, S_CPTH)

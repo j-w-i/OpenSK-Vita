@@ -172,11 +172,11 @@ static bool s_saves;
 static std::vector<OskSaveIoResult> s_written;
 static int save_now(int reason) { return osk_app_saves_now((OskAutosaveReason)reason); }
 void ig_saves(const std::string &dir) {
-    static std::vector<u8> img(8u << 20);
+    static std::vector<u8> img(64u << 10); // too small for any save: it grows on the first
     s_saves = !dir.empty();
     s_written.clear();
     if (!s_saves) { osk_app_set_save_now(nullptr); osk_save_io_shutdown(); return; }
-    osk_save_io_init(dir.c_str(), (u32)img.size());
+    osk_save_io_init(dir.c_str(), 8u << 20);
     osk_app_saves_init(img.data(), (u32)img.size(), nullptr, nullptr);
     osk_app_set_save_now(save_now);
     osk_save_autosave_drop(); // (what was asked for while nothing could be written)
@@ -543,6 +543,7 @@ int ig_box_answer(int button, int frames) {
     ig_press(OSK_BTN_CROSS, 2);
     return ig_until(frames, [] { return !osk_ui_box_active(); });
 }
+bool ig_arrived() { return F && F->transition == OSK_APP_TRANSITION_NONE; }
 void ig_menus_close() {
     for (int i = 0; i < 12 && (osk_ui_active() || osk_dialogue_active()); i++) ig_press(OSK_BTN_CIRCLE, 12);
     if (osk_dialogue_active()) osk_dialogue_end();

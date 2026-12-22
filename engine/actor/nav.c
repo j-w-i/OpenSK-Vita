@@ -319,7 +319,7 @@ static int locate(const f32 p[3], u32 *id, f32 *zout) {
 }
 
 /* Neighbour of triangle id across edge k (resolving external links to resident cells). */
-static u32 neighbour(u32 id, int k) {
+static u32 neighbour_any(u32 id, int k) {
     const Slot *s = &N.slots[id >> SLOT_SHIFT];
     s32 n = s->tris[id & TRI_MASK].n[k];
     if (n >= 0) return (id & ~TRI_MASK) | (u32)n;
@@ -333,6 +333,22 @@ static u32 neighbour(u32 id, int k) {
         const Slot *t = &N.slots[si];
         if (t->key == key && t->state == SLOT_READY) return l->target_tri < t->h->tri_count ? (si << SLOT_SHIFT) | l->target_tri : 0xFFFFFFFFu;
     }
+    return 0xFFFFFFFFu;
+}
+
+/* The triangle one walks into over edge k. The game's meshes also join the foot of a ledge to its top (2027 such links, a
+ * way down each): those lead down only, nobody climbs back up them. */
+#define NAV_LEDGE 32.f
+static u32 neighbour(u32 id, int k) {
+    const u32 nb = neighbour_any(id, k);
+    const Slot *s = &N.slots[id >> SLOT_SHIFT];
+    const OskNavTri *t = &s->tris[id & TRI_MASK];
+    if (nb == 0xFFFFFFFFu || !(t->flags & (OSK_NAVT_EDGE_LINK0 << k))) return nb;
+    const f32 z = 0.5f * (vtx(s, t->v[k])[2] + vtx(s, t->v[(k + 1) % 3])[2]);
+    const Slot *n = &N.slots[nb >> SLOT_SHIFT];
+    const OskNavTri *o = &n->tris[nb & TRI_MASK];
+    for (int j = 0; j < 3; j++)
+        if (vtx(n, o->v[j])[2] <= z + NAV_LEDGE) return nb;
     return 0xFFFFFFFFu;
 }
 

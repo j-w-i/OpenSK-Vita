@@ -12,6 +12,7 @@
 
 #include <osk/records.h>
 #include <osk/records_dobj.h>
+#include <osk/records_ext.h>
 #include <osk/records_parity.h>
 
 #ifdef __cplusplus
@@ -81,6 +82,8 @@ const OskRecBodyPart *osk_rec_bptd_part_of_node(u32 form, const char *node);
 const OskRecDual *osk_rec_dual(u32 form);
 const OskRecEfsh *osk_rec_efsh(u32 form);
 const OskRecRfct *osk_rec_rfct(u32 form);
+const OskRecPlcm *osk_rec_plcm(u32 form);                           /* the model of a base that scripts place */
+int osk_rec_plcm_ready(void);                                       /* 0 = the data has no such table */
 const OskRecAnio *osk_rec_anio(u32 form);
 const OskRecCams *osk_rec_cams(u32 form);
 const OskRecCpth *osk_rec_cpth(u32 form);

@@ -9,6 +9,7 @@
  * Nothing the CPU reads back in the frame loop lives in GPU memory: mesh/submesh tables are copied
  * into cached CPU records at create time.
  */
+#include "gfx/gfx_bench.h"
 #include "gfx/gfx_luma.h"
 #include <arm_neon.h>
 #include <stdarg.h>
@@ -969,6 +970,7 @@ void osk_gfx_end_frame(void) {
     g_gfx.end_scene_us = gfx_time_us();
     g_gfx.in_scene = 0;
     sceGxmPadHeartbeat(&g_gfx.disp_surf[g_gfx.back], g_gfx.disp_sync[g_gfx.back]);
+    gfx_seq_grab();
 
     DisplayData d;
     d.address = g_gfx.disp_mem[g_gfx.back].ptr;

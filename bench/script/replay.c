@@ -3676,6 +3676,22 @@ static void topic_find(OskQuestSys *qs, const char *w) {
                  (unsigned)rows[i].branch_flags, (unsigned)rows[i].infos.count);
     }
 }
+/* Plays the clip through the mixer into a buffer (nothing is heard) and gives its loudest sample; 0 = silent. */
+static int clip_peak(u64 key) {
+    OskPlayParams pp;
+    osk_audio_default_params(&pp);
+    pp.category = OSK_SCAT_VOICE;
+    const OskVoice voice = osk_audio_play(key, &pp);
+    const f32 sec = osk_audio_clip_duration(key);
+    int peak = 0;
+    for (int g = 0; voice && g < (int)(sec * 48000.f / 512.f) + 8; g++) {
+        s16 out[2 * 512];
+        while (osk_audio_pump_io()) {}
+        osk_audio_render(out, 512);
+        for (int i = 0; i < 2 * 512; i++) peak = abs(out[i]) > peak ? abs(out[i]) : peak;
+    }
+    return peak;
+}
 int osk_replay_talk(const char *data_root, const char *name, u32 steps) {
     OskQuestAppConfig ac;
     osk_quest_app_default_config(&ac);
@@ -3685,12 +3701,13 @@ int osk_replay_talk(const char *data_root, const char *name, u32 steps) {
     OskQuestSys *qs = osk_quest_app_sys();
     if (getenv("OSK_TOPIC_FIND")) topic_find(qs, getenv("OSK_TOPIC_FIND"));
     for (int i = 0; i < 30; i++) osk_quest_update(1.f / 60.f, (const f32[3]){0, 0, 0}, 0);
-    static const char *const vpaks[2] = {"voices.osk", "voices_generic.osk"};
-    OskPak *voices[2] = {NULL, NULL};
+    enum { VPAKS = 3 };
+    static const char *const vpaks[VPAKS] = {"voices.osk", "voices_quests.osk", "voices_generic.osk"};
+    OskPak *voices[VPAKS] = {NULL};
     OskAudioConfig acfg = {0};
     acfg.threaded = 0;
     int audio = osk_audio_init(&acfg) == OSK_OK;
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < VPAKS; i++) {
         char vp[512];
         snprintf(vp, sizeof vp, "%s%s", data_root, vpaks[i]);
         voices[i] = osk_pak_mount(vp);
@@ -3737,14 +3754,14 @@ int osk_replay_talk(const char *data_root, const char *name, u32 steps) {
                 if (r && resp < src->responses.count) key = osk_dialogue_voice_key(v->info, r[resp].number, actor, path, sizeof path);
             }
             const char *where = "(not in a voice pak)";
-            for (int i = 0; i < 2 && key; i++)
+            for (int i = 0; i < VPAKS && key; i++)
                 if (voices[i] && osk_pak_find(voices[i], key)) { where = vpaks[i]; break; }
             if (key && strcmp(where, "(not in a voice pak)")) found++;
             else if (key) missing++;
-            printf("  %s [INFO %08x]: \"%s\"\n      voice %s %s%s | clip %.2f s, line %.2f s (%s)\n", v->speaker_name,
+            printf("  %s [INFO %08x]: \"%s\"\n      voice %s %s%s | clip %.2f s, line %.2f s (%s), played: peak %d\n", v->speaker_name,
                    (unsigned)v->info, v->line, path[0] ? path : "(none)", key ? "in " : "", key ? where : "",
                    (double)(key ? osk_audio_clip_duration(key) : -1.f), (double)v->line_seconds,
-                   v->line_timed_by_clip ? "clip" : "text estimate");
+                   v->line_timed_by_clip ? "clip" : "text estimate", audio && key ? clip_peak(key) : 0);
             osk_dialogue_update(0.1f, &skip);
         }
         if (!osk_dialogue_active()) break;
@@ -3769,7 +3786,7 @@ int osk_replay_talk(const char *data_root, const char *name, u32 steps) {
     printf("talk: lines %u (timed by clip %u, by text %u), topic list max %u us, greeting pick max %u us (HOST)\n", ds.lines,
            ds.timed_by_clip, ds.timed_by_text, ds.list_us_max, ds.pick_us_max);
     printf("talk: scene lines heard %u, silent %u (listener at the actor)\n", ds.scene_heard, ds.scene_unheard);
-    for (int i = 0; i < 2; i++)
+    for (int i = 0; i < VPAKS; i++)
         if (voices[i]) osk_pak_unmount(voices[i]);
     if (audio) osk_audio_shutdown();
     replay_actor_tables_free();

@@ -62,6 +62,13 @@ void ig_mages(const std::string &data) {
     bool held = false;
     ig_until(30 * 40, [&] {
         const f32 h = player_hp();
+        // A resident who joins in and stands nearer is shot at instead, as in the original (TESV.exe 007dc290: who is seen and strikes
+        // counts up to 1000, nearness up to 1000 within 2048 units, the player nothing extra). Not what this looks at: out of it.
+        if (wc->foe) {
+            ig_note("%08X joined in", (unsigned)wc->foe);
+            if (OskCombatant *o = osk_combatant_get(wc->foe)) o->flags |= OSK_CBT_F_DEAD, o->av.cur[0] = 0.f;
+            osk_actors_command(wc->foe, OSK_ACTOR_CMD_DIE), wc->foe = 0;
+        }
         OskActorState s;
         if (osk_actors_get_loaded(w, &s)) {
             const IgV3 p = ig_player();

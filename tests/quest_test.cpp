@@ -1807,8 +1807,14 @@ static void test_mq101_triggers_and_scenes() {
         f32 hp[3];
         CHECK(osk_quest_ref_position(qs, REF_HADVAR, hp, nullptr, nullptr));
         osk_quest_sys_set_player(qs, (const f32[3]){hp[0] + 20000.f, hp[1], hp[2]}, 0x3C, 0);
+        // one condition without its variable's name marks the whole function unknown; that must not end every other wait
+        const u32 unk15 = qs->unknown_funcs[15], unk14 = qs->unknown_funcs[14];
+        qs->unknown_funcs[15] = OSK_CF_GET_STAGE_DONE;
+        qs->unknown_funcs[14] = OSK_CF_GET_DISTANCE;
         CHECK(osk_quest_scene_start(qs, SC_AWAIT) == 1 && osk_quest_scene_start(qs, SC_EITHER) == 1);
         step(60 * 90);
+        qs->unknown_funcs[15] = unk15;
+        qs->unknown_funcs[14] = unk14;
         CHECK(osk_quest_scene_playing(qs, SC_AWAIT) && !osk_quest_scene_playing(qs, SC_EITHER));
         CHECK(osk_quest_ref_position(qs, REF_HADVAR, hp, nullptr, nullptr));
         osk_quest_sys_set_player(qs, (const f32[3]){hp[0] + 200.f, hp[1], hp[2]}, 0x3C, 0);

@@ -816,6 +816,78 @@ static void test_parity(Env &e) {
     CHECK(st.errors >= 1); // the division by zero was reported
 }
 
+// The scripts of everything a long game has met stay: far more than the tables start with. All of them work, come back from a
+// save, and take little room in it; a save cut off anywhere is refused before it changes anything.
+static void test_many_instances() {
+    Env e;
+    CHECK(setup(e));
+    const u32 cls = nm(e, "TestScript"), total = nm(e, "total"), N = 40000;
+    for (u32 i = 0; i < N; i++) {
+        if (i % 10 == 0) osk_script_run(e.vm, 0, 0, 0); // the table grows between runs
+        const OskScriptInst in = osk_script_instance_create(e.vm, 0x10000 + i, 0, cls);
+        CHECK(in != 0);
+        if (i % 100 == 0 || !in) {
+            OskScriptValue a = osk_script_int(1000);
+            CHECK(in && osk_script_call(e.vm, in, nm(e, "SumTo"), &a, 1));
+            osk_script_run(e.vm, 0, 0, 0);
+        }
+    }
+    OskScriptStats st;
+    osk_script_stats(e.vm, &st);
+    CHECK(st.instances >= N);
+    OskScriptValue v{};
+    CHECK(osk_script_instance_get_var(e.vm, osk_script_instance_find(e.vm, 0x10000 + N - 1, 0, cls), total, &v) == OSK_OK);
+    std::vector<u8> save(16 << 20), again(16 << 20);
+    const u32 n = osk_script_save(e.vm, save.data(), (u32)save.size());
+    CHECK(n > 0 && n / N < 120);
+    CHECK(osk_script_save_check(save.data(), n) == OSK_OK);
+    for (u32 cut = 0; cut < n; cut += cut < 4000 ? 1 : 70001) CHECK(osk_script_save_check(save.data(), cut) != OSK_OK);
+    Env e2;
+    CHECK(setup(e2));
+    CHECK(osk_script_load(e2.vm, save.data(), n) == OSK_OK);
+    CHECK(osk_script_save(e2.vm, again.data(), (u32)again.size()) == n);
+    CHECK(std::memcmp(save.data(), again.data(), n) == 0);
+    osk_script_vm_destroy(e.vm);
+    osk_script_vm_destroy(e2.vm);
+}
+
+// 5000 objects that ask for an update at once: the timer table (512) and the event queue (256) grow, nobody is left out,
+// and a save made while they wait or while the events are queued loses none either.
+static void test_many_timers() {
+    Env e;
+    CHECK(setup(e));
+    const u32 cls = nm(e, "TestScript"), N = 5000;
+    std::vector<OskScriptInst> in(N);
+    for (u32 i = 0; i < N; i++) {
+        if (i % 10 == 0) osk_script_run(e.vm, 0, 0, 0);
+        in[i] = osk_script_instance_create(e.vm, 0x10000 + i, 0, cls);
+        CHECK(in[i] && osk_script_call(e.vm, in[i], nm(e, "StartTimer"), nullptr, 0));
+        osk_script_run(e.vm, 0, 0, 0);
+    }
+    std::vector<u8> waiting(8 << 20), queued(8 << 20);
+    const u32 nw = osk_script_save(e.vm, waiting.data(), (u32)waiting.size());
+    osk_script_run(e.vm, 1.f, 1, 0); // all are due: queued, hardly any has run
+    const u32 nq = osk_script_save(e.vm, queued.data(), (u32)queued.size());
+    osk_script_run(e.vm, 0, 0, 0);
+    OskScriptStats st;
+    osk_script_stats(e.vm, &st);
+    CHECK(st.events_dropped == 0);
+    u32 ran = 0;
+    for (u32 i = 0; i < N; i++) ran += var_i(e, in[i], "total") == 1000;
+    CHECK(ran == N);
+    osk_script_vm_destroy(e.vm);
+    for (int k = 0; k < 2; k++) {
+        Env e2;
+        CHECK(setup(e2));
+        CHECK(nw && nq && osk_script_load(e2.vm, k ? queued.data() : waiting.data(), k ? nq : nw) == OSK_OK);
+        osk_script_run(e2.vm, 1.f, 0, 0);
+        ran = 0;
+        for (u32 i = 0; i < N; i++) ran += var_i(e2, osk_script_instance_find(e2.vm, 0x10000 + i, 0, nm(e2, "TestScript")), "total") == 1000;
+        CHECK(ran == N);
+        osk_script_vm_destroy(e2.vm);
+    }
+}
+
 // T-P4: async class loading. Engine calls on an object whose classes are loading queue in order (attach -> OnInit ->
 // stage fragment) and run once the whole parent chain has arrived; a thread whose instruction needs a missing class
 // is suspended and re-runs it; a save flushes the queue with synchronous loads.
@@ -1586,6 +1658,8 @@ int main() {
     test_threads(e);
     test_parity(e);
     test_async_classes();
+    test_many_instances();
+    test_many_timers();
     test_long_events();
     test_bound_setters();
     test_none_from_data();

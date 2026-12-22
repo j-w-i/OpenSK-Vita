@@ -3,6 +3,12 @@
 #include <algorithm>
 #include <cstdio>
 
+#ifdef _WIN32
+#define seek64(f, at, whence) _fseeki64(f, (long long)(at), whence) // long has 32 bits there; a pak may pass 2 GB
+#else
+#define seek64(f, at, whence) fseeko(f, (off_t)(at), whence)
+#endif
+
 namespace oska {
 
 PakReader::~PakReader() {
@@ -19,7 +25,7 @@ bool PakReader::open(const std::string &path, std::string *err) {
         return false;
     }
     toc_.resize(h.entry_count);
-    if (std::fseek(f, (long)h.toc_offset, SEEK_SET) != 0 ||
+    if (seek64(f, h.toc_offset, SEEK_SET) != 0 ||
         (h.entry_count && std::fread(toc_.data(), sizeof(OskPakEntry), toc_.size(), f) != toc_.size())) {
         std::fclose(f);
         toc_.clear();
@@ -43,7 +49,7 @@ bool PakReader::read(u64 key, std::vector<u8> &out, std::string *err) const {
     if (e->flags & OSK_PAK_F_LZ4) { if (err) *err = "compressed entry not supported"; return false; }
     out.resize(e->size);
     FILE *f = (FILE *)f_;
-    if (std::fseek(f, (long)e->offset, SEEK_SET) != 0 || (e->size && std::fread(out.data(), 1, e->size, f) != e->size)) {
+    if (seek64(f, e->offset, SEEK_SET) != 0 || (e->size && std::fread(out.data(), 1, e->size, f) != e->size)) {
         if (err) *err = "short payload read";
         return false;
     }

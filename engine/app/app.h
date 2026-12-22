@@ -284,6 +284,7 @@ typedef struct OskAppCombatInfo {
     u32 npc_hits, kills, hits_taken, combatants;
     u32 autoplay;              /* autocombat capture mode (autocombat.txt / OSK_AUTOCOMBAT) */
     u32 enemy_bar;             /* whose health bar is on the screen, 0 nobody's */
+    f32 last_blow;             /* what the player's last hit took */
 } OskAppCombatInfo;
 const OskAppCombatInfo *osk_app_combat_info(void);
 void osk_app_hud_messages(f32 dt, struct OskHudList *o); /* the HUD's messages alone, over a menu */
@@ -294,6 +295,8 @@ const char *osk_app_no_rest(int sleep);
 /* Called with OSK_AUTOSAVE_TRAVEL before a fast travel leaves: 1 = saved (or not wanted), 0 = save on arrival instead. */
 void osk_app_set_save_now(int (*fn)(int reason));
 /* M1 magic menu: opened from the tween or SELECT+SQUARE (main_vita); while open it owns the pad. */
+/* The i-th creature the player has conjured and that is still there: its spell and the seconds left. 0 = no more. */
+int osk_app_player_summon(u32 i, u32 *spell, f32 *left);
 void osk_app_magic_menu(void);
 int osk_app_magic_menu_open(void);
 struct OskUiMagic;

@@ -593,7 +593,7 @@ static void rm_draw(void) {
 
 /* ------------------------------------------------------------------ session (U1) */
 static struct {
-    u8 *img;              /* serialisation buffer */
+    u32 settings_failed;  /* writes of the settings that failed in a row: three tries */
     u8 *newgame;          /* state right after init = "New Game" */
     u32 newgame_size;
     int played;           /* unpaused frames since boot / last new game */
@@ -732,7 +732,11 @@ static void death_frame(int route_owns_input) {
 static void handle_io(void) {
     OskSaveIoResult r;
     if (!osk_save_io_poll(&r)) return;
-    if (r.op == OSK_SAVE_OP_WRITE && r.slot != OSK_SAVE_SLOT_SETTINGS) {
+    if (r.op == OSK_SAVE_OP_WRITE && r.slot == OSK_SAVE_SLOT_SETTINGS) {
+        if (r.result == OSK_OK) S.settings_failed = 0;
+        else if (++S.settings_failed < 3u) S.settings_dirty = 1;
+        else OSK_LOGW("save: the settings could not be written (%d)", (int)r.result);
+    } else if (r.op == OSK_SAVE_OP_WRITE) {
         osk_app_saves_written(&r);
     } else if (r.op == OSK_SAVE_OP_READ && r.slot != OSK_SAVE_SLOT_SETTINGS) {
         OSK_LOGI("save: read slot %d %u bytes in %u us (worker) -> %d", r.slot, r.size, r.io_us, (int)r.result);
@@ -1290,6 +1294,36 @@ static void route_shots_load(void) {
     fclose(f);
     OSK_LOGI("route_shots.txt: %u route screenshot frames", (unsigned)s_rshot_count);
 }
+/* Route frame sequences: ux0:data/opensk/route_seq.txt = "DIV FIRST COUNT [ROUTE]": frames FIRST.. of the running route (or
+ * only of the one named ROUTE's index, 0 = first), every one, at 1 / DIV size -> seq_<route>.raw (gfx/gfx_bench.h
+ * gfx_seq_*). The game keeps its speed while they are taken; the file is written once the stretch is over. */
+static struct { u32 div, first, count; int route, cur, prev_rf; u8 on; } s_seq;
+static void route_seq_load(void) {
+    FILE *f = fopen("ux0:data/opensk/route_seq.txt", "r");
+    if (!f) return;
+    s_seq.route = -1;
+    if (fscanf(f, "%u %u %u %d", &s_seq.div, &s_seq.first, &s_seq.count, &s_seq.route) >= 3) {
+        const int n = gfx_seq_init(s_seq.count, s_seq.div);
+        if (n > 0) { s_seq.count = (u32)n; s_seq.on = 1; }
+    }
+    fclose(f);
+    s_seq.cur = -1;
+    s_seq.prev_rf = -1;
+    OSK_LOGI("route_seq.txt: frames %u.. x %u at 1/%u%s", (unsigned)s_seq.first, (unsigned)s_seq.count, (unsigned)s_seq.div,
+             s_seq.on ? "" : " (off)");
+}
+static void route_seq_frame(int rf) { /* rf = the recorded route frame just submitted, -1 none */
+    if (!s_seq.on) return;
+    if (rf >= 0 && s_seq.prev_rf < 0) s_seq.cur++; /* a route started */
+    const int mine = s_seq.cur >= 0 && (s_seq.route < 0 || s_seq.route == s_seq.cur);
+    if (mine && rf >= (int)s_seq.first && s_seq.prev_rf < (int)s_seq.first) gfx_seq_record(1);
+    if (gfx_seq_count() && (rf < 0 || gfx_seq_count() >= s_seq.count)) {
+        char path[96];
+        snprintf(path, sizeof path, "ux0:data/opensk/seq_%d.raw", s_seq.cur);
+        OSK_LOGI("route sequence %s: %d frames", path, gfx_seq_write(path));
+    }
+    s_seq.prev_rf = rf;
+}
 static int route_shot_due(int rf) {
     for (u32 i = 0; rf >= 0 && i < s_rshot_count; i++)
         if (s_rshot_frames[i] == (u32)rf) return 1;
@@ -1664,9 +1698,8 @@ int main(void) {
     /* ---- session: saves, settings, menus, New Game snapshot ---- */
     memset(&S, 0, sizeof S);
     S.pending_slot = -1;
-    S.img = (u8 *)malloc(IMG_CAP);
     S.newgame = (u8 *)malloc(IMG_CAP);
-    osk_app_saves_init(S.img, IMG_CAP, map_extra, NULL);
+    osk_app_saves_init(NULL, IMG_CAP, map_extra, NULL);
     osk_app_set_save_now(save_now);
     osk_ui_init();
     osk_ui_settings_from_ini(osk_settings_ini());
@@ -1683,8 +1716,10 @@ int main(void) {
     {
         char path[256];
         snprintf(path, sizeof path, "%ssettings.oss", SAVE_DIR);
-        s64 n = S.img ? osk_save_read_file(path, S.img, IMG_CAP) : -1; /* load time: small sync read */
-        if (n > 0 && osk_ui_settings_from_image(S.img, (u32)n)) OSK_LOGI("save: settings loaded");
+        u32 cap;
+        u8 *img = osk_app_saves_image(&cap);
+        s64 n = img ? osk_save_read_file(path, img, cap) : -1; /* load time: small sync read */
+        if (n > 0 && osk_ui_settings_from_image(img, (u32)n)) OSK_LOGI("save: settings loaded");
         apply_settings();
     }
     {
@@ -1719,6 +1754,7 @@ int main(void) {
     }
     shots_load();
     route_shots_load();
+    route_seq_load();
     const int gm = menus_demo ? 0 : osk_gpu_matrix_init(); /* E5 GPU attribution matrix (gpu_matrix.txt): runs after any routes */
     loadsave_init();
     const int intro_test = s_intro_test = !menus_demo && file_present("ux0:data/opensk/intro.txt");
@@ -1746,10 +1782,12 @@ int main(void) {
                  (double)AUTO.intro_s, AUTO.intro_stop_keep, AUTO.intro_save_keep, AUTO.intro_load_keep,
                  AUTO.intro_to_road, AUTO.intro_save_exit, AUTO.intro_load_exit);
         osk_app_new_game(1);
-        if ((AUTO.intro_load_keep || AUTO.intro_load_exit) && S.img) {
+        u32 cap;
+        u8 *img = osk_app_saves_image(&cap);
+        if ((AUTO.intro_load_keep || AUTO.intro_load_exit) && img) {
             const char *sfile = AUTO.intro_load_exit ? SAVE_DIR_TEST "intro_exit.oss" : SAVE_DIR_TEST "intro_keep.oss";
-            s64 n = osk_save_read_file(sfile, S.img, IMG_CAP);
-            if (n > 0 && apply_image(S.img, (u32)n, AUTO.intro_load_exit ? "INTRO_EXIT" : "INTRO_KEEP"))
+            s64 n = osk_save_read_file(sfile, img, cap);
+            if (n > 0 && apply_image(img, (u32)n, AUTO.intro_load_exit ? "INTRO_EXIT" : "INTRO_KEEP"))
                 OSK_LOGI("intro: loaded %s (%u bytes)", sfile, (unsigned)n);
             else {
                 OSK_LOGW("intro: failed to load %s (n=%d)", sfile, (int)n);
@@ -1953,7 +1991,7 @@ int main(void) {
                     ib_dump("post_cutscene", &s_ib_post);
                     ip_export_csv();
                     ib_write_json(ip_mq101, ip_mq102, AUTO.intro_t);
-                    if ((AUTO.intro_save_keep || AUTO.intro_save_exit) && S.img) {
+                    if (AUTO.intro_save_keep || AUTO.intro_save_exit) {
                         osk_gfx_rt_sync();
                         const char *sfile = AUTO.intro_save_exit ? SAVE_DIR_TEST "intro_exit.oss" : SAVE_DIR_TEST "intro_keep.oss";
                         OskSaveMeta sm;
@@ -1962,11 +2000,11 @@ int main(void) {
                         sm.name = "Prisoner";
                         sm.race = 0x13746u;
                         sm.level = 1;
-                        u32 sn = osk_app_save_state(S.img, IMG_CAP, &sm, map_extra, NULL);
+                        u32 sn = osk_app_saves_put(&sm);
                         if (sn) {
                             FILE *sfp = fopen(sfile, "wb");
                             if (sfp) {
-                                fwrite(S.img, 1, sn, sfp);
+                                fwrite(osk_app_saves_image(NULL), 1, sn, sfp);
                                 fclose(sfp);
                                 OSK_LOGI("intro: saved %s (%u bytes)", sfile, (unsigned)sn);
                             }
@@ -2034,8 +2072,10 @@ int main(void) {
         }
         death_frame(route_owns_input || CAP.on || osk_app_combat_info()->autoplay);
         if (S.settings_dirty && !osk_save_io_busy()) {
-            u32 n = osk_ui_settings_image(S.img, IMG_CAP);
-            if (n && osk_save_io_write(OSK_SAVE_SLOT_SETTINGS, S.img, n) == OSK_OK) S.settings_dirty = 0;
+            u32 cap;
+            u8 *img = osk_app_saves_image(&cap);
+            u32 n = img ? osk_ui_settings_image(img, cap) : 0;
+            if (n && osk_save_io_write(OSK_SAVE_SLOT_SETTINGS, img, n) == OSK_OK) S.settings_dirty = 0;
         }
 
         if (RM.drain_buttons) {
@@ -2387,6 +2427,7 @@ int main(void) {
             OSK_LOGI("%s", osk_app_hud_text());
             osk_prof_report();
         }
+        route_seq_frame(route == OSK_ROUTE_RUNNING ? osk_route_record_frame() : -1);
         if (route == OSK_ROUTE_RUNNING && s_rshot_count) { /* route screenshot bursts (route_shots.txt) */
             const int rf = osk_route_record_frame();
             if (route_shot_due(rf)) {

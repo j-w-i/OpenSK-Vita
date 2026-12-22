@@ -244,6 +244,9 @@ void main(float4 aPos, float3 aNormal, float2 aUV, half4 aColor, float4 aTangent
             amb += osk_point_light_2(wp, n, uFrame[OSK_F_POINT_LIGHT + 2 * i], uFrame[OSK_F_POINT_LIGHT + 2 * i + 1],
                                      uFrame[OSK_F_POINT_LIGHT + 2 * i + 2], uFrame[OSK_F_POINT_LIGHT + 2 * i + 3]);
 #endif
+#if defined(OSK_F_POINT_LIGHT_V) && !defined(OSK_PL_OMNI) && !defined(OSK_PL2_ONLY)
+        amb += osk_point_light_2(wp, n, lp0, uFrame[OSK_F_POINT_LIGHT_V + 0], lp1, uFrame[OSK_F_POINT_LIGHT_V + 1]);
+#endif
     }
 #endif
 #ifdef OSK_SPEC

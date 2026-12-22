@@ -100,7 +100,7 @@ enum : u32 {
     POTION = 0x300, FOOD = 0x301, STAMINA_FX = 0x302, POISON = 0x303,
     GEM = 0x400, INGR = 0x410, BOOK = 0x420, KEY = 0x430, SOULGEM = 0x440, ARROW = 0x450, UNNAMED = 0x460,
     LVL_PICK = 0x500, LVL_ALL = 0x501, LVL_NONE = 0x502, LVL_EACH = 0x503,
-    CHEST = 0x600, BANDIT = 0x700, BANDIT_T = 0x701, OUTFIT = 0x800, ARMA_HELM = 0x900, MISSING = 0x999,
+    CHEST = 0x600, HOME_CHEST = 0x601, URN = 0x602, BANDIT = 0x700, BANDIT_T = 0x701, OUTFIT = 0x800, ARMA_HELM = 0x900, MISSING = 0x999,
     SOLDIER_T = 0x710, SOLDIER_M = 0x711, SOLDIER = 0x712, SOLDIER_LVL = 0x713, SOLDIER_TRAITS = 0x714, NAMELESS = 0x715,
     LOOP_A = 0x716, LOOP_B = 0x717, LVLN_SOLDIER = 0x71F,
     LVL_BANDIT = 0x720, BANDIT_PICK = 0x721, LVLN_BANDIT = 0x722, LVL_SWORDS = 0x504,
@@ -206,6 +206,9 @@ static std::string build_pak() {
         r.name = strp.add("Chest");
         r.items = cont.list({LVL_ALL, 1, DAGGER, 1, LVL_NONE, 3, UNNAMED, 1, MISSING, 1}, 2);
         cont.put(CHEST, r);
+        cont.put(HOME_CHEST, r);
+        r.flags = 2u; /* fills up again by itself: nobody's own */
+        cont.put(URN, r);
     }
     { OskRecOtft r{}; r.items = otft.list({HELMET, CUIRASS}, 1); otft.put(OUTFIT, r); }
     { OskRecOtft r{}; r.items = otft.list({LVL_HOOD, CUIRASS}, 1); otft.put(RAIDER_OUTFIT, r); }
@@ -1327,6 +1330,32 @@ static void test_parity_fixes() {
     }
     osk_loot_set_level(1);
     osk_loot_set_global_fn(nullptr);
+
+    /* 4b. The player's own chest stays, whatever is opened and changed after it; what is taken stays taken */
+    osk_witems_reset();
+    OskInventory *own = osk_loot_open(0x70000, HOME_CHEST, OSK_CONT_KIND_CONTAINER);
+    CHECK(own && osk_inv_add(own, GEM, 3, 0) == 3);
+    osk_loot_touch(0x70000);
+    const s32 had = osk_inv_count(own, GEM);
+    for (u32 i = 0; i < OSK_CONT_MAX * 2; i++) {
+        OskInventory *ci = osk_loot_open(0x50000 + i, i & 1 ? URN : BANDIT, i & 1 ? OSK_CONT_KIND_CONTAINER : OSK_CONT_KIND_CORPSE);
+        CHECK(ci != nullptr);
+        if (i & 2) osk_inv_clear(ci);
+        osk_loot_touch(0x50000 + i);
+    }
+    CHECK_EQ(osk_inv_count(osk_loot_open(0x70000, HOME_CHEST, OSK_CONT_KIND_CONTAINER), GEM), had);
+    {
+        std::vector<u8> blob(4 << 20);
+        const u32 bn = osk_loot_save(blob.data(), (u32)blob.size());
+        CHECK(bn > 0);
+        std::printf("container store: %u changed containers, %u bytes in the save\n", (unsigned)osk_loot_stored(), (unsigned)bn);
+        CHECK_EQ(osk_loot_load(blob.data(), bn), OSK_OK);
+        CHECK_EQ(osk_inv_count(osk_loot_open(0x70000, HOME_CHEST, OSK_CONT_KIND_CONTAINER), GEM), had);
+        CHECK_EQ(osk_loot_stored(), (u32)OSK_CONT_MAX);
+    }
+    for (u32 i = 0; i < 10000; i++) osk_witems_set_taken(0x100000 + i * 3, 1);
+    CHECK(osk_witems_is_taken(0x100000) && osk_witems_is_taken(0x100000 + 9999 * 3));
+    osk_witems_reset();
 
     /* 5. Weapon enchantment charge tracking, strike drain & OskMadeItem v2 save round-trip */
     osk_made_reset();

@@ -22,6 +22,15 @@ void gfx_bench_offscreen_scenes(int count);
 /* Waits for the GPU and writes the last presented frame as a 32-bit BMP. */
 int gfx_bench_screenshot(const char *path);
 
+/* Every frame of a stretch at 1 / div of its size (2 or 4), taken by the GPU while the game runs at full speed (gfx_seq.c).
+ * init: room for up to `frames` (fewer when memory is short); record: 1 = take every frame from now on until there is no
+ * room; write: the frames taken so far to a file (stalls the game), then empty again. scripts/seq_flicker.py reads it. */
+int gfx_seq_init(u32 frames, u32 div);
+void gfx_seq_record(int on);
+u32 gfx_seq_count(void);
+void gfx_seq_grab(void); /* osk_gfx_end_frame */
+int gfx_seq_write(const char *path);
+
 #ifdef __cplusplus
 }
 #endif

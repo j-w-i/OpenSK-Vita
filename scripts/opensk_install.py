@@ -637,10 +637,10 @@ class CopyJob:
                     todo = [t for t in todo if t[0] is not None]
                     self._say("could not read eboot.bin from the VPK: install the VPK with VitaShell instead")
             sizes = [len(eboot) if t[0] is None else os.path.getsize(t[0]) for t in todo]
-            need = sum(sizes)
-            for (src, dst, _), sz in zip(todo, sizes):
-                if os.path.isfile(dst):
-                    need -= min(sz, os.path.getsize(dst))
+            need = used = 0  # the most room taken at any time: the old file goes only once its new one is complete
+            for (_, dst, _), sz in zip(todo, sizes):
+                need = max(need, used + sz)
+                used += sz - (os.path.getsize(dst) if os.path.isfile(dst) else 0)
             free = shutil.disk_usage(self.vol).free
             if need > free - (64 << 20):
                 raise RuntimeError(f"not enough space on the Vita: needs {human(need)} more, {human(free)} free")
@@ -775,11 +775,11 @@ What you need
   - A PS Vita that runs homebrew (HENkaku / h-encore / Enso) with VitaShell.
   - Skyrim (2011) on this {HOST} (Steam). Special Edition does not work.
   - ffmpeg ({FFMPEG_HOW}) for music and voices.
-  - About 15 GB free on the {HOST} while converting, about 6 GB free on the Vita's memory card.
+  - About 17 GB free on the {HOST} while converting, about 7 GB free on the Vita's memory card.
 
 Steps
   1. Convert the game (menu 4). It reads your Skyrim files and never changes them. Everything the game needs takes
-     about 5-10 minutes; the optional last stage (city visibility, faster walled cities) takes about 1-2 hours more.
+     about 10-15 minutes; the optional last stage (city visibility, faster walled cities) takes about 1-2 hours more.
      You can stop any time (q) and continue later; once that last stage has started you can already copy.
   2. On the Vita open VitaShell, press SELECT and choose "ux0:" to connect it over USB. Plug the cable into the
      {HOST}{" (the Vita shows up as a drive, for example E:)" if WINDOWS else ""}.
@@ -1055,8 +1055,8 @@ class UI:
             lines.append(f"{'OK     ' if ok else 'MISSING'}  {label}: {text}")
         free = shutil.disk_usage(os.path.dirname(self.conf["out"].rstrip("/")) or "/").free
         lines.append("")
-        lines.append(f"Free space for the converted files: {human(free)} (a full conversion needs about 15 GB while it "
-                     "runs, about 6 GB after)")
+        lines.append(f"Free space for the converted files: {human(free)} (a full conversion needs about 17 GB while it "
+                     "runs, about 7 GB after)")
         cands = skyrim_candidates()
         if cands:
             lines.append("")
@@ -1084,7 +1084,7 @@ class UI:
         save_conf(self.conf)
 
     def do_out(self):
-        p = self.ask("Converted files", "Where should the converted files go? About 6 GB (15 GB free needed while "
+        p = self.ask("Converted files", "Where should the converted files go? About 7 GB (17 GB free needed while "
                      "converting). Not inside the Skyrim folder.", self.conf["out"])
         if not p:
             return
@@ -1102,7 +1102,8 @@ class UI:
             v = "on" if self.conf.get("extra_voices", True) else "off"
             p = "on" if self.conf.get("pvs", True) else "off"
             choice = self.choose("Settings", [
-                (f"Extra voices: {v}   (~840 MB on the Vita: lines of people outside the main quests)", "extra_voices"),
+                (f"Extra voices: {v}   (~2.3 GB on the Vita: without them most people outside Riverwood and "
+                 "Whiterun are silent)", "extra_voices"),
                 (f"City visibility: {p}   (precomputed for the walled cities: faster there; about 1-2 hours more; "
                  "runs last and can be stopped)", "pvs"),
                 ("Back", None)], "Changes apply to the next conversion. Turning something off later removes nothing "
@@ -1151,7 +1152,7 @@ class UI:
                                 default=True):
                 return
         elif not self.confirm("Convert", f"Convert Skyrim from\n  {self.conf['data']}\ninto\n  {self.conf['out']}\n\n"
-                              "Everything the game needs takes about 5-10 minutes (Apple silicon) and uses all processor "
+                              "Everything the game needs takes about 10-15 minutes (Apple silicon) and uses all processor "
                               "cores. The optional last stage, city visibility, takes about 1-2 hours more; you can stop it "
                               "any time and copy (Settings turns it off).\n\nStart now?", default=True):
             return

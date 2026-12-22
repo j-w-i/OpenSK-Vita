@@ -1,6 +1,7 @@
 /* Audio runtime: codec-independent maths, streaming ring, and the whole mixer driven synchronously
  * (threaded = 0) plus one threaded smoke run. */
 #include "audio/audio.h"
+#include "audio/audio_internal.h"
 #include "audio/soundscape.h"
 #include "audio/mix.h"
 #include "audio/stream_ring.h"
@@ -10,6 +11,8 @@
 #include "platform/thread.h"
 
 #define NEAR(a, b, e) CHECK(fabs((double)(a) - (double)(b)) <= (e))
+
+static s16 gen_quiet(u32 n, u32 c) { return (s16)((n + c) & 15u); }
 
 static void test_pan_and_attenuation(void)
 {
@@ -1096,12 +1099,38 @@ static void test_reverb_all_presets_soak(const char *pak)
     osk_audio_shutdown();
 }
 
+/* The table of contents is read in pieces and kept short (16 bytes an entry): a pak of a few thousand lines, more than
+ * two pieces and not a whole number of them, gives every line back by its key, and nothing for a key it lacks. */
+static void test_big_table_of_contents(const char *pak)
+{
+    enum { N = 2500 };
+    static FixSound s[N];
+    for (u32 i = 0; i < N; i++)
+        s[i] = fix_sound(1000u + (u64)i * 0x100000001ull, 22050, 1, 64u + i % 7u, 0, 0, gen_quiet);
+    CHECK(fix_write_pak(pak, s, N));
+    OskAudioConfig c = { 0 };
+    c.threaded = 0;
+    CHECK(osk_audio_init(&c) == OSK_OK);
+    CHECK(osk_audio_mount(pak) == OSK_OK);
+    for (u32 i = 0; i < N; i++) {
+        const u64 key = 1000u + (u64)i * 0x100000001ull;
+        NEAR(osk_audio_clip_duration(key), (64u + i % 7u) / 22050.0, 1e-6);
+        CHECK(osk_audio_clip_duration(key + 1) <= 0.f);
+    }
+    osk_audio_shutdown();
+    for (u32 i = 0; i < N; i++) free(s[i].payload);
+    /* the furthest place an entry can have */
+    const OskAudioEntry e = { 1, 0xffffffffu, 1 };
+    CHECK(osk_audio_entry_offset(&e) == 0xffffffffull * OSK_PAK_DATA_ALIGN);
+}
+
 int main(void)
 {
     const char *tmp = getenv("TMPDIR");
     char pak[512];
     snprintf(pak, sizeof pak, "%s/osk_audio_test.osk", tmp ? tmp : ".");
     test_pan_and_attenuation();
+    test_big_table_of_contents(pak);
     test_mix_kernels();
     test_stream_ring();
     write_fixture(pak);

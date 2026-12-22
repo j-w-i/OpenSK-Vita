@@ -1,6 +1,7 @@
 // osk-audio: Skyrim sounds, music and voices -> sounds.osk / music.osk / voices.osk (IMA ADPCM).
-// --slice-voices (H3): voices_generic.osk = every voice line the slice's actors can speak (voice_select.h), minus the
-// files already in voices.osk, same codec/rate as voices.osk.
+// --slice-voices (H3): voices_generic.osk = every voice line somebody in the game can speak (voice_select.h;
+// --slice-location: only the people around a place), minus the files already in voices.osk, same codec/rate as voices.osk.
+// --quest-pak voices_quests.osk: the quests' lines go to a pak of their own, so that neither passes 2 GB.
 #include "plugin_list.h"
 #include "audio_encode.h"
 #include "bsa.h"
@@ -45,7 +46,7 @@ struct Options {
     // --slice-voices
     bool slice = false, dry_run = false, slice_lip = false;
     double budget_mb = 0; // --budget-mb: cap on the slice pak's sound payload bytes (0 = none)
-    std::string records, actor_records, slice_pak = "voices_generic.osk";
+    std::string records, actor_records, slice_pak = "voices_generic.osk", quest_pak;
     std::vector<std::string> exclude_paks, slice_locations;
 };
 
@@ -238,10 +239,11 @@ int usage() {
                  "  --sfx-rate N (32000) --music-rate N (22050) --voice-rate N (22050)   maximum rates\n"
                  "  --beam N (4)  --jobs N  --ffmpeg <path>\n"
                  "  --lang <language>              also that language's archives (Skyrim - Voices_German.bsa ...), if any\n"
-                 "slice voices (H3): osk-audio --data <Data> --out <dir> --slice-voices --records <records.osk>\n"
+                 "everybody's voices: osk-audio --data <Data> --out <dir> --slice-voices --records <records.osk>\n"
                  "  [--actor-records <actor_records.osk>] [--exclude-pak <voices.osk>]... [--slice-location <LCTN edid>]...\n"
-                 "  [--slice-pak voices_generic.osk] [--budget-mb N] [--lip] [--dry-run]   writes <dir>/<slice-pak> (temp + rename)\n"
-                 "  priority when over budget: lines of start-game quests, then story-manager quests, then the rest\n");
+                 "  (the whole game's people; with locations, only those of that slice)\n"
+                 "  [--slice-pak voices_generic.osk] [--quest-pak voices_quests.osk] [--budget-mb N] [--lip] [--dry-run]   writes <dir>/<slice-pak> (temp + rename)\n"
+                 "  priority when over budget: the main quest, then other quests, then general talk; --quest-pak: the first two apart\n");
     return 2;
 }
 
@@ -252,15 +254,16 @@ int run_slice(const Options &o) {
     VoiceSelectConfig vc;
     vc.records = o.records;
     vc.actor_records = o.actor_records;
-    if (!o.slice_locations.empty()) vc.locations = o.slice_locations;
-    VoiceSelectResult sel;
-    if (!select_slice_voices(vc, sel, &err)) {
-        std::fprintf(stderr, "slice voices: %s\n", err.c_str());
-        return 1;
-    }
+    vc.locations = o.slice_locations; // none = the whole game
     oska::BsaSet bsa;
     if (!bsa.open_data_dir(o.data, {"Voices"}, &err, {"VoicesExtra"}, o.lang)) {
         std::fprintf(stderr, "BSA: %s\n", err.c_str());
+        return 1;
+    }
+    vc.exists = [&](const std::string &p) { return bsa.find(p) != nullptr; };
+    VoiceSelectResult sel;
+    if (!select_slice_voices(vc, sel, &err)) {
+        std::fprintf(stderr, "voices: %s\n", err.c_str());
         return 1;
     }
     std::vector<std::unique_ptr<oska::PakReader>> excl;
@@ -292,16 +295,24 @@ int run_slice(const Options &o) {
         e.first++;
         e.second += sz;
     }
-    // priority order (the budget drops the tail): start-game quests (S), story-manager quests (E), others (O, N)
+    // priority order (the budget drops the tail): the main quest, then the guilds' and all other quests, then what people
+    // say to anybody (greetings, guards, favours, creatures)
+    size_t quest_lines = 0;
     {
         auto prio = [](const std::string &tag) {
-            char c = tag.empty() ? 'N' : tag.back();
-            return c == 'S' ? 0 : c == 'E' ? 1 : c == 'O' ? 2 : 3;
+            static const char *talk[] = {"dialogue", "creature", "wi", "bard", "voicepowers", "favor", "freeform", "relationship",
+                                         "generic", "rent", "hireling", "services", "crime", "-", "?"};
+            const std::string q = lower(tag);
+            if (starts_with(q, "mq")) return 0;
+            for (const char *x : talk)
+                if (starts_with(q, x)) return 2;
+            return 1;
         };
         std::vector<size_t> idx(paths.size());
         for (size_t i = 0; i < idx.size(); i++) idx[i] = i;
         std::stable_sort(idx.begin(), idx.end(), [&](size_t a, size_t b) { return prio(tags[a]) < prio(tags[b]); });
         std::vector<std::string> p2, t2;
+        for (size_t i : idx) quest_lines += prio(tags[i]) < 2;
         for (size_t i : idx) { p2.push_back(paths[i]); t2.push_back(tags[i]); }
         paths.swap(p2);
         tags.swap(t2);
@@ -337,25 +348,42 @@ int run_slice(const Options &o) {
         std::fclose(log);
         return 0;
     }
-    Stats st;
-    std::unordered_map<std::string, FileInfo> none;
-    const std::string tmp = o.slice_pak + ".tmp";
-    bool ok = convert_pack(o, bsa, paths, Kind::Voice, none, tmp, nullptr, st, log, (u64)(o.budget_mb * 1e6), o.slice_lip);
-    report(stdout, o.slice_pak.c_str(), st);
-    report(log, o.slice_pak.c_str(), st);
+    struct Part { std::string pak; std::vector<std::string> paths; };
+    std::vector<Part> parts;
+    if (o.quest_pak.empty()) quest_lines = 0;
+    else parts.push_back({o.quest_pak, {paths.begin(), paths.begin() + (std::ptrdiff_t)quest_lines}});
+    parts.push_back({o.slice_pak, {paths.begin() + (std::ptrdiff_t)quest_lines, paths.end()}});
+    const std::unordered_map<std::string, FileInfo> none;
+    u64 budget = (u64)(o.budget_mb * 1e6), used = 0;
+    bool ok = true;
+    for (const Part &p : parts) {
+        Stats st;
+        // 0 means no budget: when the first pak has used all of it, one byte is left for the second
+        const u64 left = budget ? std::max<u64>(1, budget - std::min(budget, used)) : 0;
+        ok = ok && convert_pack(o, bsa, p.paths, Kind::Voice, none, p.pak + ".tmp", nullptr, st, log, left, o.slice_lip);
+        used += st.output;
+        report(stdout, p.pak.c_str(), st);
+        report(log, p.pak.c_str(), st);
+        if (ok && too_many_failed(p.pak.c_str(), st)) ok = false;
+    }
     std::fclose(log);
-    if (ok && too_many_failed(o.slice_pak.c_str(), st)) {
-        std::remove((o.out + "/" + tmp).c_str());
-        return 1;
+    for (const Part &p : parts) { // all of them or none
+        const std::string file = o.out + "/" + p.pak;
+        if (!ok) {
+            std::remove((file + ".tmp").c_str());
+            continue;
+        }
+        if (std::rename((file + ".tmp").c_str(), file.c_str()) != 0) {
+            std::fprintf(stderr, "cannot publish %s\n", p.pak.c_str());
+            ok = false;
+            continue;
+        }
+        struct stat sb;
+        if (!stat(file.c_str(), &sb))
+            std::printf("%s: %.1f MB on disk, %.1f s wall\n", p.pak.c_str(), sb.st_size / 1e6,
+                        std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     }
-    if (!ok || std::rename((o.out + "/" + tmp).c_str(), (o.out + "/" + o.slice_pak).c_str()) != 0) {
-        std::fprintf(stderr, "cannot publish %s\n", o.slice_pak.c_str());
-        return 1;
-    }
-    struct stat sb;
-    if (!stat((o.out + "/" + o.slice_pak).c_str(), &sb))
-        std::printf("%s: %.1f MB on disk, %.1f s wall\n", o.slice_pak.c_str(), sb.st_size / 1e6,
-                    std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    if (!ok) return 1;
     return 0;
 }
 
@@ -398,6 +426,7 @@ int main(int argc, char **argv) {
         else if (a == "--exclude-pak") o.exclude_paks.push_back(value());
         else if (a == "--slice-location") o.slice_locations.push_back(value());
         else if (a == "--slice-pak") o.slice_pak = value();
+        else if (a == "--quest-pak") o.quest_pak = value();
         else if (a == "--budget-mb") o.budget_mb = std::atof(value().c_str());
         else if (a == "--lip") o.slice_lip = true;
         else return usage();

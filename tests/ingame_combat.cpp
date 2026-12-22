@@ -6,9 +6,12 @@
 //   - somebody who has lost the player searches, then lets the player be
 //   - the magic menu shows only the categories the player has something in
 extern "C" {
+#include "actor/nav.h"
+#include "game/collision.h"
 #include "game/player_body.h"
 }
 #include "ingame_harness.h"
+#include <cstdlib>
 
 static const u32 BANDIT = 0x0001BCD8u; // EncBandit01Melee1HNordM
 
@@ -37,13 +40,164 @@ static f32 comes_back(int av, f32 seconds) {
     ig_console(line);
     std::snprintf(line, sizeof line, "player.damageav %s %d", name[av], (int)(max * 0.7f));
     ig_console(line);
-    play(30 * 6); // (the pause a loss starts is over)
+    const f32 from = me()->av[av];
+    ig_until(30 * 20, [&] { return me()->av[av] > from + 0.001f; }); // (the pause a loss starts is over, and whatever else held it)
     const f32 a = me()->av[av];
     play((int)(seconds * 30.f));
     return me()->av[av] - a;
 }
 static bool bar_of(u32 ref) { return me()->enemy_bar == ref; }
 
+static void put_away(u32 ref) {
+    char line[32];
+    std::snprintf(line, sizeof line, "prid %08X", (unsigned)ref);
+    ig_console(line), ig_console("disable");
+}
+// It is to look for the player and fight the player, not who walks past (and is struck by them: that keeps its bar up)
+static void alone_with(u32 ref) {
+    for (const OskActorState &a : ig_actors())
+        if (a.ref_id != ref && !a.dead) put_away(a.ref_id);
+}
+// Not in a niche or a coffin (where draugr wait)
+static bool in_the_open(const f32 p[3]) {
+    const f32 o[3] = {p[0], p[1], p[2] + 70.f};
+    OskRayHit hit;
+    for (int k = 0; k < 8; k++) {
+        const f32 d[3] = {std::sin(k * 0.785f), std::cos(k * 0.785f), 0.f};
+        if (osk_collision_raycast(osk_app_collision(), o, d, 60.f, &hit)) return false;
+    }
+    return true;
+}
+// Whoever hunts the player gets there: in three dungeons, from where one of their people stands to where another does.
+// Pairs the navmesh joins; reached: near enough to strike, on the same floor.
+static void chases() {
+    static const struct { u32 cell; const char *name; } D[] = {{0x371DEu, "Bleak Falls Temple"}, {0x371DDu, "Bleak Falls Sanctum"}, {0x152C3u, "Alftand"}};
+    int tried = 0, got = 0, walls = 0, off = 0;
+    ig_console("tim");
+    for (const auto &d : D) {
+        u32 from = 0;
+        IgV3 at{0.f, 0.f, 0.f};
+        if (!ig_travel(0, d.cell, at, 0.f)) { ig_note("%s: not entered", d.name); continue; }
+        ig_idle(30);
+        std::vector<IgV3> spot;
+        for (const OskActorState &a : ig_actors()) 
+            for (int k = 0; !a.dead && k < 17; k++) { // there, or a few steps out of its niche
+                const f32 out = k ? 90.f + 60.f * (f32)((k - 1) / 8) : 0.f;
+                f32 p[3] = {a.pos[0] + out * std::sin(k * 0.785f), a.pos[1] + out * std::cos(k * 0.785f), a.pos[2] + 8.f};
+                if (!osk_nav_locate(p, &p[2]) || std::fabs(p[2] - a.pos[2]) > 80.f || !in_the_open(p)) continue;
+                spot.push_back({p[0], p[1], p[2]});
+                break;
+            }
+        ig_console("tcai"); // (the others stay out of it until the hunter is there)
+        for (const OskActorState &a : ig_actors()) osk_actors_command(a.ref_id, OSK_ACTOR_CMD_DIE);
+        ig_console("tcai");
+        int here = 0;
+        for (size_t i = 0; i < spot.size() && here < 6; i++)
+            for (size_t k = 0; k < spot.size() && here < 6; k++) {
+                const f32 dd = ig_dist(spot[i], spot[k]), dx = spot[k].x - spot[i].x, dy = spot[k].y - spot[i].y;
+                if (i == k || dd < 500.f || dd > 1500.f) continue;
+                f32 pts[64][3];
+                const f32 a[3] = {spot[i].x, spot[i].y, spot[i].z}, b[3] = {spot[k].x, spot[k].y, spot[k].z};
+                const u32 n = osk_nav_find_path(a, b, pts, 64);
+                if (n < 3) continue; // (straight there: no test)
+                (void)dx, (void)dy;
+                ig_stand({b[0], b[1], b[2] + 4.f}, 0.f);
+                const u32 h = spawn(BANDIT, {a[0], a[1], a[2] + 4.f}, 0.f);
+                OskCombatant *c = osk_combatant_get(h);
+                if (!c) continue;
+                ig_console("player.restoreav health 9999");
+                c->flags |= OSK_CBT_F_HOSTILE | OSK_CBT_F_IN_COMBAT;
+                f32 near = 1e9f, up = 0.f;
+                int f = 0;
+                bool there = false;
+                IgV3 was{a[0], a[1], a[2] + 4.f};
+                int astray = 0, w0 = walls, o0 = off;
+                for (; f < 30 * 25 && !there; f++) {
+                    c->last_hit_t = 0.f; // (it knows where the player is)
+                    ig_idle(1);
+                    OskActorState s;
+                    if (!osk_actors_get_loaded(h, &s)) continue;
+                    const IgV3 p = ig_player();
+                    // its own way: no wall between one frame and the next, and floor (the navmesh) under it but for a jump off a ledge
+                    const IgV3 at{s.pos[0], s.pos[1], s.pos[2]};
+                    const f32 o[3] = {was.x, was.y, was.z + 70.f}, l = ig_dist(at, was), way[3] = {(at.x - was.x) / l, (at.y - was.y) / l, (at.z - was.z) / l};
+                    OskRayHit hit;
+                    if (l > 0.5f && osk_collision_raycast(osk_app_collision(), o, way, l, &hit)) {
+                        walls++;
+                        ig_note("through a wall at %.0f %.0f %.0f (normal %.1f %.1f %.1f)", (double)at.x, (double)at.y, (double)at.z, (double)hit.normal[0],
+                                (double)hit.normal[1], (double)hit.normal[2]);
+                    }
+                    was = at;
+                    f32 z;
+                    const f32 w[3] = {at.x, at.y, at.z + 8.f};
+                    astray = osk_nav_locate(w, &z) && std::fabs(z - at.z) < 80.f ? 0 : astray + 1;
+                    if (astray == 45) off++, ig_note("off the navmesh at %.0f %.0f %.0f", (double)at.x, (double)at.y, (double)at.z);
+                    const f32 r = std::hypot(s.pos[0] - p.x, s.pos[1] - p.y);
+                    if (r < near) near = r, up = s.pos[2] - p.z;
+                    there = r < 190.f && std::fabs(s.pos[2] - p.z) < 120.f;
+                }
+                if (ig_player().z < b[2] - 300.f) { ig_note("%s: no floor where the player was put (%.0f %.0f %.0f)", d.name, (double)b[0], (double)b[1], (double)b[2]); osk_actors_command(h, OSK_ACTOR_CMD_DIE), walls = w0, off = o0; continue; }
+                tried++, here++, got += there;
+                ig_note("chase %s: %4.0f away, %u corners, %.0f up: %s after %.1f s (nearest %.0f, %.0f up)", d.name, (double)dd, n, (double)(a[2] - b[2]),
+                        there ? "there" : "NOT there", (double)f / 30., (double)near, (double)up);
+                osk_actors_command(h, OSK_ACTOR_CMD_DIE);
+                c->flags |= OSK_CBT_F_DEAD, c->av.cur[0] = 0.f;
+                from++;
+            }
+    }
+    ig_console("tim");
+    IG_CHECK(tried >= 8 && got * 10 >= tried * 9, "hunters reach the player: %d of %d", got, tried);
+    // (two: something thin on the navmesh's own way in Alftand is brushed now and then; without the chase's own looks it was 8)
+    IG_CHECK(walls <= 2 && off == 0, "none goes through a wall (%d) or stays off the floor (%d)", walls, off);
+}
+
+// Beasts longer than they are wide: they come near enough to bite, do not stand in the player and do not push them along.
+static void beasts() {
+    static const struct { u32 base; const char *name; } B[] = {{0x23ABEu, "wolf"}, {0x23ABEu, "second wolf"}, {0x23ABEu, "third wolf"}, {0x23ABEu, "fourth wolf"}, {0x23A8Au, "bear"}, {0x23AB4u, "mammoth"}, {0x23AB2u, "horse"}, {0x23AB5u, "sabre cat"}};
+    const IgV3 field{23260.f, -44476.f, -8.f};
+    ig_travel(IG_TAMRIEL, 0, field, 2.3f);
+    ig_console("player.setav health 100000");
+    ig_console("tim");
+    for (const auto &b : B) {
+        ig_stand(field, 2.3f);
+        ig_idle(30);
+        const IgV3 p0 = ig_player();
+        f32 hd = 0.f;
+        for (int k = 0; k < 16; k++) { // (a side with nothing in the way at the height of its knees)
+            hd = (f32)k * 0.3927f;
+            if (ig_ray_clear({p0.x, p0.y, p0.z + 35.f}, {p0.x + 600.f * std::sin(hd), p0.y + 600.f * std::cos(hd), p0.z + 35.f})) break;
+        }
+        const u32 h = spawn(b.base, {p0.x + 420.f * std::sin(hd), p0.y + 420.f * std::cos(hd), p0.z + 20.f}, hd + 3.14159f);
+        OskCombatant *c = osk_combatant_get(h);
+        IG_CHECK(c != nullptr, "a %s %08X", b.name, (unsigned)h);
+        if (!c) continue;
+        c->flags |= OSK_CBT_F_HOSTILE | OSK_CBT_F_IN_COMBAT;
+        ig_console("player.restoreav health 9999");
+        f32 gap = 1e9f, far = 0.f, half = 0.f, reach = 1e9f;
+        for (int f = 0; f < 30 * 14; f++) {
+            c->last_hit_t = 0.f;
+            if (f % 30 == 0) alone_with(h);
+            ig_idle(1);
+            OskActorState s;
+            if (!osk_actors_get_loaded(h, &s)) continue;
+            const IgV3 p = ig_player();
+            const f32 dx = p.x - s.pos[0], dy = p.y - s.pos[1], along = dx * std::sin(s.heading) + dy * std::cos(s.heading);
+            const f32 on = std::fmax(-s.body_half_len, std::fmin(s.body_half_len, along));
+            const f32 g = std::hypot(dx - on * std::sin(s.heading), dy - on * std::cos(s.heading)) - s.body_radius;
+            half = s.body_half_len;
+            if (g < gap) gap = g;
+            reach = std::fmin(reach, std::hypot(dx, dy));
+            far = std::fmax(far, std::hypot(p.x - p0.x, p.y - p0.y));
+        }
+        IG_CHECK(reach < 250.f + half, "the %s comes to the player: %.0f", b.name, (double)reach);
+        IG_CHECK(gap > 20.f, "the %s does not stand in the player: %.0f from its flesh to their middle", b.name, (double)gap);
+        IG_CHECK(far < 40.f, "the %s does not push the player along: %.0f", b.name, (double)far);
+        osk_actors_command(h, OSK_ACTOR_CMD_DIE);
+        c->flags |= OSK_CBT_F_DEAD, c->av.cur[0] = 0.f;
+        ig_idle(60);
+    }
+    ig_console("tim");
+}
 static void categories(const char *when, const std::set<std::string> &want) {
     osk_ui_open(OSK_UI_MAGIC);
     IG_CHECK(ig_menu_up(OSK_UI_MAGIC), "%s: the magic menu opens", when);
@@ -60,8 +214,14 @@ static void categories(const char *when, const std::set<std::string> &want) {
 }
 
 void ig_combat(const std::string &data) {
+    if (std::getenv("IG_CHASE") || std::getenv("IG_BEASTS")) { // (that part alone)
+        if (ig_boot(data, IG_TAMRIEL, {23260.f, -44476.f, -8.f}, 2.3f, 12.f)) std::getenv("IG_CHASE") ? chases() : beasts();
+        ig_shutdown();
+        return;
+    }
     if (!ig_boot(data, IG_TAMRIEL, {23260.f, -44476.f, -8.f}, 2.3f, 12.f)) { IG_CHECK(false, "the game starts by Riverwood"); return; }
     ig_read_boxes(true);
+    ig_until(6000, ig_arrived); // (nothing comes back behind the loading screen)
     ig_idle(90);
     const IgV3 at = ig_player();
     OskCombatGmst g;
@@ -111,9 +271,11 @@ void ig_combat(const std::string &data) {
     for (int t = 0; t < OSK_DIFF_COUNT; t++) {
         osk_combat_set_difficulty(t, &g);
         for (int k = 0; k < 4; k++) {
+            alone_with(b);
             c->av.cur[0] = 5000.f;
-            const IgFight f = ig_fight(b, IG_SWORD, 90.f, 3, true);
-            blow[t] = std::fmax(blow[t], f.before - f.after); // (the most: not blocked)
+            const u32 hits = me()->npc_hits;
+            ig_fight(b, IG_SWORD, 90.f, 3, true);
+            if (me()->npc_hits > hits) blow[t] = std::fmax(blow[t], me()->last_blow); // (the most: not blocked)
         }
     }
     for (int t = 0; t < OSK_DIFF_COUNT; t++)
@@ -137,8 +299,10 @@ void ig_combat(const std::string &data) {
     ig_lower();
     ig_stand({at.x - 3500.f * std::sin(hd), at.y - 3500.f * std::cos(hd), at.z}, hd);
     ig_console("tdetect"); // (nobody sees or hears the player from now on)
+    c->lost_t = 0.f; // (it may have lost sight of the player while the sword was put away)
     int searching = -1, over = -1;
     for (int f = 0; f < 30 * 50 && over < 0; f++) {
+        if (f % 60 == 0) alone_with(b);
         ig_idle(1);
         if (searching < 0 && c->searches) searching = f;
         if (!fighting(b)) over = f;
@@ -151,9 +315,21 @@ void ig_combat(const std::string &data) {
     ig_console("tdetect");
 
     // 6. a new fight, left behind: no bar, no fight
-    OskActorState bs{};
-    osk_actors_get_loaded(b, &bs);
-    ig_stand({bs.pos[0] + 250.f * std::sin(bs.heading), bs.pos[1] + 250.f * std::cos(bs.heading), bs.pos[2] + 10.f}, bs.heading + 3.14159f);
+    alone_with(b);
+    bool seen = false;
+    for (int k = 0; k < 16 && !seen; k++) { // (it walks about: from where it is now, a side without a wall or a rise between them)
+        OskActorState bs{};
+        osk_actors_get_loaded(b, &bs);
+        const f32 to = bs.heading + (f32)k * 0.3927f;
+        ig_stand({bs.pos[0] + 250.f * std::sin(to), bs.pos[1] + 250.f * std::cos(to), bs.pos[2] + 10.f}, to + 3.14159f);
+        osk_actors_get_loaded(b, &bs);
+        const IgV3 me_at = ig_player();
+        const f32 o[3] = {bs.pos[0], bs.pos[1], bs.pos[2] + 100.f}, w[3] = {me_at.x - o[0], me_at.y - o[1], me_at.z + 90.f - o[2]};
+        const f32 l = std::sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]), u[3] = {w[0] / l, w[1] / l, w[2] / l};
+        OskRayHit hit;
+        seen = !osk_collision_raycast(osk_app_collision(), o, u, l, &hit);
+    }
+    IG_CHECK(seen, "a place in its sight");
     IG_CHECK(ig_until(30 * 20, [&] { return fighting(b); }), "it sees the player again");
     ig_fight(b, IG_SWORD, 90.f, 4, true);
     IG_CHECK(ig_until(60, [&] { return bar_of(b); }), "the bar is there again");
@@ -175,6 +351,7 @@ void ig_combat(const std::string &data) {
         ig_idle(2);
         IG_CHECK(!bar_of(d), "and his bar is gone at once");
     }
+    if (!std::getenv("IG_NO_CHASE")) beasts(), chases();
     ig_budget("the fights");
     ig_shutdown();
 }

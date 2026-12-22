@@ -54,7 +54,7 @@ Voice selection: INFO → DIAL → quest editor id, default prefixes `DialogueRi
 `DialogueWhiterun`, `MQ101`, `MQ102`, `MQ103`, `FreeformRiverwood` (`--voice-quest`,
 `--voice-prefix`, `--all-voices` change it). The shout words (`VoicePowers` lines) of the dragon and draugr voice
 types (`crdragonvoice`, `cruniquealduin`, `cruniqueodahviing`, `cruniquepaarthurnax`, `crdraugrvoice`: 278 files,
-+5.4 MB) are always taken; the engine speaks them with `osk_dialogue_shout_begin/_release` (issue #4). Generic NPC dialogue is **not** included by default in voices.osk; the slice's generic lines are in voices_generic.osk (section 8).
++5.4 MB) are always taken; the engine speaks them with `osk_dialogue_shout_begin/_release` (issue #4). Generic NPC dialogue is **not** included by default in voices.osk; every other line is in voices_quests.osk and voices_generic.osk (section 8).
 
 ```
 osk-audio --data "<Skyrim>/Data" --out ~/OpenSK-Vita-data
@@ -127,11 +127,33 @@ End-to-end check (HOST, `audio_render` against ffmpeg's decode of the original):
 * The SNDR priority byte is passed through as "higher survives"; that direction is unverified.
 * SNDR conditions (CTDA) and alternates (SNAM) are ignored; category volumes from SNCT are not
   applied.
-* The pack TOC is held resident (32 B/entry). All 61k voices with lip data would need about 4 MB;
-  that needs a paged TOC or per-quest voice packs.
+* The pack TOC is held resident, 16 B/entry (`OskAudioEntry`: key, offset / 64, size), read from the 32 B/entry of the
+  file in pieces of 512. The whole game (all packs, about 69,500 entries) takes 1.11 MB of the 6 MB audio heap.
 * `engine/audio` has its own small pak mount; move to `engine/asset` once that exists.
 
-## 8. Slice voice coverage and clip timing (Agent H3)
+## 8. Voice coverage and clip timing (Agent H3)
+
+**The whole game (2026-12-22).** `osk-audio --slice-voices` takes every line somebody in the game can say; the slice below
+is what `--slice-location` still gives. Until then the selection started from Riverwood and Whiterun, and 31,330 of the
+60,392 files it could reach were missing: 47 % of the main quest's, 95 % of the College's, 93 % of the Thieves Guild's, 94 %
+of the Dark Brotherhood's, about 90 % of what people say in the other holds. Those people moved on without a sound.
+
+* actors: every ACHR; every NPC_, placed or not (scripts, aliases and lists bring them); and a nameless speaker for each voice
+  type no person has (Azura, the Augur of Dunlain, the Night Mother speak out of talking activators).
+* conditions: as below, but a condition on a place never rules a line out, and GetIsID / GetIsReference on something that is no
+  person or not placed "may pass". A file must be in the archives before its conditions are looked at.
+* 60,576 of 61,649 files (Skyrim - Voices.bsa, VoicesExtra.bsa) are taken. Of the 1,073 others 564 belong to no INFO
+  any more and 509 were recorded in a voice whose people the line's conditions exclude.
+* two packs (`--quest-pak`): voices_quests.osk (main quest, then every other quest) and voices_generic.osk (greetings, guards,
+  favours, creatures). One pack would be 2.3 GB; the USB link (tools/usblink) sends files of less than 2 GB.
+* no budget by default. `--budget-mb` drops general talk first, the main quest last.
+* measured (HOST, Apple M4 Pro): 56,750 files, 0 failed, 58.8 h of audio, 1,357.5 MB source. voices_quests.osk 23,956 files,
+  1,267.1 MB (SNR 26.0 dB); voices_generic.osk 32,794 files, 1,120.8 MB (25.7 dB). 1,332 s wall on a machine loaded with other
+  builds; not measured on an idle one (the slice's 25,418 files took 124 s there).
+* check: in-game scenario 11 (tests/ingame_voices.cpp) speaks to eight people from the quest lines and holds.
+
+The rest of this section is the slice of 2026-12-08.
+
 
 **Hypothesis.** Q2 found generic NPC lines missing because voices.osk only holds a few quests' folders. Choosing files
 from the dialogue tables (who is placed in the slice, their voice types, what each INFO's conditions allow) instead of

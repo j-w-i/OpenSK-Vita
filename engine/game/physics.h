@@ -20,6 +20,7 @@
 int osk_phys_set_table(const void *payload, u32 size);
 const OskPhysBody *osk_phys_def(u64 mesh_key);
 u32 osk_phys_def_count(void);
+f32 osk_phys_def_low(const OskPhysBody *def, const f32 m[12]); /* its lowest point under that matrix, from the origin (0 without one) */
 /* Native Skyrim LE immovable overrides carried in physics.osk v3 (0 when absent / v2):
  * - fixed_base: STAT/SCOL base formIDs whose NIF has a dynamic body (TESV.exe 0x004e522c forces MOTION_FIXED).
  * - fixed_ref:  REFR formIDs with defaultDisableHavokOnLoad script (keyframed on load).

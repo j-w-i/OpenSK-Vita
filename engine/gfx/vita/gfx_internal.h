@@ -715,7 +715,7 @@ enum {
 #ifdef OSK_MANY_LIGHTS
 #define GFX_LSET_BLOCKS 250u
 #else
-#define GFX_LSET_BLOCKS 120u /* = OSK_LSET_MAX: a hall with 13 lamps in view uses 46-120 sets (HOST) */
+#define GFX_LSET_BLOCKS 200u /* = OSK_LSET_MAX: Dragonsreach uses up to ~130 (HOST) */
 #endif
 
 /* T-M2 static instancing (gfx_submit.c): default max triangles per instance; instance blocks leave at least

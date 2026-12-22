@@ -249,6 +249,11 @@ static int layer_mass_char_pushable(u8 layer, f32 mass) {
     return 1;
 }
 int osk_phys_char_can_push(const OskPhysBody *def) { return def ? layer_mass_char_pushable(def->layer, def->mass) : 0; }
+f32 osk_phys_def_low(const OskPhysBody *def, const f32 m[12]) {
+    f32 low = 1e9f;
+    for (u32 i = 0; def && i < def->vert_count; i++) low = fminf(low, dot3(m + 8, P.verts + (def->vert_first + i) * 3u));
+    return low < 1e9f ? low : 0.f;
+}
 u32 osk_phys_def_count(void) { return P.h ? P.h->body_count : 0u; }
 const OskPhysBody *osk_phys_def(u64 key) {
     if (!P.h) return NULL;

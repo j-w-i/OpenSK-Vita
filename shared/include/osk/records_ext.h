@@ -179,6 +179,16 @@ typedef struct OskRecDebr {
     OskRecList models;     /* entry = OskRecDebrModel (5 u32), as stored */
 } OskRecDebr;              /* 8 B */
 
+/* ---------------- PLCM: what scripts place (magicfx.osk) ----------------
+ * The model of every ACTI / STAT / MSTT / FURN / FLOR / TREE / LIGH / CONT that a script's property names, directly or in
+ * a form list, or a quest alias creates (PlaceAtMe makes references of them that no cell holds), and of the placed ones
+ * those name (MoveTo takes them to where their cell is not loaded). Items have theirs in their own tables. */
+typedef struct OskRecPlcm {
+    u32 type;              /* the base's record type (fourcc) */
+    u32 model_key_lo;      /* osk_path_key(model) low / high words */
+    u32 model_key_hi;
+} OskRecPlcm;              /* 12 B */
+
 /* ---------------- PRKE: perk entry points ----------------
  * PRKE (type, rank, priority), DATA (by type), PRKC tab + CTDA conditions, EPFT / EPF2 / EPF3 / EPFD, PRKF (end). */
 enum { OSK_PERK_ENTRY_QUEST = 0, OSK_PERK_ENTRY_ABILITY = 1, OSK_PERK_ENTRY_POINT = 2 };
@@ -239,6 +249,7 @@ static_assert(sizeof(OskRecRevb) == 16, "OskRecRevb");
 static_assert(sizeof(OskRecEqup) == 16, "OskRecEqup");
 static_assert(sizeof(OskRecDebrModel) == 20, "OskRecDebrModel");
 static_assert(sizeof(OskRecDebr) == 8, "OskRecDebr");
+static_assert(sizeof(OskRecPlcm) == 12, "OskRecPlcm");
 static_assert(sizeof(OskRecPerkEntry) == 32, "OskRecPerkEntry");
 static_assert(sizeof(OskRecPerkCond) == 36, "OskRecPerkCond");
 static_assert(sizeof(OskRecPerkEntries) == 32, "OskRecPerkEntries");
@@ -254,6 +265,7 @@ OSK_STATIC_ASSERT(sizeof(OskRecAspc) == 12, "OskRecAspc");
 OSK_STATIC_ASSERT(sizeof(OskRecRevb) == 16, "OskRecRevb");
 OSK_STATIC_ASSERT(sizeof(OskRecEqup) == 16, "OskRecEqup");
 OSK_STATIC_ASSERT(sizeof(OskRecDebrModel) == 20, "OskRecDebrModel");
+OSK_STATIC_ASSERT(sizeof(OskRecPlcm) == 12, "OskRecPlcm");
 OSK_STATIC_ASSERT(sizeof(OskRecPerkEntry) == 32, "OskRecPerkEntry");
 OSK_STATIC_ASSERT(sizeof(OskRecPerkCond) == 36, "OskRecPerkCond");
 OSK_STATIC_ASSERT(sizeof(OskRecPerkEntries) == 32, "OskRecPerkEntries");

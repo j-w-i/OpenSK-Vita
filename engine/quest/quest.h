@@ -971,7 +971,8 @@ u64 osk_quest_furniture_floor_clip(const OskQuestSys *qs, u32 furn_ref); /* 0 = 
 f32 osk_quest_actor_idle_elapsed(const OskQuestSys *qs, u32 ref);
 /* T-INTROVIS: non-actor references a script moved (tethered carts, MoveTo props): up to `max` form ids; the caller
  * reads their transform with osk_quest_ref_moved. Walks the reference table (~4096 slots): call it every few frames. */
-u32 osk_quest_moved_props(const OskQuestSys *qs, u32 *forms, u32 max);
+u32 osk_quest_moved_props(const OskQuestSys *qs, u32 *forms, u32 max); /* (in this space, and placed in a cell that is loaded) */
+int osk_quest_ref_elsewhere(const OskQuestSys *qs, u32 ref); /* a script moved the thing out of the interior / worldspace it was placed in */
 /* Actors a script moved that now stand in this space (world, or interior cell): the cell shows them. Walks the table. */
 u32 osk_quest_moved_actors_in(const OskQuestSys *qs, u32 world, u32 cell, const f32 at[3], f32 range, u32 *forms, u32 max);
 int osk_quest_race_menu_open(const OskQuestSys *qs);
@@ -1182,6 +1183,11 @@ int osk_quest_scene_walker_coming(const OskQuestSys *qs, const u32 *quests, u32 
 u32 osk_quest_alias_book_near(OskQuestSys *qs, const f32 pos[3], f32 range, const u32 *skip, u32 nskip, f32 out_pos[3]);
 u32 osk_quest_ref_kind(const OskQuestSys *qs, u32 ref);     /* record type of its base (OSK_FOURCC('A','C','T','I'), ...), 0 unknown */
 u32 osk_quest_dynamic_actors_near(const OskQuestSys *qs, const f32 pos[3], u32 world, u32 cell, f32 range, u32 *out, u32 cap);
+/* What else scripts and quests have put into the world: made there (PlaceAtMe, aliases that create their thing) or moved there
+ * from a cell that is not loaded now. In this space, near, not disabled, deleted or in somebody's bag. */
+typedef struct OskQuestThing { u32 ref, base; f32 pos[3], rot[3], scale; } OskQuestThing;
+u32 osk_quest_dynamic_things(const OskQuestSys *qs, const f32 pos[3], u32 world, u32 cell, f32 range, u32 *at, OskQuestThing *out, u32 cap); /* at: a sixteenth of the table a call, from there on (NULL: all of it) */
+int osk_quest_dynamic_thing(const OskQuestSys *qs, u32 ref, u32 world, u32 cell, OskQuestThing *out); /* one of them now, 0 = no longer */
 void osk_quest_spell_cast(OskQuestSys *qs, u32 caster, u32 spell);
 void osk_quest_object_equipped(OskQuestSys *qs, u32 actor, u32 base, u32 ref, int is_shout);
 /* T-QUEST6: `actor` equips / reads an item it carries (a book from the inventory, the Elder Scroll at the Time-Wound):

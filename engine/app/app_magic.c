@@ -1546,6 +1546,9 @@ static u32 spell_list(OskUiSpell *out, u32 cap) {
     for (u32 i = 0; i < M.ability_n; i++) ADD(.form = M.abilities[i], .kind = OSK_UI_ACTIVE);
     for (u32 i = 0; i < OSK_MAGIC_MAX_ACTIVE; i++)
         if (M.m.active[i].remaining > 0.f && !M.m.active[i].target) ADD(.form = M.m.active[i].spell, .kind = OSK_UI_ACTIVE, .left = M.m.active[i].remaining);
+    u32 spell;
+    f32 left;
+    for (u32 i = 0; osk_app_player_summon(i, &spell, &left); i++) ADD(.form = spell, .kind = OSK_UI_ACTIVE, .left = left);
 #undef ADD
     return n;
 }

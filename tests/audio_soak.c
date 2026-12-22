@@ -328,11 +328,12 @@ static int game(const char *root, u32 cell, f32 minutes)
 {
     OskAudioConfig c = { 0 };
     CHECK(osk_audio_init(&c) == OSK_OK);
-    static const char *packs[] = { "sounds.osk", "music.osk", "voices.osk", "voices_generic.osk" };
-    for (u32 i = 0; i < 4; i++) {
+    static const char *packs[] = { "sounds.osk", "music.osk", "voices.osk", "voices_generic.osk", "voices_quests.osk" };
+    for (u32 i = 0; i < OSK_ARRAY_COUNT(packs); i++) {
         char path[600];
         snprintf(path, sizeof path, "%s%s", root, packs[i]);
-        if (osk_audio_mount(path) != OSK_OK) { fprintf(stderr, "%s missing\n", path); return 2; }
+        if (osk_audio_mount(path) != OSK_OK && i < 4) { /* data of before the whole game's voices has no voices_quests.osk */
+            fprintf(stderr, "%s missing\n", path); return 2; }
         if (i == 2) g_voices_pak = osk_audio_state->pak_count - 1u;
     }
     osk_soundscape_preload(root);

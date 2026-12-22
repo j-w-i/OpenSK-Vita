@@ -5,6 +5,7 @@
 // Needs $OSK_REAL_DATA or ~/OpenSK-Vita-data/ (else skipped, 77).
 #include "app_test_paks.h"
 extern "C" {
+#include "quest/quest.h"
 #include "ui/ui_console.h"
 }
 
@@ -29,6 +30,21 @@ static u32 travel(u32 cell, f32 x, f32 y, f32 z, const char *name) {
         n = osk_app_static_collision(&used, &pend, &rec, &full);
     }
     idle(30);
+    /* people open the doors in their way, and an open door's own collision is out: shut, it has to be back */
+    OskQuestSys *qs = osk_quest_app_sys();
+    for (int i = 0, open = 1; qs && open && i < 20; i++) {
+        const OskWorldCell *cells[16];
+        const u32 nc = osk_world_ready_cells(cells, 16);
+        open = 0;
+        for (u32 c = 0; c < nc; c++)
+            for (u32 k = 0; k < cells[c]->ref_count; k++) {
+                const OskCellRef &r = cells[c]->refs[k];
+                if (!(r.flags & OSK_REFF_DOOR) || !osk_quest_door_open(qs, r.form_id)) continue;
+                std::printf("  door %08x stands open: shut again\n", (unsigned)r.form_id);
+                osk_quest_door_use(qs, r.form_id, r.base_form_id, 0x14), open = 1;
+            }
+        if (open) idle(90);
+    }
     n = osk_app_static_collision(&used, &pend, &rec, &full);
     std::printf("  %-28s %5u instances, table %u used, %u reclaimed, %u refused\n", name, n, used, rec, full);
     return n;

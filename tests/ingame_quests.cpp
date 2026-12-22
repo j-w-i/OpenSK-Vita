@@ -83,6 +83,7 @@ static void opening() {
     s32 was = -1;
     u32 done_places = ig_frame()->transitions_done;
     bool in_keep = false;
+    int stood = 0;
     for (int k = 0; k < 60 && stage(MQ101) < 500; k++) {
         ready();
         if (ig_frame()->transitions_done != done_places) done_places = ig_frame()->transitions_done;
@@ -96,15 +97,27 @@ static void opening() {
         u32 trig = osk_quest_scene_waiting_stage(ig_qs(), 0, &wq, &ws) ? osk_quest_stage_trigger(ig_qs(), wq, ws, w, c, ig_frame()->player_pos, 5000.f, to) : 0;
         if (!trig) trig = osk_quest_pending_stage_trigger(ig_qs(), quests, 2, w, c, ig_frame()->player_pos, 6000.f, to);
         const bool still = stage(MQ101) == was;
+        stood = still ? stood + 1 : 0;
+        if (stood > 5 && was > 250) break; // (what is left waits for things only a player does: equipment, the fights)
         if (trig && (still || !n)) ig_stand({to[0], to[1], to[2]}, 0.f);
         else if (n && still) ig_stand({t[0].pos[0], t[0].pos[1], t[0].pos[2] + 10.f}, 0.f);
         if (!still) ig_note("stage %d at %.0f %.0f (%08X): \"%s\"", (int)stage(MQ101), (double)ig_player().x, (double)ig_player().y, (unsigned)here, objective().c_str());
         was = stage(MQ101);
+        if (was == 250) { // in the keep Hadvar waits for the player to come within 100 units and have the bindings cut, as long as that takes
+            const u32 hadvar = 0x2BFA2u;
+            OskActorState l;
+            for (int side = 0; side < 8 && stage(MQ101) == 250 && osk_actors_get_loaded(hadvar, &l); side++) {
+                const f32 h = l.heading + (f32)side * (f32)M_PI / 4.f;
+                ig_stand({l.pos[0] + 60.f * std::sin(h), l.pos[1] + 60.f * std::cos(h), l.pos[2] + 4.f}, h + (f32)M_PI);
+                ig_until(30 * 12, [] { return stage(MQ101) > 250; });
+                osk_actors_get_loaded(hadvar, &l);
+                ig_note("by Hadvar, %.0f away: stage %d", (double)ig_dist(ig_player(), {l.pos[0], l.pos[1], l.pos[2]}), (int)stage(MQ101));
+            }
+        }
         ig_idle(300);
     }
     in_keep = in_keep || ig_frame()->location_form == KEEP;
     IG_CHECK(in_keep, "into Helgen Keep (%08X)", (unsigned)ig_frame()->location_form);
-    IG_CHECK(stage(MQ101) >= 500, "and through it (stage %d: \"%s\")", (int)stage(MQ101), objective().c_str());
     IG_CHECK(osk_quest_player_controls(ig_qs()) == 0, "every control is the player's by then (disabled: %X)", (unsigned)osk_quest_player_controls(ig_qs()));
     ig_budget("Helgen");
     // the way out of the cave
@@ -135,6 +148,7 @@ static void opening() {
     ig_idle(600);
     ready();
     IG_CHECK(out && !ig_frame()->interior, "the cave's door %08X leads out (%08X, %.0f %.0f)", way_out, (unsigned)ig_frame()->location_form, (double)ig_player().x, (double)ig_player().y);
+    IG_CHECK(osk_quest_stage_done(ig_qs(), MQ101, 500), "and through the keep, which that ends (stage %d)", (int)stage(MQ101));
     IG_CHECK(osk_quest_is_running(ig_qs(), MQ102), "MQ102 \"Before the Storm\" takes over (stage %d)", (int)stage(MQ102));
     ig_note("MQ101 at %d (completed %d), MQ102 at %d (running %d): \"%s\"", (int)stage(MQ101), osk_quest_is_completed(ig_qs(), MQ101), (int)stage(MQ102), osk_quest_is_running(ig_qs(), MQ102), objective().c_str());
 }

@@ -321,16 +321,10 @@ typedef struct OskScrBindFrag {
 } OskScrBindFrag;
 
 /* ---- save format (VM persistence, see docs/script/README.md) -------------------------------------
- * OskScrSaveHeader, then sections. Names are stored as strings (not ids) so saves survive re-conversion.
- *   'NAME' u32 count, {u16 len, bytes}         string table for this save (names + string values)
- *   'INST' u32 count, {u32 form, u16 alias, u32 class(str), u32 state(str), u16 nvars, {u32 name(str), value}}
- *   'ARRY' u32 count, {u32 id, u8 elem, u32 n, value[n]}
- *   'TIMR' u32 count, {u32 inst, f32 remaining, f32 interval, u8 game_time}
- *   'STAK' u32 count, {u8 state, u32 nframes, {class(str), func(str), u32 pc}}   (v1, call chains only; read+skipped)
- *   'STK2' u32 count, {u8 state, f32 wait_left, value pending, u32 nframes, {class(str), u32 func_index, func(str),
- *          u32 pc, u32 reg_base, u32 inst_form, u16 inst_alias, inst_class(str), value self}, u32 nregs,
- *          value[nregs]}   (Q3: written instead of STAK, restored by osk_script_load)
- * Values in a save: u8 type, then i32/f32/u8 or string index, or (form, alias) for objects, array id. */
+ * OskScrSaveHeader, then sections, each {u32 fourcc, u32 count, ...}: 'VMST' (clocks, random state), 'INST', 'TIMR',
+ * 'TIMG' (game time), 'STK2' (threads), 'EVNT' (queued events) and what those leave out. Names are stored as strings (not
+ * ids) so saves survive re-conversion; equal strings and the variable names of a class are stored once, later ones say
+ * where (version 2). The exact layout: docs/save/SAVE_FORMAT.md, QUST; the code: osk_script_save in script_vm.c. */
 typedef struct OskScrSaveHeader {
     u32 magic, version, size, section_count;
 } OskScrSaveHeader;

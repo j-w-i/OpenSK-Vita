@@ -415,8 +415,6 @@ static int scene_actor_talking(const OskQuestSys *qs, const OskRecScen *s) {
  * has and does, the hour of a lecture. */
 static int cond_on_player(OskQuestSys *qs, u32 quest, const OskRecCond *c) {
     const int of_him = c->run_on == OSK_COND_RUN_REFERENCE && c->reference == OSK_PLAYER_REF;
-    for (u32 k = 0; k < OSK_ARRAY_COUNT(qs->unknown_funcs); k++)
-        if (qs->unknown_funcs[k] == c->func) return 0; /* never true here */
     switch (c->func) {
     case OSK_CF_GET_STAGE: case OSK_CF_GET_STAGE_DONE: case OSK_CF_GET_VM_QUEST_VARIABLE: return osk_quest_is_running(qs, c->param1);
     case OSK_CF_GET_CURRENT_TIME: return 1;
@@ -430,7 +428,10 @@ static int cond_on_player(OskQuestSys *qs, u32 quest, const OskRecCond *c) {
         return of_him || c->run_on == OSK_COND_RUN_SUBJECT;
     case OSK_CF_GET_IN_CELL: case OSK_CF_GET_IN_CURRENT_LOC: case OSK_CF_GET_IN_CURRENT_LOC_ALIAS: case OSK_CF_IS_IN_INTERIOR:
     case OSK_CF_GET_ITEM_COUNT: case OSK_CF_GET_EQUIPPED: return of_him || c->run_on == OSK_COND_RUN_SUBJECT; /* (a phase asks about the player) */
-    default: return of_him;
+    default: /* anything else asked about him, if we can answer it at all (one odd condition marks its function unknown) */
+        for (u32 k = 0; of_him && k < OSK_ARRAY_COUNT(qs->unknown_funcs); k++)
+            if (qs->unknown_funcs[k] == c->func) return 0;
+        return of_him;
     }
 }
 /* T-QUEST7: something the phase still lacks can only come from the player or the clock. Then it waits as long as he takes,

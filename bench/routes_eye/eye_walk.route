@@ -1,0 +1,25 @@
+# Eye adaptation as a player meets it: Riverwood at noon at walking speed, then standing and turning once around (90 degrees
+# a second), a look up and down on the way. The exposure (exposure_x1000) should glide: no single-frame jerks.
+route eye_walk
+mode walk
+stuck 0
+dt 0
+warmup 5
+hour 12
+weather 0x0000081A instant
+duration 16
+#  t     x      y      z       yaw   pitch
+wp 0     21300  -45420 ground  path  0
+wp 2.4   21980  -44860 ground  path  0
+wp 3.7   22460  -44900 ground  path  0
+wp 5     22660  -44540 ground  path  0
+wp 6.8   22860  -43980 ground  path  0
+wp 8     23140  -43700 ground  45    0
+wp 9     23140  -43700 ground  135   0
+wp 10    23140  -43700 ground  225   0
+wp 11    23140  -43700 ground  315   0
+wp 12    23140  -43700 ground  45    0
+wp 13    23140  -43700 ground  45    40
+wp 14    23140  -43700 ground  45    40
+wp 15    23140  -43700 ground  45    -30
+wp 16    23140  -43700 ground  45    0

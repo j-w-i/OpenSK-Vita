@@ -30,7 +30,7 @@ DATA = "ux0:data/opensk"
 BLOCK = 0x8000
 SONY = 0x054C
 RESULTS = re.compile(r"^(bench_.*\.(csv|json)|gpu_matrix\.csv|gpu_matrix_meta\.json|run_done\.txt|heartbeat\.txt|log\.txt|"
-                     r"(rm_)?shot_\d+\.bmp)$")
+                     r"(rm_)?shot_\d+\.bmp|seq_\d+\.raw)$")
 
 
 class LinkError(Exception):
@@ -449,7 +449,7 @@ def run(a):
     os.makedirs(out, exist_ok=True)
     for n in files:
         d = out
-        if n.endswith(".bmp"):  # pictures show game assets: never inside the repository
+        if n.endswith((".bmp", ".raw")):  # pictures show game assets: never inside the repository
             d = shots
             os.makedirs(d, exist_ok=True)
         v.get(f"{DATA}/{n}", f"{d}/{n}")

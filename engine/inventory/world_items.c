@@ -124,7 +124,11 @@ void osk_witems_set_taken(u32 ref, int taken) {
     u32 p;
     int have = taken_pos(ref, &p);
     if (taken && !have) {
-        if (W.ntaken >= OSK_WITEMS_TAKEN_MAX) { OSK_LOGW("items: taken-ref set full (%u)", OSK_WITEMS_TAKEN_MAX); return; }
+        if (W.ntaken >= OSK_WITEMS_TAKEN_MAX) {
+            static u32 told;
+            if (!told++) OSK_LOGW("items: taken-ref set full (%u)", OSK_WITEMS_TAKEN_MAX);
+            return;
+        }
         memmove(&W.taken[p + 1], &W.taken[p], (W.ntaken - p) * 4u);
         memmove(&W.stands[p + 1], &W.stands[p], W.ntaken - p);
         W.taken[p] = ref;
@@ -422,7 +426,10 @@ void osk_witems_stats(OskWitemsStats *o) {
 #define WITM_MAGIC OSK_FOURCC('O', 'S', 'W', 'I')
 u32 osk_witems_save(void *dst, u32 cap) {
     u32 nd = 0, nx = 0;
-    for (u32 i = 0; i < OSK_WITEMS_DROPPED_MAX; i++) nd += W.drop[i].used, nx += W.drop[i].used && W.drop_x[i];
+    for (u32 i = 0; i < OSK_WITEMS_DROPPED_MAX; i++) {
+        OskItemExtra x;
+        nd += W.drop[i].used, nx += W.drop[i].used && inv_xd_get(W.drop_x[i], &x);
+    }
     const u32 need = 20u + W.ntaken * 4u + nd * (u32)sizeof(OskDroppedItem) + nx * INV_XD_SAVED;
     if (cap < need) return 0;
     u8 *p = (u8 *)dst;

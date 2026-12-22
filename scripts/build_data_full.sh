@@ -109,7 +109,7 @@ fi
 if [ "${OSK_SKIP_CLONE:-0}" != 1 ]; then
   stage "7/8 region-independent paks: APFS clones from $SLICE (read only)"
   for p in records.osk scripts.osk env.osk anims.osk actors.osk actors_npc.osk actors_npc_tex.osk actors_static.osk \
-           actors_static_tex.osk actor_records.osk sounds.osk music.osk voices.osk voices_generic.osk soundscape.osk \
+           actors_static_tex.osk actor_records.osk sounds.osk music.osk voices.osk voices_quests.osk voices_generic.osk soundscape.osk \
            player_anims.osk player_skin.osk; do
     if [ -f "$SLICE/$p" ]; then rm -f "$OUT/$p"; cp -c "$SLICE/$p" "$OUT/$p" 2>/dev/null || cp "$SLICE/$p" "$OUT/$p"; fi
   done

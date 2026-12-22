@@ -148,7 +148,7 @@ if [ "$paks" = 1 ]; then
   listing=$(ftp_ls "$R")
   todo=() todo_bytes=0
   for f in "$SRC"/*.osk; do
-    b=$(basename "$f"); case "$b" in *batched*) continue ;; voices_generic.osk) [ "$voices" = 1 ] || continue ;; esac
+    b=$(basename "$f"); case "$b" in *batched*) continue ;; voices_quests.osk|voices_generic.osk) [ "$voices" = 1 ] || continue ;; esac
     a=$(stat -Lf %z "$f")
     c=$(printf '%s\n' "$listing" | awk -v n="$b" '$9==n {print $5}')
     forced=0

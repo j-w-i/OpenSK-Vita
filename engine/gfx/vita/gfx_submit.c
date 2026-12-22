@@ -1089,7 +1089,12 @@ static const OskShFrame *lset_frame(const OskShFrame *base, u32 set, u8 shade) {
         if (!f) return shade ? NULL : base; /* NULL: abi_draw takes the sun-shade copy instead */
         /* Assemble in cached L1 memory, then stream once with NEON 16B stores to uncached ring (no ring stalls). */
         OskShFrame tmp = s_frame_cpu;
-        osk_lset_rows(&s_ls, s_lst.key[set], s_frame_cpu.v[OSK_F_CAM_POS], &((f32(*)[4])tmp.v)[OSK_F_POINT_LIGHT]);
+        osk_lset_rows(&s_ls, s_lst.key[set], s_frame_cpu.v[OSK_F_CAM_POS], &((f32(*)[4])tmp.v)[OSK_F_POINT_LIGHT],
+#ifdef OSK_F_POINT_LIGHT_V
+                      &((f32(*)[4])tmp.v)[OSK_F_POINT_LIGHT_V]);
+#else
+                      NULL);
+#endif
         if (q) {
             const f32 k = 1.0f - (f32)q * (1.0f / 15.0f);
             for (int i = 0; i < 3; i++) tmp.v[OSK_F_SUN_COLOR][i] = s_frame_cpu.v[OSK_F_SUN_COLOR][i] * k;
@@ -2481,7 +2486,7 @@ static int prep_a_item(const PrepCtx *c, u32 i, int lazy, int guess, PrepWorldCa
                     const f32 dist = prep_wc_dist(wc, it, m, c->view->cam_pos);
                     const f32 mr = m->sphere[3] * wc->s_max;
                     f32 reach = 0.0f;
-                    for (OskLsetKey tk = key; tk; tk >>= 8) {
+                    for (OskLsetKey tk = osk_lset_lights(key); tk; tk >>= 8) {
                         const f32 q = c->ls->r[(u32)(tk & 255u) >> OSK_LSET_WSHIFT] *
                                       (f32)(u32)(tk & OSK_LSET_WMAX) * (1.0f / (f32)OSK_LSET_WMAX);
                         if (q > reach) reach = q;
@@ -2496,7 +2501,7 @@ static int prep_a_item(const PrepCtx *c, u32 i, int lazy, int guess, PrepWorldCa
                 }
                 if (d->vb2) {
                     s_pi[i].plv = 1;
-                    key = pv >= 0 ? key : 0;
+                    key = pv >= 0 ? osk_lset_lights(key) : 0;
                 } else {
                     key = osk_lset_mode(c->ls, key, px, pv >= 0, &s_pi[i].plv);
                     if (pv >= 0) s_pi[i].lpx = px;
@@ -2505,6 +2510,9 @@ static int prep_a_item(const PrepCtx *c, u32 i, int lazy, int guess, PrepWorldCa
                 s_pi[i].pl = (u8)((1u << osk_lset_count(key)) - 1u); /* lights in slots 0.. */
                 if (!key) {
                     s_pi[i].plv = 0;
+                } else if (osk_lset_mixed(key)) { /* the general _pl2 program: it alone lights slots 0-1 per vertex as well */
+                    s_pi[i].pl_spot = 1;
+                    s_pi[i].pl = 15u; /* no twin for fewer lights */
                 } else {
                     for (OskLsetKey tk = key; tk; tk >>= 8) /* an empty slot (0) is not light 0 */
                         if ((tk & 255u) && c->ls->cone[(u32)(tk & 255u) >> OSK_LSET_WSHIFT] != 0.0f) { s_pi[i].pl_spot = 1; break; }

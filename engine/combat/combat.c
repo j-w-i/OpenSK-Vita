@@ -726,7 +726,9 @@ u32 osk_combat_arc_hits(const f32 o[3], f32 heading, f32 reach, f32 half_angle, 
         f32 dist = sqrtf(dx * dx + dy * dy);
         f32 d = dist - c->radius;
         if (d > reach) continue;
-        if (o[2] + 96.f < c->feet[2] || o[2] - 96.f > c->feet[2] + c->height) continue;
+        /* up and down as far as the others' blows reach (feet to feet; o is 80 over them): a skeever a few steps lower on a
+         * stair bit the player and could not be struck. The original's test (TESV.exe 007e6960) has an angle to the side only */
+        if ((o[2] + 96.f < c->feet[2] || o[2] - 96.f > c->feet[2] + c->height) && fabsf(o[2] - 80.f - c->feet[2]) > 160.f) continue;
         /* angular test against the capsule's silhouette: widen by asin(radius / distance) */
         f32 widen = dist > c->radius ? asinf(c->radius / dist) : 3.14159265f;
         if (fabsf(wrap_pi(atan2f(dx, dy) - heading)) > half_angle + widen) continue;

@@ -19,6 +19,7 @@ engine/app: quest_step() = osk_quest_init at load, osk_quest_update(dt, player, 
 | `engine/quest/quest.h` | API: `osk_quest_sys_*` (instance over tables + VM) and the app singleton `osk_quest_init/update/hud_text/shutdown` |
 | `engine/quest/quest.c` | Quest state, alias fill, globals, reference + key/value stores, VM hooks, save/load |
 | `engine/quest/quest_natives.c` | Natives (bind table at the end of the file) |
+| `engine/app/app_script_placed.inc.h` | Draws and offers what quests and scripts put into the world (created aliases, PlaceAtMe, things moved to another place), at most 48 near the player, items first. Models: table PLCM in magicfx.osk (`tools/oskc/placed_models.cpp`, effects stage); without it nothing of this happens |
 | `engine/quest/quest_app.c` | Loads records/scripts paks, creates the VM (4 MB) and the system, demand-loads classes |
 | `bench/script/` | `osk-quest-replay` (host) and `osk_script_bench.vpk` (title OSKQ00001): MQ101 replay + stage storm |
 | `tests/quest_test.cpp` | Synthetic ESM + synthetic PEX through converter, VM, quest module, natives, save/load |
@@ -712,7 +713,7 @@ What still blocks a player in the app (the replay does these through the quest m
 - osk-sim cannot walk: the live intro stops where MQ101 gives the player control (stage 160).
 - Vehicles: the cart has no wheels/animation of its own (it is moved as a ref); seat offsets come from the positions
   at SetVehicle time.
-- (H3) Generic dialogue voices for the slice's actors are in voices_generic.osk (see docs/audio/AUDIO_PLAN.md section 8);
+- (H3) The voices of the whole game that voices.osk lacks are in voices_quests.osk and voices_generic.osk (see docs/audio/AUDIO_PLAN.md section 8);
   line timing uses the clip length (osk_audio_clip_duration) with the text estimate as fallback.
 - Dialogue does not freeze the player or turn the actor. (Q3: GetIsVoiceType/GetIsRace/GetIsSex use the traits NPC_.)
 - Quest markers: the way over the doors (`quest_route.c`, issue #21; INTERFACES.md "Quest marker routes"). A target no

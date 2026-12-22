@@ -28,11 +28,12 @@ typedef struct OskLightCand {
     u64 id;    /* stable identity, never 0 */
     f32 score; /* candidates are sorted by it, best first */
     f32 l[9];  /* pos xyz, radius, rgb, distance fade 0..1, cone (draw.h point_lights) */
+    f32 level; /* the flicker in rgb, 0..1; 0 = not given (1) */
     u8 shadow; /* a shadow-casting light in Skyrim (LIGH 0x400 / 0x800 / 0x1000): effects skip it (OskFrameView.light_set_shadow) */
 } OskLightCand;
 
 typedef struct OskLightSlots {
-    struct { u64 id; f32 w, sc; f32 l[9]; u8 unseen; } s[OSK_LSLOT_MAX]; /* unseen: w is not in the colour (osk_light_slots_update3) */
+    struct { u64 id; f32 w, sc; f32 l[9], level; u8 unseen; } s[OSK_LSLOT_MAX]; /* unseen: w is not in the colour (osk_light_slots_update3) */
     u64 seen[OSK_LSLOT_CAND]; /* osk_light_slots_update2: the previous frame's candidates */
     u32 nseen;
 } OskLightSlots;
@@ -44,9 +45,10 @@ static inline void osk_light_slots_reset(OskLightSlots *t) { memset(t, 0, sizeof
  * unseen (out of the view or at distance fade 0), so one that leaves or arrives does so at full colour; only a light that
  * loses its slot to another, or waited for one, fades in its colour. age (may be NULL, needs at_once): such an unseen
  * arrival or departure still ramps over OSK_LSLOT_FADE_S, written per light to age (1 = settled) and kept out of the
- * colour, and a departing light keeps its slot until the ramp ends (C2: the renderer hands a draw's slot over by it). */
+ * colour, and a departing light keeps its slot until the ramp ends (C2: the renderer hands a draw's slot over by it).
+ * level (may be NULL): each light's OskLightCand.level. */
 static inline u32 osk_light_slots_update3(OskLightSlots *t, const OskLightCand *c, u32 n, u32 slots, f32 dt, int at_once,
-                                          f32 out[][9], f32 *age) {
+                                          f32 out[][9], f32 *age, f32 *level) {
     if (slots > OSK_LSLOT_MAX) slots = OSK_LSLOT_MAX;
     if (n > OSK_LSLOT_CAND) n = OSK_LSLOT_CAND;
     const int snap = dt < 0.0f;
@@ -59,7 +61,7 @@ static inline u32 osk_light_slots_update3(OskLightSlots *t, const OskLightCand *
         cand_of[i] = -1;
         if (i >= slots) t->s[i].id = 0;
         for (u32 k = 0; t->s[i].id && k < n; k++)
-            if (c[k].id == t->s[i].id) { cand_of[i] = (int)k; slot_of[k] = (int)i; t->s[i].sc = c[k].score; memcpy(t->s[i].l, c[k].l, sizeof c[k].l); }
+            if (c[k].id == t->s[i].id) { cand_of[i] = (int)k; slot_of[k] = (int)i; t->s[i].sc = c[k].score; t->s[i].level = c[k].level; memcpy(t->s[i].l, c[k].l, sizeof c[k].l); }
         if (at_once && cand_of[i] < 0 && t->s[i].id) {
             if (!age || snap) t->s[i].id = 0;
             else t->s[i].unseen = 1; /* left the view: ramps out at full colour */
@@ -112,6 +114,7 @@ static inline u32 osk_light_slots_update3(OskLightSlots *t, const OskLightCand *
                     /* an unseen arrival (age): full colour at once, its ramp only in age */
                     t->s[i].unseen = (u8)(age && !waited && !snap);
                     t->s[i].w = snap || (!waited && !age) ? 1.0f : step < 1.0f ? step : 1.0f;
+                    t->s[i].level = c[k].level;
                     memcpy(t->s[i].l, c[k].l, sizeof c[k].l);
                     break;
                 }
@@ -125,6 +128,7 @@ static inline u32 osk_light_slots_update3(OskLightSlots *t, const OskLightCand *
         out[nout][7] = f < 1.0f ? f : 1.0f;
         out[nout][8] = t->s[i].l[8];
         if (age) age[nout] = t->s[i].unseen ? (t->s[i].w < 1.0f ? t->s[i].w : 1.0f) : 1.0f;
+        if (level) level[nout] = t->s[i].level > 0.0f ? t->s[i].level : 1.0f;
         nout++;
     }
     if (at_once) {
@@ -136,11 +140,11 @@ static inline u32 osk_light_slots_update3(OskLightSlots *t, const OskLightCand *
 
 static inline u32 osk_light_slots_update2(OskLightSlots *t, const OskLightCand *c, u32 n, u32 slots, f32 dt, int at_once,
                                           f32 out[][9]) {
-    return osk_light_slots_update3(t, c, n, slots, dt, at_once, out, NULL);
+    return osk_light_slots_update3(t, c, n, slots, dt, at_once, out, NULL, NULL);
 }
 
 static inline u32 osk_light_slots_update(OskLightSlots *t, const OskLightCand *c, u32 n, u32 slots, f32 dt, f32 out[][9]) {
-    return osk_light_slots_update3(t, c, n, slots, dt, 0, out, NULL);
+    return osk_light_slots_update3(t, c, n, slots, dt, 0, out, NULL, NULL);
 }
 
 #endif

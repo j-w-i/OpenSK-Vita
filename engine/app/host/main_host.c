@@ -29,9 +29,11 @@
  *   --people LEVELS FILE   who every placed actor is at these player levels (1,12,35), as CSV: level, ref, ACHR.npc, dressed,
  *                 base, entry, traits, stats, inventory, name source, its level, name, weapon, shield, ammunition, slots,
  *                 worn ARMAs, loot; then exits
+ * OSK_SOAK="DIR [every=S burst=N health=S seed=N]": random saves and loads, compared, and memory lines (host/soak.h).
  * Benchmark routes: OSK_ROUTE=file [OSK_ROUTE_OUT=dir] [OSK_ROUTE_ONLY=name] osk-sim ... (route.h,
  * scripts/bench_slice.sh); the run then lasts until the routes finish.
  * Timings are HOST numbers (Mac), not Vita. */
+#include "app/host/soak.h"
 #include "app/host/ui_shots.h"
 #include "app/app.h"
 #include "app/app_magic.h"
@@ -656,6 +658,9 @@ static int save_test(const char *dir, int realtime, int frames) {
     return fails ? 1 : 0;
 }
 
+static u32 soak_save(u8 **image) { *image = g_save_buf; return save_now(); }
+static int soak_load(const char *path) { return load_file(path, 0); }
+
 /* OSK_SIM_SCRIPT=<file>: a played scene without a player at the stick, one step a line, done in order:
  *   stage Q S        waits until quest Q (hex) has reached stage S      wait T        waits T seconds
  *   set Q S          sets a stage                                       tp X Y Z H    puts the player there (same space)
@@ -1021,6 +1026,8 @@ int main(int argc, char **argv) {
     f32 race_open_t = 0.f;
     int sim_rm_open = 0;
 
+    const SoakHost soak = {soak_save, soak_load};
+    soak_init(&soak);
     u64 t0 = osk_time_us();
     u32 max_draws = 0, sum_draws = 0;
     MockSubmitStats ms_last = {0};
@@ -1109,8 +1116,10 @@ int main(int argc, char **argv) {
             }
         }
         if (s_script_walks) in.ly = 1.f;
+        const u64 frame_t = osk_time_us();
         F = osk_app_frame(&in, dt);
         map_tick(F);
+        soak_frame(F, dt, (u32)(osk_time_us() - frame_t));
         if (sim_script(F, dt)) break;
         hgp_frame(); /* T-VMEM */
         osk_prof_frame_end();
@@ -1343,6 +1352,7 @@ int main(int argc, char **argv) {
                (double)osk_app_actor_lod_px(), osk_res_stats()->actor_lod_meshes, osk_res_stats()->actor_lod_bytes / 1048576.0,
                osk_res_stats()->actor_lod_rejected);
     hgp_report();
+    soak_report();
     { /* T-GLITCH3: sun enclosure (last frame) */
         const OskDrawList *dl = F ? &F->draws : NULL;
         u32 shaded = 0;

@@ -447,6 +447,15 @@ void osk_quest_puzzle_why(OskQuestSys *qs, char *buf, u32 n) {
 #undef ST_
 }
 
+static int works_ref(const void *const tabs[2], u32 parent, u32 ref, int through) { /* itself, or by a linker between them (Blackreach's bars) */
+    int works = 0;
+    for (u32 t = 0; t < 2 && !works; t++) {
+        const OskRecXapr *x = tabs[t] ? (const OskRecXapr *)osk_rec_find(tabs[t], parent) : NULL;
+        const OskRecXaprChild *k = x ? (const OskRecXaprChild *)osk_rec_list(tabs[t], x->children, 3) : NULL;
+        for (u32 c = 0; k && c < x->children.count && !works; c++) works = k[c].ref == ref || (through && works_ref(tabs, k[c].ref, ref, through - 1));
+    }
+    return works;
+}
 u32 osk_quest_opener_of(OskQuestSys *qs, u32 ref, const f32 pos[3], f32 range, f32 out_pos[3]) {
     if (!qs || !ref || !pos) return 0;
     const void *const tabs[2] = {qs->t.xapr, qs->t.dxap};
@@ -455,13 +464,7 @@ u32 osk_quest_opener_of(OskQuestSys *qs, u32 ref, const f32 pos[3], f32 range, f
     for (u32 i = 0; i < qs->nnear; i++) {
         QNearUse *n = &qs->near_use[i];
         if (!n->use) continue;
-        int works = 0;
-        for (u32 t = 0; t < 2 && !works; t++) {
-            const OskRecXapr *x = tabs[t] ? (const OskRecXapr *)osk_rec_find(tabs[t], n->ref) : NULL;
-            const OskRecXaprChild *k = x ? (const OskRecXaprChild *)osk_rec_list(tabs[t], x->children, 3) : NULL;
-            for (u32 c = 0; k && c < x->children.count; c++) works |= k[c].ref == ref;
-        }
-        if (!works) continue;
+        if (!works_ref(tabs, n->ref, ref, 1)) continue;
         refresh(qs, n);
         const f32 dx = n->pos[0] - pos[0], dy = n->pos[1] - pos[1], dz = n->pos[2] - pos[2], d2 = dx * dx + dy * dy + dz * dz;
         if (d2 >= bd || n->gone || osk_quest_ref_disabled(qs, n->ref)) continue;

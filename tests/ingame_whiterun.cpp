@@ -127,7 +127,10 @@ static void kill_the_dragon() { // Mirmulnir at the Western Watchtower
     f32 p[3];
     u32 w = 0, c = 0;
     if (!osk_quest_ref_position(ig_qs(), LANDING, p, &w, &c)) { IG_CHECK(false, "the dragon's landing place is known"); return; }
+    ig_console("player.setav health 5000"); // (before the dragon is met: it killed the player, and all that follows was tried by a dead one)
+    ig_console("player.modav health 5000");
     IG_CHECK(ig_travel(w ? w : IG_TAMRIEL, 0, {p[0] + 700.f, p[1], -2e9f}, 0.f), "to the Western Watchtower");
+    IG_CHECK(!osk_app_player_dead(), "the player lives (health %.0f)", (double)osk_app_combat_info()->av[0]);
     ig_idle(300);
     const u32 dragon = osk_quest_alias_ref(ig_qs(), MQ104, 24);
     OskActorState d{};
@@ -136,9 +139,8 @@ static void kill_the_dragon() { // Mirmulnir at the Western Watchtower
     ig_note("dragon %08X (%s) loaded %d at %.0f %.0f %.0f state %d; MQ104 at %d: \"%s\"", dragon, osk_quest_ref_name(ig_qs(), dragon), there, (double)d.pos[0], (double)d.pos[1], (double)d.pos[2], d.dragon, (int)stage(MQ104), objective().c_str());
     IG_CHECK(there, "the dragon is there");
     if (!there) return;
+    IG_CHECK(!osk_app_player_dead(), "the player has lived to see it (health %.0f)", (double)osk_app_combat_info()->av[0]);
     const u32 was = osk_app_dragon_souls();
-    ig_console("player.setav health 5000");
-    ig_console("player.modav health 5000");
     // it has to come down first
     ig_until(3000, [&] { return osk_actors_get_loaded(dragon, &d) && !(d.dragon >= 1 && d.dragon <= 6); });
     char line[40];
@@ -149,6 +151,16 @@ static void kill_the_dragon() { // Mirmulnir at the Western Watchtower
     if (!f.dead) ig_console("kill");
     ig_console("prid");
     ig_note("dragon: health %.0f -> %.0f, dead %d by the bow", (double)f.before, (double)f.after, f.dead);
+    { // (killed in the air it falls first: put beside it up there, the player fell to his death)
+        f32 z = 1e30f;
+        ig_until(900, [&] {
+            const bool lies = osk_actors_get_loaded(dragon, &d) && d.dead && std::fabs(d.pos[2] - z) < 0.5f;
+            z = d.pos[2];
+            return lies;
+        });
+        ig_idle(60);
+        osk_actors_get_loaded(dragon, &d);
+    }
     osk_actors_get_loaded(dragon, &d);
     ig_stand({d.pos[0] + 250.f, d.pos[1], d.pos[2] + 20.f}, 0.f);
     bool soul = false;

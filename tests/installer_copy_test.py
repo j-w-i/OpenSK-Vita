@@ -111,6 +111,26 @@ class InstallerCopyTest(unittest.TestCase):
             pass
         self.assertIn("size 0", inst.compare_uncached(os.path.join(dest, "c.oswz"), os.path.join(self.out, "c.oswz")))
 
+    def test_room_for_the_copy(self):
+        """a file that replaces an older one needs its whole size: the old one goes only once the new one is complete"""
+        conf, vol, files = {"out": self.out}, self.vita(), dict(self.files)
+        dest = inst.vita_target(vol)[0]
+        os.makedirs(dest, exist_ok=True)
+        with open(os.path.join(dest, "d.osk"), "wb") as f:
+            f.truncate(self.files["d.osk"] - 1000)
+        rest = sum(s for n, s in self.files.items() if n != "d.osk")
+        usage = shutil.disk_usage(vol)
+        real = inst.shutil.disk_usage
+        try:
+            for free, want in ((rest + self.files["d.osk"] - 1, "fail"), (rest + self.files["d.osk"] + 1, "ok")):
+                inst.shutil.disk_usage = lambda _: usage._replace(free=free + (64 << 20))
+                job = inst.CopyJob(conf, vol, files)
+                self.assertEqual(wait(job), want, "\n".join(job.log))
+                if want == "fail":
+                    self.assertIn("not enough space", job.error)
+        finally:
+            inst.shutil.disk_usage = real
+
     def test_files_of_an_older_version(self):
         """An unchanged v0.6.0 conversion is not ready to copy: the game reads newer formats."""
         v060 = {"records": 5, "scripts": 2, "questai": 2, "actors": 3, "player": 4, "meshes": 2, "world": 2, "world2": 2,
