@@ -6,63 +6,6 @@
 
 #include "gfx/gfx_meshlod.h"
 
-typedef struct Tri {
-    s32 c[3]; /* three times its middle */
-    u32 id;
-} Tri;
-
-static inline int tri_less(const Tri *a, const Tri *b, int ax) { return a->c[ax] != b->c[ax] ? a->c[ax] < b->c[ax] : a->id < b->id; }
-
-/* The k smallest along the axis to the front (quickselect, middle of three). */
-static void select_k(Tri *t, u32 n, u32 k, int ax) {
-    u32 lo = 0, hi = n - 1u;
-    while (lo < hi) {
-        const u32 mid = lo + (hi - lo) / 2u;
-        Tri x;
-#define SWAP(i, j) (x = t[i], t[i] = t[j], t[j] = x)
-        if (tri_less(&t[mid], &t[lo], ax)) SWAP(mid, lo);
-        if (tri_less(&t[hi], &t[lo], ax)) SWAP(hi, lo);
-        if (tri_less(&t[hi], &t[mid], ax)) SWAP(hi, mid);
-        const Tri p = t[mid];
-        u32 i = lo, j = hi;
-        while (i <= j) {
-            while (tri_less(&t[i], &p, ax)) i++;
-            while (tri_less(&p, &t[j], ax)) j--;
-            if (i <= j) {
-                SWAP(i, j);
-                i++;
-                if (!j) break;
-                j--;
-            }
-        }
-#undef SWAP
-        if (k <= j) hi = j;
-        else if (k >= i) lo = i;
-        else return;
-    }
-}
-
-/* Halves the triangles across their longest side, at a whole number of runs, until each part is one run. */
-static void split(Tri *t, u32 n) {
-    while (n > OSK_RUN_TRIS) {
-        s32 lo[3], hi[3];
-        for (int a = 0; a < 3; a++) lo[a] = hi[a] = t[0].c[a];
-        for (u32 i = 1; i < n; i++)
-            for (int a = 0; a < 3; a++) {
-                if (t[i].c[a] < lo[a]) lo[a] = t[i].c[a];
-                if (t[i].c[a] > hi[a]) hi[a] = t[i].c[a];
-            }
-        int ax = 0;
-        for (int a = 1; a < 3; a++)
-            if (hi[a] - lo[a] > hi[ax] - lo[ax]) ax = a;
-        const u32 runs = (n + OSK_RUN_TRIS - 1u) / OSK_RUN_TRIS, k = runs / 2u * OSK_RUN_TRIS;
-        select_k(t, n, k, ax);
-        split(t, k);
-        t += k;
-        n -= k;
-    }
-}
-
 static void run_box(OskMeshRun *r, const u16 *ix, u32 count, const u8 *vb, u32 stride) {
     s16 p[3];
     memcpy(p, vb + (size_t)ix[0] * stride, sizeof p);
@@ -82,96 +25,50 @@ static inline u32 list_runs(u32 index_count) {
     return t < OSK_RUN_MIN_TRIS ? 1u : (t + OSK_RUN_TRIS - 1u) / OSK_RUN_TRIS;
 }
 
-OskMeshRuns *osk_mesh_runs_build(void *payload, u32 size) {
-    u8 *pl = (u8 *)payload;
+OskMeshRuns *osk_mesh_runs_build(const void *payload, u32 size) {
+    const u8 *pl = (const u8 *)payload;
     const OskMeshHeader *h = (const OskMeshHeader *)payload;
     if (size < sizeof *h || h->magic != OSK_MESH_MAGIC || h->version != OSK_MESH_VERSION || !h->submesh_count ||
         (h->vertex_format != OSK_VF_STATIC && h->vertex_format != OSK_VF_STATIC_NM) || h->vertex_stride < 8u ||
         (u64)h->submesh_offset + (u64)h->submesh_count * sizeof(OskSubmesh) > size ||
-        (u64)h->material_offset + (u64)h->material_count * sizeof(OskMaterial) > size ||
         (u64)h->vertex_offset + (u64)h->vertex_count * h->vertex_stride > size ||
         (u64)h->index_offset + (u64)h->index_count * 2u > size || (h->index_offset & 1u) || osk_mesh_cell_table(h, size))
         return NULL;
     const OskSubmesh *sm = (const OskSubmesh *)(pl + h->submesh_offset);
-    const OskMaterial *mt = (const OskMaterial *)(pl + h->material_offset);
     const OskMeshLodTable *lt = osk_meshlod_table(h, size);
     const OskMeshLodRange *lr = lt ? osk_meshlod_ranges(lt) : NULL;
-    const u32 ns = h->submesh_count, levels = 1u + (lt ? lt->level_count : 0u);
-    u16 *ib = (u16 *)(pl + h->index_offset);
-    u32 total = 0, most = 0;
+    const u32 ns = h->submesh_count, nk = ns * (1u + (lt ? lt->level_count : 0u));
+    const u16 *ib = (const u16 *)(pl + h->index_offset);
 #define LIST(k, first, count) \
     const u32 first = (k) < ns ? sm[k].index_first : lr[(k) - ns].index_first, count = (k) < ns ? sm[k].index_count : lr[(k) - ns].index_count
-    for (u32 k = 0; k < levels * ns; k++) { /* all of it is looked at before anything moves */
+    u32 total = 0;
+    for (u32 k = 0; k < nk; k++) {
         const OskSubmesh *s = &sm[k % ns];
         LIST(k, first, count);
         if ((u64)s->vertex_first + s->vertex_count > h->vertex_count ||
             (u64)h->index_offset + ((u64)first + count) * 2u > size || count % 3u) return NULL;
-        if (!count) continue;
-        for (u32 j = 0; j < k; j++) { /* lists that share a part: none can be reordered without the other */
-            LIST(j, f, c);
-            if (c && f < first + count && first < f + c && !(f == first && c == count && j % ns == k % ns)) return NULL;
-        }
         for (u32 i = 0; i < count; i++)
             if (ib[first + i] >= s->vertex_count) return NULL;
-        total += list_runs(count);
-        if (count > most) most = count;
+        total += count ? list_runs(count) : 0u;
     }
     if (!total) return NULL;
-    const u32 nk = levels * ns, bytes = (u32)(sizeof(OskMeshRuns) + (nk + 1u) * 4u + total * sizeof(OskMeshRun));
+    const u32 bytes = (u32)(sizeof(OskMeshRuns) + (nk + 1u) * 4u + total * sizeof(OskMeshRun));
     OskMeshRuns *r = (OskMeshRuns *)malloc(bytes);
-    Tri *tri = (Tri *)malloc(most / 3u * (sizeof(Tri) + sizeof(u32)) + most * sizeof(u16));
-    if (!r || !tri) {
-        free(r);
-        free(tri);
-        return NULL;
-    }
-    u32 *place = (u32 *)(tri + most / 3u); /* the run of each triangle */
-    u16 *copy = (u16 *)(place + most / 3u);
+    if (!r) return NULL;
     r->bytes = bytes;
     r->submeshes = (u16)ns;
-    r->levels = (u16)levels;
-    u32 *firsts = (u32 *)(r + 1);
+    r->levels = (u16)(nk / ns);
+    u32 *firsts = (u32 *)(r + 1), at = 0;
     OskMeshRun *run = (OskMeshRun *)(firsts + nk + 1u);
-    u32 at = 0;
     for (u32 k = 0; k < nk; k++) {
-        const OskSubmesh *s = &sm[k % ns];
         LIST(k, first, count);
         firsts[k] = at;
         if (!count) continue;
-        const u32 nr = list_runs(count);
-        u16 *ix = ib + first;
-        const u8 *vb = pl + h->vertex_offset + (size_t)s->vertex_first * h->vertex_stride;
-        int done = nr == 1u;
-        for (u32 j = k % ns; j < k; j += ns) { /* a level may be the full list again: in runs already */
-            LIST(j, f, c);
-            done |= f == first && c == count;
-        }
-        const u32 flags = s->material < h->material_count ? mt[s->material].flags : 0u;
-        if (!done && !(flags & (OSK_MAT_ALPHA_BLEND | OSK_MAT_EFFECT))) {
-            const u32 n = count / 3u;
-            for (u32 t = 0; t < n; t++) {
-                s32 c[3] = {0, 0, 0};
-                for (u32 v = 0; v < 3u; v++) {
-                    s16 p[3];
-                    memcpy(p, vb + (size_t)ix[t * 3u + v] * h->vertex_stride, sizeof p);
-                    for (int a = 0; a < 3; a++) c[a] += p[a];
-                }
-                for (int a = 0; a < 3; a++) /* the sides are quantised apart: compare them in units */
-                    tri[t].c[a] = (s32)((f32)c[a] * h->pos_scale[a] * 16.f);
-                tri[t].id = t;
-            }
-            split(tri, n);
-            for (u32 t = 0; t < n; t++) place[tri[t].id] = t / OSK_RUN_TRIS;
-            /* the triangles of a run keep the order they had (made for the vertex cache); tri[] counts what each run has */
-            for (u32 t = 0; t < nr; t++) tri[t].id = t * OSK_RUN_TRIS;
-            memcpy(copy, ix, count * sizeof *ix);
-            for (u32 t = 0; t < n; t++) memcpy(&ix[tri[place[t]].id++ * 3u], &copy[t * 3u], 3u * sizeof *ix);
-        }
-        const u32 len = nr == 1u ? count : OSK_RUN_TRIS * 3u;
-        for (u32 i = 0; i < count; i += len) run_box(&run[at++], &ix[i], count - i < len ? count - i : len, vb, h->vertex_stride);
+        const u8 *vb = pl + h->vertex_offset + (size_t)sm[k % ns].vertex_first * h->vertex_stride;
+        const u32 len = list_runs(count) == 1u ? count : OSK_RUN_TRIS * 3u;
+        for (u32 i = 0; i < count; i += len) run_box(&run[at++], &ib[first + i], count - i < len ? count - i : len, vb, h->vertex_stride);
     }
     firsts[nk] = at;
-    free(tri);
     return r;
 #undef LIST
 }

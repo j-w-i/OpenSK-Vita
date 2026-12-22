@@ -1,10 +1,11 @@
 /* Runs of neighbouring triangles inside a static mesh, so that a draw can leave out the parts that lie outside the view.
  *
  * Meshes are only tested against the view as a whole; standing in a street or a hall, 35-57 % of the triangles sent to the
- * GPU were beyond the edge of the picture (osk-sim, OSK_OFFVIEW). When a mesh arrives, osk_mesh_runs_build reorders the
- * index list of each large submesh (and of its detail levels) into runs of OSK_RUN_TRIS triangles that lie together, and
- * keeps the box of each run. The same triangles are drawn in the same way, only in another order: blended pieces, where
- * the order shows, keep theirs. osk_mesh_runs_visible then gives the index ranges of the runs that can be in the view. */
+ * GPU were beyond the edge of the picture (osk-sim, OSK_OFFVIEW). When a mesh arrives, osk_mesh_runs_build cuts the index
+ * list of each large submesh (and of its detail levels) into runs of OSK_RUN_TRIS triangles as they stand and keeps the box
+ * of each run. The converter ordered the lists for the vertex cache, so the triangles of a run mostly lie together. (Sorting
+ * them by place first leaves out a few percent more triangles, but computes more vertices and takes loading time.)
+ * osk_mesh_runs_visible gives the index ranges of the runs that can be in the view. */
 #ifndef OSK_ASSET_MESH_RUNS_H
 #define OSK_ASSET_MESH_RUNS_H
 
@@ -34,9 +35,9 @@ static inline const OskMeshRun *osk_mesh_runs_run(const OskMeshRuns *r) {
     return (const OskMeshRun *)(osk_mesh_runs_first(r) + (u32)r->levels * r->submeshes + 1u);
 }
 
-/* Reorders the index lists inside `payload` (a whole, valid OSKM payload in cached memory) and returns the table (free()
- * it), or NULL when the mesh is not static, its lists are cut up already or share a part. IO thread. */
-OskMeshRuns *osk_mesh_runs_build(void *payload, u32 size);
+/* The table for a whole, valid OSKM payload in cached memory (free() it), or NULL when the mesh is not static or its lists are
+ * cut up already. IO thread. */
+OskMeshRuns *osk_mesh_runs_build(const void *payload, u32 size);
 
 /* The four sides of the view, inside = x*X + y*Y + z*Z + w > 0 (what lies behind the eye is beyond one of them). */
 typedef struct OskRunView {

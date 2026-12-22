@@ -1,5 +1,5 @@
-// asset/mesh_runs.h: cutting a mesh's index lists into runs keeps every triangle, blended pieces keep their order, the boxes
-// hold their triangles, and no triangle that touches the view is ever left out. Synthetic mesh, no game data.
+// asset/mesh_runs.h: cutting a mesh's index lists into runs changes nothing in the mesh, the boxes hold their triangles,
+// and no triangle that touches the view is ever left out. Synthetic mesh, no game data.
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -110,11 +110,7 @@ int main() {
     for (u32 k = 0; k < 9; k++) {
         const u32 s = k % 3, f = k < 3 ? sm[s].index_first : lr[k - 3].index_first, n = k < 3 ? sm[s].index_count : lr[k - 3].index_count;
         std::vector<Tri> a = tris_of(before, f, n), b = tris_of(m, f, n);
-        if (s == 1) CHECK(a == b); // blended: the order shows
-        std::sort(a.begin(), a.end());
-        std::vector<Tri> bs = b;
-        std::sort(bs.begin(), bs.end());
-        CHECK(a == bs);
+        CHECK(a == b);
         const u32 nr = first[k + 1] - first[k];
         if (!nr) continue;
         CHECK(nr == (s == 2 ? 1 : (n / 3 + OSK_RUN_TRIS - 1) / OSK_RUN_TRIS));
@@ -216,17 +212,13 @@ int main() {
             }
         }
         CHECK(!lost);
-        CHECK(left_out > 16 * n / 3 / 2);
+        CHECK(left_out > 16 * n / 3 / 3); // (its runs are strips of whole rows)
     }
     std::printf("mesh_runs_test: %.0f%% of the triangles left out, %d failures\n", 100. * skipped / asked, g_failures);
     std::vector<u8> bad = before; // an index outside its vertices: no runs
     ((u16 *)(bad.data() + h->index_offset))[5] = 0xFFFF;
     CHECK(!osk_mesh_runs_build(bad.data(), (u32)bad.size()));
     CHECK(!osk_mesh_runs_build(bad.data(), 64));
-    bad = before; // the small list is a part of the large one: nothing may move
-    ((OskSubmesh *)(bad.data() + h->submesh_offset))[2].index_first = 300;
-    const std::vector<u8> bad0 = bad;
-    CHECK(!osk_mesh_runs_build(bad.data(), (u32)bad.size()) && bad == bad0);
     std::free(r);
     return g_failures != 0;
 }
