@@ -25,7 +25,7 @@
 #include "gfx/gfx.h"
 #endif
 
-#define MAX_ROUTES 16
+#define MAX_ROUTES 24
 #define MAX_WP 64
 #define NAME_MAX_LEN 48
 #define FILE_MAX (64 * 1024)
