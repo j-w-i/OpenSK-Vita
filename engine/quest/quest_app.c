@@ -280,7 +280,7 @@ static void build_magic_index(void **kw_out, void **summ_out, void **sfx_out) {
 /* Two tables of records.osk of which the game needs a few rows all the time (the bounds of what can be used or broken,
  * the references only their activate parent may use) and the rest never: read once, kept as small tables of the same
  * layout. kept over a New Game, like the magic index. */
-static void *g_small[3]; /* OBND, RSUB (XAPD), FSUB (EAMT) */
+static void *g_small[4]; /* OBND, RSUB (XAPD), FSUB (EAMT), FSUB (TWAT) */
 static void *small_table(const u8 *t, const void *const *any, u32 nany, const void *bind, u32 tag) {
     if (!t) return NULL;
     const OskRecTableHeader *h = (const OskRecTableHeader *)t;
@@ -587,9 +587,13 @@ OskResult osk_quest_init(const OskQuestAppConfig *cfg) {
     }
     if (!g_small[2]) { /* the charge enchanted weapons and staves hold (WEAP EAMT): the inventory's (osk_inv_set_charge_fn) */
         u8 *t = read_temp(OSK_FOURCC('F', 'S', 'U', 'B'));
-        if (t && ((const OskRecTableHeader *)t)->row_size == sizeof(OskRecFsub)) g_small[2] = small_table(t, NULL, 0, NULL, OSK_FOURCC('E', 'A', 'M', 'T'));
+        if (t && ((const OskRecTableHeader *)t)->row_size == sizeof(OskRecFsub)) {
+            g_small[2] = small_table(t, NULL, 0, NULL, OSK_FOURCC('E', 'A', 'M', 'T'));
+            g_small[3] = small_table(t, NULL, 0, NULL, OSK_FOURCC('T', 'W', 'A', 'T'));
+        }
         free(t);
     }
+    qc.tables.fsub = g_small[3];
     if (!qc.tables.qust) { OSK_LOGW("quest: records.osk has no QUST table (re-run osk-records)"); return OSK_ERR_FORMAT; }
     /* T-QUEST: AI packages, triggers, doors (osk-questai). Absent: packages do not run (Q2 behaviour). */
     snprintf(path, sizeof path, "%squest_ai.osk", cfg->data_root);

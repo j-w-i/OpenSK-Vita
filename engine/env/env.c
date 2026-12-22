@@ -968,8 +968,8 @@ void osk_env_set_legacy_lighting(OskEnv *env, int legacy) { env->legacy_lighting
 #define OSK_EYE_ADAPT_LEAST (1.0f / 256.0f)
 /* the adapt texture is never read below this (Skyrim SE's adapt pass: max(0.001, adapt)) */
 #define OSK_EYE_ADAPT_MIN 0.001f
-/* adapt_from_raw calls that take the measured luminance at once after osk_env_adapt_reset: the Vita measures every 4th
- * frame, a frame or two late, so two measurements of the new place */
+/* adapt_from_raw calls that take the measured luminance at once after osk_env_adapt_reset: the Vita's measurement is the
+ * mean of the last four pictures, a frame or two late (gfx/gfx_luma.h) */
 #define OSK_EYE_ADAPT_SNAP_CALLS 8u
 
 static f32 adapt_step(f32 at, f32 to, f32 rate)
@@ -1006,18 +1006,9 @@ static void adapt_from_raw(OskEnv *env, const OskEnvState *drawn, f32 raw_luma, 
     env->exposure_scale = env->fast_luma / env->adapt_luma;
 }
 
-void osk_env_measured(OskEnv *env, const OskEnvState *drawn, f32 shown, f32 dt)
+void osk_env_measured(OskEnv *env, const OskEnvState *drawn, f32 scene, f32 dt)
 {
-    static const f32 w[3] = { 0.2125f, 0.7154f, 0.0721f };
-    f32 gain = 0, add = 0;
-    for (int r = 0; r < 3; r++) {
-        gain += w[r] * (drawn->grade[r][0] + drawn->grade[r][1] + drawn->grade[r][2]);
-        add += w[r] * drawn->grade[r][3];
-    }
-    if (gain < 0.05f) return;
-    /* Invert previous frame's affine grade + exposure to recover true un-graded pre-tonemap scene luminance. */
-    f32 raw_luma = (shown - add) / gain;
-    adapt_from_raw(env, drawn, raw_luma, dt);
+    adapt_from_raw(env, drawn, scene, dt);
 }
 
 void osk_env_adapt_view(OskEnv *env, const OskEnvState *drawn, f32 cam_pitch, f32 cam_sun_dot, u32 pl_count, f32 dt)

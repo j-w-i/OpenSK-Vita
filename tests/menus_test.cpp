@@ -865,17 +865,17 @@ static void crafting_menu() {
     step();
     EXPECT(craft.n == 0); // no better at this skill
     leave();
-    // the enchanter: the gem gives the charge, the slider (half way) and the skill the magnitude
+    // the enchanter: the gem gives the charge, the skill the magnitude, at its most unless the slider is moved
     osk_ench_learn(ENCH_FIRE);
     for (u32 gem : {(u32)GEM_GRAND, (u32)GEM_PETTY}) {
         osk_inv_clear(inv);
         osk_inv_add(inv, SWORD, 1, 0), osk_inv_add(inv, gem, 1, 0);
         EXPECT(osk_ui_open_craft(TABLE) && up(OSK_UI_CRAFT) && craft.n == 3);
-        for (u32 f : {(u32)SWORD, (u32)ENCH_FIRE, gem}) ask("ChooseItem", {(double)row_of(f)});
+        for (u32 f : {(u32)SWORD, (u32)ENCH_FIRE, gem}) ask("ChooseItem", {(double)row_of(f)}), ask("SliderClose", {1});
         step(OSK_BTN_SQUARE);
         if (osk_ui_box_active()) EXPECT(answer_box(0));
         m = osk_item_made(made_of(SWORD));
-        EXPECT(m && m->ench == ENCH_FIRE && m->max_charge == (gem == GEM_GRAND ? 3000.f : 250.f) && m->fx[0].magnitude == 12);
+        EXPECT(m && m->ench == ENCH_FIRE && m->max_charge == (gem == GEM_GRAND ? 3000.f : 250.f) && m->fx[0].magnitude == 20);
         EXPECT(m && m->charge_cost > 1 && osk_inv_count(inv, gem) == 0 && osk_inv_find(inv, SWORD) < 0 && osk_inv_count(inv, SWORD) == 1 && s_made_skill == OSK_AV_ENCHANTING);
         leave();
     }
@@ -1041,7 +1041,11 @@ static void trade_menu() {
     EXPECT(ui_inv_trade(1, (u32)osk_inv_find(shop, GOLD), 1, 71) == 0 && said("enough gold"));
     // a shop with little gold pays what it has; one with a price below nothing pays nothing
     const int at = osk_inv_find(inv, ROSE);
-    EXPECT(ui_inv_trade(0, (u32)at, 1, 500) == 1 && osk_inv_count(inv, GOLD) == 100 && osk_inv_count(shop, GOLD) == 0);
+    static struct { u32 form, to; s32 n; } sold;
+    osk_inv_set_left_fn([](u32 form, s32 n, u32 to) { sold = {form, to, n}; });
+    EXPECT(ui_inv_trade(0, (u32)at, 1, 500) == 1 && sold.form == ROSE && sold.n == 1 && sold.to == b.chest); // the quests hear of it
+    osk_inv_set_left_fn(nullptr);
+    EXPECT( osk_inv_count(inv, GOLD) == 100 && osk_inv_count(shop, GOLD) == 0);
     EXPECT(ui_inv_trade(0, (u32)osk_inv_find(inv, ROSE), 1, -50) == 1 && osk_inv_count(inv, GOLD) == 100);
     EXPECT(ui_inv_trade(0, 999, 1, 5) == 0);
     // no place left for it: the gold stays too
@@ -1109,7 +1113,7 @@ static void making_keeps() {
     inv->s[0].flags |= OSK_INVF_EQUIPPED | OSK_INVF_EQUIP_R;
     osk_inv_add(inv, GEM_GRAND, 1, 0);
     EXPECT(osk_ui_open_craft(TABLE) && up(OSK_UI_CRAFT));
-    for (u32 f : {(u32)SWORD, (u32)ENCH_FIRE, (u32)GEM_GRAND}) ask("ChooseItem", {(double)row_of(f)});
+    for (u32 f : {(u32)SWORD, (u32)ENCH_FIRE, (u32)GEM_GRAND}) ask("ChooseItem", {(double)row_of(f)}), ask("SliderClose", {1});
     step(OSK_BTN_SQUARE);
     if (osk_ui_box_active()) EXPECT(answer_box(0));
     at = osk_inv_find(inv, made_of(SWORD));

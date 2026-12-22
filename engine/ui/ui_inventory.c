@@ -88,7 +88,7 @@ static void list_reset(List *l, const OskInventory *inv, u32 cat) {
 
 int ui_gift_takes(const OskInvStack *s) {
     OskItemInfo it;
-    if (s->flags & OSK_INVF_QUEST || (s->flags & OSK_INVF_STOLEN && !I.gift.stolen)) return 0;
+    if (osk_inv_quest_item(s) || (s->flags & OSK_INVF_STOLEN && !I.gift.stolen)) return 0;
     if (!I.gift.filter_list) return 1;
     osk_items_get(s->form, &it);
     const char type[5] = {(char)it.fourcc, (char)(it.fourcc >> 8), (char)(it.fourcc >> 16), (char)(it.fourcc >> 24), 0};
@@ -193,7 +193,7 @@ s32 ui_inv_give_gift(u32 idx, s32 count) {
     OskInventory *p = osk_inv_player();
     if (idx >= p->n) return 0;
     const OskInvStack s = p->s[idx];
-    if (s.flags & OSK_INVF_QUEST) {
+    if (osk_inv_quest_item(&s)) {
         msgf("Quest Items cannot be given as gifts.");
         return 0;
     }
@@ -311,15 +311,17 @@ static void inv_qty_cb(void *user, s32 amount) {
 static void inv_drop(const List *l) {
     const OskInvStack *s = list_stack(l);
     if (!s) return;
-    if (s->flags & OSK_INVF_QUEST) { msgf("Quest Items cannot be removed from your Inventory."); return; }
+    if (osk_inv_quest_item(s)) { msgf("Quest Items cannot be removed from your Inventory."); return; }
     if (s->count >= osk_ui_quantity_threshold()) {
         I.qctx.kind = 1;
         I.qctx.idx = l->idx[l->sel];
         osk_ui_open_quantity("DROP HOW MANY?", 1, s->count, s->count, inv_qty_cb, NULL);
         return;
     }
+    const u32 form = s->form;
     s32 n = osk_witems_drop(l->idx[l->sel], s->kind == OSK_ITEM_GOLD ? s->count : 1);
     if (n <= 0) msgf("You do not have enough room to drop this object.");
+    else osk_inv_left(form, n, 0);
 }
 
 void ui_inv_activate_stack(u32 idx) {
@@ -341,16 +343,19 @@ void ui_inv_drop_stack(u32 idx, s32 count) {
     const OskInventory *p = osk_inv_player();
     if (idx >= p->n) return;
     const u32 form = p->s[idx].form;
-    if (p->s[idx].flags & OSK_INVF_QUEST) msgf("Quest Items cannot be removed from your Inventory.");
-    else if (osk_witems_drop(idx, count) <= 0) msgf("You do not have enough room to drop this object.");
-    else ui_swf_item_sound(form, 0);
+    if (osk_inv_quest_item(&p->s[idx])) msgf("Quest Items cannot be removed from your Inventory.");
+    else if ((count = osk_witems_drop(idx, count)) <= 0) msgf("You do not have enough room to drop this object.");
+    else {
+        ui_swf_item_sound(form, 0);
+        osk_inv_left(form, count, 0);
+    }
 }
 
 /* Moves `count` (0 = all) of stack `idx` of src to dst; returns the count moved. */
 static s32 move_stack(OskInventory *src, u32 idx, OskInventory *dst, int to_player, s32 count) {
     if (idx >= src->n) return 0;
     OskInvStack s = src->s[idx];
-    if (!to_player && (s.flags & OSK_INVF_QUEST)) { msgf("Quest Items cannot be removed from your Inventory."); return 0; }
+    if (!to_player && osk_inv_quest_item(&s)) { msgf("Quest Items cannot be removed from your Inventory."); return 0; }
     u16 add = (u16)((to_player && I.owned) ? OSK_INVF_STOLEN : 0);
     s32 n = osk_inv_transfer(src, idx, count > 0 && count < s.count ? count : s.count, dst, add);
     if (n <= 0) { msgf("There is no room for that."); return 0; }
@@ -358,6 +363,7 @@ static s32 move_stack(OskInventory *src, u32 idx, OskInventory *dst, int to_play
     ui_swf_item_sound(s.form, to_player);
     I.st.transfers++;
     if (to_player && I.lis.acquired) I.lis.acquired(I.lis.user, s.form, n, I.ref, I.owned);
+    if (!to_player && I.lis.stored) I.lis.stored(I.lis.user, s.form, n, I.ref);
     return n;
 }
 
@@ -387,6 +393,7 @@ s32 ui_inv_trade(int buy, u32 idx, s32 count, s32 price) {
     osk_loot_touch(I.ref);
     osk_stat_add("Barters", 1);
     if (buy && I.lis.acquired) I.lis.acquired(I.lis.user, s.form, n, I.ref, 0);
+    if (!buy) osk_inv_left(s.form, n, I.ref);
     return n;
 }
 

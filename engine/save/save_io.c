@@ -109,9 +109,16 @@ OskResult osk_save_io_init(const char *dir, u32 read_cap) {
     IO.rbuf = (u8 *)malloc(IO.rcap);
     if (!IO.rbuf) return OSK_ERR_NOMEM;
     osk_mem_track(OSK_MEM_CORE, (ptrdiff_t)IO.rcap);
+    IO.wbuf = (u8 *)malloc(IO.rcap); /* now, not at the first save: hours later the heap may have no such piece left */
+    if (IO.wbuf) IO.wcap = IO.rcap, osk_mem_track(OSK_MEM_CORE, (ptrdiff_t)IO.wcap);
     osk_sem_init(&IO.wake, 0);
     IO.thread = osk_thread_create("osk_save_io", worker, NULL, OSK_PRIO_LOW, OSK_CORE_ANY, 32u * 1024u);
-    if (!IO.thread) { free(IO.rbuf); IO.rbuf = NULL; return OSK_ERR_GENERIC; }
+    if (!IO.thread) {
+        osk_mem_track(OSK_MEM_CORE, -(ptrdiff_t)IO.rcap - (ptrdiff_t)IO.wcap);
+        free(IO.rbuf), free(IO.wbuf);
+        IO.rbuf = IO.wbuf = NULL, IO.wcap = 0;
+        return OSK_ERR_GENERIC;
+    }
     IO.ok = 1;
     OSK_LOGI("save: dir %s", IO.dir);
     return OSK_OK;
@@ -171,19 +178,16 @@ int osk_save_io_poll(OskSaveIoResult *out) {
     if (IO.res.op == OSK_SAVE_OP_READ && IO.res.result == OSK_OK && IO.res.data && IO.res.size) {
         if (IO.res.size > IO.rpub_cap) {
             u8 *nb = (u8 *)realloc(IO.rpub, IO.res.size);
-            if (!nb) {
-                out->result = OSK_ERR_NOMEM;
-                out->data = NULL;
-                out->size = 0;
-                atomic_store_explicit(&IO.state, 0, memory_order_release);
-                return 1;
-            }
-            osk_mem_track(OSK_MEM_CORE, (ptrdiff_t)IO.res.size - (ptrdiff_t)IO.rpub_cap);
-            IO.rpub = nb;
-            IO.rpub_cap = IO.res.size;
+            if (nb) {
+                osk_mem_track(OSK_MEM_CORE, (ptrdiff_t)IO.res.size - (ptrdiff_t)IO.rpub_cap);
+                IO.rpub = nb;
+                IO.rpub_cap = IO.res.size;
+            } /* no memory: the worker's own buffer, good until the next request */
         }
-        memcpy(IO.rpub, IO.rbuf, IO.res.size);
-        out->data = IO.rpub;
+        if (IO.res.size <= IO.rpub_cap) {
+            memcpy(IO.rpub, IO.rbuf, IO.res.size);
+            out->data = IO.rpub;
+        }
     } else if (IO.res.op == OSK_SAVE_OP_READ) {
         out->data = NULL;
     }
@@ -278,8 +282,7 @@ void osk_save_autosave_reset(void) {
 }
 
 void osk_save_autosave_drop(void) {
-    AUTO.pending = OSK_AUTOSAVE_NONE;
-    AUTO.menu_elapsed_sec = 0.0f;
+    AUTO.pending = OSK_AUTOSAVE_NONE; /* (the clock goes on: TESV.exe sets it when it starts and with every save, not on a load) */
 }
 
 static int auto_reason_allowed(OskAutosaveReason reason) {

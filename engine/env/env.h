@@ -187,9 +187,9 @@ u32 osk_env_clear_weather(const OskEnv *env);
  * tonemap white, calibrated contrast pivot); 1 = the pre-T-LIGHT model. Takes effect at the next evaluate. */
 void osk_env_set_legacy_lighting(OskEnv *env, int legacy);
 
-/* Mean luminance (0..1) of a frame drawn with `drawn`: drives Skyrim's eye adaptation (imagespace002 PS #14/#19)
- * so looking into bright sky/roofs smoothly dims exposure and dark ground/interiors smoothly brighten. */
-void osk_env_measured(OskEnv *env, const OskEnvState *drawn, f32 luma, f32 dt);
+/* Mean luminance of the lit scene before the grade, once a frame: drives Skyrim's eye adaptation (imagespace002 PS #14/#19)
+ * at the eye adapt speed and strength of `drawn`. */
+void osk_env_measured(OskEnv *env, const OskEnvState *drawn, f32 scene, f32 dt);
 /* View-based scene luminance estimate fallback (when GPU framebuffer readback is unavailable, e.g. Vita3K/host):
  * estimates pre-grade scene luminance from camera pitch, sun look alignment, sky/ambient/sun and interior lights. */
 void osk_env_adapt_view(OskEnv *env, const OskEnvState *drawn, f32 cam_pitch, f32 cam_sun_dot, u32 pl_count, f32 dt);

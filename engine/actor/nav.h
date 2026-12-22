@@ -60,6 +60,10 @@ int osk_nav_locate(const f32 p[3], f32 *out_z);
 /* ... p itself over the mesh, not beside it (a spot 100 u off it is behind the wall the mesh ends at). */
 int osk_nav_over(const f32 p[3], f32 *out_z);
 
+/* The nearest place of the mesh to p, within radius, that bears somebody: solid(user, c) says so of a triangle's middle, asked
+ * of the 24 nearest. 1 = found. */
+int osk_nav_footing(const f32 p[3], f32 radius, int (*solid)(void *user, const f32 c[3]), void *user, f32 out[3]);
+
 /* Path tickets. request returns 0 when there is no navmesh at either end (caller falls back to a straight walk). */
 u32 osk_nav_request(const f32 from[3], const f32 to[3]);
 /* 0 pending, 1 done (pts/n filled; pts[0] = first waypoint after `from`, last = `to` projected), -1 failed/unknown. */

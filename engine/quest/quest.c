@@ -2331,7 +2331,34 @@ static void qr(QR *r, void *d, u32 k) {
 }
 static u32 qr32(QR *r) { u32 v; qr(r, &v, 4); return v; }
 
+static void qr_skip(QR *r, u64 k) {
+    if (r->bad || k > r->n - r->pos) r->bad = 1;
+    else r->pos += (u32)k;
+}
+OskResult osk_quest_save_check(const void *data, u32 size) {
+    QR r = {(const u8 *)data, size, 0, 0};
+    if (qr32(&r) != QSAVE_MAGIC) return OSK_ERR_FORMAT;
+    const u32 version = qr32(&r), total = qr32(&r);
+    if (r.bad || version < QSAVE_VERSION_MIN || total > size) return OSK_ERR_FORMAT;
+    if (version > QSAVE_VERSION) return OSK_ERR_UNSUPPORTED;
+    qr_skip(&r, 20);
+    for (u32 n = qr32(&r); n && !r.bad; n--) {
+        qr_skip(&r, 12);
+        qr_skip(&r, (u64)qr32(&r) * 4u);
+        qr_skip(&r, (u64)qr32(&r) * 8u);
+        qr_skip(&r, (u64)qr32(&r) * 8u);
+    }
+    qr_skip(&r, (u64)qr32(&r) * 8u);
+    qr_skip(&r, (u64)qr32(&r) * sizeof(RefState));
+    qr_skip(&r, (u64)qr32(&r) * (version == 1u ? 16u : sizeof(KvSlot)));
+    const u32 vm_bytes = qr32(&r);
+    if (r.bad || r.pos > total || vm_bytes > total - r.pos) return OSK_ERR_FORMAT;
+    return osk_script_save_check(r.p + r.pos, vm_bytes);
+}
+
 OskResult osk_quest_load(OskQuestSys *qs, const void *data, u32 size) {
+    const OskResult whole = osk_quest_save_check(data, size); /* before anything of the running game is dropped */
+    if (whole != OSK_OK) return whole;
     QR r = {(const u8 *)data, size, 0, 0};
     if (qr32(&r) != QSAVE_MAGIC) return OSK_ERR_FORMAT;
     u32 version = qr32(&r);

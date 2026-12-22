@@ -302,15 +302,15 @@ enum { TAKE, ITEM, ENCH, SOUL, KINDS }; /* categories; CraftRow.what */
 static struct {
     u32 pick[KINDS];
     u32 pick_ench2;      /* second enchantment (Extra Effect perk) */
-    f32 charge_slider;   /* weapon magnitude vs charge uses slider 0..1 */
+    f32 fill;            /* how strong a weapon's enchantment is made, of the most the player can do */
+    f32 was;             /* before the slider came up */
+    f32 max;             /* the slider's top: the magnitude of the dearest effect at its best */
+    int slider;          /* it is up */
     char custom_name[44];
 } E;
 static const char *const k_soul[] = {"", "Petty", "Lesser", "Common", "Greater", "Grand"};
 static const f32 k_charge[] = {0, 250, 500, 1000, 2000, 3000};
 
-void craft_enchant_set_slider(f32 ratio) {
-    E.charge_slider = osk_f32_in(ratio, 0.f, 1.f);
-}
 void craft_enchant_set_name(const char *name) {
     if (!name) E.custom_name[0] = 0;
     else snprintf(E.custom_name, sizeof E.custom_name, "%s", name);
@@ -338,7 +338,7 @@ static int fits(u32 ench, u32 item) {
 }
 static void enchant_open(void) {
     memset(&E, 0, sizeof E);
-    E.charge_slider = 0.5f;
+    E.fill = 1.f;
 }
 static void enchant_categories(void) {
     SwfVal a[] = {swfm_str("Disenchant"), swf_num(1 << TAKE), swf_bool(1), swfm_str(""), swf_num(0), swf_bool(1), swfm_str("Item"), swf_num(1 << ITEM), swf_bool(1),
@@ -424,7 +424,7 @@ static u32 effects_of_cap(u32 ench, f32 strength, OskItemEffect *out, u32 cap) {
         mag *= strength * pm;
         out[i] = (OskItemEffect){0};
         out[i].mgef = raw[i * 4];
-        out[i].magnitude = mag > 1.f ? floorf(mag) : mag > 0.f ? 1.f : 0.f;
+        out[i].magnitude = mag > 1.f ? floorf(mag + 1e-3f) : mag > 0.f ? 1.f : 0.f;
         out[i].duration = raw[i * 4 + 3];
     }
     return n;
@@ -463,8 +463,8 @@ static int enchanted(OskMadeItem *m) {
     const int weapon = osk_items_kind(E.pick[ITEM]) == OSK_ITEM_WEAPON;
     const f32 soul_cap = soul() ? k_charge[soul()] : k_charge[5];
     const f32 soul_frac = soul_cap / k_charge[5];
-    /* Skyrim LE: armor scales magnitude by soul gem fraction; weapons scale MAX CHARGE by soul gem size & magnitude by charge slider only. */
-    const f32 fill = weapon ? (0.25f + 0.75f * E.charge_slider) : soul_frac;
+    /* Skyrim LE: armor scales magnitude by soul gem fraction; weapons scale MAX CHARGE by soul gem size & magnitude by the slider only. */
+    const f32 fill = weapon ? E.fill : soul_frac;
     const f32 str = fill * enchanting_strength();
     memset(m, 0, sizeof *m);
     if (was) *m = *was;
@@ -476,20 +476,66 @@ static int enchanted(OskMadeItem *m) {
         n += effects_of_cap(m->ench2, str, m->fx + n, OSK_ITEM_EFFECTS - n);
     m->n = (u8)n;
     if (E.custom_name[0]) snprintf(m->name, sizeof m->name, "%s", E.custom_name);
-    OskItemInfo it;
-    osk_items_get(E.pick[ITEM], &it);
-    f32 value = (f32)it.value;
-    const f32 per_point = ui_gmst_f("fEnchantmentEffectPointsMult", 8.f);
-    for (u32 i = 0; i < m->n; i++) value += per_point * effect_cost(m->fx[i].mgef, m->fx[i].magnitude, m->fx[i].duration);
-    if (weapon) {
-        m->max_charge = soul_cap;
-        /* of the enchantment as its record has it: a better enchanter's hits are stronger, not dearer; the slider makes both less */
-        m->charge_cost = fmaxf(1.f, ui_enchant_strike_cost(ench_cost(m->ench, fill) + ench_cost(m->ench2, fill), craft_skill()));
-        value += soul_cap * ui_gmst_f("fEnchantmentPointsMult", 0.12f);
-    }
-    m->value = osk_s32_of(value);
+    if (weapon) m->max_charge = soul_cap;
+    /* of the enchantment as its record has it: a better enchanter's hits are stronger, not dearer; the slider makes both less */
+    m->charge_cost = fmaxf(1.f, floorf(ui_enchant_strike_cost(ench_cost(m->ench, fill) + ench_cost(m->ench2, fill), craft_skill()) + 0.5f));
+    m->value = 0; /* from the charge and the cost (inv_made_info) */
     return 1;
 }
+/* The soul is enough for one hit; if not as strong as picked, then at the weakest. */
+static int enough_charge(void) {
+    OskMadeItem m;
+    if (!enchanted(&m) || osk_items_kind(E.pick[ITEM]) != OSK_ITEM_WEAPON || m.max_charge >= m.charge_cost) return 1;
+    if (!(E.max > 1.f)) return 0;
+    const f32 was = E.fill;
+    E.fill = 1.f / E.max;
+    if (enchanted(&m) && m.max_charge >= m.charge_cost) return 1;
+    E.fill = was;
+    return 0;
+}
+/* The magnitude of the dearest effect at the player's best: what the slider goes up to. */
+static f32 strongest(void) {
+    OskItemEffect f[OSK_ITEM_EFFECTS];
+    f32 best = 0.f, mag = 0.f;
+    const u32 n = effects_of_cap(E.pick[ENCH], enchanting_strength(), f, OSK_ITEM_EFFECTS);
+    for (u32 i = 0; i < n; i++) {
+        const f32 c = effect_cost(f[i].mgef, f[i].magnitude, f[i].duration);
+        if (c > best) best = c, mag = f[i].magnitude;
+    }
+    return mag;
+}
+/* A weapon and an enchantment are picked: how strong is asked with the movie's own slider (0x851750). */
+static void slider_open(void) {
+    if (E.slider || !E.pick[ITEM] || !E.pick[ENCH] || osk_items_kind(E.pick[ITEM]) != OSK_ITEM_WEAPON || !(E.max > 1.f)) return;
+    const f32 step = E.max > ui_gmst_f("fEnchantingRuleOfTen", 120.f) ? 10.f : E.max > ui_gmst_f("fEnchantingRuleOfFive", 60.f) ? 5.f
+                     : E.max > ui_gmst_f("fEnchantingRuleOfTwo", 30.f) ? 2.f : 1.f;
+    SwfVal a[4] = {swf_num(E.max), swf_num(1), swf_num(floorf(E.fill * E.max + 0.5f)), swf_num(step)};
+    E.slider = 1;
+    E.was = E.fill;
+    swfm_call("Menu.ShowSlider", 4, a);
+}
+static void enchant_show(const CraftRow *r);
+int craft_enchant_request(const char *n, int argc, const SwfVal *argv) {
+    OskMadeItem m;
+    if (craft.mode != &craft_mode_enchant || !E.slider) return 0;
+    if (!strcmp(n, "CalculateCharge") && argc) {
+        const f32 before = E.fill, v = (f32)swf_tonum(W.p, argv[0]);
+        if (v == v) E.fill = osk_f32_in(v, 1.f, E.max) / E.max;
+        if (E.pick[SOUL] && enchanted(&m) && m.max_charge < m.charge_cost) {
+            SwfVal back = swf_num(floorf(before * E.max + 0.5f));
+            E.fill = before;
+            osk_ui_notice("Insufficient charge for enchantment");
+            swfm_call("Menu.SetSliderValue", 1, &back);
+        }
+    } else if (!strcmp(n, "SliderClose")) { /* taken or not; how strong is as CalculateCharge said last */
+        if (!argc || !swf_tobool(W.p, argv[0])) E.fill = E.was;
+        E.slider = 0;
+    } else
+        return 0;
+    enchant_show(craft.sel >= 0 && craft.sel < (int)craft.n ? &craft.row[craft.sel] : NULL);
+    return 1;
+}
+int craft_enchant_busy(void) { return craft.mode == &craft_mode_enchant && E.slider; }
 static void enchant_show(const CraftRow *r) {
     const int all = E.pick[ITEM] && E.pick[ENCH] && E.pick[SOUL];
     OskMadeItem m;
@@ -555,9 +601,19 @@ static void enchant_show(const CraftRow *r) {
         if (slv > 0) swfm_sets(o, "soulLVL", k_soul[slv < 6 ? slv : 5]);
     }
     swfm_sets(o, "effects", fx);
-    swfm_setn(o, "usedCharge", E.pick[SOUL] ? (double)(k_charge[soul()] / k_charge[5]) * 100.0 : 0.0);
+    if (E.pick[ITEM] && E.pick[ENCH] && osk_items_kind(E.pick[ITEM]) == OSK_ITEM_WEAPON) { /* how often it can be used (0x851380) */
+        swfm_setn(o, "totalCharges", floorf(m.max_charge / m.charge_cost));
+        swfm_setn(o, "usedCharge", m.max_charge > m.charge_cost ? (double)((m.max_charge - m.charge_cost) * 100.f / m.max_charge) : 0.0);
+    } else
+        swfm_setn(o, "usedCharge", E.pick[SOUL] ? (double)(k_charge[soul()] / k_charge[5]) * 100.0 : 0.0);
+    if (E.slider) swfm_setb(o, "sliderShown", 1);
     if (!form && r->what == SOUL) osk_items_get(r->form, &it);
-    if (form || r->what == SOUL) swfm_setn(o, "weight", (double)it.weight), swfm_setn(o, "value", all ? m.value : it.value);
+    if (all) {
+        OskItemInfo made;
+        osk_item_preview(&m, &made);
+        it.value = made.value;
+    }
+    if (form || r->what == SOUL) swfm_setn(o, "weight", (double)it.weight), swfm_setn(o, "value", it.value);
     craft_card(o);
 }
 static u32 s_take;
@@ -566,15 +622,13 @@ static void take(void *user, int button) {
     char t[128], name[64];
     const u32 ench = ui_item_ench(s_take), base = base_of(ench);
     OskRecEnch e;
-    OskItemInfo it;
     if (!base || osk_inv_count(osk_inv_player(), s_take) < 1 || !ui_row("ENCH", base, &e, sizeof e)) return;
-    osk_items_get(s_take, &it);
     osk_ench_learn(base);
     osk_inv_remove(osk_inv_player(), s_take, 1);
     ui_strp(e.name, name, sizeof name);
     snprintf(t, sizeof t, "You learned the %s enchantment from destroying this item.", name);
     osk_ui_notice(t);
-    craft_done((f32)it.value * ui_gmst_f("fDisenchantSkillUse", 0.0025f), 0, 0);
+    craft_done(osk_ench_cost(ench) * ui_gmst_f("fDisenchantSkillUse", 0.0025f), 0, 0);
 }
 static void enchant_choose(CraftRow *r) {
     if (r->what == TAKE) {
@@ -587,6 +641,8 @@ static void enchant_choose(CraftRow *r) {
         osk_ui_notice("Chosen enchantment cannot be applied to this item");
         return;
     }
+    const u32 was = E.pick[r->what], was2 = E.pick_ench2;
+    const f32 was_fill = E.fill, was_max = E.max;
     if (r->what == ENCH && craft_perk(OSK_PERK_EXTRA_EFFECT)) {
         if (E.pick[ENCH] == r->form) { E.pick[ENCH] = E.pick_ench2; E.pick_ench2 = 0; }
         else if (E.pick_ench2 == r->form) E.pick_ench2 = 0;
@@ -596,8 +652,15 @@ static void enchant_choose(CraftRow *r) {
         E.pick[r->what] = r->on ? 0 : r->form;
         if (r->what == ENCH) E.pick_ench2 = 0;
     }
+    if (r->what != SOUL) E.fill = 1.f, E.max = strongest(); /* as strong as can be */
+    if (E.pick[SOUL] && !enough_charge()) {
+        E.pick[r->what] = was, E.pick_ench2 = was2;
+        E.fill = was_fill, E.max = was_max;
+        osk_ui_notice("Insufficient charge for enchantment");
+    }
     for (u32 i = 0; i < craft.n; i++) state(&craft.row[i]);
     craft_redraw();
+    if (r->what == ENCH && r->on) slider_open();
 }
 static void enchant(void *user, int button) {
     (void)user, (void)button;
@@ -613,8 +676,7 @@ static void enchant(void *user, int button) {
     }
     /* Azura's Star & The Black Star empty in place instead of disappearing! */
     osk_inv_soulgem_consume(E.pick[SOUL]);
-    memset(&E, 0, sizeof E);
-    E.charge_slider = 0.5f;
+    enchant_open();
     craft_done(xp, form, 1);
 }
 static void enchant_craft(void) { craft_ask("Enchant item?", enchant); }

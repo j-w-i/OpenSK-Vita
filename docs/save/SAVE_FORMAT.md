@@ -10,6 +10,7 @@ Little endian. `OskSaveHeader` (128 B) then chunks.
 | build_hash | git hash prefix at configure time (informational only) |
 | timestamp, playtime_ms | wall clock (s since 1970), unpaused play time |
 | world_form, interior_cell, pos, game_hour, game_day, label[48], save_index | slot list summary; newest `save_index` = Continue |
+| flags bits 24..31 | `OSK_SAVE_REVISION`: what the chunks hold. Raise it when an older build would read a chunk wrongly; a build refuses a save with a higher revision (`OSK_ERR_UNSUPPORTED`) and leaves the running game alone |
 | header_crc | CRC32 of the header with this field = 0 |
 
 Chunk = `OskSaveChunk {fourcc, version, size, crc}` + payload zero-padded to 4 B. `crc` = CRC32 over
@@ -29,6 +30,7 @@ rejected (unit test flips every byte). Unknown chunks are skipped.
 | `WITM` v1 | app (I1, `osk_witems_save`) | `OSWI` magic, version 1, taken_count t (<= 4096), dropped_count d (<= 64); `u32 taken[t]` (picked-up item REFR form ids, strictly ascending; a non-ascending list is rejected); d x 32 B `OskDroppedItem {u32 form, s32 count, f32 pos[3], u32 world, u32 cell, u16 flags, u16 used}` (piles the player dropped; world/cell = current space, interior cell or 0) |
 | `LOOT` v1 | app (I1, `osk_loot_save`) | `OSLT` magic, version 1, container_count c (<= 96); c x `{u32 ref, u32 base, u32 kind (0 container, 1 corpse, 2 pile), u32 stack_count s (<= 48)}` + s x 12 B `OskInvStack`: only containers/corpses the player changed; untouched ones re-resolve from their CONT/NPC_ + LVLI records with the per-ref seed, so they are not stored. The whole blob is validated before anything is applied |
 | `MAGC` v2 | app (M1 magic, `app_magic.c`) | `OskMagicSave` (engine/magic/magic.h): version, equipped[2], shout/words/cooldown, light state, known spells, active effect rows, plus trailing `OskMagicSavedSource source[]` block (caster, cost, magnitude, keywords, need/deny flags per active effect). Load: `osk_magic_save_parse` validates version, counts, AV indices, finite/bounded floats, and accepts older saves ending before `source` (zero-filled). A save without `MAGC` loads the starting loadout (sword and shield, shout ready) |
+| `PHYS` v2 | app (`app_phys_save`) | things that no longer lie at their placement: `PhysHead {moved, moved_size, motion, pad}`, `PhysMoved {ref, cell, flags, world[12]}` each (flag: it was still falling, it gets an awake body once the player is near), then `PhysMotion {ref, dynamic}` for things a script made movable or fixed. Not written when there is nothing to keep |
 | `THMB` | — | reserved for a thumbnail (not written) |
 | `SETT` v1 | ui | settings (own file `settings.oss`) |
 
@@ -42,8 +44,13 @@ for each changed container (see docs/inventory/README.md).
 
 ## Files and threads
 - Vita `ux0:data/opensk/saves/{quicksave,slot1..3,settings}.oss`; osk-sim: any directory (`--save-test DIR`).
-- Writes: `<path>.tmp`, size check, then replace. Host: `rename(2)` (atomic). Vita: `sceIoRename` cannot replace,
-  so old -> `.bak`, tmp -> path, delete `.bak`; readers fall back to `.bak` when the main file is missing/corrupt.
+- Writes: `<path>.tmp`, synced, read back and compared (one retry), then replaced. Host: `rename(2)` (atomic). Vita:
+  `sceIoRename` cannot replace, so `osk_save_replace_steps` moves the old save to `.bak`, `.tmp` to the path, then deletes
+  `.bak`; a good `.bak` is kept when the main file is damaged. Readers and the slot list take the first whole one of path,
+  `.tmp`, `.bak`, so the power can go at any step. Whatever fails, the save that was there stays.
+- Results a player hears about: `OSK_ERR_NOMEM` the card is full, `OSK_ERR_UNSUPPORTED` made by a newer version.
+- Loading first walks the whole quest and script blob without changing anything (`osk_quest_save_check`); a save that
+  fails there leaves the running game as it was.
 - All file IO runs on the `osk_save_io` worker thread (one job at a time, polled by the game thread). The game
   thread only serialises (bounded) and applies.
 

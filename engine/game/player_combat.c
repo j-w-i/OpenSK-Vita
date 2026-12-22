@@ -45,16 +45,21 @@ f32 osk_pcombat_bow_power(f32 draw_time, f32 bow_speed) {
     return least + (1.0f - least) * (t / max_span);
 }
 
-OskHit osk_pcombat_make_bash_hit(const OskPlayerCombat *pc, int power_bash) {
+OskHit osk_pcombat_make_bash_hit(const OskPlayerCombat *pc, int power_bash, const OskCombatGmst *g) {
     OskHit h;
     memset(&h, 0, sizeof h);
     if (!pc) return h;
-    int shield = pc->def.shield && !pc->ranged;
+    static OskCombatGmst d;
+    if (!g) {
+        if (!(d.shield_bash_max > 0.f)) osk_combat_gmst_defaults(&d);
+        g = &d;
+    }
+    const int shield = pc->def.shield && !pc->ranged;
     h.kind = OSK_HIT_BASH;
     h.power = (u8)(power_bash != 0);
-    h.weapon_damage = osk_combat_bash_damage(shield, pc->ranged, pc->def.shield_base_ar, power_bash,
-                                             shield && pc->perk_deadly_bash);
-    h.stagger = power_bash ? 1.5f : 0.8f;
+    h.weapon_damage = osk_combat_bash_damage(shield, shield ? pc->def.shield_base_ar : pc->def.weapon_base_dmg, pc->def.block_skill, 0, g) *
+                      (power_bash ? OSK_POWER_BASH_DAMAGE : OSK_BASH_DAMAGE) * (shield && pc->perk_deadly_bash ? 5.f : 1.f);
+    h.stagger = power_bash ? OSK_POWER_BASH_STAGGER : OSK_BASH_STAGGER; /* the attack data's; whom it hits says how much of it */
     h.disarm = (u8)(power_bash && pc->perk_disarming_bash);
     return h;
 }
@@ -630,22 +635,17 @@ OskHitResult osk_pcombat_take_hit(OskPlayerCombat *pc, const OskHit *hit, const 
     d.blocking = (u8)(pc->def.blocking && pl && osk_combat_facing(pl->pos, pl->heading, from, 1.05f));
     OskHitResult r;
     if (pc->dead) { memset(&r, 0, sizeof r); return r; }
-    OskHit scaled = *hit;
-    scaled.weapon_damage *= osk_difficulty_taken;
-    scaled.crit_damage *= osk_difficulty_taken; /* the whole blow (osk_combat_difficulty_mult), not only what is no critical */
-    r = osk_combat_resolve(&scaled, &d, &pc->av, g);
+    d.health_mult = osk_difficulty_taken; /* of what comes through: blocking costs no more stamina on Legendary */
+    r = osk_combat_resolve(hit, &d, &pc->av, g);
     pc->hits_taken++;
     pc->combat_t = 0.f;
     if (r.killed) {
         osk_pcombat_kill(pc);
-    } else if (r.guard_break) {
+    } else if (r.stagger) {
         start(pc, OSK_BODY_ACT_STAGGER);
         pc->attack_queued = 0;
     } else if (r.block_hit) {
         start(pc, OSK_BODY_ACT_BLOCK_HIT);
-    } else if (r.stagger) {
-        start(pc, OSK_BODY_ACT_STAGGER);
-        pc->attack_queued = 0;
     }
     if (pc->perk_avoid_death) osk_pcombat_avoid_death(pc);
     return r;

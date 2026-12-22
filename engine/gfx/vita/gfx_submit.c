@@ -3382,6 +3382,7 @@ void osk_gfx_submit(const OskFrameView *view, OskDrawList *list) {
         static f32 s_decal_t = -1.0f;
         if (s_decal_t >= 0.0f) osk_gfx_decal_update(view->time_seconds - s_decal_t);
         s_decal_t = view->time_seconds;
+        if (view->env_valid && !view->local_map && !view->world_map) gfx_luma_note(view->grade);
     }
     u32 n = list->count < GFX_MAX_DRAWS ? list->count : GFX_MAX_DRAWS;
     u32 npl = view->point_light_count < OSK_MAX_POINT_LIGHTS ? view->point_light_count : OSK_MAX_POINT_LIGHTS;

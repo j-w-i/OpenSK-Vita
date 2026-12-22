@@ -55,6 +55,9 @@ void osk_combat_gmst_defaults(OskCombatGmst *g) {
     g->bow_zoom_stamina_regen_delay = 3.0f;
     g->stamina_bash_base = 35.0f;
     g->stamina_power_bash_base = 55.0f;
+    g->shield_bash_min = 0.05f, g->shield_bash_max = 0.25f, g->shield_bash_pc_min = 0.1f, g->shield_bash_pc_max = 0.25f;
+    g->weapon_bash_min = 0.1f, g->weapon_bash_max = 0.25f, g->weapon_bash_pc_min = 0.1f, g->weapon_bash_pc_max = 0.5f;
+    g->stagger_chance = 50.f;
     static const f32 to_pc[OSK_DIFF_COUNT] = {0.5f, 0.75f, 1.f, 1.5f, 2.f, 3.f}, by_pc[OSK_DIFF_COUNT] = {2.f, 1.5f, 1.f, 0.75f, 0.5f, 0.25f};
     memcpy(g->diff_to_pc, to_pc, sizeof to_pc);
     memcpy(g->diff_by_pc, by_pc, sizeof by_pc);
@@ -100,6 +103,11 @@ static const GmstField kFields[] = {
     F("fCombatDistance", combat_distance), F("fPowerAttackStaminaPenalty", power_attack_stamina_penalty),
     F("fBowZoomStaminaRegenDelay", bow_zoom_stamina_regen_delay),
     F("fStaminaBashBase", stamina_bash_base), F("fStaminaPowerBashBase", stamina_power_bash_base),
+    F("fShieldBashMin", shield_bash_min), F("fShieldBashMax", shield_bash_max),
+    F("fShieldBashPCMin", shield_bash_pc_min), F("fShieldBashPCMax", shield_bash_pc_max),
+    F("fWeaponBashMin", weapon_bash_min), F("fWeaponBashMax", weapon_bash_max),
+    F("fWeaponBashPCMin", weapon_bash_pc_min), F("fWeaponBashPCMax", weapon_bash_pc_max),
+    F("iStaggerAttackChance", stagger_chance),
     F("fDiffMultHPToPCVE", diff_to_pc[0]), F("fDiffMultHPByPCVE", diff_by_pc[0]),
     F("fDiffMultHPToPCE", diff_to_pc[1]), F("fDiffMultHPByPCE", diff_by_pc[1]),
     F("fDiffMultHPToPCN", diff_to_pc[2]), F("fDiffMultHPByPCN", diff_by_pc[2]),
@@ -346,18 +354,11 @@ f32 osk_combat_block_fraction(f32 skill, int shield, int power_hit, const OskCom
     return osk_combat_block_fraction_ex(skill, shield, shield ? 20.0f : 7.0f, 0.0f, 1.0f, power_hit, g);
 }
 
-f32 osk_combat_bash_damage(int shield, int bow, f32 shield_base_ar, int power_bash, int deadly_bash) {
-    f32 dmg;
-    if (shield) {
-        dmg = 3.0f + (shield_base_ar > 0.f ? shield_base_ar * 0.1f : 0.f);
-        if (deadly_bash) dmg *= 5.0f;
-    } else if (bow) {
-        dmg = 1.0f;
-    } else {
-        dmg = 2.0f;
-    }
-    if (power_bash) dmg *= 2.0f;
-    return dmg;
+f32 osk_combat_bash_damage(int shield, f32 item, f32 block_skill, int npc, const OskCombatGmst *g) { /* TESV.exe FUN_00599aa0 */
+    const f32 lo = shield ? (npc ? g->shield_bash_min : g->shield_bash_pc_min) : (npc ? g->weapon_bash_min : g->weapon_bash_pc_min);
+    const f32 hi = shield ? (npc ? g->shield_bash_max : g->shield_bash_pc_max) : (npc ? g->weapon_bash_max : g->weapon_bash_pc_max);
+    const f32 k = lo + (hi - lo) * (block_skill > 0.f ? block_skill : 0.f) * 0.01f;
+    return k * (item > 0.f ? item : shield ? 0.f : 1.f);
 }
 
 /* TESV.exe FUN_0059a540: a bash costs fStaminaBashBase, a power bash fStaminaPowerBashBase (Skyrim.esm 35 / 55). */
@@ -478,12 +479,20 @@ f32 osk_combat_stagger_duration(f32 s, const OskCombatGmst *g) {
     return s > 0.f ? (g && g->stagger_max_duration > 0.f && s > g->stagger_max_duration ? g->stagger_max_duration : s) : 0.f;
 }
 
+static f32 guard_stagger(f32 stagger, const OskDefense *d, const OskCombatGmst *g) {
+    if (!(stagger > 0.f)) return 0.f;
+    const f32 ar = d->stagger_ar > 0.f ? d->stagger_ar : d->shield ? d->shield_base_ar : g->stagger_ar_1h;
+    return osk_combat_stagger_blocked(stagger, d->block_skill, ar, d->mass > 0.f ? d->mass : 1.f, g);
+}
+
 OskHitResult osk_combat_resolve(const OskHit *hit, const OskDefense *def, OskActorValues *t, const OskCombatGmst *g) {
     OskHitResult r;
     memset(&r, 0, sizeof r);
     if (!hit || !t || !g) return r;
     const u8 kind = hit->kind;
     const int is_elem = (kind >= OSK_HIT_FIRE && kind <= OSK_HIT_MAGIC);
+    const f32 hm = def && def->health_mult > 0.f ? def->health_mult : 1.f; /* TESV.exe FUN_006aaeb0: the last thing */
+    f32 stag = hit->stagger > 0.f ? hit->stagger : 0.f; /* less what the guard takes of it (FUN_00797370) */
 
     /* 1. Raw damage */
     const f32 pmult = !hit->power ? 1.f : hit->power_mult > 0.f ? hit->power_mult : 1.f + g->power_attack_bonus;
@@ -550,11 +559,12 @@ OskHitResult osk_combat_resolve(const OskHit *hit, const OskDefense *def, OskAct
             f32 er_pct = isfinite(er_raw) ? (er_raw > cap ? cap : er_raw) : 0.f;
             d = clampf(d * (1.f - er_pct * 0.01f), 0.f, MAX_DAMAGE);
         }
+        d *= hm;
         r.damage = d;
         r.killed = (u8)(t->cur[OSK_AV_HEALTH] > 0.f && osk_av_damage(t, OSK_AV_HEALTH, d, g));
-        if (d >= 0.25f * t->base[OSK_AV_HEALTH]) {
+        if (hit->stagger > 0.f) { /* a spell staggers by its own effect; this is a ward that broke */
             r.stagger = 1;
-            r.stagger_mag = 0.8f * (def ? (1.f - clampf(def->stagger_resist, 0.f, 0.9f)) : 1.f);
+            r.stagger_mag = osk_combat_stagger_duration(hit->stagger * (def ? (1.f - clampf(def->stagger_resist, 0.f, 0.9f)) : 1.f), g);
         }
         return r;
     }
@@ -574,9 +584,9 @@ OskHitResult osk_combat_resolve(const OskHit *hit, const OskDefense *def, OskAct
                     f32 bf = osk_combat_block_fraction_ex(def->block_skill, 1, sar, def->shield_bonus, sw, 0, g);
                     r.blocked = d * bf;
                     d -= r.blocked;
-                    f32 hs = hit->stagger > 0.f ? hit->stagger : 0.f;
-                    /* TESV.exe FUN_0059a600: fStaminaBlockBase + fStaminaBlockStaggerMult*hs + fStaminaBlockDmgMult*bf*d */
-                    r.stamina = g->stamina_block_base + g->stamina_block_stagger_mult * hs +
+                    stag = guard_stagger(stag, def, g);
+                    /* TESV.exe FUN_0059a600: fStaminaBlockBase + fStaminaBlockStaggerMult*stagger + fStaminaBlockDmgMult*bf*d */
+                    r.stamina = g->stamina_block_base + g->stamina_block_stagger_mult * stag +
                                 g->stamina_block_mult * r.blocked;
                     r.stamina = clampf(r.stamina, 0.f, MAX_DAMAGE);
                     if (r.stamina > 0.f && osk_av_damage(t, OSK_AV_STAMINA, r.stamina, g)) r.guard_break = 1;
@@ -590,9 +600,9 @@ OskHitResult osk_combat_resolve(const OskHit *hit, const OskDefense *def, OskAct
             r.blocked = d * bf;
             d -= r.blocked;
             r.block_hit = 1;
-            f32 hs = hit->stagger > 0.f ? hit->stagger : (hit->power ? 1.0f : 0.f);
-            /* TESV.exe FUN_0059a600: fStaminaBlockBase + fStaminaBlockStaggerMult*hs + fStaminaBlockDmgMult*bf*d */
-            r.stamina = g->stamina_block_base + g->stamina_block_stagger_mult * hs +
+            stag = guard_stagger(stag, def, g);
+            /* TESV.exe FUN_0059a600: fStaminaBlockBase + fStaminaBlockStaggerMult*stagger + fStaminaBlockDmgMult*bf*d */
+            r.stamina = g->stamina_block_base + g->stamina_block_stagger_mult * stag +
                         g->stamina_block_mult * r.blocked;
             r.stamina = clampf(r.stamina, 0.f, MAX_DAMAGE);
             if (r.stamina > 0.f && osk_av_damage(t, OSK_AV_STAMINA, r.stamina, g)) r.guard_break = 1;
@@ -608,6 +618,7 @@ OskHitResult osk_combat_resolve(const OskHit *hit, const OskDefense *def, OskAct
         d *= 1.f - red;
     }
 
+    d *= hm;
     r.damage = d;
     r.killed = (u8)(t->cur[OSK_AV_HEALTH] > 0.f && osk_av_damage(t, OSK_AV_HEALTH, d, g));
     if (def) r.reflect_damage = d * osk_combat_reflect_fraction(def->reflect_damage, kind == OSK_HIT_ARROW);
@@ -615,18 +626,11 @@ OskHitResult osk_combat_resolve(const OskHit *hit, const OskDefense *def, OskAct
     if (r.critical && hit->crit_spell && (!hit->crit_on_death || r.killed)) r.crit_spell = hit->crit_spell;
 
     f32 sres = def ? (1.f - clampf(def->stagger_resist, 0.f, 0.9f)) : 1.f;
-    if (r.guard_break) {
-        r.stagger = 1;
-        r.stagger_mag = 1.2f * sres;
-    } else if (kind == OSK_HIT_BASH) {
-        r.stagger = 1;
-        r.stagger_mag = (hit->power ? 1.5f : 0.8f) * sres;
-        if (hit->disarm) r.disarmed = 1;
-    } else if ((hit->power && !r.block_hit) || (!r.block_hit && hit->stagger >= 1.0f) ||
-               d >= 0.25f * t->base[OSK_AV_HEALTH]) {
-        r.stagger = 1;
-        r.stagger_mag = (hit->stagger > 0.f ? hit->stagger : 1.0f) * sres;
+    if (stag > 0.f && (kind != OSK_HIT_MELEE || r.block_hit || cbt_roll(hit->rng_roll) * 100.f <= g->stagger_chance)) {
+        r.stagger = 1; /* FUN_006e4770: a blow of a melee weapon that is not blocked only sometimes (iStaggerAttackChance) */
+        r.stagger_mag = stag * sres;
     }
+    if (kind == OSK_HIT_BASH && hit->disarm) r.disarmed = 1;
     r.stagger_mag = osk_combat_stagger_duration(r.stagger_mag, g);
     if (hit->disarm && !r.block_hit && kind != OSK_HIT_BASH) r.disarmed = 1;
     return r;
@@ -843,6 +847,34 @@ OskCombatant *osk_combatant_add(u32 ref) {
 
 void osk_combatant_touch(OskCombatant *c) {
     if (c) c->seen = s_tick;
+}
+
+int osk_combat_lost(OskCombatant *c, int notices, f32 dist, const f32 player[3], f32 dt) { /* TESV.exe FUN_007b7960, FUN_007b77a0 */
+    c->far_t = dist > OSK_LOST_FAR ? c->far_t + dt : 0.f;
+    if (notices) {
+        c->lost_t = 0.f;
+        memcpy(c->last_seen, player, sizeof c->last_seen);
+    } else c->lost_t += dt;
+    if (c->far_t >= OSK_LOST_FAR_S || c->lost_t >= OSK_LOST_AFTER_S + OSK_LOST_SEARCH_S) {
+        c->lost_t = c->far_t = 0.f;
+        return OSK_LOST_GIVES_UP;
+    }
+    return c->lost_t >= OSK_LOST_AFTER_S ? OSK_LOST_SEARCHES : OSK_LOST_FIGHTS;
+}
+
+void osk_combat_attack_add(OskAttackData out[3], f32 w[3], const char *event, u32 flags, f32 chance, f32 damage, f32 stagger, int armed) {
+    if (!event || !(damage > 0.f) || (flags & 8u) || strstr(event, "_MC_") || strstr(event, "Sprint")) return;
+    const int k = flags & 2u ? OSK_ATTACK_BASH : flags & 4u ? OSK_ATTACK_POWER : OSK_ATTACK_LIGHT; /* OSK_ATK_BASH, _POWER */
+    if (armed && k != OSK_ATTACK_BASH && strstr(event, "H2H")) return;
+    const f32 c = chance > 0.f ? chance : 0.001f; /* (never on its own: only when there is no other) */
+    out[k].damage += damage * c, out[k].stagger += (stagger > 0.f ? stagger : 0.f) * c, w[k] += c;
+}
+void osk_combat_attack_end(OskAttackData out[3], const f32 w[3]) {
+    static const OskAttackData none[3] = {{1.f, 0.f}, {1.5f, 0.5f}, {OSK_BASH_DAMAGE, OSK_BASH_STAGGER}};
+    for (int k = 0; k < 3; k++) {
+        if (w[k] > 0.f) out[k].damage /= w[k], out[k].stagger /= w[k];
+        else out[k] = none[k];
+    }
 }
 
 void osk_combatant_apply_hit_stagger(OskCombatant *c, const OskHitResult *r) {

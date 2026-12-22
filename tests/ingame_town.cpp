@@ -2,7 +2,11 @@
 // the crafts, bed and waiting, sneaking, stealing, the guard and the jail, the console.
 //   Sleeping Giant Inn 000133C6, Riverwood Trader 000133C9, Alvor's forge outside
 #include "ingame_harness.h"
+extern "C" {
+#include "game/collision.h"
+}
 #include <algorithm>
+#include <cmath>
 
 static const u32 INN = 0x133C6, TRADER = 0x133C9, INN_DOOR = 0x13424, INN_EXIT = 0x13419, TRADER_DOOR = 0x1341F, TRADER_EXIT = 0x133E9;
 static const u32 LUCAN = 0x13487, CAMILLA = 0x13488, ORGNAR = 0x13486;
@@ -31,6 +35,25 @@ static void apart(const char *where, f32 least) {
              osk_quest_ref_name(ig_qs(), p), q, osk_quest_ref_name(ig_qs(), q));
 }
 
+// nobody stands in the air: a floor within the width of his body, no more than a high step under him
+static bool floor_near(const f32 *p, f32 below) {
+    for (int k = 0; k < 9; k++) {
+        const f32 o[3] = {p[0] + (k ? 18.f * std::cos(k * 0.785f) : 0.f), p[1] + (k ? 18.f * std::sin(k * 0.785f) : 0.f), p[2] + 40.f}, d[3] = {0.f, 0.f, -1.f};
+        OskRayHit h;
+        if (osk_collision_raycast(osk_app_collision(), o, d, 40.f + below, &h)) return true;
+    }
+    return false;
+}
+static void on_floors(const char *where, f32 round) {
+    int people = 0, up = 0;
+    u32 who = 0;
+    for (const OskActorState &a : ig_actors()) {
+        if (a.dead || a.rests || a.dragon || ig_dist(ig_player(), {a.pos[0], a.pos[1], a.pos[2]}) > round) continue;
+        people++;
+        if (!floor_near(a.pos, 48.f)) up++, who = a.ref_id;
+    }
+    IG_CHECK(people && !up, "%s: %d people, %d in the air (%08X %s)", where, people, up, who, osk_quest_ref_name(ig_qs(), who));
+}
 static bool through(u32 door, const char *name) { // the crosshair on it, CROSS, the loading state
     const bool on = ig_approach(door);
     IG_CHECK(on, "the crosshair offers %s %08X (\"%s\")", name, door, ig_prompt().c_str());
@@ -51,6 +74,7 @@ static void street_and_doors() {
     IG_CHECK(ig_frame()->location_form == IG_TAMRIEL && !ig_frame()->interior, "Riverwood, outside");
     IG_CHECK(ig_actors().size() >= 5, "its people are up and about at noon (%zu)", ig_actors().size());
     apart("Riverwood street", 18.f);
+    on_floors("Riverwood street", 3400.f);
     OskSoundscapeStats ss{};
     osk_soundscape_get_stats(&ss);
     IG_CHECK(ss.enabled && ss.region_count > 0, "the region's sounds play (%u regions, %u beds, music %s)", (unsigned)ss.region_count, (unsigned)ss.beds_active, ss.music_type ? ss.music_type : "");
@@ -303,7 +327,9 @@ static void enchant() { // Farengar's table in Dragonsreach; an iron dagger of e
     // categories: disenchant | item, enchantment, soul gem
     const f32 sk = skill(OSK_AV_ENCHANTING);
     auto choose = [](const char *what) { const bool on = ig_pick_all(what, 5); if (on) ig_press(OSK_BTN_CROSS, 10); return on; };
-    const bool item = choose("Iron Dagger"), ench = choose("Fire Damage"), gem = choose("Common Soul Gem");
+    const bool item = choose("Iron Dagger"), ench = choose("Fire Damage");
+    if (item && ench) ig_press(OSK_BTN_CROSS, 10); // (how strong: the slider, taken as it comes up)
+    const bool gem = choose("Common Soul Gem");
     IG_CHECK(item && ench && gem, "item, enchantment and soul gem can be chosen (%d %d %d, \"%s\")", item, ench, gem, ig_sel().c_str());
     ig_press(OSK_BTN_SQUARE, 8);
     IG_CHECK(ig_box_answer(0) == 1, "it asks before it enchants");
@@ -357,8 +383,18 @@ static void wait_and_sleep() {
     IG_CHECK(osk_ui_screen() != OSK_UI_WAIT, "the inn's bed is not the player's to sleep in (%s)", ig_notices().c_str());
     ig_menus_close();
     IG_CHECK(ig_travel(0, 0x371DE, {-3624.f, 1000.f, 590.f}, 0.f), "the bandits' bedrolls in Bleak Falls Temple");
+    for (const OskActorState &s : ig_actors()) // (the bandits about: with their blows the fall killed the player, and the dead sleep nowhere and are not arrested)
+        if (s.loaded && !s.dead) {
+            char line[40];
+            std::snprintf(line, sizeof line, "prid %08x", (unsigned)s.ref_id);
+            ig_console(line), ig_console("kill");
+        }
+    ig_console("prid");
+    ig_idle(60);
+    ig_console("player.restoreav health 99999");
     if (ig_approach(0x3759C) || ig_approach(0x3759D)) {
         ig_fall(800.f);
+        IG_CHECK(!osk_app_player_dead() && ci->av[0] < ci->av_max[0], "a fall of 800 units hurts and does not kill (health %.0f of %.0f)", (double)ci->av[0], (double)ci->av_max[0]);
         ig_approach(0x3759C) || ig_approach(0x3759D);
         was = hours();
         const f32 hp = ci->av[0];

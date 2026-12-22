@@ -34,6 +34,34 @@ f32 osk_ench_item_value(f32 base, f32 max_charge, f32 ench_cost) {
            osk_rec_gmst_f32_cached(&c[1], "fEnchantmentEffectPointsMult", 8.f) * ench_cost;
 }
 
+f32 osk_item_effect_cost(u32 mgef, f32 mag, u32 dur) {
+    static OskRecGmstCache c[3];
+    OskRecMgef m;
+    if (!inv_read_mgef(mgef, &m)) return 0.f;
+    if (m.flags & OSK_MGEF_F_NO_MAGNITUDE || !(mag > 1.f)) mag = 1.f;
+    if (dur && !(m.flags & OSK_MGEF_F_NO_DURATION) && m.cast_type != 2) mag *= (f32)dur * osk_rec_gmst_f32_cached(&c[0], "fMagicDurMagBaseCostMult", 0.1f);
+    return m.base_cost * powf(mag, osk_rec_gmst_f32_cached(&c[1], "fMagicCostScale", 1.1f)) *
+           (m.delivery == 2 ? osk_rec_gmst_f32_cached(&c[2], "fMagicRangeTargetCostMult", 1.f) : 1.f);
+}
+f32 osk_ench_cost(u32 ench) {
+    OskRecEnch e;
+    OskItemEffect fx[OSK_ITEM_EFFECTS];
+    u32 n = 0;
+    f32 sum = 0.f;
+    if (!inv_read_ench(ench, &e, fx, OSK_ITEM_EFFECTS, &n)) return 0.f;
+    if (e.flags & 1u) return e.cost > 0 ? (f32)e.cost : 0.f; /* set by hand */
+    for (u32 i = 0; i < n; i++) sum += osk_item_effect_cost(fx[i].mgef, fx[i].magnitude, fx[i].duration);
+    return sum;
+}
+s32 osk_ench_value_added(int worn, f32 max_charge, f32 cost) {
+    return osk_s32_of(worn ? floorf(cost + 0.5f) : osk_ench_item_value(1.f, max_charge, cost) - 1.f);
+}
+f32 osk_item_health_value(f32 value, f32 health) { /* (the best health the original names is 1.6) */
+    static OskRecGmstCache c;
+    const f32 top = osk_rec_gmst_f32_cached(&c, "fHealthDataValue6", 1.6f);
+    return top > 1.f ? ((health - 1.f) / (top - 1.f) + 1.f) * value : value;
+}
+
 #define XD_NAMES 64
 typedef struct Xd {
     u16 has, level;

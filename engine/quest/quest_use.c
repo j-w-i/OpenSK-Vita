@@ -190,6 +190,11 @@ u32 osk_quest_use_pick(OskQuestSys *qs, const OskQuestUseRay *ray, OskQuestUse *
     }
     return best->ref;
 }
+int osk_quest_usable(const OskQuestSys *qs, u32 ref) {
+    for (u32 i = 0; qs && ref && i < qs->nnear; i++)
+        if (qs->near_use[i].ref == ref) return qs->near_use[i].use && !qs->near_use[i].gone && !osk_quest_ref_disabled(qs, ref) && !osk_q_destroyed(qs, ref);
+    return 0;
+}
 u32 osk_quest_use_target(OskQuestSys *qs, const f32 eye[3], const f32 fwd[3], f32 reach, char *prompt, u32 cap) {
     OskQuestUseRay r;
     OskQuestUse u;
@@ -310,7 +315,8 @@ QNearUse *osk_q_near_slot(OskQuestSys *qs, u32 ref, const f32 pos[3]) {
 int osk_q_near_judge(OskQuestSys *qs, u32 ref, u32 base, QNearUse *n) {
     const OskRecActv *a = (const OskRecActv *)osk_rec_find(qs->t.actv, base);
     const int breaks = qs->t.dest && osk_rec_find(qs->t.dest, base) != NULL;
-    const int use = a && (a->kind == FCC("TACT") || osk_q_use_does(qs, ref, base)) && !osk_quest_parent_only(qs, ref);
+    const OskRecTrig *box = a && qs->t.trig ? (const OskRecTrig *)osk_rec_find(qs->t.trig, ref) : NULL;
+    const int use = a && !(box && box->flags & OSK_TRIG_F_WALKED_INTO) && (a->kind == FCC("TACT") || osk_q_use_does(qs, ref, base)) && !osk_quest_parent_only(qs, ref);
     if (n) n->base = base, n->use = (u8)use, n->breaks = (u8)breaks;
     return use || breaks;
 }

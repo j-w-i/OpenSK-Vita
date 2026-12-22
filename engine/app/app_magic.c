@@ -1416,6 +1416,13 @@ f32 app_magic_time_scale(void) {
 int app_magic_has_status(u32 target, u8 archetype) {
     return M.ok ? osk_magic_has_status(&M.m, target, archetype) : 0;
 }
+int app_magic_player_hurting(void) {
+    for (u32 i = 0; M.ok && i < OSK_MAGIC_MAX_ACTIVE; i++) {
+        const OskMagicActive *a = &M.m.active[i];
+        if (a->remaining > 0.f && !a->target && a->hostile && a->av == 0 && a->kind == OSK_MAGIC_ACT_VALUE && a->rate < 0.f) return 1;
+    }
+    return 0;
+}
 void app_magic_break_invisibility(u32 target) {
     if (M.ok) osk_magic_break_invisibility(&M.m, target);
 }

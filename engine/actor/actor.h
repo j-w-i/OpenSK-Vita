@@ -159,6 +159,9 @@ OskResult osk_actors_init(const OskActorConfig *cfg);
 void osk_actors_shutdown(void);
 /* view: this frame's camera (frustum + position). player: feet position (NULL = camera). col: may be NULL
  * (actors then keep their placement height and do not wander). */
+/* Where everything solid is there for 3500 units about (NULL: not yet, statics stream in after the terrain; indoors the
+ * whole place): people then stand on what is there and not on what the navmesh spans, and who is in the air falls. */
+void osk_actors_set_solid(const f32 *about);
 void osk_actors_update(const OskFrameView *view, const f32 player[3], const struct OskCollisionWorld *col, f32 dt);
 /* Appends skinned draw items (pass/material from the residency manager). Returns items added. */
 /* The capsules of the bodies in the sun the last build drew, the nearest dozen people's, for the shadows they throw
@@ -851,6 +854,11 @@ void osk_actors_set_visitors(const u32 *refs, u32 n);
  * rating > 0, shield = that of the shield among them (its outfit's: not one it has from its inventory, ATTA). The outfit's
  * shield is left out, as it is not worn, with a two-handed weapon or a bow. Any may be NULL. Returns 1 when the actor tables know the ref (rating may be 0: clothes). Works loaded or not. */
 int osk_actors_armor(u32 ref_id, f32 *rating, u32 *pieces, f32 *shield);
+/* The same with what the wearer's skill makes of light and heavy pieces (osk_combat_armor_skill_factor) in the rating;
+ * *shield stays the shield's own rating. */
+int osk_actors_armor_skilled(u32 ref_id, f32 light_mult, f32 heavy_mult, f32 *rating, u32 *pieces, f32 *shield);
+/* The placed reference's own scale (XSCL; 1 when it has none or is not known): its blows count this much. */
+f32 osk_actors_ref_scale(u32 ref_id);
 
 /* Persistence (save chunk OSK_SAVE_CHUNK_ACTORS 'ACTR', docs/save/SAVE_FORMAT.md): killed refs, positions of moved
  * unscheduled actors (loaded + the 64 remembered after despawn), where dead scheduled actors lie. Schedules, packages

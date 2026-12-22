@@ -391,11 +391,9 @@ static const OskSscCell *find_int_cell(u32 form)
 {
     /* interiors are the world == 0 prefix, sorted by (0, 0, 0, form id) = by form id */
     u32 lo = 0, hi = S.cell_count;
-    while (lo < hi && S.cells[hi - 1].world != 0)
-        hi--;
     while (lo < hi) {
         u32 mid = lo + (hi - lo) / 2;
-        if (S.cells[mid].form_id < form)
+        if (S.cells[mid].world == 0 && S.cells[mid].form_id < form)
             lo = mid + 1;
         else
             hi = mid;

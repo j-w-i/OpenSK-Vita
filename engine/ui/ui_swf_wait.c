@@ -58,6 +58,7 @@ static void wait_request(const char *n, SwfVal id, int argc, const SwfVal *argv)
         V.t = 0.f;
         V.fade_phase = 1;
         V.fade_t = 0.f;
+        if (W.out) W.out->ev.action = OSK_UI_ACT_WAIT_BEGIN, W.out->ev.slot = V.sleep;
     } else if (!strcmp(n, "Cancel")) swfm_go(OSK_UI_NONE);
 }
 static int wait_buttons(u32 pressed) {

@@ -64,6 +64,9 @@ typedef struct OskCombatGmst {
     f32 power_attack_stamina_penalty;         /* fPowerAttackStaminaPenalty 2.0 (Skyrim.esm) */
     f32 bow_zoom_stamina_regen_delay;         /* fBowZoomStaminaRegenDelay 3.0 */
     f32 stamina_bash_base, stamina_power_bash_base; /* fStaminaBashBase 35, fStaminaPowerBashBase 55 (Skyrim.esm) */
+    f32 shield_bash_min, shield_bash_max, shield_bash_pc_min, shield_bash_pc_max; /* fShieldBash[PC]Min / Max */
+    f32 weapon_bash_min, weapon_bash_max, weapon_bash_pc_min, weapon_bash_pc_max; /* fWeaponBash[PC]Min / Max */
+    f32 stagger_chance; /* iStaggerAttackChance 50 (%): a melee blow that gets through staggers this often */
     /* Difficulty, by OskDifficulty: damage the player takes / deals (Skyrim.esm; Legendary: Update.esm) */
     f32 diff_to_pc[6];                        /* fDiffMultHPToPC VE .5, E .75, N 1, H 1.5, VH 2, L 3 */
     f32 diff_by_pc[6];                        /* fDiffMultHPByPC VE 2, E 1.5, N 1, H .75, VH .5, L .25 */
@@ -162,8 +165,13 @@ f32 osk_combat_block_fraction(f32 block_skill, int shield, int power_hit, const 
  * Multiplies by shield_wall_mult, then * fBlockPowerAttackMult on power_hit BEFORE clamping to fPlayerMaxResistance (85%). */
 f32 osk_combat_block_fraction_ex(f32 block_skill, int shield, f32 base_ar_or_dmg, f32 shield_bonus, f32 shield_wall_mult,
                                  int power_hit, const OskCombatGmst *g);
-/* Bash damage & stamina cost (shield / weapon / bow bash, Power Bash, Deadly Bash). */
-f32 osk_combat_bash_damage(int shield, int bow, f32 shield_base_ar, int power_bash, int deadly_bash);
+/* Bash damage before the attack data's multiplier (OSK_BASH_*) and perks: a share of what it is done with that grows with
+ * the Block skill. item: the shield's armour rating, else the damage of the weapon in hand, <= 0 bare hands. */
+#define OSK_BASH_DAMAGE 0.5f         /* RACE ATKD bashStart / bashPowerStart of every playable race: damage, stagger */
+#define OSK_BASH_STAGGER 0.5f
+#define OSK_POWER_BASH_DAMAGE 1.5f
+#define OSK_POWER_BASH_STAGGER 1.5f
+f32 osk_combat_bash_damage(int shield, f32 item, f32 block_skill, int npc, const OskCombatGmst *g);
 f32 osk_combat_bash_cost(int power_bash);                          /* the Skyrim.esm defaults: 35 / 55 */
 f32 osk_combat_bash_cost_ex(int power_bash, const OskCombatGmst *g); /* ... from the loaded GMSTs */
 
@@ -278,7 +286,7 @@ typedef struct OskHit {
     u8 power_dir;        /* OskPowerAttackDir */
     u8 unarmed;          /* 1 = unarmed (does NOT scale with One-Handed skill) */
     u8 disarm;           /* 1 = Disarming Bash proc */
-    f32 stagger;         /* WEAP DNAM stagger value (0 => 0 for light, 1.0 for power) */
+    f32 stagger;         /* how hard it staggers whom it reaches unblocked (osk_combat_stagger / _bash_stagger); 0 not */
     f32 crit_damage;     /* WEAP CRDT critical bonus damage */
     f32 crit_chance;     /* 0..1 critical chance (Bladesman / Deep Wounds / Critical Shot / Critical Charge) */
     f32 crit_mult;       /* critical damage multiplier (0 => 1.0) */
@@ -316,6 +324,9 @@ typedef struct OskDefense {
     f32 reflect_chance;  /* 0..1 (Reflect Blows = 0.1) */
     f32 dodge_chance;    /* 0..1 (Deft Movement = 0.1) */
     f32 reflect_damage;  /* actor value ReflectDamage, %: this much of the health a melee blow takes is returned */
+    f32 health_mult;     /* the difficulty: what is left of the blow at the very end counts this much (0 => 1.0) */
+    f32 stagger_ar;      /* what it blocks a stagger with (0 => the shield's rating / fStagger1WeapAR) */
+    f32 mass;            /* actor value Mass (0 => 1.0) */
 } OskDefense;
 
 typedef struct OskHitResult {
@@ -323,7 +334,7 @@ typedef struct OskHitResult {
     f32 damage;          /* health removed */
     f32 blocked;         /* damage stopped by block / ward / elemental protection */
     f32 stamina;         /* stamina spent blocking */
-    u8 killed, stagger, block_hit, guard_break; /* guard_break: blocking emptied stamina -> stagger */
+    u8 killed, stagger, block_hit, guard_break; /* guard_break: blocking emptied the stamina */
     u8 critical;         /* 1 = critical hit triggered */
     u8 reflected;        /* 1 = reflect_damage goes back: Reflect Blows (then damage is 0), actor value ReflectDamage */
     u8 dodged;           /* 1 = Deft Movement dodged hit */
@@ -334,7 +345,7 @@ typedef struct OskHitResult {
 } OskHitResult;
 
 /* Applies the hit to `target`: block, then armour (or elemental/magic resist + ward + Elemental Protection). */
-extern f32 osk_difficulty_dealt, osk_difficulty_taken; /* the difficulty setting: damage the player deals / takes */
+extern f32 osk_difficulty_dealt, osk_difficulty_taken; /* the difficulty: health anybody but the player loses / the player loses */
 OskHitResult osk_combat_resolve(const OskHit *hit, const OskDefense *def, OskActorValues *target, const OskCombatGmst *g);
 
 /* ------------------------------------------------------------------ hit detection */
@@ -370,6 +381,14 @@ int osk_combat_facing(const f32 from[3], f32 heading, const f32 target[3], f32 h
 enum { OSK_CBT_F_HOSTILE = 1u << 0, OSK_CBT_F_DEAD = 1u << 1, OSK_CBT_F_IN_COMBAT = 1u << 2, OSK_CBT_F_ESSENTIAL = 1u << 3,
        OSK_CBT_F_PROTECTED = 1u << 4 /* protected (not essential): mends faster out of combat */ };
 
+/* RACE / NPC_ ATKD: what an attack makes of the weapon's damage and stagger. */
+enum { OSK_ATTACK_LIGHT = 0, OSK_ATTACK_POWER, OSK_ATTACK_BASH };
+typedef struct OskAttackData { f32 damage, stagger; } OskAttackData;
+/* One attack of the list (its event and flags) added to the mean of its kind, weighted by its chance. armed: with a weapon
+ * in hand; fists have events of their own ("H2H"). Attacks from the saddle, at a sprint and with the left hand are left
+ * out. w: the weights so far. */
+void osk_combat_attack_add(OskAttackData out[3], f32 w[3], const char *event, u32 flags, f32 chance, f32 damage, f32 stagger, int armed);
+void osk_combat_attack_end(OskAttackData out[3], const f32 w[3]); /* a kind it has none of: 1 / 0, power 1.5 / 0.5, bash 0.5 / 0.5 */
 typedef struct OskCombatant {
     u32 ref_id;              /* 0 = free slot */
     u32 flags;               /* OSK_CBT_F_* */
@@ -393,6 +412,10 @@ typedef struct OskCombatant {
     f32 paralyze_t;          /* seconds of paralysis remaining */
     u32 ammo;                /* what its bow or crossbow shoots (AMMO) */
     f32 other_damage, other_reach; /* without its weapon (the race's); with it while `close` */
+    f32 lost_t, far_t;       /* how long it has not noticed the player it fights / been too far from (osk_combat_lost) */
+    f32 last_seen[3];        /* where the player was when it last did */
+    u8 spots, searches, pad_l[2]; /* it sees the player (looked up now and then); it is searching */
+    OskAttackData atk[3];    /* OSK_ATTACK_*: what its race's attack data makes of its blows (damage 0 = not looked up) */
 } OskCombatant;
 
 static inline int osk_combatant_staggered(const OskCombatant *c) { return c && (c->stagger_t > 0.f || c->paralyze_t > 0.f); }
@@ -401,6 +424,14 @@ static inline int osk_combatant_paralyzed(const OskCombatant *c) { return c && c
 void osk_combatant_apply_hit_stagger(OskCombatant *c, const OskHitResult *r);
 /* Applies/refreshes a bleed DoT on combatant c (Hack and Slash / Limbsplitter). */
 void osk_combatant_apply_bleed(OskCombatant *c, f32 dps, f32 duration);
+
+/* A fight with someone who got away. notices: the player is seen or heard this frame. Returns what it does now. */
+enum { OSK_LOST_FIGHTS = 0, OSK_LOST_SEARCHES, OSK_LOST_GIVES_UP };
+#define OSK_LOST_AFTER_S 10.f   /* fCombatDetectionLostTimeLimit: it knows where the player is this long */
+#define OSK_LOST_SEARCH_S 30.f  /* fCombatDetectionLostRemoveTime: and searches this long */
+#define OSK_LOST_FAR 4096.f     /* fCombatDetectionLostRemoveDistance: farther than that ... */
+#define OSK_LOST_FAR_S 60.f     /* ... for fCombatDetectionLostRemoveDistanceTime it gives up as well */
+int osk_combat_lost(OskCombatant *c, int notices, f32 dist, const f32 player[3], f32 dt);
 
 void osk_combatants_reset(void);
 OskCombatant *osk_combatant_get(u32 ref_id);             /* NULL when not registered */

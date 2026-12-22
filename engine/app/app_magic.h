@@ -161,6 +161,7 @@ f32 app_magic_player_regen_av(s32 skyrim_av);
 f32 app_magic_av_bonus_own(s32 skyrim_av);
 f32 app_magic_time_scale(void);
 int app_magic_has_status(u32 target, u8 archetype);
+int app_magic_player_hurting(void); /* something is eating at the player's health (fire, poison) */
 void app_magic_break_invisibility(u32 target);
 /* ---- live effects per actor (ref 0 or 0x14 = the player, whose abilities count too) ---- */
 int app_magic_actor_has_effect(u32 ref, u32 mgef);      /* HasMagicEffect */

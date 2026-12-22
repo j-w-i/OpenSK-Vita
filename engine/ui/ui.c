@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "game/settings.h"
 #include "game/skills.h"
 #include "quest/quest.h"
 #include "ui/ui_internal.h"
@@ -412,6 +413,7 @@ void osk_ui_init(void) {
     osk_ui_controls_defaults(U.settings.keybinds);
     U.settings.quantity_threshold = 5; /* Skyrim.esm iInventoryAskQuantityAt */
     U.settings.dialogue_font_scale = OSK_DIALOGUE_FONT_SCALE_DEFAULT;
+    U.settings.autosave_minutes = 15; /* fAutosaveEveryXMins */
     U.map_scale = 3;
     U.map_follow = 1;
     U.confirm_slot = -1;
@@ -1180,6 +1182,14 @@ void osk_ui_draw(const OskUiDraw *d, const OskUiContext *c) {
 /* ------------------------------------------------------------------ settings file */
 #define CHUNK_SETTINGS OSK_FOURCC('S', 'E', 'T', 'T')
 
+void osk_ui_settings_from_ini(const OskIniOverrides *ini) {
+    OskUiSettings *s = &U.settings;
+    if (!ini) return;
+    s->autosave_rest = ini->save_on_rest, s->autosave_wait = ini->save_on_wait, s->autosave_travel = ini->save_on_travel;
+    s->autosave_character = ini->save_on_pause && ini->autosave_every_x_mins > 0.f;
+    if (ini->autosave_every_x_mins >= 1.f) s->autosave_minutes = (s32)ini->autosave_every_x_mins;
+    osk_ui_set_quantity_threshold(ini->inventory_ask_quantity_at);
+}
 u32 osk_ui_settings_image(void *buf, u32 cap) {
     OskSaveWriter w;
     osk_save_writer_init(&w, buf, cap);
@@ -1212,6 +1222,7 @@ int osk_ui_settings_from_image(const void *data, u32 size) {
     if (!(s.voice_volume >= 0.f && s.voice_volume <= 1.f)) s.voice_volume = 1.f;
     s.dialogue_font_scale = dialogue_scale(s.dialogue_font_scale);
     if (s.quantity_threshold < 2) s.quantity_threshold = 5;
+    if (s.autosave_minutes < 1 || s.autosave_minutes > 1440) s.autosave_minutes = 15;
     {
         int any_bind = 0;
         for (int i = 0; i < OSK_ACT_COUNT; i++)

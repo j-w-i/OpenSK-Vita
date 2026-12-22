@@ -114,7 +114,7 @@ static void context() {
     c->interior_cell = F->interior ? F->location_form : 0;
     std::memcpy(c->map_pos, F->map_pos, sizeof c->map_pos);
     c->map_heading = F->map_heading, c->map_world = F->map_world;
-    c->no_travel = F->interior ? "You cannot fast travel from this location." : nullptr;
+    c->no_travel = osk_app_no_travel();
     c->hour = F->hour, c->day = F->day;
     c->race_name = race_name;
     c->playtime_ms = osk_app_playtime_ms();
@@ -155,15 +155,39 @@ static bool actor_menu(int menu, u32 ref, u32 npc, const char *name) {
     }
     return false;
 }
+static void open_rest(int sleep) {
+    const char *no = osk_app_no_rest(sleep);
+    if (no) osk_app_message(no), s_notices.push_back(no);
+    else osk_ui_open_wait(sleep), osk_app_pause(1);
+}
 static void use_furniture(u32 base) {
     OskRecFurn f;
     if (!ui_row("UFRN", base, &f, sizeof f)) return;
     if (!f.sleep) {
         if (!osk_app_combat_info()->in_combat && osk_ui_open_craft(base)) osk_app_pause(1);
-    } else if (!osk_app_combat_info()->in_combat) {
-        osk_ui_open_wait(1);
-        osk_app_pause(1);
-    }
+    } else open_rest(1);
+}
+// saving, as main_vita.c does it; off until a scenario asks for it (ig_saves)
+static bool s_saves;
+static std::vector<OskSaveIoResult> s_written;
+static int save_now(int reason) { return osk_app_saves_now((OskAutosaveReason)reason); }
+void ig_saves(const std::string &dir) {
+    static std::vector<u8> img(8u << 20);
+    s_saves = !dir.empty();
+    s_written.clear();
+    if (!s_saves) { osk_app_set_save_now(nullptr); osk_save_io_shutdown(); return; }
+    osk_save_io_init(dir.c_str(), (u32)img.size());
+    osk_app_saves_init(img.data(), (u32)img.size(), nullptr, nullptr);
+    osk_app_set_save_now(save_now);
+    osk_save_autosave_drop(); // (what was asked for while nothing could be written)
+}
+const std::vector<OskSaveIoResult> &ig_written() { return s_written; }
+static void saves_step() {
+    OskSaveIoResult r;
+    if (osk_save_io_poll(&r) && r.op == OSK_SAVE_OP_WRITE) osk_app_saves_written(&r), s_written.push_back(r);
+    osk_app_saves_index(osk_save_io_max_index());
+    const OskAppSavesFrame f = {&s_ctx, IG_DT, F ? (int)F->transition : (int)OSK_APP_TRANSITION_NONE, 0, !F};
+    osk_app_saves_frame(&f);
 }
 static void item_acquired(void *, u32 form, s32 count, u32 ref, int stolen) { osk_app_item_acquired(form, count, ref, stolen); }
 
@@ -172,7 +196,9 @@ double ig_slowest(bool reset) { const double v = s_slowest; if (reset) s_slowest
 static int s_race_menus;
 int ig_race_menus() { return s_race_menus; }
 const OskAppFrame *ig_frame() { return F; }
-static bool s_read_boxes;
+static bool s_read_boxes, s_hurry;
+static u32 s_steps;
+void ig_hurry(bool on) { s_hurry = on; }
 void ig_read_boxes(bool on) { s_read_boxes = on; }
 const OskAppFrame *ig_step(OskInput in) {
     if (!s_up) return nullptr;
@@ -185,22 +211,32 @@ const OskAppFrame *ig_step(OskInput in) {
         reading = false;
     }
     const bool still = !F || F->transition == OSK_APP_TRANSITION_NONE;
+    if (s_saves) saves_step();
     osk_ui_tick_status(IG_DT);
-    const OskMenuShortcut k = osk_menu_input(&s_menu_in, &in, IG_DT, !osk_ui_active() && still);
+    const OskMenuShortcut k = osk_menu_input(&s_menu_in, &in, IG_DT, !osk_ui_active() && still && !osk_dialogue_active());
     if (!osk_ui_active()) {
         if (k == OSK_MENU_SHORTCUT_MAGIC) osk_ui_open(OSK_UI_MAGIC), osk_app_pause(1);
         else if (k == OSK_MENU_SHORTCUT_WAIT) {
-            if (osk_app_combat_info()->in_combat) osk_app_message("You cannot wait when enemies are nearby.");
-            else osk_ui_open_wait(0), osk_app_pause(1);
+            open_rest(0);
         } else if (k == OSK_MENU_SHORTCUT_INVENTORY) osk_ui_open_inventory(), osk_app_pause(1);
         else if (k == OSK_MENU_SHORTCUT_TWEEN) osk_ui_open(OSK_UI_TWEEN), osk_app_pause(1);
         if (k != OSK_MENU_SHORTCUT_NONE) in.pressed = 0, in.buttons = 0;
         if ((in.pressed & OSK_BTN_UP) && !osk_dialogue_active() && still) osk_ui_open(OSK_UI_FAVORITES), osk_app_pause(1);
-        if (in.pressed & OSK_BTN_START) osk_ui_open(OSK_UI_PAUSE), osk_app_pause(1), in.pressed &= ~(u32)OSK_BTN_START;
+        if ((in.pressed & OSK_BTN_START) && !osk_dialogue_active()) {
+            if (s_saves && (in.buttons & OSK_BTN_L)) osk_app_saves_quick();
+            else osk_ui_open(OSK_UI_PAUSE), osk_app_pause(1);
+        }
+        in.pressed &= ~(u32)OSK_BTN_START;
     } else {
         const OskUiEvent ev = osk_ui_update(&in, &s_ctx, IG_DT);
         if (ev.action == OSK_UI_ACT_RESUME) osk_app_pause(0);
-        else if (ev.action == OSK_UI_ACT_WAIT_HOUR)
+        else if (ev.action == OSK_UI_ACT_WAIT_BEGIN) osk_save_request_autosave((ev.slot & OSK_UI_HOUR_ASLEEP) ? OSK_AUTOSAVE_REST : OSK_AUTOSAVE_WAIT);
+        else if (ev.action == OSK_UI_ACT_SAVE && s_saves) osk_app_saves_make(ev.slot, &s_ctx);
+        else if (ev.action == OSK_UI_ACT_FAST_TRAVEL) {
+            const OskUiMarker *m;
+            osk_app_pause(0);
+            if ((u32)ev.slot < osk_ui_map_markers(&m)) osk_app_fast_travel(m[ev.slot].at.world, m[ev.slot].at.arrive, m[ev.slot].at.heading);
+        } else if (ev.action == OSK_UI_ACT_WAIT_HOUR)
             osk_app_hour_passes(ev.slot & OSK_UI_HOUR_ASLEEP, ev.slot & OSK_UI_HOUR_FIRST, ev.slot & OSK_UI_HOUR_LAST);
         in.pressed = 0;
     }
@@ -225,8 +261,8 @@ const OskAppFrame *ig_step(OskInput in) {
         osk_app_pause(1);
     u32 a, b;
     char name[48];
-    const int am = osk_app_take_actor_menu(&a, &b, name);
-    if (am && !osk_ui_active() && actor_menu(am, a, b, name)) osk_app_pause(1);
+    const int am = osk_ui_active() ? 0 : osk_app_take_actor_menu(&a, &b, name);
+    if (am && actor_menu(am, a, b, name)) osk_app_pause(1);
     if (osk_app_take_lock_request(&a, &b) && !osk_ui_active()) osk_ui_open_lock(a, b), osk_app_pause(1);
     int take, steal;
     if (osk_app_take_book_request(&a, &b, &take, &steal) && !osk_ui_active() && osk_ui_open_book(a, b, take, steal)) osk_app_pause(1);
@@ -235,7 +271,8 @@ const OskAppFrame *ig_step(OskInput in) {
     if (!osk_app_is_paused()) osk_ui_map_update(F->player_pos, F->location_form, (int)F->interior);
     else if (osk_ui_active()) osk_app_menu_tick(IG_DT);
     osk_ui_swf_tick();
-    usleep(F->transition != OSK_APP_TRANSITION_NONE ? 1500 : 300); // the IO thread's turn
+    if (F->transition != OSK_APP_TRANSITION_NONE) usleep(1500); // the IO thread's turn
+    else if (!s_hurry || ++s_steps % 16 == 0) usleep(300);
     return F;
 }
 const OskAppFrame *ig_idle(int frames) {
@@ -303,6 +340,7 @@ bool ig_boot(const std::string &data, u32 world, IgV3 at, f32 heading, f32 hour)
 void ig_shutdown() {
     if (!s_up) return;
     osk_ui_open(OSK_UI_NONE);
+    if (s_saves) ig_saves("");
     osk_app_shutdown();
     osk_jobs_shutdown();
     s_up = false, s_read_boxes = false;

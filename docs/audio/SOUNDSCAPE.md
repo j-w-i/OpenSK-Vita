@@ -11,7 +11,7 @@ osk-soundscape --data "<Skyrim>/Data" [--out ~/OpenSK-Vita-data] [--music music.
 ```
 Runtime: `engine/audio/soundscape.{h,c}` (part of the audio module, main thread). App call site:
 `osk_soundscape_update()` in `engine/app/app.c` `audio_frame()`; the first call mounts `soundscape.osk`
-through the audio pak mount (4th of `OSK_AUDIO_MAX_PAKS`) and reads the table into the audio heap (276 KB).
+through the audio pak mount (4th of `OSK_AUDIO_MAX_PAKS`) and reads the table into the audio heap (804 KB).
 
 Format: `shared/include/osk/soundscape.h` (proposal, v1).
 
@@ -23,8 +23,8 @@ Format: `shared/include/osk/soundscape.h` (proposal, v1).
 | tracks with conditions other than GetCurrentTime (ignored, counted true) | 10 |
 | regions with RDAT type 7 (sound) data / RDSA entries | 60 / 687 |
 | WTHR SNAM weather sounds | 30 |
-| cells (Tamriel x0..11 y-13..0, WhiterunWorld, interiors with data) | 842 (583 with music, 31 by the town policy) |
-| positional emitters | 8306 (SOUN markers 2347, MSTT 5906, ACTI 36, LIGH 17) |
+| cells (every world's with music, regions, sounds or a location, and interiors with music or sounds) | 9286 (1946 with music, 7 of them by location, 1238 by world) |
+| positional emitters | 14447 (SOUN markers 4054, MSTT 10087, ACTI 288, LIGH 18) |
 | footstep rows (Havok material CRC -> walk/run/sneak SNDR) | 39 (3 materials fall back to dirt) |
 
 ## Record facts used [D]
@@ -51,9 +51,12 @@ Format: `shared/include/osk/soundscape.h` (proposal, v1).
 ## Runtime models
 
 Music [M where noted]
-- Wanted type: combat flag -> MUSCombat; else cell XCMO; else **town policy** [M]: exterior cells whose XLCN
-  location has LocTypeTown/LocTypeCity use MUSTownTest (flag `OSK_SSC_CELL_MUSIC_INFERRED`); else the cell's
-  highest-priority region with RDMO; else the world default (Tamriel: MUSExploreTundra).
+- Wanted type: combat flag -> MUSCombat; else the place's [D]: cell XCMO; else its location's NAM1, up through the parent
+  locations; outdoors else the cell's highest-priority region with RDMO; else the world's ZNAM (Tamriel's is `_NONE`:
+  silence). The converter writes location and world music into the cells (flag `OSK_SSC_CELL_MUSIC_INFERRED`), except
+  for the one world in the header's `world_music_type` (Sovngarde: 2918 cells that have nothing else).
+  So the walled cities have their town music (MUSTownTest); Riverwood, without XCMO, NAM1 or a world of its own, has its
+  region's forest music.
 - Selection: cycle types pick a random usable entry, never the previous one; "keep order" walks the list;
   non-cycle types (dungeons) play one entry then a 20-60 s gap [M]. Usable = hour mask matches and the file
   exists. Palettes play their children in order until `FLTV` elapses.

@@ -21,6 +21,9 @@ void ui_data_reset(void);
 int ui_row(const char type[5], u32 form, void *out, u32 size);
 /* A number among the game settings the plugins changed, else `fallback` (so: what TESV.exe has). */
 f32 ui_gmst_f(const char *name, f32 fallback);
+/* The game's own words, in the data's language: a string among the game settings, else `fallback` (the English one).
+ * `name` is a literal; what comes back stays valid until the tables are closed. */
+const char *ui_text(const char *name, const char *fallback);
 /* 1 = the item (of that record type) or one of its keywords is in a form list. */
 int ui_item_in_list(u32 item, const char type[5], u32 flst);
 u32 ui_item_keywords(u32 item, u32 *out, u32 cap);

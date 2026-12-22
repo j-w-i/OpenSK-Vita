@@ -1,6 +1,7 @@
 /* Things the player made (see inventory.h). */
 #include "inventory/inventory.h"
 #include "inventory/inv_internal.h"
+#include "game/num.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -73,8 +74,15 @@ void inv_made_info(const OskMadeItem *m, OskItemInfo *o) {
     }
     if (o->kind == OSK_ITEM_WEAPON || o->kind == OSK_ITEM_AMMO) o->damage += up;
     if (o->kind == OSK_ITEM_ARMOR) o->armor_rating += o->biped & (1u << 2) ? 2.f * up : up;
-    if (m->value) o->value = m->value;
     if (m->ench) o->enchantment = m->ench;
+    if (m->ench && m->charge_cost > 0.f) o->ench_value = osk_ench_value_added(o->kind == OSK_ITEM_ARMOR, m->max_charge, m->charge_cost);
+    if (m->value) o->value = m->value;
+    else if (m->quality || m->ench) { /* 0x475450: what improving adds, then the enchantment's; what is worth nothing stays so */
+        f32 v = osk_item_health_value((f32)o->base_value, osk_item_quality_health(m->quality));
+        if (v > 0.f && v < 1.f) v = 1.f;
+        o->value = osk_s32_of(v + 1e-3f);
+        if (o->value > 0) o->value += o->ench_value;
+    }
     if (m->n) {
         o->effect_count = m->n;
         memcpy(o->effects, m->fx, sizeof o->effects);

@@ -293,16 +293,19 @@ static void enter() {
 // ================================================================ issue #28: pillars, lever, gate
 static void pillars() {
     const u32 P[3] = {0xAA8CB, 0xAA8CC, 0xAA8CD}, LEVER = 0xAA8C3, GATE = 0x3B9F1;
-    con("player.setav health 400"); // (health comes back by a share of the whole)
+    // TrapDartWeapon01 (0x142E3): 1 damage, and TrapDartPoisonWeapEnch01: 3 health a second for 7 s, one poison at a time. Meanwhile
+    // the Nord's health comes back by 0.7 % of the whole a second (0.49 % in a fight): at 100 one dart takes 7 * (3 - 0.7) = 16 and
+    // its own. At 400 it would be 7 * (3 - 2.8) = 1.4: next to nothing, unless somebody fights the player meanwhile.
+    con("player.setav health 100");
     travel(BARROW, 5500, -640, -760, 1.57f);
     const f32 h = s_least = hp();
     u32 flew = 0;
-    for (int n = 0; n < 4 && s_least >= h - 5.f; n++) { // (who stands between two of them is missed)
+    for (int n = 0; n < 4 && s_least >= h - 14.f; n++) { // (who stands between two of them is missed)
         EXPECT(use_by(LEVER, 122, 0, 0, 0, 1)); // as they stand: wrong
         for (int i = 0; i < 240; i++) idle(1), flew = std::max(flew, osk_arrows_flying());
     }
     EXPECT(flew > 0);
-    EXPECT(s_least < h - 5.f); // the darts, and their poison
+    EXPECT(s_least < h - 14.f && s_least > 0.f); // the darts, and their poison
     con("player.setav health 100000");
     go(4992, -1380, -750);
     EXPECT(!walk(4992, -1660, 200)); // shut

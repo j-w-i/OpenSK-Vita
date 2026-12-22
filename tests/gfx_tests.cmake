@@ -17,6 +17,7 @@ osk_add_test(test_gfx_lodranges ${CMAKE_CURRENT_SOURCE_DIR}/gfx_test_lodranges.c
 target_compile_options(test_gfx_lodranges PRIVATE -UNDEBUG)
 osk_add_test(test_gfx_cpuskin ${CMAKE_CURRENT_SOURCE_DIR}/gfx_test_cpuskin.c ${OSK_ROOT}/engine/gfx/gfx_cpuskin.c) # T-NEON
 osk_add_test(test_gfx_lightset ${CMAKE_CURRENT_SOURCE_DIR}/gfx_test_lightset.c) # T-LIGHTSETS
+osk_add_test(test_gfx_luma ${CMAKE_CURRENT_SOURCE_DIR}/gfx_test_luma.c) # eye adaptation: what the pictures measure
 osk_add_test(test_fx_ptc_budget ${CMAKE_CURRENT_SOURCE_DIR}/fx_test_ptc_budget.c) # particle fill budget follows the GPU headroom
 osk_add_test(test_light_slots light_slots_test.cpp) # T-LIGHTFADE
 osk_add_test(test_gfx_sort ${CMAKE_CURRENT_SOURCE_DIR}/gfx_test_sort.c)

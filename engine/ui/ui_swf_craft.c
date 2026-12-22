@@ -174,6 +174,7 @@ static void craft_open(void) {
 }
 static void craft_request(const char *n, SwfVal id, int argc, const SwfVal *argv) {
     const int at = argc ? (int)swf_tonum(W.p, argv[0]) : -1;
+    if (craft_enchant_request(n, argc, argv)) return;
     if (!strcmp(n, "SetSelectedItem")) select_row(at);
     else if (!strcmp(n, "ChooseItem") || !strcmp(n, "CraftSelectedItem")) {
         craft.sel = at;
@@ -186,9 +187,6 @@ static void craft_request(const char *n, SwfVal id, int argc, const SwfVal *argv
     } else if (!strcmp(n, "CanFadeItemInfo")) { /* what is in the making stays up */
         SwfVal yes = swf_bool(!(s_ready && craft.mode->clear) && !craft.item);
         swf_respond(W.p, id, 1, &yes);
-    } else if ((!strcmp(n, "SetChargeSlider") || !strcmp(n, "SliderChange") || !strcmp(n, "SetSliderValue")) && argc) {
-        craft_enchant_set_slider((f32)swf_tonum(W.p, argv[0]));
-        craft_redraw();
     } else if (!strcmp(n, "RenameItem") || !strcmp(n, "SetItemName")) {
         if (argc && argv[0].t == SWF_STR) {
             craft_enchant_set_name(swf_tostr(W.p, argv[0]));
@@ -203,6 +201,7 @@ static void craft_request(const char *n, SwfVal id, int argc, const SwfVal *argv
     } else if (!strcmp(n, "CloseMenu")) swfm_go(OSK_UI_NONE);
 }
 static int craft_buttons(u32 pressed) {
+    if (craft_enchant_busy()) return 0; /* all for the slider */
     if (pressed & (OSK_BTN_CIRCLE | OSK_BTN_START)) {
         swfm_go(OSK_UI_NONE);
         return 1;

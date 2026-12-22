@@ -4,6 +4,7 @@
 
 #include <osk/hash.h>
 #include <osk/records_dialogue.h>
+#include <osk/records_subrec.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -863,12 +864,20 @@ static void build_choices(const u32 *topics, u32 n) {
 }
 
 static int say(u32 topic, u32 info);
+/* The topic that is said when the player walks away from line `info` (INFO TWAT), 0 if it has none. */
+static u32 walk_away_topic(u32 info) {
+    const u32 *v = D.t->fsub ? osk_rec_fsub(D.t->fsub, info, OSK_FOURCC('T', 'W', 'A', 'T'), OSK_FSUB_NO_SCOPE, 0) : NULL;
+    return v ? *v : 0;
+}
 static void enter_choosing(const OskRecInfo *last) {
     u32 topics[OSK_DIALOGUE_MAX_CHOICES];
     u32 n = 0;
     if (last) {
         const u32 *c = osk_rec_list(D.t->info, last->choices, 1);
-        for (u32 i = 0; i < last->choices.count && n < OSK_DIALOGUE_MAX_CHOICES; i++) topics[n++] = c[i];
+        /* ("walk away invisible in menu": Boethiah's cultist offered an "(Invisible Walk Away)" to choose) */
+        const u32 hidden = last->flags & OSK_INFO_F_WALK_AWAY_INVIS ? walk_away_topic(D.info) : 0;
+        for (u32 i = 0; i < last->choices.count && n < OSK_DIALOGUE_MAX_CHOICES; i++)
+            if (!hidden || c[i] != hidden) topics[n++] = c[i];
     }
     build_choices(topics, n);
     if (!D.view.nchoices && D.textless) { /* only topics the player has no line for: the speaker goes on */
@@ -964,8 +973,14 @@ static void line_finished(void) {
 void osk_dialogue_leave(void) {
     const OskRecInfo *in = D.state != ST_IDLE && !D.leaving ? info_of(D.info) : NULL;
     if (in && (in->flags & OSK_INFO_F_WALK_AWAY)) {
+        const u32 away = walk_away_topic(D.info), said = away ? osk_dialogue_pick_info(away, D.speaker) : 0;
+        if (said) {
+            if (D.voice) { osk_audio_stop(D.voice, 0.05f); D.voice = 0; }
+            D.leaving = 1;
+            if (say(away, said)) return;
+        }
         const u32 *c = osk_rec_list(D.t->info, in->choices, 1);
-        for (u32 i = in->choices.count; i-- > 0;) {
+        for (u32 i = away ? 0 : in->choices.count; i-- > 0;) { /* (data without TWAT: the one without a line for the player) */
             const OskRecDial *d = dial_of(c[i]);
             u32 next = d && !osk_quest_strp(D.qs, d->name)[0] ? osk_dialogue_pick_info(c[i], D.speaker) : 0;
             const OskRecInfo *ni = next ? info_of(next) : NULL;

@@ -317,8 +317,9 @@ static u64 any_line(void) /* a voice clip */
 {
     const OskAudioPak *p = &osk_audio_state->paks[g_voices_pak];
     for (int t = 0; t < 50; t++) {
-        const OskPakEntry *e = &p->toc[rnd32() % p->count];
-        if (e->type == OSK_ASSET_SOUND) return e->key;
+        const OskAudioEntry *e = &p->toc[rnd32() % p->count];
+        u32 magic = 0; /* the pack holds the lines' lip movement too */
+        if (osk_file_read_at(&((OskAudioPak *)p)->file, osk_audio_entry_offset(e), &magic, sizeof magic) == (s64)sizeof magic && magic == OSK_SOUND_MAGIC) return e->key;
     }
     return 0;
 }
@@ -342,13 +343,16 @@ static int game(const char *root, u32 cell, f32 minutes)
     const f32 dt = (f32)GRAIN / 48000.f;
     OskAudioListener l = { { 0.f, 0.f, 0.f }, { 0.f, 1.f, 0.f }, { 0.f, 0.f, 1.f } };
     f32 centre[3] = { 0.f, 0.f, 0.f };
+    u32 table = 0, world = 0; /* world of the cell; 0: indoors */
     { /* the middle of the cell's own emitters */
         u32 n = 0, sz = 0;
         void *blob = osk_audio_load_blob(OSK_SSC_KEY, &sz);
+        table = sz;
         const OskSscCell *cs = (const OskSscCell *)osk_ssc_section(blob, OSK_SSC_SEC_CELLS, &n);
         const OskSscEmitter *em = (const OskSscEmitter *)osk_ssc_section(blob, OSK_SSC_SEC_EMITTERS, NULL);
         for (u32 i = 0; i < n; i++)
             if (cs[i].form_id == cell && cs[i].emitter_count) {
+                world = cs[i].world;
                 for (u32 k = 0; k < cs[i].emitter_count; k++)
                     for (int x = 0; x < 3; x++) centre[x] += em[cs[i].first_emitter + k].pos[x] / (f32)cs[i].emitter_count;
                 printf("cell %08X: %u emitters, music type %u\n", cell, cs[i].emitter_count, cs[i].music_type);
@@ -356,9 +360,9 @@ static int game(const char *root, u32 cell, f32 minutes)
         osk_audio_free_blob(blob);
     }
     OskVoice talk[3] = { 0 };
-    u32 lines = 0, effects = 0, checks = 0, busiest = 0;
+    u32 asked = 0, lines = 0, effects = 0, checks = 0, busiest = 0;
     f32 next_check = 300.f;
-    double sum2 = 0.0;
+    double sum2 = 0.0, cached = 0.0; /* bytes of sounds kept in memory, mean */
     u64 sumn = 0;
     while (t < minutes * 60.f) {
         const f32 phase = fmodf(t, 240.f); /* four minutes: explore, fight, talk, menu, outside for a moment */
@@ -367,7 +371,7 @@ static int game(const char *root, u32 cell, f32 minutes)
         l.pos[0] = centre[0] + 900.f * sinf(t * .05f), l.pos[1] = centre[1] + 900.f * cosf(t * .037f), l.pos[2] = centre[2];
         l.forward[0] = sinf(turn), l.forward[1] = cosf(turn);
         osk_audio_update(&l);
-        OskSoundscapeInput in = { .data_root = root, .dt = dt, .listener = &l, .world_form_id = away ? 0x3Cu : 0u, .interior_cell = away ? 0u : cell,
+        OskSoundscapeInput in = { .data_root = root, .dt = dt, .listener = &l, .world_form_id = away ? 0x3Cu : world, .interior_cell = away || world ? 0u : cell,
                                   .hour = 12.f, .player_active = 1, .grounded = 1, .in_combat = (u8)fight, .in_menu = (u8)menu,
                                   .in_dialogue = phase > 155.f && phase < 185.f, .underwater = phase > 205.f && phase < 212.f };
         memcpy(in.player_pos, l.pos, sizeof in.player_pos);
@@ -385,6 +389,7 @@ static int game(const char *root, u32 cell, f32 minutes)
         if (rnd32() % (fight ? 4u : 40u) == 0) { /* blows, spells, creatures, doors: any effect the game has */
             const OskSoundDesc *s = &d[rnd32() % bank->desc_count];
             if (!(s->flags & OSK_SDESC_LOOP)) {
+                asked++;
                 const f32 at[3] = { l.pos[0] + rndf(-900.f, 900.f), l.pos[1] + rndf(-900.f, 900.f), l.pos[2] };
                 effects += osk_audio_play_desc(s, rnd32() % 8u ? at : NULL, 1.f) != 0;
             }
@@ -394,6 +399,7 @@ static int game(const char *root, u32 cell, f32 minutes)
         osk_audio_get_stats(&as);
         if (as.active_voices > busiest) busiest = as.active_voices;
         CHECK(as.healed == 0);
+        cached += (double)as.cache_bytes;
         for (u32 i = 0; i < 2 * GRAIN; i++) sum2 += (double)g_out[i] * g_out[i];
         sumn += 2 * GRAIN;
         t += dt;
@@ -412,10 +418,10 @@ static int game(const char *root, u32 cell, f32 minutes)
     }
     OskAudioStats as;
     osk_audio_get_stats(&as);
-    printf("%.0f minutes in %08X: %u lines, %u effects, busiest %u voices, RMS %.0f, %llu samples clipped (%.4f %%), longest clipped run %u buffers, "
-           "longest stuck run %u, underruns %u, refused %u, load errors %u, healed %u, rang out to 0 %u times\n",
-           (double)minutes, cell, lines, effects, busiest, sqrt(sum2 / (double)(sumn ? sumn : 1)), (unsigned long long)R.rail_samples,
-           100.0 * (double)R.rail_samples / ((double)R.grains * GRAIN), R.rail_run_max, R.flat_run_max, as.underruns, as.rejected_plays,
+    printf("%.0f minutes in %08X: %u lines, %u of %u effects started, busiest %u voices, RMS %.0f, %llu samples clipped (%.4f %%), longest clipped run %u buffers, "
+           "longest stuck run %u, underruns %u, refused %u, table %u KB, sounds in memory %.0f KB (mean), load errors %u, healed %u, rang out to 0 %u times\n",
+           (double)minutes, cell, lines, effects, asked, busiest, sqrt(sum2 / (double)(sumn ? sumn : 1)), (unsigned long long)R.rail_samples,
+           100.0 * (double)R.rail_samples / ((double)R.grains * GRAIN), R.rail_run_max, R.flat_run_max, as.underruns, as.rejected_plays, table / 1024u, cached / (double)(R.grains ? R.grains : 1) / 1024.0,
            as.load_errors, as.healed, checks);
     CHECK(R.rail_run_max <= 1 && R.flat_run_max == 0 && as.load_errors == 0);
     osk_audio_shutdown();

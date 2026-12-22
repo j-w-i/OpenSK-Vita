@@ -892,7 +892,18 @@ static void test_ui_screens() {
     // drop (SQUARE) one item of the selected stack
     s32 stacks_before = 0;
     for (u32 i = 0; i < p->n; i++) stacks_before += p->s[i].count;
+    static struct { s32 n; u32 to; } left;
+    left = {0, 1};
+    osk_inv_set_left_fn([](u32, s32 n, u32 to) { left = {left.n + n, to}; });
+    osk_inv_set_quest_item_fn([](u32) { return 1; }); // a quest's own item stays
     press(OSK_BTN_SQUARE);
+    s32 stacks_quest = 0;
+    for (u32 i = 0; i < p->n; i++) stacks_quest += p->s[i].count;
+    CHECK(stacks_quest == stacks_before && left.n == 0);
+    osk_inv_set_quest_item_fn(nullptr);
+    press(OSK_BTN_SQUARE);
+    CHECK(left.n == 1 && left.to == 0); // the quests hear of it
+    osk_inv_set_left_fn(nullptr);
     s32 stacks_after = 0;
     for (u32 i = 0; i < p->n; i++) stacks_after += p->s[i].count;
     CHECK_EQ(stacks_after, stacks_before - 1);

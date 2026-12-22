@@ -5985,6 +5985,7 @@ static void ref_ev(OskQuestSys *qs, u32 ref, const char *ev, const OskScriptValu
 }
 void osk_quest_object_unequipped(OskQuestSys *qs, u32 actor, u32 base, u32 ref) {
     if (!qs || !actor || !base) return;
+    if (!ref) ref = osk_q_carried_ref(qs, actor, base); /* a quest's own piece: its scripts too (Hircine's Ring) */
     OskScriptValue a[2] = {osk_script_obj(base, 0), osk_script_obj(ref, 0)};
     ref_ev(qs, actor, "onobjectunequipped", a, 2);
     OskScriptValue w = osk_script_obj(actor, 0);
@@ -6061,9 +6062,16 @@ static void combat_assist(OskQuestSys *qs, u32 enemy) {
 /* T-QUEST8: `actor` is out of every fight: its own, and those of tracked actors against it (osk_q_combat_over: only the latter). */
 void osk_q_stop_combat_alarm(OskQuestSys *qs, u32 actor) {
     if (!actor) return;
-    const u32 *ct = osk_q_kv(qs, KV_COMBAT, actor, 0, 0);
-    if (ct && *ct) osk_quest_actor_combat_state(qs, actor, 0, 0);
-    else osk_q_combat_over(qs, actor);
+    const u32 *ct;
+    for (u32 i = 0; i < OSK_Q_AI_MAX; i++) {
+        if (!qs->ai[i].ref || qs->ai[i].ref == actor) continue;
+        ct = osk_q_kv(qs, KV_COMBAT, qs->ai[i].ref, 0, 0);
+        if (ct && *ct == actor) osk_quest_set_actor_state(qs, qs->ai[i].ref, OSK_QAS_FIGHT_STOPPED, 1);
+    }
+    ct = osk_q_kv(qs, KV_COMBAT, actor, 0, 0);
+    if (!ct || !*ct) { osk_q_combat_over(qs, actor); return; }
+    osk_quest_actor_combat_state(qs, actor, 0, 0);
+    if (actor != OSK_PLAYER_REF) osk_quest_set_actor_state(qs, actor, OSK_QAS_FIGHT_STOPPED, 1);
 }
 void osk_q_combat_over(OskQuestSys *qs, u32 actor) {
     const u32 *ct;
@@ -6077,6 +6085,7 @@ void osk_quest_actor_combat_state(OskQuestSys *qs, u32 actor, u32 target, int st
     if (getenv("OSK_QUEST_TRACE")) OSK_LOGI("TRACE combat %08x target %08x state %d", (unsigned)actor, (unsigned)target, state);
     u32 *ct = osk_q_kv(qs, KV_COMBAT, actor, 0, state != 0);
     if (ct) *ct = state ? target : 0;
+    if (state && osk_quest_combat_stopped(qs, actor)) osk_quest_set_actor_state(qs, actor, OSK_QAS_FIGHT_STOPPED, 0);
     OskScriptValue a[2];
     memset(a, 0, sizeof a);
     a[0] = osk_script_obj(target, 0);
@@ -6597,8 +6606,7 @@ int osk_q_actor_relation(OskQuestSys *qs, u32 a, u32 b) {
     return best;
 }
 int osk_quest_combat_stopped(OskQuestSys *qs, u32 actor) {
-    const u32 *ct = qs ? osk_q_kv(qs, KV_COMBAT, actor, 0, 0) : NULL;
-    return ct && *ct != OSK_PLAYER_REF;
+    return qs && actor && (osk_quest_actor_state(qs, actor) & OSK_QAS_FIGHT_STOPPED) != 0;
 }
 u32 osk_quest_combat_target(OskQuestSys *qs, u32 actor) {
     const u32 *ct = qs ? osk_q_kv(qs, KV_COMBAT, actor, 0, 0) : NULL;

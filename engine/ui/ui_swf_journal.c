@@ -285,6 +285,15 @@ static f32 slider_to_size(double v, f32 max) { return 1.f + (f32)(v < 0 ? 0 : v 
 static const struct { const char *text; double def; } k_volume[] = {
     {"$Master", 1.0}, {"$Music", 0.8}, {"$Effects", 1.0}, {"$Voice", 1.0},
 };
+/* "Save on Pause", a stepper: 5 to 60 minutes, then Disabled. */
+static const u8 k_save_mins[] = {5, 10, 15, 30, 45, 60};
+#define SAVE_STEPS ((int)OSK_ARRAY_COUNT(k_save_mins))
+static int save_step(const OskUiSettings *s) {
+    int i = 0;
+    if (!s->autosave_character) return SAVE_STEPS;
+    while (i + 1 < SAVE_STEPS && s->autosave_minutes > k_save_mins[i]) i++;
+    return i;
+}
 static double opt_get(int id) {
     const OskUiSettings *s = osk_ui_settings();
     switch (id) {
@@ -306,7 +315,7 @@ static double opt_get(int id) {
     case OPT_SAVE_REST: return s->autosave_rest != 0;
     case OPT_SAVE_WAIT: return s->autosave_wait != 0;
     case OPT_SAVE_TRAVEL: return s->autosave_travel != 0;
-    case OPT_SAVE_CHAR: return s->autosave_character != 0;
+    case OPT_SAVE_CHAR: return save_step(s);
     case OPT_FADE_ACTOR: return (double)s->fade_actor;
     case OPT_FADE_ITEM: return (double)s->fade_item;
     case OPT_FADE_OBJECT: return (double)s->fade_object;
@@ -332,10 +341,13 @@ static void opt_set(int id, double v) {
     case OPT_HUD_SIZE: s->hud_scale = slider_to_size(v, OSK_HUD_SCALE_MAX); break;
     case OPT_SUB_SIZE: s->subtitle_scale = slider_to_size(v, OSK_HUD_SUBTITLE_SCALE_MAX); break;
     case OPT_TALK_SIZE: osk_ui_set_dialogue_font_scale(OSK_DIALOGUE_FONT_SCALE_MIN + f * TALK_SIZE_RANGE); break;
-    case OPT_SAVE_REST: s->autosave_rest = v != 0; { OskAutosaveConfig ac; osk_save_autosave_get_config(&ac); ac.on_rest = s->autosave_rest; osk_save_autosave_configure(&ac); } break;
-    case OPT_SAVE_WAIT: s->autosave_wait = v != 0; { OskAutosaveConfig ac; osk_save_autosave_get_config(&ac); ac.on_wait = s->autosave_wait; osk_save_autosave_configure(&ac); } break;
-    case OPT_SAVE_TRAVEL: s->autosave_travel = v != 0; { OskAutosaveConfig ac; osk_save_autosave_get_config(&ac); ac.on_travel = s->autosave_travel; osk_save_autosave_configure(&ac); } break;
-    case OPT_SAVE_CHAR: s->autosave_character = v != 0; { OskAutosaveConfig ac; osk_save_autosave_get_config(&ac); ac.on_menu = s->autosave_character; osk_save_autosave_configure(&ac); } break;
+    case OPT_SAVE_REST: s->autosave_rest = v != 0; break;
+    case OPT_SAVE_WAIT: s->autosave_wait = v != 0; break;
+    case OPT_SAVE_TRAVEL: s->autosave_travel = v != 0; break;
+    case OPT_SAVE_CHAR:
+        s->autosave_character = v < SAVE_STEPS;
+        if (s->autosave_character) s->autosave_minutes = k_save_mins[v > 0 ? (int)v : 0];
+        break;
     case OPT_FADE_ACTOR: s->fade_actor = f; break;
     case OPT_FADE_ITEM: s->fade_item = f; break;
     case OPT_FADE_OBJECT: s->fade_object = f; break;
@@ -378,7 +390,7 @@ static void options(SwfVal list) { /* the movie drops the rows that get no ID */
         {"$Dialogue Subtitles", OPT_SUB_DIALOGUE, 0}, {"$General Subtitles", OPT_SUB_GENERAL, 0},
         {"$Master", OPT_VOLUME, 1}, {"$Music", OPT_VOLUME + 1, 0.8}, {"$Effects", OPT_VOLUME + 2, 1}, {"$Voice", OPT_VOLUME + 3, 1},
         {"$Save on Rest", OPT_SAVE_REST, 1}, {"$Save on Wait", OPT_SAVE_WAIT, 1},
-        {"$Save on Travel", OPT_SAVE_TRAVEL, 1}, {"$Save on Character Menu", OPT_SAVE_CHAR, 1},
+        {"$Save on Travel", OPT_SAVE_TRAVEL, 1}, {"$Save on Pause", OPT_SAVE_CHAR, 2},
         {"$Actor Fade", OPT_FADE_ACTOR, 1}, {"$Item Fade", OPT_FADE_ITEM, 1}, {"$Object Fade", OPT_FADE_OBJECT, 1},
     };
     const int n = (int)swf_tonum(W.p, swf_get(W.p, list, "length"));
@@ -394,13 +406,6 @@ static void options(SwfVal list) { /* the movie drops the rows that get no ID */
                 swfm_setn(e, "defaultVal", k[j].def);
             }
     }
-}
-static void gameplay_options(SwfVal list) {
-    options(list);
-    ensure_opt(list, "$Save on Rest", 1, OPT_SAVE_REST, 1);
-    ensure_opt(list, "$Save on Wait", 1, OPT_SAVE_WAIT, 1);
-    ensure_opt(list, "$Save on Travel", 1, OPT_SAVE_TRAVEL, 1);
-    ensure_opt(list, "$Save on Character Menu", 1, OPT_SAVE_CHAR, 1);
 }
 static void audio_options(SwfVal list) {
     options(list);
@@ -523,7 +528,7 @@ static void journal_request(const char *n, SwfVal id, int argc, const SwfVal *ar
         swfm_go(OSK_UI_TITLE);
         if (W.out) W.out->ev.action = OSK_UI_ACT_QUIT_TITLE;
     } else if (!strcmp(n, "RequestGameplayOptions")) {
-        gameplay_options(a0);
+        options(a0);
     } else if (!strcmp(n, "RequestDisplayOptions")) {
         display_options(a0);
     } else if (!strcmp(n, "RequestAudioOptions")) {

@@ -284,6 +284,18 @@ static void test_sparks(void) {
     run(1.0f);
     CHECK(g_av[1].cur[0] < 92.5f && g_av[1].cur[0] > 89.f);
     NEAR(100.f - g_av[1].cur[1], 100.f - g_av[1].cur[0], 0.01f); /* magicka damaged by the same amount (weight 1) */
+    /* on Legendary they lose a quarter of the health, and as much magicka as ever (TESV.exe FUN_006704b0) */
+    const f32 hp = 100.f - g_av[1].cur[0], mp = 100.f - g_av[1].cur[1];
+    OskCombatGmst cg;
+    osk_combat_gmst_defaults(&cg);
+    osk_combat_set_difficulty(OSK_DIFF_LEGENDARY, &cg);
+    setup();
+    osk_magic_equip(&g_m, OSK_MAGIC_HAND_RIGHT, &s);
+    g_in.held[1] = 1;
+    run(1.0f);
+    NEAR(100.f - g_av[1].cur[0], hp * 0.25f, 0.02f);
+    NEAR(100.f - g_av[1].cur[1], mp, 0.02f);
+    osk_combat_set_difficulty(OSK_DIFF_ADEPT, &cg);
 }
 
 static void test_firebolt(void) {

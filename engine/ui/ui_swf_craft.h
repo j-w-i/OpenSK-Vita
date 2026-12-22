@@ -59,7 +59,8 @@ void craft_ask(const char *text, OskUiBoxFn yes);    /* Yes / No */
 f32 craft_skill(void);
 int craft_perk(u32 perk);
 void craft_done(f32 xp, u32 form, s32 count);
-void craft_enchant_set_slider(f32 ratio);
+int craft_enchant_request(const char *n, int argc, const SwfVal *argv); /* the power slider; 1 = it was that */
+int craft_enchant_busy(void);                                            /* it is up */
 void craft_enchant_set_name(const char *name);
 
 #endif

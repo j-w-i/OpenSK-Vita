@@ -23,7 +23,7 @@ static void test_gmst(void) {
     CHECK(osk_combat_gmst_count() >= 25);
     for (u32 i = 0; i < osk_combat_gmst_count(); i++) {
         const char *n = osk_combat_gmst_name(i);
-        CHECK(n && n[0] == 'f');
+        CHECK(n && (n[0] == 'f' || n[0] == 'i'));
         OskCombatGmst t;
         osk_combat_gmst_defaults(&t);
         CHECK(osk_combat_gmst_set(&t, n, 1.f) == 1); /* every listed name is accepted */
@@ -253,31 +253,56 @@ static void test_resolve(void) {
     NEAR(r.damage, 7.7f * (1.f - 0.246f), 1e-3f);
     NEAR(t.cur[0], 100.f - r.damage, 1e-3f);
     CHECK(!r.killed && !r.stagger && !r.block_hit);
-    /* power attack staggers when not blocked */
+    /* a power attack that gets through staggers half the time (iStaggerAttackChance); a blow without stagger never */
     h.power = 1;
     r = osk_combat_resolve(&h, &d, &t, &g);
+    CHECK(!r.stagger);
+    h.stagger = 0.75f, h.rng_roll = 0.5f;
+    r = osk_combat_resolve(&h, &d, &t, &g);
     CHECK(r.stagger && !r.block_hit);
+    NEAR(r.stagger_mag, 0.75f, 1e-6f);
+    h.rng_roll = 0.51f;
+    CHECK(!osk_combat_resolve(&h, &d, &t, &g).stagger);
+    h.kind = OSK_HIT_BASH; /* a bash always */
+    CHECK(osk_combat_resolve(&h, &d, &t, &g).stagger);
+    h.kind = OSK_HIT_MELEE;
     /* blocked with a shield (skill 20, Iron Shield base AR 20): exact Skyrim LE block + stamina cost */
     d.blocking = 1, d.shield = 1, d.block_skill = 20.f, d.shield_base_ar = 20.f;
     h.power = 0;
-    h.stagger = 0.75f;
+    h.stagger = 0.f;
     f32 st = t.cur[2];
     f32 exp_bf = osk_combat_block_fraction_ex(20.f, 1, 20.f, 0.f, 1.f, 0, &g);
     r = osk_combat_resolve(&h, &d, &t, &g);
     CHECK(r.block_hit && !r.stagger && !r.guard_break);
     NEAR(r.blocked, 7.7f * exp_bf, 1e-3f);
     NEAR(r.damage, 7.7f * (1.f - exp_bf) * (1.f - 0.246f), 1e-3f);
-    NEAR(r.stamina, 5.0f * 0.75f + 0.25f * r.blocked, 1e-4f); /* TESV.exe FUN_0059a600: d * bf, not d * bf^2 */
+    NEAR(r.stamina, 0.25f * r.blocked, 1e-4f); /* TESV.exe FUN_0059a600: d * bf, not d * bf^2 */
     NEAR(t.cur[2], st - r.stamina, 1e-4f);
-    /* guard-break: blocking when stamina hits 0 triggers stagger + guard_break */
-    t.cur[2] = 1.0f;
+    /* blocking the stamina away: the guard holds (FUN_006e4770 staggers by the blow alone) */
+    t.cur[2] = 0.1f;
     r = osk_combat_resolve(&h, &d, &t, &g);
-    CHECK(r.block_hit && r.guard_break && r.stagger && t.cur[2] == 0.f);
+    CHECK(r.block_hit && r.guard_break && !r.stagger && t.cur[2] == 0.f);
     t.cur[2] = 100.f;
-    /* blocked power attack: block_hit, no stagger (when stamina remains) */
-    h.power = 1;
+    /* a blocked power attack: the guard takes some of the stagger, what is left always moves him, and costs stamina */
+    h.power = 1, h.stagger = 0.75f, h.rng_roll = 1.f;
     r = osk_combat_resolve(&h, &d, &t, &g);
-    CHECK(r.block_hit && !r.stagger);
+    CHECK(r.block_hit && r.stagger);
+    const f32 left = osk_combat_stagger_blocked(0.75f, 20.f, 20.f, 1.f, &g);
+    NEAR(r.stagger_mag, left, 1e-5f);
+    NEAR(r.stamina, 5.f * left + 0.25f * r.blocked, 1e-4f);
+    h.stagger = 0.1f;
+    CHECK(!osk_combat_resolve(&h, &d, &t, &g).stagger); /* none is left */
+    /* the difficulty counts at the very end: health, not stamina, and the critical with the rest */
+    OskActorValues v1, v2;
+    osk_av_init(&v1, 1000.f, 0.f, 100.f), osk_av_init(&v2, 1000.f, 0.f, 100.f);
+    h.crit_chance = 1.f, h.crit_damage = 5.f;
+    const OskHitResult n1 = osk_combat_resolve(&h, &d, &v1, &g);
+    d.health_mult = 3.f;
+    const OskHitResult n3 = osk_combat_resolve(&h, &d, &v2, &g);
+    d.health_mult = 0.f;
+    NEAR(n3.damage, 3.f * n1.damage, 1e-3f);
+    NEAR(n3.stamina, n1.stamina, 1e-5f);
+    CHECK(n1.critical && n3.critical);
     /* arrows: weapon block CANNOT block arrows; shield + Deflect Arrows = 0 damage */
     OskHit arr = {.weapon_damage = 20.f, .kind = OSK_HIT_ARROW};
     OskDefense wdef;
@@ -311,12 +336,12 @@ static void test_resolve(void) {
     OskHit unarm = {.weapon_damage = 22.f, .skill = 100.f, .unarmed = 1};
     r = osk_combat_resolve(&unarm, NULL, &a_hp, &g);
     NEAR(r.raw, 22.f, 1e-4f); /* unaffected by skill=100 */
-    /* big hit (>= 25% base health) staggers; lethal hit kills once */
+    /* however much of the health it takes, a blow without stagger moves nobody; lethal hit kills once */
     OskActorValues w;
     osk_av_init(&w, 22.f, 0.f, 50.f); /* wolf */
     OskHit big = {.weapon_damage = 7.f, .skill = 20.f};
     r = osk_combat_resolve(&big, NULL, &w, &g);
-    CHECK(r.stagger && !r.killed); /* 7.7 >= 5.5 */
+    CHECK(!r.stagger && !r.killed);
     r = osk_combat_resolve(&big, NULL, &w, &g);
     big.power = 1;
     r = osk_combat_resolve(&big, NULL, &w, &g);
@@ -388,10 +413,46 @@ static void test_stagger(void) {
     NEAR(osk_combat_stagger_duration(5.f, &g), 3.f, 0.f);
     OskActorValues t;
     osk_av_init(&t, 1000.f, 0.f, 0.f);
-    const OskHit h = {.weapon_damage = 1.f, .stagger = 8.f};
+    const OskHit h = {.weapon_damage = 1.f, .stagger = 8.f, .rng_roll = 0.01f};
     const OskHitResult r = osk_combat_resolve(&h, NULL, &t, &g);
     CHECK(r.stagger);
     NEAR(r.stagger_mag, 3.f, 0.f);
+}
+
+static void test_bash_and_attack_data(void) { /* TESV.exe FUN_00599aa0; RACE ATKD */
+    OskCombatGmst g;
+    osk_combat_gmst_defaults(&g);
+    NEAR(osk_combat_bash_damage(1, 20.f, 0.f, 0, &g), 2.f, 1e-5f);     /* the player: 10% of the shield's rating .. 25% */
+    NEAR(osk_combat_bash_damage(1, 20.f, 100.f, 0, &g), 5.f, 1e-5f);
+    NEAR(osk_combat_bash_damage(1, 20.f, 0.f, 1, &g), 1.f, 1e-5f);     /* others: 5% .. 25% */
+    NEAR(osk_combat_bash_damage(1, 20.f, 50.f, 1, &g), 3.f, 1e-5f);
+    NEAR(osk_combat_bash_damage(0, 10.f, 15.f, 0, &g), 1.6f, 1e-5f);   /* a weapon: 10% .. 50% of its damage */
+    NEAR(osk_combat_bash_damage(0, 10.f, 100.f, 1, &g), 2.5f, 1e-5f);  /* others: 10% .. 25% */
+    NEAR(osk_combat_bash_damage(0, 0.f, 100.f, 0, &g), 0.5f, 1e-5f);   /* bare hands count as 1 */
+    CHECK(osk_combat_gmst_set(&g, "fShieldBashPCMax", 0.5f) && osk_combat_gmst_set(&g, "iStaggerAttackChance", 100.f));
+    NEAR(osk_combat_bash_damage(1, 20.f, 100.f, 0, &g), 10.f, 1e-5f);
+    OskActorValues v;
+    osk_av_init(&v, 100.f, 0.f, 0.f);
+    const OskHit h = {.weapon_damage = 1.f, .stagger = 1.f, .rng_roll = 1.f};
+    CHECK(osk_combat_resolve(&h, NULL, &v, &g).stagger);
+    OskAttackData a[3];
+    f32 w[3] = {0.f, 0.f, 0.f};
+    memset(a, 0, sizeof a);
+    osk_combat_attack_add(a, w, "attackStart", 0u, 1.f, 1.f, 0.f, 1);
+    osk_combat_attack_add(a, w, "attackPowerStartForward", 4u, 0.5f, 2.f, 1.f, 1);
+    osk_combat_attack_add(a, w, "attackPowerStartH2HCombo", 4u, 1.f, 1.f, 0.f, 1);         /* fists: not with a weapon */
+    osk_combat_attack_add(a, w, "attackPowerStart_MC_1HMRight", 4u, 1.f, 2.2f, 1.f, 1);    /* from the saddle */
+    osk_combat_attack_add(a, w, "attackPowerStart_Sprint", 4u, 0.f, 9.f, 1.f, 1);
+    osk_combat_attack_add(a, w, "bashStart", 2u, 0.5f, 0.5f, 0.5f, 1);
+    osk_combat_attack_add(a, w, "bashPowerStart", 6u, 0.5f, 1.5f, 1.5f, 1);
+    osk_combat_attack_end(a, w);
+    NEAR(a[OSK_ATTACK_LIGHT].damage, 1.f, 1e-5f);
+    NEAR(a[OSK_ATTACK_POWER].damage, 2.f, 1e-5f);
+    NEAR(a[OSK_ATTACK_POWER].stagger, 1.f, 1e-5f);
+    NEAR(a[OSK_ATTACK_BASH].damage, 1.f, 1e-5f);
+    memset(a, 0, sizeof a), memset(w, 0, sizeof w);
+    osk_combat_attack_end(a, w);
+    CHECK(a[OSK_ATTACK_LIGHT].damage == 1.f && a[OSK_ATTACK_LIGHT].stagger == 0.f && a[OSK_ATTACK_BASH].damage == 0.5f);
 }
 
 static void test_settings(void) { /* defaults, and that each number is the one used */
@@ -672,6 +733,7 @@ int main(void) {
     test_resolve();
     test_difficulty();
     test_stagger();
+    test_bash_and_attack_data();
     test_settings();
     test_crit_spell_and_avs();
     test_seg();

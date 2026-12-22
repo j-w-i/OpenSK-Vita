@@ -394,13 +394,25 @@ typedef struct WeapCharge {
 
 static int (*s_perk_fn)(u32 perk);
 void osk_inv_set_perk_fn(int (*fn)(u32 perk)) { s_perk_fn = fn; }
+static int (*s_quest_item_fn)(u32 base);
+void osk_inv_set_quest_item_fn(int (*fn)(u32 base)) { s_quest_item_fn = fn; }
+int osk_inv_quest_item(const OskInvStack *s) {
+    return s && (s->flags & OSK_INVF_QUEST || (s_quest_item_fn && s_quest_item_fn(osk_item_base(s->form))));
+}
+static void (*s_left_fn)(u32 form, s32 count, u32 to);
+void osk_inv_set_left_fn(void (*fn)(u32 form, s32 count, u32 to)) { s_left_fn = fn; }
+void osk_inv_left(u32 form, s32 count, u32 to) { if (s_left_fn && count > 0) s_left_fn(form, count, to); }
 static int player_has_perk(u32 perk) { return s_perk_fn ? s_perk_fn(perk) : 0; }
 int inv_perk(u32 perk) { return player_has_perk(perk); }
 
 static f32 (*s_skill_fn)(int av);
 void osk_inv_set_skill_fn(f32 (*fn)(int av)) { s_skill_fn = fn; }
 static u32 (*s_charge_fn)(u32 weapon_base);
-void osk_inv_set_charge_fn(u32 (*fn)(u32 weapon_base)) { s_charge_fn = fn; }
+void osk_inv_set_charge_fn(u32 (*fn)(u32 weapon_base)) {
+    s_charge_fn = fn;
+    inv_items_forget(); /* values have the charge in them */
+}
+u32 inv_weapon_eamt(u32 weapon_base) { return s_charge_fn ? s_charge_fn(weapon_base) : 0u; }
 static f32 player_skill(int av) { return s_skill_fn ? s_skill_fn(av) : 0.f; }
 
 static struct {

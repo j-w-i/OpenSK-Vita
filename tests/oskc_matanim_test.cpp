@@ -170,7 +170,8 @@ struct TestNif {
 // Shape A and B share one effect property with 4 controllers (V scroll linear, U ease quadratic, falloff stop angle in
 // degrees, alpha via a sequence with constant keys); shape C has an identical property whose V scroll runs at a
 // different frequency (same OskMaterial bytes, different tracks -> must stay a separate material).
-static TestNif make_nif() {
+// forge: that sequence is a forge's "Bellows", and a second one, "Wait", keeps the alpha at 0 for as long as it goes on.
+static TestNif make_nif(bool forge = false) {
     NifBuilder nb;
     s32 root = nb.reserve("BSFadeNode");
     s32 mgr = nb.reserve("NiControllerManager");
@@ -192,7 +193,7 @@ static TestNif make_nif() {
     // sequence "Idle" drives the alpha controller (cycle CLAMP, 0..3 s): constant keys 1 -> 0.25 at t = 1
     s32 ialpha = add_float_interp(nb, 5, {{0.f, 1.f}, {1.f, 0.25f}});
     W sq;
-    sq.u32_(nb.sidx("Idle"));
+    sq.u32_(nb.sidx(forge ? "Bellows" : "Idle"));
     sq.u32_(1);
     sq.u32_(1);
     sq.s32_(ialpha); sq.s32_(c_alpha); sq.u8_(0);
@@ -200,9 +201,23 @@ static TestNif make_nif() {
     sq.f(1); sq.s32_(-1); sq.u32_(2 /* clamp */); sq.f(1); sq.f(0); sq.f(3); sq.s32_(mgr); sq.u32_(nb.sidx(""));
     sq.u16_(0);
     s32 seq = nb.add("NiControllerSequence", sq);
+    s32 wait = -1;
+    if (forge) {
+        s32 izero = add_float_interp(nb, 1, {{0.f, 0.f}, {2.f, 0.f}});
+        W wq;
+        wq.u32_(nb.sidx("Wait"));
+        wq.u32_(1); wq.u32_(1);
+        wq.s32_(izero); wq.s32_(c_alpha); wq.u8_(0);
+        for (int i = 0; i < 5; i++) wq.u32_(nb.sidx(""));
+        wq.f(1); wq.s32_(-1); wq.u32_(0 /* loop */); wq.f(1); wq.f(0); wq.f(2); wq.s32_(mgr); wq.u32_(nb.sidx(""));
+        wq.u16_(0);
+        wait = nb.add("NiControllerSequence", wq);
+    }
     W mg;
     mg.s32_(-1); mg.u16_(0x48); mg.f(1); mg.f(0); mg.f(0); mg.f(3); mg.s32_(root);
-    mg.u8_(1); mg.u32_(1); mg.s32_(seq); mg.s32_(-1);
+    mg.u8_(1); mg.u32_(forge ? 2 : 1); mg.s32_(seq);
+    if (forge) mg.s32_(wait);
+    mg.s32_(-1);
     nb.set(mgr, mg);
     // property C: same values, V scroll at frequency 2
     s32 iv2 = add_float_interp(nb, 1, {{0.f, 0.f}, {2.f, 1.f}});
@@ -261,6 +276,20 @@ static void test_parse() {
     nif_anim_value(al, 1.0f, v);
     NEAR(v[0], 0.25f, 0);
     CHECK(nf.geoms[2].mat.anims.size() == 1 && nf.geoms[2].mat.anims[0].frequency == 2.f);
+}
+
+// A forge nobody works at shows its "Wait" sequence, also where that keeps a channel at 0; not "Bellows", the first.
+static void test_forge_rest() {
+    TestNif t = make_nif(true);
+    NifFile nf;
+    std::string err;
+    CHECK(nif_parse(t.bytes.data(), t.bytes.size(), nf, err) && nf.geoms.size() == 3);
+    if (nf.geoms.size() != 3 || nf.geoms[0].mat.anims.size() != 4) { CHECK(false); return; }
+    const NifShaderAnim &al = nf.geoms[0].mat.anims[3];
+    CHECK(al.sequence == "Wait" && al.cycle() == 0 && al.stop == 2.f);
+    f32 v[3];
+    nif_anim_value(al, 0.5f, v);
+    NEAR(v[0], 0.f, 0);
 }
 
 static void test_sampling() {
@@ -455,6 +484,7 @@ static void test_mesh_and_eval() {
 
 int main() {
     test_parse();
+    test_forge_rest();
     test_sampling();
     test_runtime_math();
     test_mesh_and_eval();

@@ -70,6 +70,7 @@ typedef enum OskUiAction {
     OSK_UI_ACT_RACE_MENU,       /* T-CHARGEN: Settings > Character: open the race menu (the app closes this UI) */
     OSK_UI_ACT_MAGIC,          /* tween -> existing app magic menu */
     OSK_UI_ACT_FAST_TRAVEL,    /* slot = index into osk_ui_map_markers */
+    OSK_UI_ACT_WAIT_BEGIN,     /* waiting or sleeping starts, no hour has gone by yet; slot = OSK_UI_HOUR_ASLEEP or 0 */
     OSK_UI_ACT_WAIT_HOUR,      /* an hour goes by; slot = OSK_UI_HOUR_* */
     OSK_UI_ACT_EXIT            /* leave the application */
 } OskUiAction;
@@ -113,6 +114,7 @@ typedef struct OskUiSettings {
     u32 keybinds[OSK_ACT_COUNT]; /* Vita OSK_BTN_* bit per OskControlAction */
     s32 quantity_threshold;      /* Skyrim.esm iInventoryAskQuantityAt (default 5) */
     f32 dialogue_font_scale;     /* osk_ui_set_dialogue_font_scale */
+    s32 autosave_minutes;        /* "Save on Pause": minutes since the last save (default 15); off = autosave_character 0 */
 } OskUiSettings;
 
 enum { OSK_UI_SPELL = 0, OSK_UI_POWER, OSK_UI_SHOUT, OSK_UI_ACTIVE };
@@ -247,6 +249,8 @@ void osk_ui_tick_status(f32 dt);
 void osk_ui_draw_status(const OskUiDraw *d);
 
 /* Settings persistence (a SETT chunk in its own small file, same container format). */
+struct OskIniOverrides;
+void osk_ui_settings_from_ini(const struct OskIniOverrides *ini); /* Skyrim.ini's, before the player's own are read */
 u32 osk_ui_settings_image(void *buf, u32 cap);
 int osk_ui_settings_from_image(const void *data, u32 size);
 
@@ -342,6 +346,7 @@ typedef struct OskUiItemListener {
     /* item moved from a container/corpse into the player inventory (quest 'AIPL' story event, ...) */
     void (*acquired)(void *user, u32 form, s32 count, u32 container_ref, int stolen);
     void *user;
+    void (*stored)(void *user, u32 form, s32 count, u32 container_ref); /* ... and the other way (NULL: nobody asks) */
 } OskUiItemListener;
 void osk_ui_set_item_listener(const OskUiItemListener *l);
 enum { OSK_UI_HOUR_ASLEEP = 1, OSK_UI_HOUR_FIRST = 2, OSK_UI_HOUR_LAST = 4 };

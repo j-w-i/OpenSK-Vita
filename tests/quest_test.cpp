@@ -925,6 +925,18 @@ static void test_levelled_hostility(Env &e) {
     osk_quest_actor_combat_state(e.qs, ref, OSK_PLAYER_REF, 1);
     CHECK(osk_quest_actor_aggro_range(e.qs, ref, 0x5101, 1024.f) == 1024.f);
     osk_quest_actor_combat_state(e.qs, ref, 0, 0);
+    // a fight that ended by itself (its foe died, it lost the player) leaves it as it was; one a script stopped does not
+    CHECK(!osk_quest_combat_stopped(e.qs, ref));
+    osk_quest_actor_combat_state(e.qs, ref, 0xF00077, 1); // against somebody else
+    CHECK(!osk_quest_combat_stopped(e.qs, ref));
+    osk_quest_actor_combat_state(e.qs, ref, 0, 0);
+    CHECK(!osk_quest_combat_stopped(e.qs, ref));
+    osk_quest_actor_combat_state(e.qs, ref, OSK_PLAYER_REF, 1);
+    osk_q_stop_combat_alarm(e.qs, ref);
+    CHECK(osk_quest_combat_stopped(e.qs, ref));
+    osk_quest_actor_combat_state(e.qs, ref, OSK_PLAYER_REF, 1); // until it is attacked again
+    CHECK(!osk_quest_combat_stopped(e.qs, ref));
+    osk_quest_actor_combat_state(e.qs, ref, 0, 0);
     osk_quest_sys_set_world_fns(e.qs, nullptr);
     e.qs->t.npc = old, e.qs->t.lvln = oldl;
 }
@@ -1292,7 +1304,7 @@ static void test_mq101_triggers_and_scenes() {
         TRIG_192 = 0x1140, TRIG_158 = 0x1141, TRIG_ONLOAD = 0x1142,
         ACTI_TRIG = 0x1150, ACTI_TRIG_LOAD = 0x1152, STAT_M = 0x1151, WCELL_M = 0x1160,
         PK_ESCORT = 0x1170, PK_HADVAR_F = 0x1171, PK_RALOF_F = 0x1172, PK_FGRAB = 0x1173,
-        SC_DKEEP = 0x1180, SC_FGRAB = 0x1181,
+        SC_DKEEP = 0x1180, SC_FGRAB = 0x1181, SC_AWAIT = 0x1182, SC_EITHER = 0x1183,
         D_H4 = 0x1190, D_R5 = 0x1191, D_H6 = 0x1192, D_HLOOP = 0x1193, D_RLOOP = 0x1194,
         I_H4 = 0x11A0, I_R5 = 0x11A1, I_H6 = 0x11A2,
         I_HL1 = 0x11A3, I_HL2 = 0x11A4, I_RL1 = 0x11A5, I_RL2 = 0x11A6
@@ -1527,7 +1539,23 @@ static void test_mq101_triggers_and_scenes() {
         act_pkg(2, 1, 0, 0, PK_FGRAB),
         sub("PNAM", pod((u32)Q_DA))
     }));
-    Bytes sgroup = group(label_tag("SCEN"), 0, cat({sc_dkeep, sc_fgrab}));
+    // waits for the player next to Hadvar, or for stage 210 (CWSiegeDefenderStartingScene), and for something of its own
+    Bytes sc_await = record("SCEN", 0, SC_AWAIT, cat({
+        sub("EDID", zs("TestSceneAwaitsPlayer")), sub("FNAM", pod((u32)0)),
+        phase("P0", {}, cat({ctda(OSK_COND_LT, OSK_COND_F_OR, 1500.f, OSK_CF_GET_DISTANCE, REF_HADVAR),
+                             ctda(OSK_COND_EQ, 0, 1.f, OSK_CF_GET_STAGE_DONE, Q_DA, 210)})),
+        sub("ALID", pod((u32)0)), sub("LNAM", pod((u32)0)),
+        sub("PNAM", pod((u32)Q_DA))
+    }));
+    // has another way on besides the stage, one that never comes (an action that does not end): the safety net holds
+    Bytes sc_either = record("SCEN", 0, SC_EITHER, cat({
+        sub("EDID", zs("TestSceneStageOrAction")), sub("FNAM", pod((u32)0)),
+        phase("P0", {}, cat({ctda(OSK_COND_EQ, OSK_COND_F_OR, 1.f, OSK_CF_GET_STAGE_DONE, Q_DA, 210),
+                             ctda(OSK_COND_EQ, 0, 1.f, OSK_CF_IS_SCENE_ACTION_COMPLETE, SC_EITHER, 9)})),
+        sub("ALID", pod((u32)0)), sub("LNAM", pod((u32)0)),
+        sub("PNAM", pod((u32)Q_DA))
+    }));
+    Bytes sgroup = group(label_tag("SCEN"), 0, cat({sc_dkeep, sc_fgrab, sc_await, sc_either}));
 
     // World: exact Helgen coordinates for Hadvar failsafe, Stage 192 rotated box, Escort goal, MarkerF, Ralof!
     Bytes pcell = record("CELL", esm::REC_PERSISTENT, WCELL_M, cat({sub("DATA", pod((u16)0))}));
@@ -1772,6 +1800,20 @@ static void test_mq101_triggers_and_scenes() {
         CHECK(!osk_quest_scene_playing(qs, SC_FGRAB));
         osk_quest_q2_stats(qs, &q2_after);
         CHECK(q2_after.scene_phase_timeouts == q2_before.scene_phase_timeouts);
+    }
+
+    // a phase that waits for the player waits however long he stays away, and goes on when he comes
+    {
+        f32 hp[3];
+        CHECK(osk_quest_ref_position(qs, REF_HADVAR, hp, nullptr, nullptr));
+        osk_quest_sys_set_player(qs, (const f32[3]){hp[0] + 20000.f, hp[1], hp[2]}, 0x3C, 0);
+        CHECK(osk_quest_scene_start(qs, SC_AWAIT) == 1 && osk_quest_scene_start(qs, SC_EITHER) == 1);
+        step(60 * 90);
+        CHECK(osk_quest_scene_playing(qs, SC_AWAIT) && !osk_quest_scene_playing(qs, SC_EITHER));
+        CHECK(osk_quest_ref_position(qs, REF_HADVAR, hp, nullptr, nullptr));
+        osk_quest_sys_set_player(qs, (const f32[3]){hp[0] + 200.f, hp[1], hp[2]}, 0x3C, 0);
+        step(30);
+        CHECK(!osk_quest_scene_playing(qs, SC_AWAIT));
     }
 
     // Subtest E: Zero VM errors across the entire MQ101 sequence!
@@ -2790,6 +2832,13 @@ static void test_ghidra_audit_quest_fixes() {
         Obj o; o.name = "FilterPlayer"; o.parent = "Actor";
         o.vars = {{"Int", "heard", N(0)}};
         State s;
+        for (const char *off : {"OnUnequipped", "OnObjectUnequipped"}) {
+            Fn f; f.name = off;
+            f.params = {{"Form", "a"}, {"ObjectReference", "r"}};
+            if (!std::strcmp(off, "OnUnequipped")) f.params.pop_back();
+            f.code = {op(IADD, {I("heard"), I("heard"), N(100)})};
+            s.fns.push_back(f);
+        }
         {
             Fn f; f.name = "SetupFilters"; f.params = {{"Form", "ia"}, {"Form", "ib"}}; f.locals = {{"None", "::n"}};
             f.code = {call(CALLMETHOD, {I("AddInventoryEventFilter"), I("self"), I("::n")}, {I("ia")}),
@@ -3143,6 +3192,33 @@ static void test_ghidra_audit_quest_fixes() {
         CHECK(get_i(fp, "heard") == 1);
     }
 
+    // Item 7c2: what the player puts into a container is told to the container's scripts (Viola's ring, Favor019)
+    {
+        const u32 cupboard = 0x00ABCD01u;
+        OskScriptInst in = osk_script_instance_create(vm, cupboard, 0, osk_script_name(vm, "FilterPlayer"));
+        CHECK(in != 0);
+        osk_quest_item_stored(qs, ITEM_A, 1, cupboard);
+        osk_quest_sys_update(qs, 0.01f, 0);
+        CHECK(get_i(in, "heard") == 1);
+        osk_quest_item_stored(qs, ITEM_A, 0, cupboard);
+        osk_quest_sys_update(qs, 0.01f, 0);
+        CHECK(get_i(in, "heard") == 1);
+    }
+
+    // Item 7c3: a quest's own piece that the player takes off: its scripts hear it, and the player's
+    {
+        const u32 ring = osk_q_place(qs, ITEM_B, OSK_PLAYER_REF);
+        CHECK(ring != 0);
+        osk_q_ref_set_container(qs, ring, OSK_PLAYER_REF);
+        OskScriptInst in = osk_script_instance_create(vm, ring, 0, osk_script_name(vm, "FilterPlayer"));
+        OskScriptInst me = osk_script_instance_find(vm, OSK_PLAYER_REF, 0, osk_script_name(vm, "FilterPlayer"));
+        CHECK(in != 0 && me != 0);
+        const int was = get_i(me, "heard");
+        osk_quest_object_unequipped(qs, OSK_PLAYER_REF, ITEM_B, 0);
+        osk_quest_sys_update(qs, 0.01f, 0);
+        CHECK(get_i(in, "heard") == 100 && get_i(me, "heard") == was + 100);
+    }
+
     // Item 7d: IsLocked / GetLocked falls back to ESM XLOC lock data, still honors Lock(false)
     {
         OskRecCond c{};
@@ -3154,6 +3230,26 @@ static void test_ghidra_audit_quest_fixes() {
         osk_quest_sys_update(qs, 0.01f, 0);
         CHECK(get_i(hi, "locked1") == 1 && get_i(hi, "locked2") == 0);
         CHECK(osk_quest_cond_eval_list(qs, &c, 1, &ctx) == 0);
+    }
+
+    // Item 7d2: what the player gives, sells or drops is told to the one who gets it; the reference a dropped thing was
+    // comes back with it
+    {
+        const u32 trader = 0x00ABCD02u;
+        OskScriptInst in = osk_script_instance_create(vm, trader, 0, osk_script_name(vm, "FilterPlayer"));
+        CHECK(in != 0);
+        const u32 thing = osk_q_place(qs, ITEM_A, OSK_PLAYER_REF);
+        osk_q_ref_set_container(qs, thing, OSK_PLAYER_REF);
+        osk_quest_item_left(qs, ITEM_A, 1, 0); // dropped
+        CHECK(thing && osk_q_ref_container(qs, thing) == 0);
+        osk_quest_item_taken(qs, 0, ITEM_A, 1, 0, 4); // picked up again
+        CHECK(osk_q_ref_container(qs, thing) == OSK_PLAYER_REF);
+        osk_quest_item_left(qs, ITEM_A, 1, trader);
+        osk_quest_sys_update(qs, 0.01f, 0);
+        CHECK(osk_q_ref_container(qs, thing) == trader && get_i(in, "heard") == 1);
+        osk_quest_item_left(qs, ITEM_A, 0, trader);
+        osk_quest_sys_update(qs, 0.01f, 0);
+        CHECK(get_i(in, "heard") == 1);
     }
 
     // Item 7e: Utility.WaitGameTime waits against game clock (wakes on osk_quest_wait, not short dt)

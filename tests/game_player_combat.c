@@ -109,7 +109,7 @@ int main(void) {
     CHECK(pc.action == OSK_BODY_ACT_NONE);
 
     /* power attack received unblocked: stagger, movement masked */
-    wolf.power = 1;
+    wolf.power = 1, wolf.stagger = 0.4f, wolf.rng_roll = 0.1f;
     r = osk_pcombat_take_hit(&pc, &wolf, front, &pl, &G);
     CHECK(r.stagger && pc.action == OSK_BODY_ACT_STAGGER);
     OskInput in = {S.btn_sprint | S.btn_jump, S.btn_jump, 0.f, 1.f, 0.f, 0.f};
@@ -255,8 +255,8 @@ int main(void) {
     step(&pc, &pl, S.btn_block | S.btn_attack, S.btn_attack);
     for (int i = 0; i < 25; i++) step(&pc, &pl, S.btn_block | S.btn_attack, 0);
     CHECK(pc.bash_event == 2); /* Power Bash triggered */
-    OskHit bh = osk_pcombat_make_bash_hit(&pc, 1);
-    CHECK(bh.kind == OSK_HIT_BASH && bh.disarm == 1 && bh.weapon_damage > 20.f);
+    OskHit bh = osk_pcombat_make_bash_hit(&pc, 1, NULL);
+    CHECK(bh.kind == OSK_HIT_BASH && bh.disarm == 1 && bh.weapon_damage > 17.f && bh.weapon_damage < 19.f); /* 20 x (0.1 + 0.15 x 15%) x 1.5 x 5 */
     pc.bash_event = 0;
     idle(&pc, &pl, 0.5f);
     /* forward power attack classification */

@@ -319,7 +319,11 @@ int osk_ui_swf_overlay(OskUiScreen s, int wanted, OskInput *in, const OskUiConte
         L.overlay = OSK_UI_NONE;
         return 0;
     }
-    if (r.done && !wanted) L.overlay = OSK_UI_NONE;
+    if (r.done) { /* wanted still: the next conversation came while the last one faded, and gets a movie of its own */
+        close_movie();
+        if (!wanted) L.overlay = OSK_UI_NONE;
+        return 1;
+    }
     const u32 used = OSK_BTN_UP | OSK_BTN_DOWN | OSK_BTN_LEFT | OSK_BTN_RIGHT | OSK_BTN_CROSS | OSK_BTN_CIRCLE;
     if (wanted && W.p) in->pressed &= ~used;
     return 1;

@@ -2,6 +2,7 @@
 #include "save/save.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "core/log.h"
@@ -153,6 +154,7 @@ u32 osk_save_finish(OskSaveWriter *w, const OskSaveMeta *m) {
         h.reserved = m->level;
         if (m->race >= 0x13740u && m->race < 0x13740u + 255u) h.flags |= (m->race - 0x13740u + 1u) << 16;
     }
+    h.flags = (h.flags & 0x00FFFFFFu) | OSK_SAVE_REVISION << 24;
     h.header_crc = 0;
     h.header_crc = osk_crc32(0, &h, sizeof h);
     memcpy(w->buf, &h, sizeof h);
@@ -170,6 +172,7 @@ OskResult osk_save_check_header(const void *data, u32 size) {
     h.header_crc = 0;
     if (osk_crc32(0, &h, sizeof h) != crc) return OSK_ERR_FORMAT;
     if (h.file_size < sizeof h || (h.file_size & (OSK_SAVE_ALIGN - 1))) return OSK_ERR_FORMAT;
+    if (h.flags >> 24 > OSK_SAVE_REVISION) return OSK_ERR_UNSUPPORTED;
     return OSK_OK;
 }
 
@@ -217,24 +220,79 @@ const void *osk_save_find(const OskSaveImage *img, u32 fourcc, u32 *size, u32 *v
 }
 
 /* ------------------------------------------------------------------ files */
+/* Does `path` hold a whole save, as far as its header and size tell? */
+static int header_ok(const char *path, OskSaveHeader *h, OskResult *why) {
+    OskFile f;
+    *why = osk_file_open(&f, path);
+    if (*why != OSK_OK) return 0;
+    const u64 sz = osk_file_size(&f);
+    const s64 n = osk_file_read_at(&f, 0, h, sizeof *h);
+    osk_file_close(&f);
+    *why = n < 0 ? OSK_ERR_IO : n == (s64)sizeof *h ? osk_save_check_header(h, sizeof *h) : OSK_ERR_FORMAT;
+    if (*why == OSK_OK && h->file_size != sz) *why = OSK_ERR_FORMAT; /* torn write */
+    return *why == OSK_OK;
+}
+
+/* The power can go at any step: the new file is whole before the old one is touched, and at every moment one of dst, .tmp
+ * and .bak (the order osk_save_read_file looks in) is a whole save. */
+OskResult osk_save_replace_steps(const OskSaveFsOps *fs, const char *tmp, const char *dst) {
+    char bak[512];
+    if ((size_t)snprintf(bak, sizeof bak, "%s.bak", dst) >= sizeof bak) return OSK_ERR_GENERIC;
+    const int had = fs->exists(dst);
+    if (had) {
+        OskSaveHeader h;
+        OskResult why;
+        if (!header_ok(dst, &h, &why) && fs->exists(bak)) { /* a damaged save: the .bak beside it is the better one, keep it */
+            if (fs->remove(dst) != OSK_OK) return OSK_ERR_IO;
+        } else {
+            if (fs->exists(bak) && fs->remove(bak) != OSK_OK) return OSK_ERR_IO;
+            if (fs->rename_file(dst, bak) != OSK_OK) return OSK_ERR_IO;
+        }
+    }
+    if (fs->rename_file(tmp, dst) != OSK_OK) {
+        if (had && fs->exists(bak)) fs->rename_file(bak, dst); /* put the old save back */
+        return OSK_ERR_IO;
+    }
+    if (fs->exists(bak)) fs->remove(bak);
+    return OSK_OK;
+}
+
+/* Is the file what was to be written? (a card that takes writes and keeps something else) */
+static OskResult written_ok(const char *path, const void *data, u32 size) {
+    OskFile f;
+    if (osk_file_open(&f, path) != OSK_OK) return OSK_ERR_IO;
+    const u64 fsz = osk_file_size(&f);
+    OskResult r = fsz == size ? OSK_OK : OSK_ERR_IO;
+    if (r != OSK_OK) OSK_LOGE("save: %s is %llu bytes, expected %u", path, (unsigned long long)fsz, (unsigned)size);
+    const u32 cap = 64u << 10;
+    u8 *b = r == OSK_OK ? (u8 *)malloc(cap) : NULL; /* (no memory: the size has to do) */
+    for (u32 at = 0; b && at < size;) {
+        const u32 k = size - at < cap ? size - at : cap;
+        if (osk_file_read_at(&f, at, b, k) != (s64)k || memcmp(b, (const u8 *)data + at, k)) {
+            OSK_LOGE("save: %s differs from what was written near byte %u", path, (unsigned)at);
+            r = OSK_ERR_IO;
+            break;
+        }
+        at += k;
+    }
+    free(b);
+    osk_file_close(&f);
+    return r;
+}
+
 OskResult osk_save_write_file(const char *path, const void *data, u32 size) {
     char tmp[512];
     if ((size_t)snprintf(tmp, sizeof tmp, "%s.tmp", path) >= sizeof tmp) return OSK_ERR_GENERIC;
-    OskResult r = osk_savefs_write(tmp, data, size);
+    OskResult r = OSK_ERR_IO;
+    for (int attempt = 0; attempt < 2 && r != OSK_OK; attempt++) { /* again: the Vita slept meanwhile, and its handle went stale */
+        r = osk_savefs_write(tmp, data, size);
+        if (r == OSK_OK) r = written_ok(tmp, data, size);
+        if (r == OSK_ERR_NOMEM) break; /* no room on the card */
+    }
     if (r != OSK_OK) {
         osk_savefs_remove(tmp);
-        OSK_LOGE("save: write %s failed", tmp);
+        OSK_LOGE("save: write %s failed (%d)%s", tmp, (int)r, r == OSK_ERR_NOMEM ? ": the storage is full" : "");
         return r;
-    }
-    /* read back the header + size check before replacing the previous save (catches short writes) */
-    OskFile f;
-    if (osk_file_open(&f, tmp) != OSK_OK) return OSK_ERR_IO;
-    u64 fsz = osk_file_size(&f);
-    osk_file_close(&f);
-    if (fsz != size) {
-        osk_savefs_remove(tmp);
-        OSK_LOGE("save: %s is %llu bytes, expected %u", tmp, (unsigned long long)fsz, (unsigned)size);
-        return OSK_ERR_IO;
     }
     r = osk_savefs_replace(tmp, path);
     if (r != OSK_OK) OSK_LOGE("save: rename %s -> %s failed", tmp, path);
@@ -243,13 +301,15 @@ OskResult osk_save_write_file(const char *path, const void *data, u32 size) {
 
 static s64 read_one(const char *path, void *buf, u32 cap) {
     OskFile f;
-    if (osk_file_open(&f, path) != OSK_OK) return OSK_ERR_NOT_FOUND;
+    OskResult o = osk_file_open(&f, path);
+    if (o != OSK_OK) return o == OSK_ERR_NOT_FOUND ? OSK_ERR_NOT_FOUND : OSK_ERR_IO;
     u64 sz = osk_file_size(&f);
     if (sz > cap || sz < sizeof(OskSaveHeader)) {
         osk_file_close(&f);
         return sz > cap ? OSK_ERR_NOMEM : OSK_ERR_FORMAT;
     }
-    s64 n = osk_file_read_at(&f, 0, buf, (size_t)sz);
+    s64 n = OSK_ERR_IO;
+    for (int attempt = 0; attempt < 3 && n < 0; attempt++) n = osk_file_read_at(&f, 0, buf, (size_t)sz); /* a card that hiccups */
     osk_file_close(&f);
     if (n != (s64)sz) return OSK_ERR_IO;
     OskSaveImage img;
@@ -257,37 +317,45 @@ static s64 read_one(const char *path, void *buf, u32 cap) {
     return r == OSK_OK ? (s64)img.size : (s64)r;
 }
 
+/* What an interrupted save leaves beside `path`, newest first. */
+static const char *const kBeside[] = {".tmp", ".bak"};
+
 s64 osk_save_read_file(const char *path, void *buf, u32 cap) {
     s64 n = read_one(path, buf, cap);
     if (n >= 0 || n == OSK_ERR_NOMEM) return n;
-    char bak[512];
-    snprintf(bak, sizeof bak, "%s.bak", path);
-    s64 b = read_one(bak, buf, cap);
-    if (b >= 0) {
-        OSK_LOGW("save: %s unreadable (%d), recovered from .bak", path, (int)n);
+    for (u32 i = 0; i < 2; i++) {
+        char other[512];
+        if ((size_t)snprintf(other, sizeof other, "%s%s", path, kBeside[i]) >= sizeof other) break;
+        const s64 b = read_one(other, buf, cap);
+        if (b < 0) continue;
+        OSK_LOGW("save: %s unreadable (%d), recovered from %s", path, (int)n, kBeside[i]);
         return b;
     }
     return n;
 }
 
-OskResult osk_save_read_header(const char *path, OskSaveHeader *out) {
-    OskFile f;
-    const char *p = path;
-    char bak[512];
-    OskResult r = OSK_ERR_NOT_FOUND;
-    for (int attempt = 0; attempt < 2; attempt++) {
-        if (osk_file_open(&f, p) == OSK_OK) {
-            u64 sz = osk_file_size(&f);
-            s64 n = osk_file_read_at(&f, 0, out, sizeof *out);
-            osk_file_close(&f);
-            r = n == (s64)sizeof *out ? osk_save_check_header(out, sizeof *out) : OSK_ERR_FORMAT;
-            if (r == OSK_OK && out->file_size != sz) r = OSK_ERR_FORMAT; /* torn write */
-            if (r == OSK_OK) return OSK_OK;
-        }
-        snprintf(bak, sizeof bak, "%s.bak", path);
-        p = bak;
+u64 osk_save_file_size(const char *path) {
+    u64 most = 0;
+    for (u32 i = 0; i < 3; i++) {
+        char p[512];
+        OskFile f;
+        if ((size_t)snprintf(p, sizeof p, "%s%s", path, i ? kBeside[i - 1] : "") >= sizeof p || osk_file_open(&f, p) != OSK_OK) continue;
+        if (osk_file_size(&f) > most) most = osk_file_size(&f);
+        osk_file_close(&f);
     }
-    return r;
+    return most;
+}
+
+OskResult osk_save_read_header(const char *path, OskSaveHeader *out) {
+    OskResult first = OSK_ERR_NOT_FOUND;
+    for (u32 i = 0; i < 3; i++) {
+        char p[512];
+        OskResult r;
+        if ((size_t)snprintf(p, sizeof p, "%s%s", path, i ? kBeside[i - 1] : "") >= sizeof p) break;
+        if (header_ok(p, out, &r)) return OSK_OK;
+        if (first == OSK_ERR_NOT_FOUND) first = r;
+    }
+    return first;
 }
 
 OskResult osk_save_remove_file(const char *path) {

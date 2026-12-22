@@ -165,7 +165,7 @@ int osk_merchant_master_trader(void) { return (int)E.master; }
 /* ------------------------------------------------------------------ what they buy */
 int osk_merchant_buys(const OskMerchantInfo *m, const OskInvStack *s, int any_goods, int any_stolen) {
     OskItemInfo it;
-    if (s->kind == OSK_ITEM_KEY || s->kind == OSK_ITEM_GOLD || (s->flags & OSK_INVF_QUEST)) return 0;
+    if (s->kind == OSK_ITEM_KEY || s->kind == OSK_ITEM_GOLD || osk_inv_quest_item(s)) return 0;
     if (osk_items_get(s->form, &it) && !it.playable) return 0;
     if (m->list && !any_goods) {
         u32 kw[32], n, listed = 0;

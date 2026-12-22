@@ -1,0 +1,84 @@
+// Scenario 6: what enchanted and improved things are worth, and the enchanting table with the game's own menu, on the real records.
+#include "ingame_harness.h"
+
+static s32 have(u32 f) { return osk_inv_count(osk_inv_player(), f); }
+static void need(u32 f, s32 n) { if (have(f) < n) osk_inv_add(osk_inv_player(), f, n - have(f), 0); }
+
+static OskItemInfo info(u32 f) { OskItemInfo it{}; osk_items_get(f, &it); return it; }
+static void worth() { // 0x475450: the plain thing, and what its enchantment costs (a weapon's charge too)
+    const u32 DAGGER = 0x1397E;
+    // what the records make of it: value + 0.12 x charge + 8 x cost for a weapon, value + cost for what is worn
+    static const struct { u32 form; s32 value; } k[] = {{0x1397E, 10}, {0x896AE, 112}, {0x49BB8, 127}, {0xFCEFD, 302}, {0xFCF02, 903}};
+    for (const auto &t : k) IG_CHECK(info(t.form).value == t.value, "\"%s\" is worth %d (%d)", info(t.form).name, (int)info(t.form).value, (int)t.value);
+    // improved: a sixth of its value more with every step up to legendary
+    OskMadeItem m{};
+    m.base = DAGGER, m.quality = 6;
+    const u32 best = osk_items_make(&m);
+    IG_CHECK(info(best).value == 20, "a legendary iron dagger is worth twice a plain one (%d)", (int)info(best).value);
+    // older saves have the value written down: it stays, and both come back from a save
+    m.quality = 3, m.value = 77;
+    const u32 old = osk_items_make(&m);
+    IG_CHECK(info(old).value == 77, "a thing from an older save keeps its value (%d)", (int)info(old).value);
+    std::vector<u8> b(1u << 20);
+    const u32 n = osk_made_save(b.data(), (u32)b.size());
+    osk_made_reset();
+    IG_CHECK(n && osk_made_load(b.data(), n) == OSK_OK && info(old).value == 77 && info(best).value == 20, "saved and loaded: %d, %d", (int)info(old).value, (int)info(best).value);
+    osk_made_reset();
+}
+
+static f32 fire_of(u32 base) { // the fire damage of the dagger the player made
+    for (u32 i = 0; i < osk_inv_player()->n; i++) {
+        const OskMadeItem *m = osk_item_made(osk_inv_player()->s[i].form);
+        if (osk_item_base(osk_inv_player()->s[i].form) == base && m && m->n) return m->fx[0].magnitude;
+    }
+    return -1.f;
+}
+static void table(int left, u32 button, u32 dagger, f32 *made) {
+    need(0x2E4FFu, 1), need(dagger, 1); // a grand soul gem, filled
+    osk_ui_open_craft(0xBAD0D), osk_app_pause(1);
+    IG_CHECK(ig_menu_up(OSK_UI_CRAFT), "the enchanting table's menu opens");
+    const auto choose = [](const char *what) { const bool on = ig_pick_all(what, 6); if (on) ig_press(OSK_BTN_CROSS, 10); return on; };
+    OskItemInfo it{};
+    osk_items_get(dagger, &it);
+    IG_CHECK(choose(it.name), "\"%s\" is chosen (\"%s\")", it.name, ig_sel().c_str());
+    IG_CHECK(choose("Fire Damage"), "Fire Damage is chosen (\"%s\")", ig_sel().c_str());
+    ig_idle(20);
+    for (int i = 0; i < left; i++) ig_press(OSK_BTN_LEFT, 4);
+    ig_press(button, 15); // the slider is accepted, or left as it was
+    IG_CHECK(osk_ui_screen() == OSK_UI_CRAFT, "the menu is still there");
+    IG_CHECK(choose("Grand Soul Gem"), "a soul gem is chosen (\"%s\")", ig_sel().c_str());
+    ig_press(OSK_BTN_SQUARE, 8);
+    if (osk_ui_box_active()) ig_box_answer(0);
+    ig_idle(10);
+    ig_menus_close();
+    *made = fire_of(dagger);
+}
+static void enchanting() {
+    ig_console("player.setav enchanting 100");
+    const u32 embers = 0x896AE; // Iron Dagger of Embers
+    need(embers, 1);
+    osk_ui_open_craft(0xBAD0D), osk_app_pause(1);
+    IG_CHECK(ig_menu_up(OSK_UI_CRAFT), "the enchanting table's menu opens");
+    IG_CHECK(ig_pick_all("Embers"), "the dagger of Embers is listed (\"%s\")", ig_sel().c_str());
+    ig_press(OSK_BTN_CROSS, 8);
+    ig_box_answer(0);
+    ig_idle(10);
+    ig_menus_close();
+    IG_CHECK(have(embers) == 0, "it is taken apart");
+    f32 most = 0.f, less = 0.f, left = 0.f;
+    table(0, OSK_BTN_CROSS, 0x1397E, &most);
+    table(5, OSK_BTN_CROSS, 0x13986, &less);
+    table(5, OSK_BTN_CIRCLE, 0x1399E, &left);
+    IG_CHECK(most > 10.f, "as strong as the player can (%.0f fire damage)", (double)most);
+    IG_CHECK(std::fabs(less - (most - 5.f)) < 0.01f, "less with the slider five to the left (%.0f)", (double)less);
+    IG_CHECK(std::fabs(left - most) < 0.01f, "CIRCLE leaves it as it was (%.0f)", (double)left);
+}
+
+void ig_character(const std::string &data) {
+    if (!ig_boot(data, IG_TAMRIEL, {23260.f, -44476.f, -8.f}, 2.3f, 12.f)) { IG_CHECK(false, "the engine starts"); return; }
+    ig_read_boxes(true);
+    ig_idle(90);
+    worth();
+    enchanting();
+    ig_shutdown();
+}

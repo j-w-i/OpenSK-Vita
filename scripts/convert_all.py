@@ -70,16 +70,19 @@ OPTIONAL_STAGES = ["pvs"]
 #   records v9 (ALVL: encounter zones and level modifiers of placed actors; ATTA: shields and ammunition), actors v6
 #   (those shields' meshes), anims v4 (the dwarven sphere's crossbow clips).
 #   records v10 (BODY: everybody the levelled lists may give; dmdl_meshes_needed.txt), actors v7 (their faces and gear),
-#   meshes v3 / collision v3 (destruction stage models), doors v4 (PCLP/PCLS, DMDL, trap parts), audio v4 / voices v3 (xWMA rate fix).
+#   meshes v3 / collision v3 (destruction stage models), doors v4 (PCLP/PCLS, DMDL, trap parts), audio v4 / voices v3 (xWMA rate fix),
+#   audio v5 (soundscape.osk: every world's cells, not only Whiterun's surroundings).
 #   questai v4 (RGNP/DNAV: a locked inner door, a jail cell's gate, parts the navmesh regions).
 #   questai v5: only owned "requires key" doors part them (v4's pickable dungeon gates cut MS04 off from Avanchnzel).
 #   world v3 / world2 v3 / meshes v4 / collision v4 (furniture drawn from a model named *marker.nif: the forges, the
 #   Skyforge, smelters, tanning racks, wall shackles; scripts/build_furniture_fix.sh patches a data folder without them).
 #   env v2 (skyfx.osk: the weathers' sky models, auroras and Sovngarde's sky, and the rain / snow textures).
+#   questai v6 (TRIG: volumes the crosshair goes through; MS13ArvelShout02Trigger was offered in Bleak Falls Barrow).
 #   collision v5 / doors v5 / physics v5 (convex shapes: a hull of n points has at most 2n - 4 triangles; an altar had 12,444).
 #   occmesh v3 (made from the meshes and cells above: its converter is the same, its file is not).
-STAGE_FORMAT = {"env": 2, "records": 10, "scripts": 3, "doors": 5, "questai": 5, "actors": 7, "player": 4, "meshes": 4, "world": 3,
-                "world2": 3, "lodblk": 2, "anims": 4, "collision": 5, "effects": 4, "ui": 3, "audio": 4, "voices": 3,
+#   meshes v5 / effects v5 (a forge at rest: glowing coals and a steady trickle of sparks).
+STAGE_FORMAT = {"env": 2, "records": 10, "scripts": 3, "doors": 5, "questai": 6, "actors": 7, "player": 4, "meshes": 5, "world": 3,
+                "world2": 3, "lodblk": 2, "anims": 4, "collision": 5, "effects": 5, "ui": 3, "audio": 5, "voices": 3,
                 "occmesh": 3, "physics": 5}
 
 

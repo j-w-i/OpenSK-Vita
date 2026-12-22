@@ -186,7 +186,7 @@ static int evict_one(OskAudio *a)
     return 1;
 }
 
-static int cache_get(OskAudio *a, u64 key, const OskPakEntry *e, OskAudioPak *pak)
+static int cache_get(OskAudio *a, u64 key, const OskAudioEntry *e, OskAudioPak *pak)
 {
     int free_slot = -1;
     for (u32 i = 0; i < OSK_AUDIO_CACHE_SLOTS; i++) {
@@ -217,7 +217,7 @@ static int cache_get(OskAudio *a, u64 key, const OskPakEntry *e, OskAudioPak *pa
     c->data = data;
     c->size = e->size;
     c->pak = pak;
-    c->offset = e->offset;
+    c->offset = osk_audio_entry_offset(e);
     c->stamp = ++a->stamp;
     atomic_store(&c->refs, 0);
     atomic_store_explicit(&c->state, CACHE_LOADING, memory_order_release);
@@ -229,7 +229,7 @@ OskResult osk_audio_prefetch(u64 key)
 {
     OskAudio *a = osk_audio_state;
     OskAudioPak *pak;
-    const OskPakEntry *e = a ? osk_audio_pak_find(key, &pak) : NULL;
+    const OskAudioEntry *e = a ? osk_audio_pak_find(key, &pak) : NULL;
     if (!e)
         return OSK_ERR_NOT_FOUND;
     if (e->size > a->cfg.stream_threshold)
@@ -430,7 +430,7 @@ OskVoice osk_audio_play(u64 key, const OskPlayParams *params)
     if (!(p.loop_start_sec >= 0.0f) || !(p.loop_end_sec > p.loop_start_sec) || p.loop_end_sec > 3600.0f)
         p.loop_start_sec = p.loop_end_sec = 0.0f; /* no usable cue points */
     OskAudioPak *pak;
-    const OskPakEntry *e = osk_audio_pak_find(key, &pak);
+    const OskAudioEntry *e = osk_audio_pak_find(key, &pak);
     if (!e)
         return 0;
 
@@ -492,7 +492,7 @@ OskVoice osk_audio_play(u64 key, const OskPlayParams *params)
     if (stream) {
         OskStream *s = &a->streams[stream_slot];
         s->pak = pak;
-        s->offset = e->offset;
+        s->offset = osk_audio_entry_offset(e);
         s->size = e->size;
         s->loop_override = p.loop;
         s->loop_start_sec = p.loop_start_sec;
@@ -880,7 +880,7 @@ static f32 clip_duration(u64 key, int allow_io)
     if (a->dur_cache[h].key == key)
         return a->dur_cache[h].seconds;
     OskAudioPak *pak;
-    const OskPakEntry *e = osk_audio_pak_find(key, &pak);
+    const OskAudioEntry *e = osk_audio_pak_find(key, &pak);
     if (!e || e->size < sizeof(OskSoundHeader))
         return -1.0f;
     f32 sec = -1.0f;
@@ -895,7 +895,7 @@ static f32 clip_duration(u64 key, int allow_io)
         for (u32 i = 0; i < a->cfg.streams; i++) { /* active stream: header already read by IO thread */
             OskStream *s = &a->streams[i];
             if (atomic_load_explicit(&s->state, memory_order_acquire) == STREAM_ACTIVE &&
-                s->pak == pak && s->offset == e->offset && s->size == e->size) {
+                s->pak == pak && s->offset == osk_audio_entry_offset(e) && s->size == e->size) {
                 sec = header_seconds(&s->hdr, s->size);
                 break;
             }
@@ -905,7 +905,7 @@ static f32 clip_duration(u64 key, int allow_io)
         if (!allow_io)
             return -1.0f;
         OskSoundHeader sh;
-        if (osk_file_read_at(&pak->file, e->offset, &sh, sizeof sh) != (s64)sizeof sh)
+        if (osk_file_read_at(&pak->file, osk_audio_entry_offset(e), &sh, sizeof sh) != (s64)sizeof sh)
             return -1.0f;
         a->dur_reads++;
         sec = header_seconds(&sh, e->size);

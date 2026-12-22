@@ -1,6 +1,7 @@
 /* Item database over the records tables (see inventory.h). Agent I1. */
 #include "inventory/inventory.h"
 #include "inventory/inv_internal.h"
+#include "game/num.h"
 
 #include <osk/actors.h>
 #include <osk/records.h>
@@ -174,7 +175,7 @@ static void str_of(int pool, u32 off, char *out, u32 cap) {
 static void fill_common(OskItemInfo *o, const OskRecItem *it) {
     str_of(T_STRP, it->name, o->name, sizeof o->name);
     o->weight = it->weight;
-    o->value = it->value;
+    o->value = o->base_value = it->value;
     o->model_key = it->model_key;
 }
 
@@ -190,6 +191,11 @@ static void fill_effects(OskItemInfo *o, int tab, OskRecList l) {
     o->effect_count = (u8)n;
 }
 
+static void value_ench(OskItemInfo *o, u32 charge) { /* what the enchantment in its record is worth */
+    if (!o->enchantment || o->base_value <= 0) return;
+    o->ench_value = osk_ench_value_added(o->kind == OSK_ITEM_ARMOR, (f32)charge, osk_ench_cost(o->enchantment));
+    o->value = o->base_value + o->ench_value;
+}
 /* Reads a form's row into o. Returns 1 when found. */
 static int load_info(u32 form, OskItemInfo *o) {
     memset(o, 0, sizeof *o);
@@ -211,6 +217,7 @@ static int load_info(u32 form, OskItemInfo *o) {
         o->fourcc = fcc("WEAP"), o->kind = OSK_ITEM_WEAPON;
         o->damage = (f32)u.w.damage, o->reach = u.w.reach, o->speed = u.w.speed, o->anim_type = u.w.anim_type;
         o->enchantment = u.w.enchantment;
+        value_ench(o, u.w.enchantment ? inv_weapon_eamt(form) : 0u);
         return 1;
     }
     if (inv_tab_has(T_ARMO, form) && osk_rec_lookup_row(&D.t[T_ARMO], form, &u.a, sizeof u.a)) {
@@ -220,6 +227,7 @@ static int load_info(u32 form, OskItemInfo *o) {
         o->enchantment = u.a.enchantment;
         u32 addon = 0;
         if (u.a.addons.count && osk_rec_lookup_list(&D.t[T_ARMO], u.a.addons, 1, &addon, 1)) o->addon = addon;
+        value_ench(o, 0);
         return 1;
     }
     const int misc = inv_tab_has(T_MISC, form) && osk_rec_lookup_row(&D.t[T_MISC], form, &u.m, sizeof u.m);
@@ -285,6 +293,7 @@ static int load_info(u32 form, OskItemInfo *o) {
     return 0;
 }
 
+void inv_items_forget(void) { memset(D.cache, 0, sizeof D.cache); }
 int osk_items_get(u32 form, OskItemInfo *out) {
     const OskMadeItem *made = osk_item_made(form);
     if (made) {

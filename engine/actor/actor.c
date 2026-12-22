@@ -266,6 +266,7 @@ typedef struct Actor {
     f32 target[2], timer, walk_w, dist;
     f32 run_w, turn_w, turn_dir, phase, t_turn, speed;
     f32 home_radius, hidden_t, blocked_t, sched_t;
+    f32 fall_v;                    /* drops to the ground at this speed (settle), 0 = stands */
     f32 hover;                     /* T-CHARS4: height kept above the ground (OSK_ASET_FLOAT / SWIM sets), 0 = on it */
     f32 t_idle, t_walk;
     u32 rng;
@@ -2056,6 +2057,17 @@ static int box_visible(const OskFrameView *v, const f32 w[12], const f32 c[3], c
 #define ACTOR_STEP_HEIGHT 32.f
 #define ACTOR_WALK_COS 0.6427876f /* cos 50 deg */
 static f32 ground_any(const OskCollisionWorld *col, f32 x, f32 y, f32 z_hint, int *ok);
+static f32 s_solid_at[2];
+static int s_solid_ready;
+void osk_actors_set_solid(const f32 *about) {
+    s_solid_ready = about != NULL;
+    if (about) s_solid_at[0] = about[0], s_solid_at[1] = about[1];
+}
+static int solid_here(f32 x, f32 y) {
+    static int off = -1; /* OSK_NO_SETTLE=1: as it was without this (host, to compare) */
+    if (off < 0) off = getenv("OSK_NO_SETTLE") != NULL;
+    return s_solid_ready && !off && (G.loc.cell || (fabsf(x - s_solid_at[0]) < 3500.f && fabsf(y - s_solid_at[1]) < 3500.f));
+}
 static int ground_ray(const OskCollisionWorld *col, f32 x, f32 y, f32 top, f32 len, OskRayHit *out) {
     f32 o[3] = {x, y, top}, d[3] = {0, 0, -1};
     for (int k = 0; k < 3 && osk_collision_raycast(col, o, d, len, out); k++) { /* skip steep hits (rails, walls) */
@@ -2120,6 +2132,58 @@ static f32 ground_z(const OskCollisionWorld *col, f32 x, f32 y, f32 z_hint, int 
         }
     }
     return z_hint;
+}
+
+/* A crack between a stair and its landing is no hole: is there a floor at this height within the width of a body? */
+static int held(const OskCollisionWorld *col, f32 x, f32 y, f32 z) {
+    static const f32 kAt[8][2] = {{18.f, 0.f}, {-18.f, 0.f}, {0.f, 18.f}, {0.f, -18.f}, {12.f, 12.f}, {-12.f, 12.f}, {12.f, -12.f}, {-12.f, -12.f}};
+    OskRayHit hit;
+    for (int k = 0; k < 8; k++)
+        if (ground_ray(col, x + kAt[k][0], y + kAt[k][1], z + 32.f, 64.f, &hit)) return 1;
+    return 0;
+}
+static OskSimActor *sim_of(const Actor *a);
+static int bears(void *col, const f32 c[3]) {
+    int ok = 0;
+    const f32 z = ground_z((const OskCollisionWorld *)col, c[0], c[1], c[2], &ok);
+    return ok && fabsf(z - c[2]) < 40.f;
+}
+/* Nobody stands on air: he drops, as Skyrim's gravity has it (guards a hand above Fort Dunstad's wall, a goat somebody's blow
+ * took off a cliff). Who was on the way when the player came is wherever the straight line of his walk had got to, under a
+ * roof or in a wall (Lami, in the air in her own hut; Dinya Balu over Riften's market): he goes to the nearest place of the
+ * navmesh with a floor. */
+#define FALL_FAR 170.f /* (the ledge a walk goes down by itself) */
+static void settle(Actor *a, const OskCollisionWorld *col) {
+    if (a->fall_v > 0.f || a->hover > 0.f || a->km_on || a->kb_t > 0.f || !solid_here(a->pos[0], a->pos[1]) ||
+        G.sets[a->set].set_flags & (OSK_ASET_FLOAT | OSK_ASET_SWIM | OSK_ASET_DRAGON)) return;
+    OskRayHit hit;
+    const int below = ground_ray(col, a->pos[0], a->pos[1], a->pos[2] + GROUND_STEP, GROUND_STEP + 4096.f, &hit);
+    const f32 gap = below ? a->pos[2] - hit.point[2] : 1e9f;
+    if (gap <= GROUND_STEP || held(col, a->pos[0], a->pos[1], a->pos[2])) return;
+    f32 at[3];
+    if (gap > FALL_FAR && !a->combat && (sim_of(a) || a->q_moved) &&
+        ((G.loc.cell && osk_nav_footing(a->home, 256.f, bears, (void *)(uintptr_t)col, at)) || /* (indoors he has arrived: not up in the loft) */
+         osk_nav_footing(a->pos, 512.f, bears, (void *)(uintptr_t)col, at) || osk_nav_footing(a->home, 1024.f, bears, (void *)(uintptr_t)col, at))) {
+        int ok = 0;
+        at[2] = ground_z(col, at[0], at[1], at[2], &ok);
+        OSK_LOGI("actor: %08x stood on nothing at %.0f %.0f %.0f, put down at %.0f %.0f %.0f", (unsigned)a->ref_id, (double)a->pos[0], (double)a->pos[1],
+                 (double)a->pos[2], (double)at[0], (double)at[1], (double)at[2]);
+        memcpy(a->pos, at, sizeof at);
+        a->on_terrain = 1;
+    } else if (below) {
+        OSK_LOGI("actor: %08x stood on nothing at %.0f %.0f %.0f, falls %.0f", (unsigned)a->ref_id, (double)a->pos[0], (double)a->pos[1], (double)a->pos[2], (double)gap);
+        if (a->visible) a->fall_v = 1.f;
+        else a->pos[2] = hit.point[2], a->on_terrain = 1;
+    }
+}
+static void fall_step(Actor *a, const OskCollisionWorld *col, f32 dt) {
+    OskRayHit hit;
+    a->fall_v += 686.7f * dt; /* (gravity as the player's) */
+    const f32 z = a->pos[2] - a->fall_v * dt;
+    if (a->furn_state || a->combat_dead || a->q_dir == 2 || a->q_dir == 3 || !solid_here(a->pos[0], a->pos[1]) ||
+        !ground_ray(col, a->pos[0], a->pos[1], a->pos[2] + GROUND_STEP, GROUND_STEP + 4096.f, &hit)) a->fall_v = 0.f;
+    else if (z <= hit.point[2]) a->pos[2] = hit.point[2], a->fall_v = 0.f, a->on_terrain = 1;
+    else a->pos[2] = z;
 }
 
 static OskSimActor *sim_of(const Actor *a) { return a->sim >= 0 ? &G.sims[a->sim] : NULL; }
@@ -2753,7 +2817,11 @@ static f32 ground_any(const OskCollisionWorld *col, f32 x, f32 y, f32 z_hint, in
      * trust it only when there is no collision hit or the navmesh sits ABOVE the hit (never pull underground onto
      * subterranean landscape navmesh triangles) */
     f32 p[3] = {x, y, z_hint}, nz;
-    if (osk_nav_locate(p, &nz) && fabsf(nz - z_hint) < 48.f && (!*ok || nz > z + 24.f)) { *ok = 1; return nz; }
+    if (osk_nav_locate(p, &nz) && fabsf(nz - z_hint) < 48.f && (!*ok || nz > z + 24.f)) {
+        if (*ok && solid_here(x, y) && !held(col, x, y, nz)) return z; /* (the navmesh spans the notch in the edge of Alvor's porch: he walked out onto the air there and stuck) */
+        *ok = 1;
+        return nz;
+    }
     return *ok ? z : z_hint;
 }
 
@@ -3961,6 +4029,31 @@ static void actor_world(const Actor *a, f32 w[12]) {
         for (int k = 0; k < 3; k++)
             w[k * 4] = r[k * 3] * a->scale, w[k * 4 + 1] = r[k * 3 + 1] * a->scale, w[k * 4 + 2] = r[k * 3 + 2] * a->scale;
     }
+}
+/* OSK_FEET_TRACE=<units>: who has his feet that far off the floor under him, as drawn, twice a second (host) */
+static void feet_trace(const Actor *a, const OskCollisionWorld *col) {
+    static f32 most = -1.f;
+    if (most < 0.f) { const char *e = getenv("OSK_FEET_TRACE"); most = e ? (f32)atof(e) : 0.f; }
+    if (most <= 0.f || (G.frame + a->ref_id) % 15u || a->combat_dead || !a->model_valid || a->hover > 0.f || a->dist > 3500.f) return;
+    const AnimSet *S = &G.sets[a->set];
+    f32 w[12], low = 1e9f, at[3] = {a->pos[0], a->pos[1], a->pos[2]};
+    actor_world(a, w);
+    for (int k = 0; k < 6; k++) {
+        const int b = k < 2 ? S->ik_foot[k] : S->qik_leg[k - 2][2];
+        if (b <= 0) continue;
+        const f32 *m = (const f32 *)&a->model[b];
+        const f32 z = w[8] * m[3] + w[9] * m[7] + w[10] * m[11] + w[11];
+        if (z < low) low = z, at[0] = w[0] * m[3] + w[1] * m[7] + w[2] * m[11] + w[3], at[1] = w[4] * m[3] + w[5] * m[7] + w[6] * m[11] + w[7];
+    }
+    if (low > 1e8f) low = a->pos[2];
+    const f32 o[3] = {at[0], at[1], low + 60.f}, d[3] = {0.f, 0.f, -1.f};
+    OskRayHit h;
+    const int hit = osk_collision_raycast(col, o, d, 6000.f, &h);
+    const f32 gap = hit ? low - h.point[2] : 9999.f;
+    if ((gap > most && !held(col, a->pos[0], a->pos[1], low)) || gap < -most)
+        OSK_LOGI("feet: %08x %+.0f (his place %+.0f) at %.0f %.0f %.0f on %s, mode %d travel %d furn %d use %d goal %.0f %.0f %.0f quest %d/%d ride %d solid %d dist %.0f %s", (unsigned)a->ref_id,
+                 (double)gap, (double)(hit ? a->pos[2] - h.point[2] : 9999.f), (double)a->pos[0], (double)a->pos[1], (double)a->pos[2], !hit ? "nothing" : h.terrain ? "the ground" : "something built",
+                 a->mode, a->travel, a->furn_state, a->furn_use, (double)a->goal[0], (double)a->goal[1], (double)a->goal[2], a->q_moved, a->q_dir, a->qi_slot, s_solid_ready, (double)a->dist, a->visible ? "seen" : "");
 }
 
 static void mat34_mul(const f32 *a, const f32 *b, f32 *o);
@@ -6367,7 +6460,10 @@ void osk_actors_update(const OskFrameView *v, const f32 player_in[3], const OskC
                     a->pos[2] = target_z;
                 }
             }
+            settle(a, col);
         }
+        if (col && a->combat && !a->combat_dead && !a->furn_state && a->q_dir != 2 && a->q_dir != 3 && (G.frame + a->ref_id) % 15u == 0) settle(a, col); /* (a fight took him over an edge) */
+        if (col && a->fall_v > 0.f) fall_step(a, col, dt);
         killmove_step(a, dt);
         if (a->lip_t > 0.f) a->lip_t -= dt;
         if (a->emo_t > 0.f) {
@@ -6435,6 +6531,7 @@ void osk_actors_update(const OskFrameView *v, const f32 player_in[3], const OskC
             }
         }
         actor_events(a);
+        if (col) feet_trace(a, col);
         if (col && audit) { /* ground contact audit (stats only) */
             OskRayHit gh;
             f32 o[3] = {a->pos[0], a->pos[1], a->pos[2] + 40.f}, d[3] = {0, 0, -1};
@@ -9876,6 +9973,7 @@ static void armor_map_build(void) {
                 f32 ar = r->armor_rating;
                 e[0] = ad[k];
                 memcpy(&e[1], &ar, 4);
+                e[1] = (e[1] & ~1u) | (r->armor_type == 1u); /* the last bit of the rating says it is heavy */
                 e[2] = r->template_form == 0 && r->enchantment == 0;
             }
         }
@@ -9945,7 +10043,12 @@ int osk_actors_idle_bone(u64 clip_key, const char *bone, f32 out[3]) { /* T-INTR
 }
 int osk_actors_cart_exit(u64 clip_key) { return cart_exit(clip_key); }
 
-int osk_actors_armor(u32 ref, f32 *rating, u32 *pieces, f32 *shield) {
+f32 osk_actors_ref_scale(u32 ref) {
+    const OskRecActorRef *r = G.ok ? achr_row(ref) : NULL;
+    return r && r->scale > 0.f ? r->scale : 1.f;
+}
+int osk_actors_armor(u32 ref, f32 *rating, u32 *pieces, f32 *shield) { return osk_actors_armor_skilled(ref, 1.f, 1.f, rating, pieces, shield); }
+int osk_actors_armor_skilled(u32 ref, f32 light, f32 heavy, f32 *rating, u32 *pieces, f32 *shield) {
     if (rating) *rating = 0.f;
     if (shield) *shield = 0.f;
     if (pieces) *pieces = 0;
@@ -9971,7 +10074,7 @@ int osk_actors_armor(u32 ref, f32 *rating, u32 *pieces, f32 *shield) {
         if (ns < 16) seen[ns++] = src;
         f32 ar;
         memcpy(&ar, &e[1], 4);
-        if (ar > 0.f) { sum += ar; np++; }
+        if (ar > 0.f) { sum += ar * (e[1] & 1u ? heavy : light); np++; }
         if (shield && is_shield(ml[i * 4 + 2])) *shield = ar;
     }
     if (rating) *rating = sum;

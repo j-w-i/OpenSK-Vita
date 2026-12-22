@@ -771,6 +771,10 @@ bool convert_ai(const esm::LoadOrder &lo, Result &R, std::string *err) {
             if (shape > 4) shape = 1;
             t.flags = (rs ? OSK_TRIG_F_REF_SCRIPT : 0) | (bs ? OSK_TRIG_F_BASE_SCRIPT : 0) |
                       ((r.flags & esm::REC_INITIALLY_DISABLED) ? OSK_TRIG_F_INITIALLY_DISABLED : 0) | (shape << 16);
+            /* the collision layer: 15 (non-collidable) is an invisible thing to use, a sigil stone's socket; without one, or
+             * on another, it is a trigger, named or not (MS13ArvelShout02Trigger offered "Activate" in Bleak Falls) */
+            const Subrecord *xtri = d.find(tag("XTRI"));
+            if (!(xtri && xtri->size >= 4 && rd32(xtri->data) == 15u)) t.flags |= OSK_TRIG_F_WALKED_INTO;
             for (int i = 0; i < 3; i++) { t.pos[i] = pos[i]; t.half[i] = rdf(xprm->data + 4 * i) * scale; }
             f32 m[12];
             world::skyrim_ref_matrix(pos, rot, 1.f, m);

@@ -10,12 +10,20 @@
         "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-omit-frame-pointer",
         "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined"
       } },
+    { "name": "host-tsan", "generator": "Ninja", "binaryDir": "${sourceDir}/build/host-tsan",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_C_FLAGS": "-fsanitize=thread -fno-omit-frame-pointer",
+        "CMAKE_CXX_FLAGS": "-fsanitize=thread -fno-omit-frame-pointer",
+        "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=thread"
+      } },
     { "name": "vita", "generator": "Ninja", "binaryDir": "${sourceDir}/build/vita",
       "cacheVariables": { "OSK_TARGET_VITA": "ON", "CMAKE_BUILD_TYPE": "Release" } }
   ],
   "buildPresets": [
     { "name": "host", "configurePreset": "host", "jobs": 8 },
     { "name": "host-asan", "configurePreset": "host-asan", "jobs": 8 },
+    { "name": "host-tsan", "configurePreset": "host-tsan", "jobs": 8 },
     { "name": "vita", "configurePreset": "vita", "jobs": 8 }
   ],
   "testPresets": [

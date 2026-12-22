@@ -9,6 +9,8 @@
  * Nothing the CPU reads back in the frame loop lives in GPU memory: mesh/submesh tables are copied
  * into cached CPU records at create time.
  */
+#include "gfx/gfx_luma.h"
+#include <arm_neon.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdatomic.h>
@@ -951,8 +953,10 @@ void gfx_viewport_far(void) { /* every fragment at depth 0.99999: behind all geo
     sceGxmSetViewport(g_gfx.ctx, g_gfx.rw * k, g_gfx.rw * k, g_gfx.rh * k, -(f32)g_gfx.rh * k, 0.99999f, 0.0f);
 }
 
+static OskLumaMeter s_luma; /* noted by the thread that draws, read by the game thread after osk_gfx_rt_sync */
 void osk_gfx_end_frame(void) {
     if (!g_gfx.in_scene) return;
+    osk_luma_cover(&s_luma, g_gfx.frame, g_gfx.overlay, g_gfx.fade);
     gfx_fade_screen();
     gfx_text_flush();
 
@@ -1058,38 +1062,41 @@ void gfx_publish_frame(void) {
     g_gfx.pub_frame = g_gfx.frame - 1u; /* end_frame advanced g_gfx.frame past the frame it queued into b */
 }
 
-f32 osk_gfx_screen_luma(void) {
+void gfx_luma_note(const f32 grade[3][4]) { osk_luma_note(&s_luma, g_gfx.frame, grade); }
+
+f32 osk_gfx_scene_luma(f32 *shown) {
     /* the published front buffer: end_frame on the render thread changes g_gfx.front meanwhile */
     u32 b = g_gfx.pub_front, w = g_gfx.pub_w, h = g_gfx.pub_h, stride = g_gfx.pub_stride, f = g_gfx.pub_frame;
     /* Only a picture the GPU has finished: the published buffer was queued by the last end_frame and the SGX may still be
      * writing it (sampling it then read half-rendered tiles). It nearly always is when the game thread asks (C2, HARDWARE:
      * one luma value for a whole 20 s walk through Helgen Keep, the eye never adapted), so then the picture before it is
      * measured: finished, and with 3 display buffers not drawn into again until two frames on. */
-    static f32 last = -1.f;
     const u32 done = __atomic_load_n(&g_gfx.completed, __ATOMIC_RELAXED);
     if ((s32)(done - f) < 0 && g_gfx.notify[f % GFX_NOTIFY_SLOTS] != f) {
         b = g_gfx.pub_prev_front, w = g_gfx.pub_prev_w, h = g_gfx.pub_prev_h, stride = g_gfx.pub_prev_stride, f = g_gfx.pub_prev_frame;
-        if (!w || ((s32)(done - f) < 0 && g_gfx.notify[f % GFX_NOTIFY_SLOTS] != f)) return last;
+        if (!w || ((s32)(done - f) < 0 && g_gfx.notify[f % GFX_NOTIFY_SLOTS] != f)) return osk_luma_scene(&s_luma, shown);
     }
     const u32 *px = (const u32 *)g_gfx.disp_mem[b].ptr;
-    if (!px || !w || !h) return -1.f;
-    /* The same 32 x 18 grid of points every time, over the whole picture: a still view measures the same luma each
-     * time. 32 points at new random places each call measured a still view at 0.25..0.35 by turns (HARDWARE, d550faa8,
-     * riverwood_bridge_idle), which the eye adaptation followed: the whole screen pumped. */
-    enum { GX = 32, GY = 18, N = GX * GY };
-    u32 r = 0, g = 0, bl = 0, full = 0;
-    for (u32 j = 0; j < GY; j++) {
-        const u32 y = (2u * j + 1u) * h / (2u * GY);
-        const u32 *row = px + y * stride;
-        for (u32 i = 0; i < GX; i++) {
-            const u32 c = row[(2u * i + 1u) * w / (2u * GX)];
-            r += c & 0xFFu, g += (c >> 8) & 0xFFu, bl += (c >> 16) & 0xFFu;
-            full += ((c >> 8) & 0xFFu) > 250u;
-        }
+    const int phase = px && w >= 64u && h >= 64u ? osk_luma_phase(&s_luma, f) : -1;
+    if (phase >= 0) {
+        u32 r = 0, g = 0, bl = 0, full = 0;
+        for (u32 j = 0; j < OSK_LUMA_GY; j++)
+            for (u32 i = 0; i < OSK_LUMA_GX; i++) {
+                u32 x, y, c[OSK_LUMA_RUN];
+                osk_luma_point((u32)phase, i, j, w, h, &x, &y);
+                vst1q_u32(c, vld1q_u32(px + y * stride + x)); /* 4 pixels cost one read of uncached memory */
+                for (u32 k = 0; k < OSK_LUMA_RUN; k++) {
+                    r += c[k] & 0xFFu, g += (c[k] >> 8) & 0xFFu, bl += (c[k] >> 16) & 0xFFu;
+                    full += ((c[k] >> 8) & 0xFFu) > 250u;
+                }
+            }
+        const f32 n = (f32)(OSK_LUMA_GX * OSK_LUMA_GY * OSK_LUMA_RUN);
+        /* black is the emulator, which does not show the CPU its pictures (or a black screen: nothing to learn) */
+        /* Mild clipped-sky headroom estimate (0.12 prevents bright sky patches from inflating luma to 0.65 and darkening faces). */
+        if (r | g | bl)
+            osk_luma_add(&s_luma, f, (0.2125f * (f32)r + 0.7154f * (f32)g + 0.0721f * (f32)bl) / (255.f * n) + 0.12f * (f32)full / n);
     }
-    if (!(r | g | bl)) return last = -1.f; /* black, or the emulator, which does not show the CPU its pictures */
-    /* Mild clipped-sky headroom estimate (0.12 prevents bright sky patches from inflating luma to 0.65 and darkening faces). */
-    return last = (0.2125f * (f32)r + 0.7154f * (f32)g + 0.0721f * (f32)bl) / (255.f * (f32)N) + 0.12f * (f32)full / (f32)N;
+    return osk_luma_scene(&s_luma, shown);
 }
 
 const OskRenderStats *osk_gfx_stats(void) { return &g_gfx.stats_pub; }

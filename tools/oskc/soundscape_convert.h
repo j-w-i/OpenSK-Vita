@@ -11,9 +11,6 @@
 namespace ossc {
 
 struct Options {
-    // Exterior cells kept per world (inclusive grid bounds); worlds not listed keep no exterior cells.
-    struct WorldBounds { u32 world; s32 x0, y0, x1, y1; };
-    std::vector<WorldBounds> worlds{{0x3C, 0, -13, 11, 0}, {0x1A26F, -64, -64, 64, 64}};
     bool interiors = true;
     u32 footstep_set = 0x21486; // FSTArmorLightFootstepSet
     // Returns true if a music key exists (music.osk); nullptr = assume present.
@@ -23,7 +20,7 @@ struct Options {
 struct Report {
     u32 music_types = 0, tracks = 0, tracks_missing = 0, tracks_unknown_cond = 0;
     u32 regions = 0, region_sounds = 0, weather_sounds = 0;
-    u32 cells = 0, cells_with_music = 0, cells_town_inferred = 0, emitters = 0, emitters_by_type[4] = {};
+    u32 cells = 0, cells_with_music = 0, cells_music_location = 0, cells_music_world = 0, worlds = 0, worlds_with_music = 0, emitters = 0, emitters_by_type[4] = {};
     u32 footsteps = 0, footstep_materials_default = 0;
     std::string text; // human readable details
 };

@@ -23,6 +23,7 @@
 extern "C" {
 #include "actor/actor.h"
 #include "app/app.h"
+#include "app/app_saves.h"
 #include "app/app_magic.h"
 #include "app/app_skills.h"
 #include "asset/resource.h"
@@ -72,6 +73,7 @@ void ig_shutdown();
 const OskAppFrame *ig_frame();               // the last one
 const OskAppFrame *ig_step(OskInput in);      // one frame, the menus before it
 const OskAppFrame *ig_idle(int frames);
+void ig_hurry(bool on);                       // no pause for the IO thread after most frames (what is needed is loaded)
 double ig_slowest(bool reset = false);        // ms: the longest osk_app_frame outside loading since the last reset
 const OskAppFrame *ig_press(u32 button, int after = 6); // down for one frame, up again
 const OskAppFrame *ig_hold(u32 buttons, int frames, f32 lx = 0.f, f32 ly = 0.f);
@@ -109,6 +111,8 @@ int ig_box_answer(int button, int frames = 120); // presses its way to a message
 void ig_menus_close();
 void ig_read_boxes(bool on);                 // from now on a message box ("Use the Shouts section ...") that comes up at any time,
                                              // and stops the game, is read and closed with its first button
+void ig_saves(const std::string &dir);       // from now on the game saves there (a folder of its own), as on the Vita; "" = stop
+const std::vector<OskSaveIoResult> &ig_written(); // what it wrote so far
 int ig_race_menus();                         // how often the race menu was asked for (it is accepted at once)
 std::string ig_sel();                        // the highlighted line of the open menu's list, "" none
 bool ig_pick(const char *text, int lines = 60); // D-pad down (then up) until a line with that in it is highlighted

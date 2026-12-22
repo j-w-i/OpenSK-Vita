@@ -32,10 +32,12 @@ const OskRecLookup *ui_tab(const char type[5]) {
     }
     return NULL;
 }
+static struct { const char *name; char text[164]; } s_text[96];
 void ui_data_reset(void) {
     for (u32 i = 0; i < OSK_ARRAY_COUNT(s_tab); i++) {
         if (s_tab[i].open) osk_rec_lookup_close(&s_tab[i].t);
     }
+    memset(s_text, 0, sizeof s_text);
     memset(s_tab, 0, sizeof s_tab);
     memset(s_tab_cache, 0, sizeof s_tab_cache);
 }
@@ -49,6 +51,17 @@ f32 ui_gmst_f(const char *name, f32 fallback) {
     if (!ui_row("GMST", osk_rec_edid_hash(name), &g, sizeof g)) return fallback;
     if (g.type == 'i') return (f32)g.v.i;
     return g.type == 'f' && isfinite(g.v.f) ? g.v.f : fallback;
+}
+const char *ui_text(const char *name, const char *fallback) {
+    u32 i = 0;
+    for (; i < OSK_ARRAY_COUNT(s_text) && s_text[i].name; i++)
+        if (s_text[i].name == name || !strcmp(s_text[i].name, name)) return s_text[i].text[0] ? s_text[i].text : fallback;
+    if (i == OSK_ARRAY_COUNT(s_text) || !ui_tab("GMST")) return fallback;
+    OskRecGmst g;
+    char *t = s_text[i].text;
+    if (ui_row("GMST", osk_rec_edid_hash(name), &g, sizeof g) && g.type == 's') ui_strp(g.v.s, t, sizeof s_text[i].text);
+    s_text[i].name = name;
+    return t[0] ? t : fallback;
 }
 static void str_in(const char *pool, OskRecStr s, char *out, u32 cap) {
     const OskRecLookup *t = ui_tab(pool);

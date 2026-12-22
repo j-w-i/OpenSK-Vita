@@ -123,7 +123,7 @@ void osk_pcombat_init(OskPlayerCombat *pc);
  *   return t >= maxSpan ? 1.0 : 0.35 + 0.65 * (t / maxSpan). */
 f32 osk_pcombat_bow_power(f32 draw_time, f32 bow_speed);
 /* Builds an OskHit for a bash / power bash (caller clears pc->bash_event after resolving). */
-OskHit osk_pcombat_make_bash_hit(const OskPlayerCombat *pc, int power_bash);
+OskHit osk_pcombat_make_bash_hit(const OskPlayerCombat *pc, int power_bash, const OskCombatGmst *g); /* g NULL: the defaults */
 /* Synchronizes combat movement flags (blocking, attacking, bow_drawn, perks) onto OskPlayer. */
 void osk_pcombat_sync_player(const OskPlayerCombat *pc, OskPlayer *player);
 /* Masks inputs the player controller must not see (sprint at 0 stamina, everything while dead/staggered). */

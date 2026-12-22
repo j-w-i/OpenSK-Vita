@@ -195,7 +195,7 @@ f32 ui_smith_improve_xp(s32 value, f32 h0, f32 h1) {
 static f32 make_xp(u32 form, u32 count) {
     OskItemInfo it;
     osk_items_get(form, &it);
-    return ui_smith_make_xp(it.value, count);
+    return ui_smith_make_xp(it.base_value, count);
 }
 static void make(void *user, int button) {
     (void)user, (void)button;
@@ -304,7 +304,7 @@ static void improve(void *user, int button) {
         return;
     }
     use_parts(r.rec);
-    craft_done(ui_smith_improve_xp(base_it.value, osk_item_quality_health(old_q), osk_item_quality_health(m.quality)), 0, 0);
+    craft_done(ui_smith_improve_xp(base_it.base_value, osk_item_quality_health(old_q), osk_item_quality_health(m.quality)), 0, 0);
 }
 static void improve_choose(CraftRow *r) {
     static const char *const no[] = {"", "You lack the required components to improve this item", "You lack the required skill to improve this item",

@@ -159,6 +159,8 @@ std::vector<u8> build(const LoadOrder &lo, const Options &opt, Report *rep) {
     std::map<u32, const Record *> revb_rec, aspc_rec, watr_rec, snct_rec, sopm_rec;
     std::unordered_map<u32, const Record *> cells;      // CELL form id -> record
     std::unordered_map<u32, bool> loc_town;             // LCTN form id -> LocTypeTown/LocTypeCity keyword
+    std::unordered_map<u32, std::pair<u32, u32>> loc_music; // LCTN form id -> own music type (NAM1), parent location
+    std::map<u32, u32> world_music;                     // WRLD form id -> music type (ZNAM), 0 = none
     std::vector<const Record *> refrs;
     std::unordered_map<u32, u32> base_sound;            // base form id -> sound form id
     std::unordered_map<u32, u16> base_kind;
@@ -179,7 +181,11 @@ std::vector<u8> build(const LoadOrder &lo, const Options &opt, Report *rep) {
         else if (t == tag("LCTN")) {
             RecordData d;
             bool town = false;
-            if (lo.read(r, d))
+            if (lo.read(r, d)) {
+                u32 mus = 0, up = 0;
+                if (d.get(tag("NAM1"), mus) && mus) mus = lo.resolve(r.plugin, mus);
+                if (d.get(tag("PNAM"), up) && up) up = lo.resolve(r.plugin, up);
+                loc_music[r.form_id] = {mus, up};
                 if (const Subrecord *k = d.find(tag("KWDA")))
                     for (u32 o = 0; o + 4 <= k->size; o += 4) {
                         const Record *kw = lo.winner(lo.resolve(r.plugin, rd32(k->data + o)));
@@ -188,7 +194,14 @@ std::vector<u8> build(const LoadOrder &lo, const Options &opt, Report *rep) {
                         std::string e = lower(kd.zstring(tag("EDID")));
                         town = town || e == "loctypetown" || e == "loctypecity";
                     }
+            }
             loc_town[r.form_id] = town;
+        }
+        else if (t == tag("WRLD")) {
+            RecordData d;
+            u32 z = 0;
+            if (lo.read(r, d) && d.get(tag("ZNAM"), z) && z) z = lo.resolve(r.plugin, z);
+            world_music[r.form_id] = z;
         }
         else if (t == tag("REFR")) refrs.push_back(&r);
         else if (t == tag("SOUN")) { base_sound[r.form_id] = r.form_id; base_kind[r.form_id] = OSK_SSC_EMIT_SOUN; }
@@ -208,6 +221,8 @@ std::vector<u8> build(const LoadOrder &lo, const Options &opt, Report *rep) {
     // ---------------- music tracks ----------------
     std::vector<OskSscTrack> tracks;
     std::vector<OskSscTrackLoop> track_loops;
+    std::vector<OskSscMusicCues> cues;
+    std::vector<f32> cue_times;
     std::unordered_map<u32, u32> track_index;
     for (auto &kv : must) track_index[kv.first] = (u32)tracks.size(), tracks.push_back(OskSscTrack{});
     std::vector<std::vector<u32>> palette_children(tracks.size());
@@ -245,13 +260,39 @@ std::vector<u8> build(const LoadOrder &lo, const Options &opt, Report *rep) {
                         log("  track %08X %s missing: %s\n", (unsigned)t.form_id, t.name, p.c_str());
                     }
                 }
+                if (const Subrecord *fn = d.find(tag("FNAM")); fn && fn->size >= 4) {
+                    OskSscMusicCues c{};
+                    c.track_index = i;
+                    c.first_cue = (u32)cue_times.size();
+                    for (u32 o = 0; o + 4 <= fn->size; o += 4) cue_times.push_back(rdf(fn->data + o));
+                    c.cue_count = (u32)cue_times.size() - c.first_cue;
+                    std::sort(cue_times.begin() + c.first_cue, cue_times.end());
+                    const std::string fin = music_path(d.zstring(tag("BNAM")));
+                    c.finale_key = fin.empty() ? 0 : osk_path_key(fin.c_str());
+                    if (c.finale_key && opt.music_exists && !opt.music_exists(c.finale_key)) {
+                        log("  track %08X %s: finale missing: %s\n", (unsigned)t.form_id, t.name, fin.c_str());
+                        c.finale_key = 0;
+                    }
+                    cues.push_back(c);
+                }
+                // "The player's combat target has the keyword ActorTypeDragon" chooses between combat tracks.
+                std::vector<const Subrecord *> ctda;
+                for (const Subrecord *s : all_of(d, tag("CTDA"))) {
+                    const Record *kw = s->size >= 24 && (u16)(s->data[8] | (s->data[9] << 8)) == 707
+                                           ? lo.winner(lo.resolve(r.plugin, rd32(s->data + 12))) : nullptr;
+                    RecordData kd;
+                    if (kw && !(s->data[0] >> 5) && lo.read(*kw, kd) && lower(kd.zstring(tag("EDID"))) == "actortypedragon")
+                        t.flags |= rdf(s->data + 4) != 0.f ? OSK_SSC_TRK_DRAGON : OSK_SSC_TRK_NO_DRAGON;
+                    else ctda.push_back(s);
+                }
                 bool unknown = false;
-                t.hour_mask = hour_mask_from_ctda(all_of(d, tag("CTDA")), &unknown);
+                t.hour_mask = hour_mask_from_ctda(ctda, &unknown);
                 if (unknown) t.flags |= OSK_SSC_TRK_UNKNOWN_COND, R.tracks_unknown_cond++;
                 if (const Subrecord *s = d.find(tag("SNAM")))
                     for (u32 o = 0; o + 4 <= s->size; o += 4) {
                         auto it = track_index.find(lo.resolve(r.plugin, rd32(s->data + o)));
-                        if (rd32(s->data + o) && it != track_index.end()) palette_children[i].push_back(it->second);
+                        if (!rd32(s->data + o)) palette_children[i].push_back(OSK_SSC_NONE); // next layer
+                        else if (it != track_index.end()) palette_children[i].push_back(it->second);
                     }
             }
             i++;
@@ -292,9 +333,6 @@ std::vector<u8> build(const LoadOrder &lo, const Options &opt, Report *rep) {
         types.push_back(m);
     }
     auto type_of = [&](u32 form) { auto it = type_index.find(form); return it == type_index.end() ? OSK_SSC_NONE : it->second; };
-    u32 town_type = OSK_SSC_NONE;
-    for (auto &t : types)
-        if (std::strcmp(t.name, "MUSTownTest") == 0) town_type = (u32)(&t - types.data());
 
     // ---------------- SNDR hour masks (region sounds) ----------------
     auto sound_mask = [&](u32 id, bool *unknown) -> u64 {
@@ -367,14 +405,10 @@ std::vector<u8> build(const LoadOrder &lo, const Options &opt, Report *rep) {
         OskSscCell c{};
         std::vector<u32> regions;
         std::vector<OskSscEmitter> emitters;
+        bool acoustics = false; // XCAS or XCWT: found through the cell's form id
     };
     std::map<std::tuple<u32, s32, s32, u32>, CellBuild> cb; // (world, gy, gx, form id for interiors)
     std::unordered_map<u32, std::tuple<u32, s32, s32, u32>> cell_key;
-    auto in_bounds = [&](u32 world, s32 x, s32 y) {
-        for (const auto &b : opt.worlds)
-            if (b.world == world && x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1) return true;
-        return false;
-    };
     for (auto &kv : cells) {
         const Record &r = *kv.second;
         RecordData d;
@@ -393,7 +427,6 @@ std::vector<u8> build(const LoadOrder &lo, const Options &opt, Report *rep) {
             c.c.world = r.parent_world;
             c.c.grid_x = (s16)(s32)rd32(x->data);
             c.c.grid_y = (s16)(s32)rd32(x->data + 4);
-            if (!in_bounds(c.c.world, c.c.grid_x, c.c.grid_y)) continue;
         }
         u32 mo = 0;
         if (d.get(tag("XCMO"), mo)) c.c.music_type = type_of(lo.resolve(r.plugin, mo));
@@ -403,23 +436,28 @@ std::vector<u8> build(const LoadOrder &lo, const Options &opt, Report *rep) {
             auto lt = loc_town.find(c.c.location);
             if (lt != loc_town.end() && lt->second) c.c.flags |= OSK_SSC_CELL_TOWN;
         }
-        // Engine policy [M]: exterior town/city cells without XCMO use the town music type (MUSTownTest, the
-        // type 80 Skyrim.esm cells reference via XCMO; it holds the day/night town tracks).
-        if (!interior && (c.c.flags & OSK_SSC_CELL_TOWN) && c.c.music_type == OSK_SSC_NONE && town_type != OSK_SSC_NONE) {
-            c.c.music_type = town_type;
-            c.c.flags |= OSK_SSC_CELL_MUSIC_INFERRED;
-            R.cells_town_inferred++;
-        }
+        // The original asks the cell, then its location and that one's parents; only then region and world (outdoors).
+        if (c.c.music_type == OSK_SSC_NONE)
+            for (u32 l = c.c.location, depth = 0; l && depth < 16; depth++) {
+                auto lm = loc_music.find(l);
+                if (lm == loc_music.end()) break;
+                if (lm->second.first) {
+                    c.c.music_type = type_of(lm->second.first);
+                    if (c.c.music_type != OSK_SSC_NONE) c.c.flags |= OSK_SSC_CELL_MUSIC_INFERRED, R.cells_music_location++;
+                    break;
+                }
+                l = lm->second.second;
+            }
         if (const Subrecord *s = d.find(tag("XCLR")))
             for (u32 o = 0; o + 4 <= s->size; o += 4) {
                 u32 g = lo.resolve(r.plugin, rd32(s->data + o));
                 auto it = region_index.find(g);
                 if (it != region_index.end()) c.regions.push_back(it->second);
             }
+        c.acoustics = d.find(tag("XCAS")) || d.find(tag("XCWT"));
         auto key = std::make_tuple(c.c.world, (s32)c.c.grid_y, (s32)c.c.grid_x, interior ? r.form_id : 0u);
-        if (cb.count(key)) { // persistent world cell at 0,0 etc.: keep the first, merge regions
-            continue;
-        }
+        // The world's persistent cell claims 0,0 as well: the real cell there wins.
+        if (cb.count(key) && (r.flags & 0x400u)) continue;
         cell_key[r.form_id] = key;
         cb[key] = std::move(c);
     }
@@ -456,15 +494,48 @@ std::vector<u8> build(const LoadOrder &lo, const Options &opt, Report *rep) {
         R.emitters_by_type[e.base_type]++;
     }
 
+    // Outdoors, where neither cell, location nor region says anything, the world does (WRLD ZNAM). A reader without OSX2
+    // knows one world only (world_music_type): that is the one with the most cells that would be kept just for this
+    // (Sovngarde), the others have it written into their cells. "_NONE" (Tamriel) stays silence.
+    std::vector<std::pair<CellBuild *, u32>> by_world;
+    std::map<u32, u32> bare;
+    for (auto &kv : cb) {
+        CellBuild &c = kv.second;
+        if (!c.c.world || c.c.music_type != OSK_SSC_NONE) continue;
+        bool region = false;
+        for (u32 g : c.regions) region = region || regions[g].music_type != OSK_SSC_NONE;
+        auto w = world_music.find(c.c.world);
+        const u32 m = region || w == world_music.end() || !w->second ? OSK_SSC_NONE : type_of(w->second);
+        if (m == OSK_SSC_NONE || types[m].kind == OSK_SSC_MUS_SILENT) continue;
+        by_world.push_back({&c, m});
+        bare[c.c.world] += c.regions.empty() && !c.c.location && !c.acoustics;
+    }
+    u32 one_world = 0;
+    for (auto &kv : bare)
+        if (!one_world || kv.second > bare[one_world]) one_world = kv.first;
+    for (auto &w : by_world) {
+        if (w.first->c.world == one_world) continue;
+        w.first->c.music_type = w.second;
+        w.first->c.flags |= OSK_SSC_CELL_MUSIC_INFERRED;
+        R.cells_music_world++;
+    }
+
+    std::map<std::vector<u32>, u32> region_sets;
     std::vector<OskSscCell> out_cells;
     std::vector<OskSscEmitter> emitters;
     for (auto &kv : cb) {
         CellBuild &c = kv.second;
         // interiors only matter when they carry something
         if (!c.c.world && c.c.music_type == OSK_SSC_NONE && c.emitters.empty() && c.regions.empty()) continue;
-        c.c.first_region = (u32)refs.size();
+        if (c.c.world && c.c.music_type == OSK_SSC_NONE && c.emitters.empty() && c.regions.empty() && !c.c.location &&
+            !c.acoustics) continue;
+        auto rs = region_sets.find(c.regions); // thousands of cells share a few hundred lists
+        if (rs == region_sets.end()) {
+            rs = region_sets.emplace(c.regions, (u32)refs.size()).first;
+            refs.insert(refs.end(), c.regions.begin(), c.regions.end());
+        }
+        c.c.first_region = rs->second;
         c.c.region_count = (u32)c.regions.size();
-        refs.insert(refs.end(), c.regions.begin(), c.regions.end());
         c.c.first_emitter = (u32)emitters.size();
         c.c.emitter_count = (u32)c.emitters.size();
         emitters.insert(emitters.end(), c.emitters.begin(), c.emitters.end());
@@ -619,8 +690,6 @@ std::vector<u8> build(const LoadOrder &lo, const Options &opt, Report *rep) {
         if (!interior) {
             const Subrecord *x = d.find(tag("XCLC"));
             if (!x || x->size < 8 || !r.parent_world) continue;
-            s32 gx = (s32)rd32(x->data), gy = (s32)rd32(x->data + 4);
-            if (!in_bounds(r.parent_world, gx, gy)) continue;
         }
         u32 xcas = 0, xcwt = 0;
         d.get(tag("XCAS"), xcas);
@@ -727,15 +796,19 @@ std::vector<u8> build(const LoadOrder &lo, const Options &opt, Report *rep) {
         if (lk.snct_index != OSK_SSC_NONE || lk.sopm_index != OSK_SSC_NONE) sndr_links.push_back(lk);
     }
 
-    // world default music: the world's region with RDMO is per cell; no WRLD music subrecord in LE (ZNAM?)
+    std::vector<OskSscWorld> worlds;
+    for (auto &kv : world_music) {
+        worlds.push_back({kv.first, kv.second ? type_of(kv.second) : OSK_SSC_NONE});
+        R.worlds_with_music += worlds.back().music_type != OSK_SSC_NONE;
+    }
+    R.worlds = (u32)worlds.size();
+
     OskSscHeader h{};
     h.magic = OSK_SSC_MAGIC;
     h.version = OSK_SSC_VERSION;
     h.header_size = sizeof h;
-    h.world_music_type[0] = 0x3C;
-    h.world_music_type[1] = OSK_SSC_NONE;
-    for (auto &t : types)
-        if (std::strcmp(t.name, "MUSExploreTundra") == 0) h.world_music_type[1] = (u32)(&t - types.data());
+    h.world_music_type[0] = one_world;
+    h.world_music_type[1] = one_world ? type_of(world_music[one_world]) : OSK_SSC_NONE;
 
     std::vector<u8> out(sizeof h);
     auto put = [&](u32 sec, const void *data, size_t elem, size_t n) {
@@ -792,6 +865,25 @@ std::vector<u8> build(const LoadOrder &lo, const Options &opt, Report *rep) {
             (unsigned)reverbs.size(), (unsigned)aspc_list.size(), (unsigned)cell_acoustics.size(),
             (unsigned)water_sounds.size(), (unsigned)track_loops.size(), (unsigned)snct_list.size(),
             (unsigned)sopm_list.size(), (unsigned)sndr_links.size());
+    }
+    {
+        while (out.size() % 8) out.push_back(0);
+        const u32 off = (u32)out.size();
+        OskSscExt2Header e2{};
+        e2.magic = OSK_SSC_EXT2_MAGIC;
+        e2.sec_count = OSK_SSC_EXT2_COUNT;
+        out.insert(out.end(), sizeof e2, 0);
+        auto put2 = [&](u32 sec, const void *data, size_t elem, size_t n) {
+            while (out.size() % 8) out.push_back(0);
+            e2.sec[sec] = {(u32)out.size(), (u32)n};
+            const u8 *p = (const u8 *)data;
+            out.insert(out.end(), p, p + elem * n);
+        };
+        put2(OSK_SSC_EXT2_MUSIC_CUES, cues.data(), sizeof(OskSscMusicCues), cues.size());
+        put2(OSK_SSC_EXT2_CUE_TIMES, cue_times.data(), 4, cue_times.size());
+        put2(OSK_SSC_EXT2_WORLDS, worlds.data(), sizeof(OskSscWorld), worlds.size());
+        std::memcpy(out.data() + off, &e2, sizeof e2);
+        h.reserved[3] = off;
     }
     while (out.size() % 8) out.push_back(0);
     std::memcpy(out.data(), &h, sizeof h);

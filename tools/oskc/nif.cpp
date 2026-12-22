@@ -141,6 +141,10 @@ private:
         int prio = 0;
     };
     std::map<s32, std::vector<SeqBind>> seq_binds_;
+    bool has_bellows_ = false, has_wait_ = false;
+    // A smith's forge (forge.hkx): its behaviour graph rests in "Wait" (glowing coals, a few sparks all the time). The first
+    // sequence of the file, "Bellows", plays once while a smith pumps: taken for the rest, its sparks never came again.
+    bool forge() const { return has_bellows_ && has_wait_; }
 
     static int seq_priority(const std::string &lname) {
         if (lname == "idle") return 100;
@@ -191,6 +195,11 @@ private:
         auto it = seq_binds_.find(c);
         if (it == seq_binds_.end() || it->second.empty()) return nullptr;
         const auto &v = it->second;
+        if (forge()) { // a channel at 0 there is meant so
+            for (const SeqBind &b : v)
+                if (strcasecmp(b.name.c_str(), "wait") == 0) return &b;
+            return nullptr;
+        }
         const SeqBind *best = &v[0];
         if (!prefer_nonzero_float) return best;
         if (best->interp >= 0 && float_interp_peak(best->interp) > 1e-4f) return best;
@@ -251,6 +260,7 @@ private:
                 std::string lname = sb.name;
                 for (char &ch : lname) ch = (char)std::tolower((unsigned char)ch);
                 sb.prio = seq_priority(lname);
+                has_bellows_ |= lname == "bellows", has_wait_ |= lname == "wait";
                 u32 n = r.u32_();
                 if (n > 4096) continue;
                 r.u32_();  // array grow by

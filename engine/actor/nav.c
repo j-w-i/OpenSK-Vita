@@ -1006,6 +1006,37 @@ int osk_nav_over(const f32 p[3], f32 *out_z) {
     return N.ok && locate_within(p, 1.f, 160.f, &id, out_z, NULL);
 }
 
+int osk_nav_footing(const f32 p[3], f32 radius, int (*solid)(void *user, const f32 c[3]), void *user, f32 out[3]) {
+    struct { f32 score, c[3]; } near[24];
+    u32 n = 0;
+    if (!N.ok) return 0;
+    for (u32 si = 0; si < N.cfg.max_cells; si++) {
+        const Slot *s = &N.slots[si];
+        if (s->state != SLOT_READY) continue;
+        const OskNavHeader *h = s->h;
+        if (p[0] < h->bmin[0] - radius || p[1] < h->bmin[1] - radius || p[0] > h->bmax[0] + radius || p[1] > h->bmax[1] + radius) continue;
+        for (u32 t = 0; t < h->tri_count; t++) {
+            if (s->tris[t].flags & OSK_NAVT_WATER) continue;
+            f32 c[3];
+            tri_centroid(s, t, c);
+            const f32 dx = c[0] - p[0], dy = c[1] - p[1], dz = c[2] - p[2], d2 = dx * dx + dy * dy;
+            if (d2 > radius * radius) continue;
+            const f32 sc = d2 + 4.f * dz * dz;
+            if (n == OSK_ARRAY_COUNT(near) && sc >= near[n - 1].score) continue;
+            u32 k = n < OSK_ARRAY_COUNT(near) ? n++ : n - 1;
+            for (; k > 0 && near[k - 1].score > sc; k--) near[k] = near[k - 1];
+            near[k].score = sc;
+            memcpy(near[k].c, c, 12);
+        }
+    }
+    for (u32 k = 0; k < n; k++)
+        if (solid(user, near[k].c)) {
+            memcpy(out, near[k].c, 12);
+            return 1;
+        }
+    return 0;
+}
+
 u32 osk_nav_request(const f32 from[3], const f32 to[3]) {
     if (!N.ok) return 0;
     u32 a, b;

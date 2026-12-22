@@ -1507,7 +1507,7 @@ static Bytes ai_plugin() {
             raw("REFR", 0x305, {S("NAME", pack(0x121u)), S("XTEL", pack(0x306u, 1.f, 2.f, 3.f, 0.f, 0.f, 0.25f, 1u)), S("XLOC", pack(1u, 0u)), S("DATA", at)}),
             raw("REFR", 0x306, {S("NAME", pack(0x121u)), S("XTEL", pack(0x305u, 4.f, 5.f, 6.f, 0.f, 0.f, 0.f, 0u)), S("DATA", at2)}),
             raw("REFR", 0x307, {S("NAME", pack(0x120u)), S("DATA", at)}),
-            raw("REFR", 0x309, {S("NAME", pack(0x116u)), S("XPRM", pack(5.f, 5.f, 5.f, 0.f, 0.f, 0.f, 0.f, 1u)), S("DATA", at)}),
+            raw("REFR", 0x309, {S("NAME", pack(0x116u)), S("XPRM", pack(5.f, 5.f, 5.f, 0.f, 0.f, 0.f, 0.f, 1u)), S("XTRI", pack(15u)), S("DATA", at)}),
             raw("REFR", 0x30A, {S("NAME", pack(0x11Bu)), S("XPRM", pack(6.f, 7.f, 8.f, 0.f, 0.f, 0.f, 0.f, 1u)), S("DATA", at)}),
             raw("ACHR", 0x308, {S("NAME", pack(0x11Au)), S("XLKR", pack(0x307u)), S("DATA", at2)}),
         })),
@@ -1575,10 +1575,12 @@ static const std::vector<Case> kAi = {
     T("NPC_", "PKID", form("NPKG", row<OskRecList>("NPKG", 0x11A), 0) == 0x100),
     T("NPC_", "DPLT", form("NPKG", row<OskRecList>("NPKG", 0x11A), 1) == 0x101),
     T("FLST", "LNAM", form("NPKG", row<OskRecList>("NPKG", 0x11A), 1) == 0x101),
-    T("REFR", "VMAD", TRIG_.flags == (OSK_TRIG_F_REF_SCRIPT | (u32)OSK_TRIG_BOX << 16)),
+    T("REFR", "VMAD", TRIG_.flags == (OSK_TRIG_F_REF_SCRIPT | OSK_TRIG_F_WALKED_INTO | (u32)OSK_TRIG_BOX << 16)),
+    // layer 15 is a thing to use (0x309 above has no WALKED_INTO), any other or none a volume one walks into
+    T("REFR", "XTRI", !(row<OskRecTrig>("TRIG", 0x309).flags & OSK_TRIG_F_WALKED_INTO) && row<OskRecTrig>("TRIG", 0x30A).flags & OSK_TRIG_F_WALKED_INTO),
     // a volume of an activator without any script is there too, and says so
     T("REFR", "XPRM", TRIG_.half[2] == 12.f && row<OskRecTrig>("TRIG", 0x30A).half[1] == 7.f &&
-                      row<OskRecTrig>("TRIG", 0x30A).flags == (u32)OSK_TRIG_BOX << 16),
+                      row<OskRecTrig>("TRIG", 0x30A).flags == (OSK_TRIG_F_WALKED_INTO | (u32)OSK_TRIG_BOX << 16)),
     T("REFR", "XSCL", TRIG_.half[0] == 3.f),
     T("REFR", "XESP", TRIG_.enable_parent == 0xD51 && TRIG_.enable_flags == 1),
     T("REFR", "NAME", AREF_(0x302).base == 0x115 && AREF_(0x302).flags == (OSK_AREF_F_FURNITURE | OSK_AREF_F_INITIALLY_DISABLED)),
@@ -1835,7 +1837,6 @@ static thread_local std::vector<u8> t_ssc, t_csnd;
 static bool convert_sound(const esm::LoadOrder &lo) {
     t_snd = oskaud::read_sound_records(lo);
     ossc::Options opt;
-    opt.worlds = {{0x80, -4, -4, 4, 4}};
     opt.footstep_set = 0x40;
     t_ssc = ossc::build(lo, opt, nullptr);
     t_csnd = combatsnd::build(lo, nullptr);
