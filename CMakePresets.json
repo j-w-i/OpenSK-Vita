@@ -17,6 +17,7 @@
         "CMAKE_CXX_FLAGS": "-fsanitize=thread -fno-omit-frame-pointer",
         "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=thread"
       } },
+    { "name": "host-gxm", "inherits": "host", "binaryDir": "${sourceDir}/build/host-gxm", "cacheVariables": { "OSK_GXMCHECK": "ON" } },
     { "name": "vita", "generator": "Ninja", "binaryDir": "${sourceDir}/build/vita",
       "cacheVariables": { "OSK_TARGET_VITA": "ON", "CMAKE_BUILD_TYPE": "Release" } }
   ],
@@ -24,6 +25,7 @@
     { "name": "host", "configurePreset": "host", "jobs": 8 },
     { "name": "host-asan", "configurePreset": "host-asan", "jobs": 8 },
     { "name": "host-tsan", "configurePreset": "host-tsan", "jobs": 8 },
+    { "name": "host-gxm", "configurePreset": "host-gxm", "jobs": 8 },
     { "name": "vita", "configurePreset": "vita", "jobs": 8 }
   ],
   "testPresets": [

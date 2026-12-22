@@ -3,6 +3,8 @@
 Vita-only, main-thread-only. Public API: `gfx/gfx.h` (+ `common/gpu_api.h` via `osk_gfx_gpu_api()`).
 Portable, host-tested parts: `gfx_alloc.[ch]` (allocators), `gfx_texlayout.h` (GXM swizzle/mip rule).
 Bench hooks (not engine API): `gfx_bench.h`.
+The whole renderer also runs on a computer, against a stand-in for SceGxm that draws nothing and checks every call and draw:
+`gxmcheck/README.md` (`cmake --preset host-gxm`, program `osk-sim-gxm`).
 
 ## Files
 | File | Role |

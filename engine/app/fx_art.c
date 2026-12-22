@@ -179,7 +179,7 @@ void osk_art_draw(const OskFrameView *view, OskDrawList *out) {
 }
 
 void osk_art_flush_anim_times(void) {
-#ifdef __vita__
+#if defined(__vita__) || defined(OSK_GXMCHECK)
     for (u32 i = 0; i < S.anim_n; i++) osk_gfx_mesh_anim_time(S.anim_mesh[i], S.anim_time[i]);
 #endif
     S.anim_n = 0;

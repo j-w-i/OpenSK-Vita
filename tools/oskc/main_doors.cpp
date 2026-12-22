@@ -559,7 +559,7 @@ int main(int argc, char **argv) {
             };
             std::vector<std::string> part_node;
             for (auto &m : nif.moving) {
-                if (x.parts == OSK_DOOR_PARTS) { why = "too many parts"; break; }
+                if (x.parts == OSK_DOOR_PARTS) { why = "too many parts (" + std::to_string(nif.moving.size()) + ")"; break; }
                 OskRecDoorPart &p = x.part[x.parts];
                 if (!emit(m.first, path + "#" + std::to_string(x.parts), p.mesh, p.sphere)) continue;
                 p.keys = (u32)anim.lists.size();
