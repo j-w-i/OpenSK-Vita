@@ -1,0 +1,44 @@
+# Long sun shadows on the ground while the camera walks slowly: shadow edges must glide, not jump (route_seq.txt = "4 0 300",
+# scripts/seq_flicker.py).
+route flick_riverwood_shadow
+mode free
+dt 0.0166667
+warmup 6
+hour 8.5
+weather 0x0000081A instant
+duration 5
+wp 0    22172  -44490  140  30  -14
+wp 5    22297  -44273  140  30  -14
+
+route flick_market_shadow
+world 0x0001A26F
+mode free
+dt 0.0166667
+warmup 6
+hour 9
+weather 0x0000081A instant
+duration 5
+wp 0    23300  -7900  -3180  200  -14
+wp 5    23214  -8135  -3180  200  -14
+
+route flick_plaza_shadow
+world 0x00037EDF
+mode free
+dt 0.0166667
+warmup 6
+hour 16.5
+weather 0x0000081A instant
+duration 5
+wp 0    -60325  108388  -7482  63  -14
+wp 5    -60102  108501  -7482  63  -14
+
+route flick_camp_shadow
+world 0x00035699
+mode free
+dt 0.0166667
+warmup 6
+hour 9
+weather 0x0000081A instant
+duration 5
+wp 0    134304  -2569  2635  274  -14
+wp 5    134055  -2552  2635  274  -14
