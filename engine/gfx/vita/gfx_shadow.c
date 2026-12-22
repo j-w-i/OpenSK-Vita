@@ -1461,8 +1461,10 @@ static void shadow_render(void) {
         goto movers;
     }
     if (S.stage == SH_RAW) {
-        u32 rt = 0;
-        const u32 d0 = raw_scene(S.next_tile++, &rt);
+        /* paced by what the tiles hold, not by what was drawn: a mesh cut at a tile's edge counts more draws, and a map that
+         * takes longer is one the camera can outrun (then all of it is drawn in one frame) */
+        const u32 d0 = s_tile_draws[S.next_tile], rt = s_tile_tris[S.next_tile];
+        raw_scene(S.next_tile++, NULL);
         if (S.next_tile < SH_TILES && d0 < SH_RAW_DRAWS && rt < SH_RAW_TRIS &&
             d0 + s_tile_draws[S.next_tile] <= SH_RAW_DRAWS && rt + s_tile_tris[S.next_tile] <= SH_RAW_TRIS)
             raw_scene(S.next_tile++, NULL);

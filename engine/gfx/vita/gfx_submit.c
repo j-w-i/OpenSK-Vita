@@ -215,7 +215,7 @@ static f32 s_nm_lod_px;
 static OskRunSpan s_draw_span[DRAW_SPANS_MAX]; /* the index ranges of the draw abi_draw is about to make (asset/mesh_runs.h) */
 static u32 s_draw_spans;                       /* 0 = all of it */
 static OskRunView s_sides;                     /* this frame's view */
-static u8 s_cut_off;                           /* the last frames were held up by this loop, not by the GPU: no cutting */
+static u8 s_cut_off;                           /* the last frame was held up by the CPU, not by the GPU: everything as without cutting */
 static u16 s_draw_fade = 255;     /* active dither fade value for abi_draw */
 static u8 s_gov_drop[GFX_MAX_DRAWS];
 static u8 s_gov_fade[GFX_MAX_DRAWS];
@@ -2333,7 +2333,7 @@ static int item_outside(const PrepCtx *c, u32 i, PrepWorldCache *wc) {
     const OskDrawItem *it = &c->list->items[i];
     const GfxMeshObj *m = s_pi[i].mesh_of;
     const GfxSubDraw *d = s_pi[i].sub_of;
-    if (!m->runs || !(g_gfx.mesh_runs & 1u) || !run_item(it, d)) return 0;
+    if (s_cut_off || !m->runs || !(g_gfx.mesh_runs & 1u) || !run_item(it, d)) return 0;
     if (!wc->have_in) { /* most things lie inside the view as a whole: one test for all of their pieces */
         f32 ctr[3];
         const f32 r = m->sphere[3] > 0.f ? osk_draw_world_sphere(it->world, m->sphere, ctr) : 0.f;
