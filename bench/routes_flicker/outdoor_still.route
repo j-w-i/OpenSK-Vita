@@ -1,0 +1,21 @@
+# Sunlight and shadows outdoors, for scripts/seq_flicker.py (route_seq.txt = "4 0 300"): a still view must not flicker as a
+# whole (the shadow map is redrawn as the sun moves), and shadow edges must not jump while the camera glides.
+route flick_riverwood_still
+mode free
+dt 0.0166667
+warmup 6
+hour 9
+weather 0x0000081A instant
+duration 5
+wp 0    21600  -45600  120   20  -4
+wp 5    21600  -45600  120   20  -4
+
+route flick_riverwood_glide
+mode free
+dt 0.0166667
+warmup 4
+hour 9
+weather 0x0000081A instant
+duration 5
+wp 0    21600  -45600  120   20  -8
+wp 5    21900  -45000  120   30  -8
