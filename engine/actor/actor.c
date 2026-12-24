@@ -2574,6 +2574,15 @@ static void settle(Actor *a, const OskCollisionWorld *col) {
         OSK_LOGI("actor: %08x stood on nothing at %.0f %.0f %.0f, falls %.0f", (unsigned)a->ref_id, (double)a->pos[0], (double)a->pos[1], (double)a->pos[2], (double)gap);
         if (a->visible) a->fall_v = 1.f;
         else a->pos[2] = hit.point[2], a->on_terrain = 1;
+    } else { /* deep in a mountain, which his straight line went through: up onto it */
+        f32 up[3] = {a->pos[0], a->pos[1], 0.f}, tn[3];
+        if (G.loc.cell || a->combat || !(sim_of(a) || a->q_moved) || nav_supports_z(a->pos[0], a->pos[1], a->pos[2]) ||
+            !osk_collision_terrain_height(col, up[0], up[1], &up[2], tn) || up[2] < a->pos[2] + 256.f) return;
+        if (osk_nav_footing(up, 1024.f, bears, (void *)(uintptr_t)col, at)) memcpy(up, at, sizeof up);
+        OSK_LOGI("actor: %08x was under the land at %.0f %.0f %.0f, put up at %.0f %.0f %.0f", (unsigned)a->ref_id, (double)a->pos[0], (double)a->pos[1],
+                 (double)a->pos[2], (double)up[0], (double)up[1], (double)up[2]);
+        memcpy(a->pos, up, sizeof up);
+        a->on_terrain = 1;
     }
 }
 /* Who was placed beside the navmesh, inside a wall, comes out onto it (Skyrim: Snow Veil Sanctum's archer 00020a54 stands 185

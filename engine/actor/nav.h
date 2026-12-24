@@ -94,9 +94,11 @@ typedef struct OskNavCut { f32 c[3], half[3], axis[2]; } OskNavCut;
 void osk_nav_set_cuts(const OskNavCut *cuts, u32 n);
 u32 osk_nav_cut_count(void);
 
-/* The way to somewhere far off in the current exterior world, over its whole navmesh (navroute.osk): up to `max` places
- * to walk to one after another, the last of them `to` when all fit. 0 = none known. */
-u32 osk_nav_route(const f32 from[3], const f32 to[3], f32 pts[][3], u32 max);
+/* The way to somewhere far off in the exterior `world`, over its whole navmesh (navroute.osk): up to `max` places to walk to
+ * one after another, the last of them `to` when all fit. 0 = none. Known for Skyrim always, for another world while the
+ * player is in it. */
+int osk_nav_route_known(u32 world);
+u32 osk_nav_route(u32 world, const f32 from[3], const f32 to[3], f32 pts[][3], u32 max);
 
 /* Furniture of the resident cells within radius of p (kind_mask: bit per OSK_FURN_*; 0 = all). Returns count. */
 u32 osk_nav_furniture(const f32 p[3], f32 radius, u32 kind_mask, OskNavFurnView *out, u32 max);

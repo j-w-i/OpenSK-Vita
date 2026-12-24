@@ -96,8 +96,8 @@ static struct {
     u32 cache_stamp;
     OskNavStats stats;
     size_t tracked;
-    u8 *route;                  /* OskNavRoute* of the world (NULL: none) */
-    u32 route_size;
+    u8 *route[2];               /* OskNavRoute* of Skyrim, of the other world the player is in (NULL: none) */
+    u32 route_size[2];
     /* dynamic obstacles (closed / locked doors, Havok bodies, osk_nav_add_obstacle): A* does not cross an edge inside one */
     struct { f32 c[3], r, hh; u32 gen; u32 body_handle; u8 used; } obst[OSK_NAV_MAX_OBSTACLES];
     u32 obst_n, obst_gen;
@@ -878,7 +878,7 @@ OskResult osk_nav_init(const OskNavConfig *cfg) {
     return OSK_OK;
 }
 
-static void route_drop(void);
+static void route_drop(u32 i);
 void osk_nav_shutdown(void) {
     if (!N.ok) return;
     for (u32 i = 0; i < MAX_SLOTS; i++)
@@ -894,31 +894,45 @@ void osk_nav_shutdown(void) {
             osk_thread_sleep_us(100);
         }
     }
-    route_drop();
+    route_drop(0);
+    route_drop(1);
     free(N.nodes); free(N.hash); free(N.heap); free(N.corridor);
     osk_mem_track(OSK_MEM_ACTORS, -(ptrdiff_t)(sizeof(Node) * NODE_CAP + sizeof(s32) * HASH_CAP +
                                                sizeof(u32) * NODE_CAP * 3 + sizeof(u32) * CORRIDOR_MAX));
     memset(&N, 0, sizeof N);
 }
 
-static void route_drop(void) {
-    if (!N.route) return;
-    free(N.route);
-    osk_mem_track(OSK_MEM_ACTORS, -(ptrdiff_t)N.route_size);
-    N.route = NULL;
+static void route_drop(u32 i) {
+    if (!N.route[i]) return;
+    free(N.route[i]);
+    osk_mem_track(OSK_MEM_ACTORS, -(ptrdiff_t)N.route_size[i]);
+    N.route[i] = NULL;
 }
-static void route_load(u32 world) {
+static void route_load(u32 i, u32 world) {
     OskPak *pak = NULL;
     const OskPakEntry *e = world ? osk_assets_find(osk_nav_route_key(world), &pak) : NULL;
-    route_drop();
-    if (!e || e->size < sizeof(OskNavRouteHeader) || !(N.route = (u8 *)malloc(e->size))) return;
-    N.route_size = e->size;
+    route_drop(i);
+    if (!e || e->size < sizeof(OskNavRouteHeader) || !(N.route[i] = (u8 *)malloc(e->size))) return;
+    N.route_size[i] = e->size;
     osk_mem_track(OSK_MEM_ACTORS, (ptrdiff_t)e->size);
-    const OskNavRouteHeader *h = (const OskNavRouteHeader *)N.route;
-    if (osk_pak_read_sync(pak, e, 0, N.route, e->size) != (s64)e->size || h->magic != OSK_NAV_ROUTE_MAGIC || h->node_count > 0xFFFFu ||
+    const OskNavRouteHeader *h = (const OskNavRouteHeader *)N.route[i];
+    if (osk_pak_read_sync(pak, e, 0, N.route[i], e->size) != (s64)e->size || h->magic != OSK_NAV_ROUTE_MAGIC || h->node_count > 0xFFFFu ||
         sizeof *h + (u64)h->node_count * sizeof(OskNavRouteNode) + (u64)h->link_count * sizeof(OskNavRouteLink) > e->size)
-        route_drop();
+        route_drop(i);
 }
+/* Skyrim's own is kept wherever the player is: people on their way home walk on while they are indoors or in a city (Onmund, from
+ * Saarthal to Winterhold, kept to the straight line meanwhile and stood in the mountain when the player came out). */
+#define ROUTE_SKYRIM 0x3Cu
+static void routes_for(u32 world) {
+    if (!N.route[0]) route_load(0, ROUTE_SKYRIM);
+    if (world != ROUTE_SKYRIM && world != N.world) route_load(1, world);
+}
+static const OskNavRouteHeader *route_of(u32 world) {
+    for (u32 i = 0; N.ok && world && i < 2; i++)
+        if (N.route[i] && ((const OskNavRouteHeader *)N.route[i])->world == world) return (const OskNavRouteHeader *)N.route[i];
+    return NULL;
+}
+int osk_nav_route_known(u32 world) { return route_of(world) != NULL; }
 
 typedef struct RouteHeap { f32 f; u32 node; } RouteHeap;
 static void route_push(RouteHeap *h, u32 *n, f32 f, u32 node) {
@@ -941,27 +955,30 @@ static f32 route_dist(const f32 *a, const f32 *b) { /* a climb costs twice */
     const f32 x = a[0] - b[0], y = a[1] - b[1], z = 2.f * (a[2] - b[2]);
     return sqrtf(x * x + y * y + z * z);
 }
-u32 osk_nav_route(const f32 from[3], const f32 to[3], f32 pts[][3], u32 max) {
-    if (!N.ok || !N.route || !max) return 0;
-    const OskNavRouteHeader *h = (const OskNavRouteHeader *)N.route;
+/* The places nearest to an end of the way: the very nearest can be a roof or a ledge no way leads to (Winterhold's inn). */
+#define ROUTE_NEAR 6
+static void route_near(u32 *node, f32 *dist, u32 *count, u32 i, f32 d) {
+    u32 k = *count < ROUTE_NEAR ? (*count)++ : ROUTE_NEAR;
+    for (; k && dist[k - 1] > d; k--)
+        if (k < ROUTE_NEAR) dist[k] = dist[k - 1], node[k] = node[k - 1];
+    if (k < ROUTE_NEAR) dist[k] = d, node[k] = i;
+}
+u32 osk_nav_route(u32 world, const f32 from[3], const f32 to[3], f32 pts[][3], u32 max) {
+    const OskNavRouteHeader *h = route_of(world);
+    if (!h || !max) return 0;
     const OskNavRouteNode *nd = (const OskNavRouteNode *)(h + 1);
     const OskNavRouteLink *ln = (const OskNavRouteLink *)(nd + h->node_count);
     const u32 n = h->node_count;
-    u32 goal = 0, start[3], starts = 0, hn = 0;
-    f32 gd = 1e30f, sd[3];
+    u32 goal = 0, ends[ROUTE_NEAR], start[ROUTE_NEAR], nends = 0, starts = 0, hn = 0;
+    f32 gd[ROUTE_NEAR], sd[ROUTE_NEAR], best = 1e30f;
     for (u32 i = 0; i < n; i++) {
-        const f32 d = route_dist(nd[i].pos, to);
-        if (d < gd) gd = d, goal = i;
-        const f32 s = route_dist(nd[i].pos, from);
-        u32 k = starts < 3 ? starts++ : 3;
-        for (; k && sd[k - 1] > s; k--)
-            if (k < 3) sd[k] = sd[k - 1], start[k] = start[k - 1];
-        if (k < 3) sd[k] = s, start[k] = i;
+        route_near(ends, gd, &nends, i, route_dist(nd[i].pos, to));
+        route_near(start, sd, &starts, i, route_dist(nd[i].pos, from));
     }
-    if (!starts || gd > 12000.f || sd[0] > 12000.f) return 0;
+    if (!starts || gd[0] > 12000.f || sd[0] > 12000.f) return 0;
     f32 *g = (f32 *)malloc(n * sizeof *g);
     u16 *prev = (u16 *)malloc(n * sizeof *prev);
-    RouteHeap *q = (RouteHeap *)malloc((h->link_count + 4u) * sizeof *q);
+    RouteHeap *q = (RouteHeap *)malloc((h->link_count + ROUTE_NEAR + 1u) * sizeof *q);
     u32 out = 0;
     if (g && prev && q) {
         for (u32 i = 0; i < n; i++) g[i] = 1e30f;
@@ -971,14 +988,16 @@ u32 osk_nav_route(const f32 from[3], const f32 to[3], f32 pts[][3], u32 max) {
             route_push(q, &hn, g[start[k]] + 0.8f * dist3(nd[start[k]].pos, to), start[k]);
         }
         int found = 0;
-        while (hn && !found) {
+        while (hn) {
             const RouteHeap t = route_pop(q, &hn);
-            if (t.node == goal) { found = 1; break; }
+            if (t.f >= best) break;
             if (t.f > g[t.node] + 0.8f * dist3(nd[t.node].pos, to) + 1.f) continue;
+            for (u32 k = 0; k < nends; k++)
+                if (ends[k] == t.node && g[t.node] + 1.5f * gd[k] < best) best = g[t.node] + 1.5f * gd[k], goal = t.node, found = 1;
             for (u32 l = 0; l < nd[t.node].link_count; l++) {
                 const OskNavRouteLink *k = &ln[nd[t.node].link_first + l];
                 const f32 c = g[t.node] + 8.f * (f32)k->cost;
-                if (k->node >= n || c >= g[k->node] - 0.01f || hn >= h->link_count + 4u) continue;
+                if (k->node >= n || c >= g[k->node] - 0.01f || hn >= h->link_count + ROUTE_NEAR + 1u) continue;
                 g[k->node] = c;
                 prev[k->node] = (u16)t.node;
                 route_push(q, &hn, c + 0.8f * dist3(nd[k->node].pos, to), k->node);
@@ -1017,7 +1036,7 @@ void osk_nav_set_location(u32 world, u32 cell) {
         if (N.tickets[i].state == TK_QUEUED || N.tickets[i].state == TK_RUNNING) N.tickets[i].state = TK_FAILED;
     N.search_active = 0;
     N.cut_n = N.search_cuts = 0;
-    if (N.world != world) route_load(world);
+    routes_for(world);
     N.world = world;
     N.cell = world ? 0u : cell;
     if (!world && cell) slot_load(0, cell, 0); /* T-P4: streamed (was a sync read on the game thread) */

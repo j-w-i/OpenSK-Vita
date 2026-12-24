@@ -415,6 +415,22 @@ static void real_data() {
     OskNavConfig cfg;
     osk_nav_default_config(&cfg);
     CHECK(osk_nav_init(&cfg) == OSK_OK);
+    // --- while the player is in an inn: from Saarthal's door home to Winterhold by the road, not through the mountain between
+    if (osk_pak_mount((g_data + "navroute.osk").c_str())) {
+        osk_nav_set_location(0, 0x133C6);
+        CHECK(osk_nav_route_known(0x3C) && !osk_nav_route_known(0) && !osk_nav_route_known(0x133C6));
+        const f32 from[3] = {92002, 92059, -12776}, to[3] = {113222, 111646, -6912};
+        f32 way[64][3];
+        const u32 n = osk_nav_route(0x3C, from, to, way, 64);
+        CHECK(n > 4 && n < 64 && way[n - 1][0] == to[0]);
+        f32 aside = 0.f;
+        for (u32 i = 0; i < n; i++)
+            aside = std::fmax(aside, std::fabs((way[i][0] - from[0]) * (to[1] - from[1]) - (way[i][1] - from[1]) * (to[0] - from[0])) /
+                                         std::hypot(to[0] - from[0], to[1] - from[1]));
+        std::printf("route: %u places, %.0f units beside the straight line\n", n, (double)aside);
+        CHECK(aside > 1000.f);
+        CHECK(osk_nav_route(0x1A26F, from, to, way, 64) == 0);
+    }
     // --- Sleeping Giant Inn (0x133C6): every pair of furniture markers on the navmesh
     osk_nav_set_location(0, 0x133C6);
     const OskNavStats *st = osk_nav_stats();

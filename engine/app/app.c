@@ -7268,6 +7268,11 @@ static void cb_autoplay(OskInput *in, f32 dt) {
     A.camera.yaw += dh * (dt * 4.f > 1.f ? 1.f : dt * 4.f);
     A.camera.pitch = -0.1f;
     f32 d = sqrtf(bd >= 1.6e7f ? bd - 1.6e7f : bd);
+    static f32 caught[2], caught_t, slip_t; /* (caught at a pillar the map does not know of: a step to one side, next time to the other) */
+    static int slip;
+    if (hypotf(caught[0] - A.player.pos[0], caught[1] - A.player.pos[1]) > 25.f) caught[0] = A.player.pos[0], caught[1] = A.player.pos[1], caught_t = 0.f;
+    else if (s_bot && rounds && (caught_t += dt) > 2.5f) caught_t = 0.f, slip_t = 1.f, slip = !slip;
+    if (slip_t > 0.f && (slip_t -= dt, !bot_brink(want + (slip ? 1.2f : -1.2f)))) { in->lx = slip ? 1.f : -1.f, in->ly = 0.3f; return; }
     if (rounds) { in->ly = fabsf(dh) < 0.8f ? 1.f : 0.f; return; }
     if (CB.pc.ranged) { /* from where it is seen: the string drawn and held a while, then let go */
         A.camera.pitch = atan2f(CB.caps[best].feet[2] + 60.f - A.player.pos[2] - 110.f, d);
@@ -8589,9 +8594,10 @@ static u32 q3_path(void *user, u32 ref, const f32 from[3], const f32 to[3], u32 
     (void)user, (void)ref, (void)cell;
     const f32 dx = to[0] - from[0], dy = to[1] - from[1];
     if (!world || dx * dx + dy * dy < 5000.f * 5000.f) return 0;
-    if (DR.interior || world != DR.cur_world || DR.phase != OSK_APP_TRANSITION_NONE) return OSK_QUEST_PATH_LATER;
-    if (osk_nav_cut_count() && osk_nav_locate(from, NULL) && osk_nav_locate(to, NULL)) return 0; /* (that one knows nothing of rubble in the street) */
-    return osk_nav_route(from, to, pts, max);
+    const int away = DR.interior || world != DR.cur_world || DR.phase != OSK_APP_TRANSITION_NONE;
+    if (away && !osk_nav_route_known(world)) return OSK_QUEST_PATH_LATER;
+    if (!away && osk_nav_cut_count() && osk_nav_locate(from, NULL) && osk_nav_locate(to, NULL)) return 0; /* (that one knows nothing of rubble in the street) */
+    return osk_nav_route(world, from, to, pts, max);
 }
 /* Quest actors the actor module walks itself: loaded, on their feet, here. */
 static int q3_walker(void *user, u32 ref, f32 pos[3]) {
