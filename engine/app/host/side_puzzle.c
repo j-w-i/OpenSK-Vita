@@ -109,6 +109,7 @@ static const Step k_steps[] = {
     {"dunAngarvundeQST", 40, 49, OSK_SIDE_TALK, 0x3B5B8u, 1, 0}, /* (Medresi has the key to the doors) */
     {"dunAngarvundeQST", 50, 50, OSK_SIDE_USE, 0x2D631u, 0, 2}, {"dunAngarvundeQST", 50, 50, OSK_SIDE_USE, 0x2D52Au, 0, 2},
     {"dunAngarvundeQST", 65, 65, OSK_SIDE_USE, 0x2CC27u, 0, 2}, {"dunAngarvundeQST", 65, 65, OSK_SIDE_USE, 0x2D52Du, 0, 2}, /* (the other wing: in by its door, out above by the second lever) */
+    {"T01Intro", 10, 10, OSK_SIDE_TALK, 0x1F325u, 0, 0}, {"T01DegaineFavor", 0, 0, OSK_SIDE_TALK, 0x1F325u, 0, 0}, /* (Degaine, before the temple's own people) */
     {"CR13", 0, 1, OSK_SIDE_TALK, 0x1A693u, 1, 0}, {"CR13", 0, 1, OSK_SIDE_TALK, 0x1A695u, 1, 0}, /* (a word with the twins first, then to the flame: it is offered anew each time he comes to Whiterun) */
     {"dunAnsilvundQST", 95, 95, OSK_SIDE_LOOT, 0x2335Au, 0x3E4F2u, 0}, /* (her key, before he goes up again) */
     {"CR11", 0, 1, OSK_SIDE_TALK, 0x1A697u, 1, 0}, {"CR11", 0, 1, OSK_SIDE_WAIT, 0, 0, 12}, /* (Aela, once she has done mourning) */

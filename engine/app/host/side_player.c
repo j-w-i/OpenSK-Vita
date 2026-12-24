@@ -61,6 +61,7 @@ static int sp_special(OskQuestSys *qs, u32 q) { /* those whose end is written no
     if (q == 0xA3EBCu) return osk_quest_get_stage(qs, q) >= 200 && !osk_quest_is_running(qs, q); /* (Vilkas tries him out: nothing ever shows its objective) */
     if (q == 0x362ACu) return osk_quest_get_stage(qs, q) >= 45 && osk_stat_get("Days Jailed") > 0; /* (Cidhna Mine: the ore mined, the sentence served; the quest waits for the next one) */
     if (q == 0xAB3FAu || q == 0x167D3u || q == 0x4B869u) return osk_quest_get_stage(qs, q) >= 255 && !osk_quest_is_running(qs, q); /* (WICastMagic02/03: words from who stood by; hide-and-seek: found or not; then it stops, and nothing says so) */
+    if (q == 0x76C30u) return osk_quest_get_stage(qs, q) >= 255; /* (Fellglow Keep, once Urag has his books) */
     return -1;
 }
 static int sp_over(OskQuestSys *qs, u32 q) {
@@ -785,6 +786,14 @@ static int sp_job_draw(OskQuestSys *qs, u32 q, OskSideGoal *g) {
 static int sp_small(OskQuestSys *qs, u32 q, OskSideGoal *g) {
     static const u32 kGreat[] = {0x799DFu, 0x799E0u, 0x799E1u, 0x799E2u, 0xD8E40u, 0xD7D69u}, kJob[] = {0x60990u, 0x6098Eu, 0x15D24u, 0x2893Eu, 0x2893Bu, 0x28936u, 0x28922u},
         kAsk[] = {0x2C05Eu, 0x61822u, 0x61374u, 0x2D894u, 0x60965u, 0x1CCFEu, 0x618C9u}; /* "Do you have any bedlam jobs?" ... */
+    const s32 ban = q != 0xB03A2u && osk_quest_is_running(qs, 0xB03A2u) ? osk_quest_get_stage(qs, 0xB03A2u) : 0;
+    if (ban >= 10 && ban < 200 && SP.wq == SP.tq && !strncmp(osk_quest_edid(qs, q), "TG", 2) && !sp_over(qs, q)) { /* (thrown out for a blow or a theft: nobody there deals with him until Vex has her gold) */
+        OSK_LOGI("side: %s: the guild has thrown him out, TGBan first", osk_quest_edid(qs, q));
+        g_small.job = SP.wq = 0xB03A2u, g_small.begun = 0, SP.wst = ban, SP.want = 0;
+        sp_new_stage();
+        g->how = OSK_SIDE_DID;
+        return 1;
+    }
     int great = 0;
     for (u32 i = 0; i < OSK_ARRAY_COUNT(kGreat); i++) great |= q == kGreat[i];
     if (!great || SP.wq != SP.tq || osk_quest_is_running(qs, q) || osk_q_quest_ran(qs, q) || g_small.n >= 240u) return 0;

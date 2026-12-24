@@ -33,7 +33,8 @@ int side_steal(OskQuestSys *qs, u32 quest, s32 stage, OskSideGoal *g) {
     f32 pp[3], best = 1e30f;
     u32 w = 0, c = 0;
     if (!osk_quest_ref_position(qs, OSK_PLAYER_REF, pp, &w, &c)) return 0;
-    for (u32 k = 0; c && k < nc; k++)
+    const int guild = c == 0x16BCFu || c == 0x16BD0u; /* (not from the guild itself: they throw him out for it) */
+    for (u32 k = 0; c && !guild && k < nc; k++)
         for (u32 i = 0; i < cells[k]->ref_count; i++) {
             const OskCellRef *r = &cells[k]->refs[i];
             OskItemInfo it;
