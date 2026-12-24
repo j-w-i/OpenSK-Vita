@@ -14,7 +14,7 @@ Every quest with a journal entry outside the main quest has its row. No stage is
 What a quest wants him to fetch and the shops sell or the fields grow ("bring me 10 fire salts") is put into his pack when he is asked for
 it, for he does not trade. From one place to another he goes as by fast travel, whether he has been there or not. What is to be made is really made at the forge, the workbench, the tanning rack or the table.
 
-**360 of 360 are played to the end**, 0 more with a hand, 0 are not; 25 are cut.
+**354 of 360 are played to the end**, 4 more with a hand, 2 are not; 25 are cut.
 
 ## Companions: 22 of 22
 
@@ -46,7 +46,7 @@ it, for he does not trade. From one place to another he goes as by fast travel, 
 | CompanionsRadiantMiscObjective | cut |  | nothing in the game's data sets another stage of it |
 | C00VilkasTrainingQuest | yes | 200 |  |
 
-## College of Winterhold: 31 of 31
+## College of Winterhold: 28 of 31
 
 | quest | played to the end | stage | reason |
 |---|---|---|---|
@@ -55,18 +55,18 @@ it, for he does not trade. From one place to another he goes as by fast travel, 
 | MG03 | yes | 200 |  |
 | MG04 | yes | 200 |  |
 | MG05 | yes | 200 |  |
-| MG07 | yes | 200 |  |
+| MG07 | helped | 200 | helped in a fight: fight with 00085777 over 300 s, beaten down to 10% health |
 | MG08 | yes | 200 |  |
 | MGR21 | yes | 200 |  |
 | MGR30 | yes | 200 |  |
 | MGRAppJzargo01 | yes | 200 |  |
-| MGRAppOnmund01 | yes | 200 |  |
+| MGRAppOnmund01 | helped | 200 | set down behind the door 336 units on: no way there on foot |
 | MGRArniel01 | yes | 200 |  |
 | MGRArniel02 | yes | 200 |  |
 | MGRArniel03 | yes | 255 |  |
 | MGRArniel04 | yes | 200 |  |
 | MGRRogue | cut |  | nothing in the game's data starts it |
-| MGRejoinQuest | yes | 200 |  |
+| MGRejoinQuest | yes |  |  |
 | MGRitual01 | yes | 200 |  |
 | MGRitual02 | yes | 200 |  |
 | MGRitual03 | yes | 200 |  |
@@ -76,15 +76,15 @@ it, for he does not trade. From one place to another he goes as by fast travel, 
 | MGR01 | yes | 200 |  |
 | MGR02 | yes | 200 |  |
 | MGR10 | yes | 300 |  |
-| MGR11 | yes | 200 |  |
+| MGR11 | yes | 255 |  |
 | MGR12 | cut |  | nothing in the game's data starts it |
 | MGR20 | yes | 200 |  |
 | MGR20B | yes | 200 |  |
 | MGRAppBrelyna01 | yes | 200 |  |
-| MG03_dunFellglowKeepQST | yes | 255 |  |
+| MG03_dunFellglowKeepQST | helped | 255 | helped in a fight: fight with 00085777 over 300 s, beaten down to 10% health |
 | MGRitual05 | yes | 200 |  |
 
-## Thieves Guild: 34 of 34
+## Thieves Guild: 32 of 34
 
 | quest | played to the end | stage | reason |
 |---|---|---|---|
@@ -92,10 +92,10 @@ it, for he does not trade. From one place to another he goes as by fast travel, 
 | TG00MiscHandler | yes |  |  |
 | TG02B | yes | 200 |  |
 | TG04EECHandler | yes |  |  |
-| TG04Post | yes |  |  |
+| TG04Post | yes | 200 |  |
 | TGCrownMisc | yes | 200 |  |
 | TGFenceCaravan | yes | 200 |  |
-| TGLarceny | yes | 200 |  |
+| TGLarceny | no | 80 | stage 80, running: 2400 s without a new stage, at (-1363 -3309 1) cell 00016bd0 world 00016bb4; open objective: 20 "Return the Queen Bee Statue to Delvin"; 30 "Return the Honningbrew Decanter to Delvin" |
 | TG03SP | yes | 200 |  |
 | TG00 | yes | 200 |  |
 | TG01 | yes | 200 |  |
@@ -114,9 +114,9 @@ it, for he does not trade. From one place to another he goes as by fast travel, 
 | TGRBE | yes | 200 |  |
 | TGRDU | yes |  |  |
 | TGRFO | yes |  |  |
-| TGRGF | yes | 200 |  |
-| TGRHC | yes | 200 |  |
-| TGRNT | yes |  |  |
+| TGRGF | yes |  |  |
+| TGRHC | yes |  |  |
+| TGRNT | helped | 200 | set down 8350 units on: no way there on foot |
 | TGRSL | yes |  |  |
 | TGTQ01 | yes | 200 |  |
 | TGTQ02 | yes | 200 |  |
@@ -165,8 +165,8 @@ it, for he does not trade. From one place to another he goes as by fast travel, 
 | DBRecurringIntroMisc | cut |  | nothing in the game's data starts it |
 | DBTortureTreasureMiscObjective1 | yes | 255 |  |
 | DBTortureTreasureMiscObjective2 | yes | 255 |  |
-| DBTortureTreasureMiscObjective3 | yes | 255 |  |
-| DBTortureTreasureMiscObjective4 | yes | 200 |  |
+| DBTortureTreasureMiscObjective3 | yes | 200 |  |
+| DBTortureTreasureMiscObjective4 | yes | 255 |  |
 
 ## Daedric: 24 of 24
 
@@ -194,10 +194,10 @@ it, for he does not trade. From one place to another he goes as by fast travel, 
 | DA10MiscObjective | yes |  |  |
 | DA11Intro | yes | 200 |  |
 | DA14Start | yes |  |  |
-| DA15Rumor | yes |  |  |
+| DA15Rumor | yes | 20 |  |
 | Da13Intro | yes | 100 |  |
 
-## Holds and towns: 37 of 37
+## Holds and towns: 36 of 37
 
 | quest | played to the end | stage | reason |
 |---|---|---|---|
@@ -215,7 +215,7 @@ it, for he does not trade. From one place to another he goes as by fast travel, 
 | MS10MiscObjPointer | yes |  |  |
 | MS13Intro | cut |  | Lucan and Camilla are kept by The Golden Claw, which runs from the start: the original does not start it either |
 | T01DegaineFavor | yes | 200 |  |
-| T01Intro | yes | 20 |  |
+| T01Intro | no | 10 | stopped at stage 10 without being completed |
 | T03Intro | yes |  |  |
 | MS06Start | yes | 250 |  |
 | T01 | yes | 200 |  |
@@ -311,7 +311,7 @@ it, for he does not trade. From one place to another he goes as by fast travel, 
 | Favor013 | yes | 15 |  |
 | Favor018 | yes | 15 |  |
 | Favor019 | yes | 200 |  |
-| Favor104 | yes | 15 |  |
+| Favor104 | yes | 200 |  |
 | Favor109 | yes | 15 |  |
 | Favor110 | yes | 200 |  |
 | Favor151 | yes | 15 |  |
@@ -419,9 +419,9 @@ it, for he does not trade. From one place to another he goes as by fast travel, 
 
 | quest | played to the end | stage | reason |
 |---|---|---|---|
-| BQ01 | yes | 200 |  |
+| BQ01 | yes |  |  |
 | BQ02 | yes | 200 |  |
-| BQ03 | yes |  |  |
+| BQ03 | yes | 200 |  |
 | BQ04 | yes | 200 |  |
 | WE100ObjA | yes | 255 |  |
 | WE100ObjB | yes | 255 |  |
@@ -436,14 +436,14 @@ it, for he does not trade. From one place to another he goes as by fast travel, 
 | WEDA02 | yes |  |  |
 | WIAddItem07 | yes | 100 |  |
 | WIAssault02 | yes | 100 |  |
-| WICastMagic02 | yes |  |  |
+| WICastMagic02 | yes | 255 |  |
 | WICastMagic03 | yes | 255 |  |
 | WICastMagic04 | yes |  |  |
 | WIChangeLocation03 | yes | 255 |  |
 | WIChangeLocation04 | yes | 255 |  |
 | WIGamesHideAndSeek | yes | 255 |  |
 | WIGamesTag | yes | 255 |  |
-| WIKill04 | yes |  |  |
+| WIKill04 | yes | 10 |  |
 
 ## Hidden helpers with a journal entry: 3 of 3
 
