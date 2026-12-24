@@ -17242,7 +17242,7 @@ static void bot_frame(f32 dt) {
             static u32 lid; /* what stands in his way and is itself for the hand: the lid over Folgunthur's stairs (no pillar of a puzzle) */
             OskQuestUseRay ur = {{o[0], o[1], o[2]}, {d[0], d[1], d[2]}, 170.f, gate, fmaxf(hit.distance, 0.01f)};
             OskQuestUse uu;
-            if (side_on() && gate && !by && k > 1 && gate != lid && osk_quest_ref_kind(qs, gate) != OSK_FOURCC('D', 'O', 'O', 'R') && osk_quest_use_pick(qs, &ur, &uu) && uu.ref == gate &&
+            if (side_on() && gate && !by && k > 1 && gate != lid && gate != BOT.t.alias_ref && osk_quest_ref_kind(qs, gate) != OSK_FOURCC('D', 'O', 'O', 'R') && osk_quest_use_pick(qs, &ur, &uu) && uu.ref == gate &&
                 !strstr(uu.prompt, "Pillar") && !strstr(uu.prompt, " Ring") && !osk_side_brain->known(qs, side_quest(), gate)) {
                 lid = gate;
                 OSK_LOGI("bot: %08x is in his way: uses it (%s)", (unsigned)gate, uu.prompt);
