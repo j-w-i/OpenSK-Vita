@@ -382,7 +382,7 @@ def run_all(o, todo, res, rf):
                     res[q] = r
                     mine.add(q)
             if not o.only:
-                todo[:] = [x for x in todo if len(x[1]) > 1 or x[0] not in mine or good(res.get(x[0])) < 3]
+                todo[:] = [x for x in todo if len(x[1]) > 1 or x[0] not in mine or good(res.get(x[0])) < 3 or x[0] in ROUNDS and not os.path.exists(f"{SIDE}/saves/{x[0]}/end.sav")]  # (its save starts others)
             tried[n] += 1
             lost = any((res.get(q) or {}).get("state") == "ended" for q in line)  # (failed as it can fail a player, whose ward was slain: he loads again)
             if tried[n] < (max(o.tries, 5) if lost and o.tries > 1 else o.tries) and any(good(res.get(q)) < 3 and (res.get(q) or {}).get("state") != "cut" for q in line):
