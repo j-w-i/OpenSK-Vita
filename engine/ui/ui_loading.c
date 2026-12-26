@@ -17,6 +17,8 @@
 #include "ui/ui_swf.h"
 #include "ui/ui_swf_int.h"
 
+#include "ui/ui_loading_marks.inc.h"
+
 #define W ui_swf
 
 static struct {
@@ -98,16 +100,32 @@ static const f32 k_base[3] = {57.5f, -300, 14.6f};
 #define TURN_SPEED 3.f
 static const f32 k_fog[12] = {-1, 0, 0, 50, 0, -0.9912f, 0.1322f, -605.3f, 0, 0.1322f, 0.9912f, 0};
 
+/* The mark of the model shown, NULL = none: a statue or a creature, which stands as it is. */
+static const u16 *mark(u64 key) {
+    u32 lo = 0, hi = OSK_ARRAY_COUNT(k_marks);
+    while (lo < hi) {
+        const u32 at = (lo + hi) / 2;
+        if (k_marks[at].key < key) lo = at + 1;
+        else hi = at;
+    }
+    return lo < OSK_ARRAY_COUNT(k_marks) && k_marks[lo].key == key ? k_marks[lo].rot : NULL;
+}
+
 static void place(f32 out[12]) {
     const f32 q = 1.f - (D.t < 27.f ? D.t : 27.f) / 30.f, u = q * q, c = cosf(LOOK_DOWN), s = sinf(LOOK_DOWN), deg = 0.0174533f;
     f32 at[3];
     for (int i = 0; i < 3; i++) at[i] = k_base[i] + D.row.to[i] + (D.row.from[i] - D.row.to[i]) * u - (i < 2 ? -D.row.offset[i] : D.row.offset[i]);
-    /* about x, then y, then z, all clockwise */
-    const f32 x = -D.row.rot[0] * deg, y = -D.row.rot[1] * deg, z = -D.row.rot[2] * deg + TURN - D.turn;
-    const f32 cx = cosf(x), sx = sinf(x), cy = cosf(y), sy = sinf(y), cz = cosf(z), sz = sinf(z), k = D.row.scale;
-    const f32 r[3][4] = {{k * cz * cy, k * (cz * sy * sx - sz * cx), k * (cz * sy * cx + sz * sx), -at[0]},
-                         {k * sz * cy, k * (sz * sy * sx + cz * cx), k * (sz * sy * cx - cz * sx), -at[1]},
-                         {k * -sy, k * cy * sx, k * cy * cx, -at[2]}};
+    /* about z, then y, then x, all clockwise, a thing from the item menus from how it stands in those (they are seen from the
+     * other side); then the whole about the vertical */
+    const u16 *m = mark(D.row.model_key);
+    f32 a[3];
+    for (int i = 0; i < 3; i++) a[i] = -D.row.rot[i] * deg - (m ? (f32)m[i] * 0.001f : 0.f);
+    const f32 v = TURN - D.turn + (m ? 3.1415927f : 0.f), cv = cosf(v), sv = sinf(v), k = D.row.scale;
+    const f32 cx = cosf(a[0]), sx = sinf(a[0]), cy = cosf(a[1]), sy = sinf(a[1]), cz = cosf(a[2]), sz = sinf(a[2]);
+    const f32 p[3][3] = {{cy * cz, -cy * sz, sy}, {sx * sy * cz + cx * sz, cx * cz - sx * sy * sz, -sx * cy}, {sx * sz - cx * sy * cz, cx * sy * sz + sx * cz, cx * cy}};
+    f32 r[3][4];
+    for (int j = 0; j < 3; j++) r[0][j] = k * (cv * p[0][j] - sv * p[1][j]), r[1][j] = k * (sv * p[0][j] + cv * p[1][j]), r[2][j] = k * p[2][j];
+    for (int i = 0; i < 3; i++) r[i][3] = -at[i];
     for (int j = 0; j < 4; j++) {
         out[j] = -r[0][j];
         out[4 + j] = -(r[1][j] * c - r[2][j] * s);
@@ -175,7 +193,7 @@ int osk_ui_loading_tick(int state, OskInput *in, const OskUiContext *ctx, f32 dt
     D.scene.shown = up;
     if (up) {
         D.t += dt;
-        f32 turn = D.turn + in->rx * TURN_SPEED * dt;
+        f32 turn = D.turn - (in->lx + in->rx) * TURN_SPEED * dt; /* its front goes where the sticks point, twice as fast with both */
         const f32 lo = D.row.yaw_range[0] * 0.0174533f, hi = D.row.yaw_range[1] * 0.0174533f;
         D.turn = hi - lo > 6.28f ? turn : turn < lo ? lo : turn > hi ? hi : turn;
         place(D.scene.world);
