@@ -159,6 +159,7 @@ typedef struct WorldIdx {
 
 typedef struct WorldState {
     double lod_sim_time;
+    double cart_way; /* how far the cart being drawn has driven: its wheels (0 for everything else) */
     f32 sim_dt;
     u32 fade_clock;         /* range fade-out clock: + min(dt / 2, 0.1) * 65536 per update (Skyrim's fade-out step) */
     u32 fade_in_clock;      /* range fade-in clock: + min(dt / fFadeInTime 1.2, 0.1) * 65536 per update */
@@ -2590,7 +2591,7 @@ static int emit_mesh_ready(OskDrawList *out, OskResMesh m, OskGpuMesh g, const O
         if (subs[i].idle && idle_motion_on()) { /* wheels turn, flags sway */
             f32 *iw = (f32 *)osk_frame_alloc(12 * sizeof(f32), 16);
             if (iw) {
-                osk_idle_world(iw, wi, subs[i].idle, W.lod_sim_time);
+                osk_idle_world(iw, wi, subs[i].idle, subs[i].idle >= OSK_IDLE_CART_FRONT ? W.cart_way : W.lod_sim_time);
                 wi = iw;
             }
         }
@@ -5042,6 +5043,7 @@ static struct {
         u32 dead_frame; /* W.frame it was dropped at */
         u64 key;
         OskResMesh mesh;
+        double way;     /* driven so far, forwards (units) */
         f32 scale, center[3], radius; /* placement scale, sphere centre in the ref's local frame (unscaled), radius */
         f32 world[2][12];             /* this and the last build's matrix (the draw items point here) */
     } e[WM_MAX];
@@ -5146,6 +5148,9 @@ void osk_world_set_moved_refs(const OskWorldMovedRef *refs, u32 count) {
                 WM.n++;
             }
             WM.e[i].form = refs[k].form_id;
+        } else {
+            const f32 fwd = (refs[k].pos[0] - WM.e[i].pos[0]) * sinf(refs[k].rot[2]) + (refs[k].pos[1] - WM.e[i].pos[1]) * cosf(refs[k].rot[2]);
+            if (fabsf(fwd) < 100.f) WM.e[i].way += fwd; /* (further in a frame: it was put there) */
         }
         memcpy(WM.e[i].pos, refs[k].pos, sizeof WM.e[i].pos);
         memcpy(WM.e[i].rot, refs[k].rot, sizeof WM.e[i].rot);
@@ -5167,7 +5172,9 @@ static void wm_emit(const OskFrameView *v, OskDrawList *out) {
         f32 dist = sqrtf(dx * dx + dy * dy + dz * dz);
         osk_res_touch(WM.e[i].mesh, osk_res_priority(dist, WM.e[i].radius, W.proj_scale, 1.0f));
         const u32 first = out->count;
+        W.cart_way = WM.e[i].way / (WM.e[i].scale > 0.f ? WM.e[i].scale : 1.f);
         emit_mesh(out, WM.e[i].mesh, m, dist, v, 0, NULL, WM.e[i].snow, 0, 0);
+        W.cart_way = 0.;
         if (W.sun_probe && W.mode == MODE_EXTERIOR) {
             for (int a = 0; a < 3; a++) c[a] += v->sun_dir[a] * (WM.e[i].radius < 60.f ? WM.e[i].radius : 60.f); /* out of itself */
             const u8 shade = W.sun_probe(WM.e[i].form, c);

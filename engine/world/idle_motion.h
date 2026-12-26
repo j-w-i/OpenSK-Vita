@@ -35,11 +35,19 @@ static const OskIdleRotor osk_idle_rotors[OSK_IDLE_ROTORS] = {
 /* Classes: 0 rests, 1 .. OSK_IDLE_ROTORS turns, then cloth: hanging from its upper edge, or flying out along -x from its
  * pole. Every flag and banner of the game is one of two meshes (35 or 126 vertices; Whiterun's tall ones are two pieces of
  * 20), under many names and many more texture sets ("genericbannerred03@5b0a6d99.nif"), so the mesh tells them, not the name. */
-enum { OSK_IDLE_HANG = 16, OSK_IDLE_FLY };
+enum { OSK_IDLE_HANG = 16, OSK_IDLE_FLY, OSK_IDLE_CART_FRONT, OSK_IDLE_CART_REAR };
+
+/* The prisoners' carts (the only ones that drive): their wheels turn by the way gone, see asset/cart_wheels.h. Object space;
+ * a wheel reaches from OSK_CART_WHEEL_X outwards on both sides. */
+#define OSK_CART_MODEL "meshes/furniture/prisonercarriage/prisonercarriage01.nif"
+#define OSK_CART_WHEEL_X 62.5f
+static const struct { f32 y, z, radius; } osk_cart_axles[2] = {{0.f, 48.4f, 48.5f}, {-214.9f, 58.1f, 58.f}};
 
 /* The class of a submesh of the mesh `key` (osk_path_key of its model). For the loader. */
 static inline u8 osk_idle_class(u64 key, const OskSubmesh *sm) {
     static u64 keys[OSK_IDLE_ROTORS];
+    if ((sm->flags & OSK_SUBMESH_ANIMATED) && key == osk_path_key(OSK_CART_MODEL))
+        return sm->sphere[1] > -100.f ? OSK_IDLE_CART_FRONT : OSK_IDLE_CART_REAR;
     if (sm->flags & OSK_SUBMESH_SKIN_BAKED) {
         if ((sm->vertex_count == 35u && sm->index_count == 144u) || (sm->vertex_count == 20u && sm->index_count == 72u)) return OSK_IDLE_HANG;
         if (sm->vertex_count == 126u && sm->index_count == 624u) return OSK_IDLE_FLY;
@@ -51,7 +59,7 @@ static inline u8 osk_idle_class(u64 key, const OskSubmesh *sm) {
     return 0;
 }
 
-/* out = world * (the motion of class `idle` at `time` seconds). */
+/* out = world * (the motion of class `idle` at `time` seconds; for the wheels of a cart `time` is the way it has gone, units). */
 static inline void osk_idle_world(f32 out[12], const f32 world[12], u8 idle, double time) {
     f32 M[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
     if (idle >= 1u && idle <= OSK_IDLE_ROTORS) {
@@ -63,6 +71,11 @@ static inline void osk_idle_world(f32 out[12], const f32 world[12], u8 idle, dou
         M[8] = z * x * k - y * s, M[9] = z * y * k + x * s, M[10] = c + z * z * k;
         for (int i = 0; i < 3; i++) /* about the pivot */
             M[i * 4 + 3] = r->pivot[i] - (M[i * 4] * r->pivot[0] + M[i * 4 + 1] * r->pivot[1] + M[i * 4 + 2] * r->pivot[2]);
+    } else if (idle == OSK_IDLE_CART_FRONT || idle == OSK_IDLE_CART_REAR) { /* forward is +y: the top of the wheel goes there */
+        const f32 y = osk_cart_axles[idle - OSK_IDLE_CART_FRONT].y, z = osk_cart_axles[idle - OSK_IDLE_CART_FRONT].z;
+        const f32 a = -(f32)fmod(time / osk_cart_axles[idle - OSK_IDLE_CART_FRONT].radius, 6.283185307179586), c = cosf(a), s = sinf(a);
+        M[5] = c, M[6] = -s, M[7] = y - (c * y - s * z);
+        M[9] = s, M[10] = c, M[11] = z - (s * y + c * z);
     } else if (idle == OSK_IDLE_HANG || idle == OSK_IDLE_FLY) {
         /* How far the cloth leans per unit of distance from its fixed edge: amplitude, phase of harmonics 1 .. 4 */
         static const f32 hang[3][4][2] = {{{.0081f, -1.14f}, {.0036f, -1.48f}, {.0093f, -.72f}, {.0083f, -1.51f}},
