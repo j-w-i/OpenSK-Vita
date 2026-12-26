@@ -138,8 +138,9 @@ OPTIONAL_STAGES = ["pvs"]
 #   records v21 (AGRO: how near one may come to a creature or a guarded camp before it threatens, and before it attacks) and anims v9
 #   (anims_turn.osk: the clips they threaten with).
 #   records v22 (SCEN: what a scene does when one of its actors dies, fights or is talked to).
+#   lodblk v3 (the farthest mountains keep their cliffs, out there and on the map).
 STAGE_FORMAT = {"env": 3, "records": 22, "scripts": 3, "doors": 12, "questai": 11, "actors": 9, "player": 10, "chargen": 2, "meshes": 8, "world": 3,
-                "world2": 4, "lodblk": 2, "anims": 9, "collision": 5, "effects": 15, "ui": 6, "audio": 5, "voices": 4,
+                "world2": 4, "lodblk": 3, "anims": 9, "collision": 5, "effects": 15, "ui": 6, "audio": 5, "voices": 4,
                 "occmesh": 3, "physics": 6, "navmesh": 3, "tails": 2, "waters": 2, "killmoves": 4}
 
 
@@ -1338,6 +1339,9 @@ def main(argv):
                 redo.add(s)
         # textures.osk holds what only a door's or a lit thing's own pieces wear
         if s == "meshes" and "doors" in ran:
+            redo.add(s)
+        # the map's land is the farthest blocks'
+        if s == "worldmap" and ran & {"world", "meshes", "lodblk"}:
             redo.add(s)
         # people's lower-detail levels are made from their meshes
         if s == "actorlod" and ran & {"actors", "player"}:

@@ -784,14 +784,11 @@ bool build_mesh(const NifFile &nif, const std::string &path, const MeshOptions &
         if (lod && !ends_with(path, ".btr") && (m.flags & OSK_MAT_MODEL_SPACE_NORMALS) &&
             !(g.mat.flags1 & SLSF1_MODEL_SPACE_NORMALS)) {
             // T-LODSNOW: the distant objects' normal maps are tangent-space; read as model-space they lit every rock as
-            // if it faced the same way. Distant objects are lit by their vertex normals instead.
+            // if it faced the same way. Distant objects are lit by their vertex normals instead. Without the
+            // flag, so the vertices get no tangents, but with the key: lodsnowpx_f decides with the map where the snow lies
+            // (resource.c lod_snow_patch sets the flag on blocks with snow and takes the key from the others).
             m.flags &= ~(u32)(OSK_MAT_MODEL_SPACE_NORMALS | OSK_MAT_NORMAL_MAP);
-            m.normal_key = 0;
-            std::string np = norm_texture_path(g.mat.textures[1]);
-            tex.erase(std::remove(tex.begin(), tex.end(), np), tex.end());
             st.model_space_normals--;
-            st.lod_normal_maps_kept--;
-            st.lod_normal_maps_dropped++;
         }
         u32 anim_flags = 0;  // T-FXANIM [v1.7]: shader controllers -> tracks (part of the material's identity)
         MatAnimStats anim_st;  // counted once per distinct material (below)
@@ -1073,14 +1070,15 @@ bool build_mesh(const NifFile &nif, const std::string &path, const MeshOptions &
             block_level = lv; block_x = bx; block_y = by; block_name_end = ne;
         }
     }
-    // Far horizon LOD blocks (L16 .bto and L32 .btr) are only viewed from >= 7..18 cells away: pre-simplify and compact
-    // their base geometry so CDRAM footprint drops ~70% while keeping every surviving vertex exact for osk-lodsnow.
+    // Far horizon LOD blocks (L16 .bto and L32 .btr) are only viewed from >= 3.6 / 10 cells away: pre-simplify and compact
+    // their base geometry, keeping every surviving vertex exact for osk-lodsnow. The limit is in world units, not a part of
+    // the block: this is what is drawn at full detail, so it may be off by no more than ~3 px where the block first shows
+    // (0.05 px a unit at 3.6 cells). 3 % of a 65536 unit block were 2000 units: half the cliffs of every far mountain gone.
     // On .bto blocks, meshopt_SimplifyPrune removes tiny sub-pixel disconnected rocks/props while preserving mountains/castles.
     if (opt.optimize && block && ((is_bto && block_level >= 16) || (is_btr && block_level >= 32))) {
         const unsigned base_flags = meshopt_SimplifyErrorAbsolute |
                                     (is_btr ? meshopt_SimplifyLockBorder : meshopt_SimplifyPrune);
-        const f32 base_ratio = is_bto ? 0.25f : 0.30f;
-        const f32 base_err_frac = is_bto ? 0.03f : 0.035f;
+        const f32 base_err = is_bto ? 64.f : 160.f;
         const f32 base_nw = 0.004f; /* ext is 65k..131k u; keep normal weight proportional so error stays geometric */
         for (Sub &s : subs) {
             if (s.idx.size() < 96) continue;
@@ -1100,16 +1098,15 @@ bool build_mesh(const NifFile &nif, const std::string &path, const MeshOptions &
             }
             f32 ext = std::max(bmx[0] - bmn[0], std::max(bmx[1] - bmn[1], bmx[2] - bmn[2]));
             if (!(ext > 0.f)) continue;
-            size_t tgt = (size_t)(s.idx.size() * (is_water ? 0.05f : base_ratio)) / 3 * 3;
-            if (tgt < 12) tgt = 12;
+            const size_t tgt = is_water ? std::max<size_t>((size_t)(s.idx.size() * 0.05f) / 3 * 3, 12) : 12; // the error decides
             std::vector<u32> outi(s.idx.size());
             f32 e = 0;
             const f32 nw[6] = {base_nw, base_nw, base_nw, base_nw, base_nw, base_nw};
             size_t r = (!is_water && opt.lod_normal_weight > 0)
                            ? meshopt_simplifyWithAttributes(outi.data(), s.idx.data(), s.idx.size(), pos.data(), s.verts.size(), 12,
-                                                            att.data(), 24, nw, 6, nullptr, tgt, base_err_frac * ext, base_flags, &e)
+                                                            att.data(), 24, nw, 6, nullptr, tgt, base_err, base_flags, &e)
                            : meshopt_simplify(outi.data(), s.idx.data(), s.idx.size(), pos.data(), s.verts.size(), 12, tgt,
-                                              (is_water ? 0.005f : base_err_frac) * ext, base_flags, &e);
+                                              is_water ? 0.005f * ext : base_err, base_flags, &e);
             if (r >= 3 && r < s.idx.size()) {
                 outi.resize(r);
                 std::vector<u32> vc(r);

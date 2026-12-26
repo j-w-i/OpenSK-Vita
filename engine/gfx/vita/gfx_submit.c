@@ -468,9 +468,9 @@ static inline int item_prog_q(u32 i, const GfxSubDraw *d, int lazy) {
         if (sn == -2) return -2;
         if (sn >= 0) p = sn;
     }
-    if (s_pi[i].nosh >= 3u) { /* Distant LOD outside 8x8-cell uSunMap: drop vertex tex2Dlod(uSunMap) and far L8+ per-pixel snow */
+    if (s_pi[i].nosh >= 3u) { /* Distant LOD outside 8x8-cell uSunMap: drop vertex tex2Dlod(uSunMap) */
         const GfxProgram *gp = gfx_program(p);
-        if (s_pi[i].nosh == 4u || (gp && !gp->is_lodsnowpx)) {
+        if (gp && !gp->is_lodsnowpx) {
             int nsm = gfx_program_nosm_q(p, lazy);
             if (nsm == -2) return -2;
             if (nsm >= 0) p = nsm;
@@ -3023,9 +3023,10 @@ static int prep_a_item(const PrepCtx *c, u32 i, int lazy, int guess, PrepWorldCa
             prep_wc_sphere(wc, it, m, c->view->cam_pos);
             wc->sun_in = (s8)gfx_sunmap_sphere_in_box(wc->wx, wc->wy, wc->sr_col0);
         }
-        /* Outside the 8x8-cell sunmap: 3 drops uSunMap vertex fetch (lodmsn/treelod); 4 (L8+) also drops per-pixel snow. */
+        /* Outside the 8x8-cell sunmap: 3 drops uSunMap vertex fetch (lodmsn/treelod). The snow per pixel stays: without it
+         * far mountains are smooth. */
         const int far_nosm = !s_pi[i].cut_item && !wc->sun_in;
-        s_pi[i].nosh = far_nosm ? (it->lod >= 8u ? 4u : 3u) : 1u;
+        s_pi[i].nosh = far_nosm ? 3u : 1u;
     } else if (!c->sh_active) {
         s_pi[i].nosh = 1;
     } else if (d->vb2) {

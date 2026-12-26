@@ -6,7 +6,7 @@
 
 const OskDataFormat osk_data_formats[] = {
     {"records", 22}, {"scripts", 3}, {"questai", 11}, {"env", 3}, {"world", 3}, {"anims", 9}, {"horses", 1}, {"werewolf", 1}, {"killmoves", 4},
-    {"tails", 2}, {"actors", 9}, {"player", 10}, {"meshes", 8}, {"world2", 4}, {"waters", 2}, {"lodblk", 2}, {"collision", 5}, {"navmesh", 3},
+    {"tails", 2}, {"actors", 9}, {"player", 10}, {"meshes", 8}, {"world2", 4}, {"waters", 2}, {"lodblk", 3}, {"collision", 5}, {"navmesh", 3},
     {"chargen", 2}, {"audio", 5}, {"voices", 4}, {"doors", 12}, {"effects", 15}, {"ui", 6}, {"worldmap", 1},
     {"lodsnow", 1}, {"occmesh", 3}, {"actorlod", 1}, {"textail", 1}, {"relayout", 1}, {"atsolid", 1}, {"physics", 6},
     {NULL, 0}};

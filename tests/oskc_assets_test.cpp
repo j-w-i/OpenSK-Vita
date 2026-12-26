@@ -474,6 +474,45 @@ static std::vector<u8> make_test_nif(u32 grid_n /* 0 = small */) {
     return nb.finish(root_idx);
 }
 
+// The farthest blocks of objects keep their cliffs: peaks of 1500 units over a block of 65536 are 30 pixels high where it
+// first shows. (Simplified to 3 % of the block's size they were gone.)
+static void test_far_block_cliffs() {
+    auto bytes = make_test_nif(33);
+    NifFile nf;
+    std::string err;
+    CHECK(nif_parse(bytes.data(), bytes.size(), nf, err));
+    CHECK(nf.geoms.size() == 3);
+    nf.geoms = {nf.geoms[1]}; // the grid, once
+    int peaks = 0, kept = 0;
+    for (auto &g : nf.geoms) {
+        f32 mn[2] = {1e30f, 1e30f}, mx[2] = {-1e30f, -1e30f};
+        for (size_t i = 0; i < g.pos.size(); i++)
+            if (i % 3 < 2) mn[i % 3] = std::min(mn[i % 3], g.pos[i]), mx[i % 3] = std::max(mx[i % 3], g.pos[i]);
+        for (size_t i = 0; i < g.pos.size(); i += 3) {
+            int c[2];
+            for (size_t k = 0; k < 2; k++) {
+                c[k] = (int)std::lround((g.pos[i + k] - mn[k]) / (mx[k] - mn[k]) * 32.f);
+                g.pos[i + k] = (f32)c[k] * 2048.f;
+            }
+            const bool peak = c[0] % 2 && c[1] % 2;
+            g.pos[i + 2] = peak ? 1500.f : 0.f;
+            peaks += peak;
+        }
+    }
+    MeshOptions opt;
+    opt.lod_blocks = true;
+    MeshResult out;
+    CHECK(build_mesh(nf, "meshes/terrain/tamriel/objects/tamriel.16.0.0.bto", opt, out, err));
+    CHECK(validate_oskm(out.payload.data(), out.payload.size()).empty());
+    auto h = (const OskMeshHeader *)out.payload.data();
+    for (u32 v = 0; v < h->vertex_count; v++) {
+        auto q = (const s16 *)(out.payload.data() + h->vertex_offset + v * h->vertex_stride);
+        kept += q[2] * h->pos_scale[2] + h->pos_bias[2] > 1400.f;
+    }
+    CHECK(peaks == 256 && kept >= peaks);
+    if (kept < peaks) std::fprintf(stderr, "%d of %d peaks kept\n", kept, peaks);
+}
+
 // v1.9: synthetic L4 BTO spanning negative cells, base and simplified levels, centroid ownership and bad tables.
 static void test_lod_cells() {
     auto bytes = make_test_nif(33);
@@ -674,6 +713,14 @@ static void test_nif_and_mesh() {
     CHECK(build_mesh(nf, "meshes/terrain/tamriel/tamriel.4.0.0.btr", od, mld, err));
     std::memcpy(&lm, mld.payload.data() + hl.material_offset, sizeof lm);
     CHECK(lm.normal_key == 0 && mld.stats.lod_normal_maps_dropped == 1);
+    // T-LODSNOW: distant objects keep the key too (lodsnowpx_f needs it), but not the flags: no tangents
+    MeshResult mlo;
+    CHECK(build_mesh(nf, "meshes/terrain/tamriel/objects/tamriel.4.0.0.bto", opt, mlo, err));
+    OskMeshHeader ho;
+    std::memcpy(&ho, mlo.payload.data(), sizeof ho);
+    std::memcpy(&lm, mlo.payload.data() + ho.material_offset, sizeof lm);
+    CHECK(lm.normal_key == osk_path_key("textures/architecture/test/wall_n.dds"));
+    CHECK(ho.vertex_format == OSK_VF_STATIC && !(lm.flags & (OSK_MAT_NORMAL_MAP | OSK_MAT_MODEL_SPACE_NORMALS)));
     // corrupt input: truncated NIF must fail cleanly
     NifFile bad;
     CHECK(!nif_parse(bytes.data(), bytes.size() / 2, bad, err));
@@ -1175,6 +1222,7 @@ int main() {
     test_texture();
     test_nif_and_mesh();
     test_lod_cells();
+    test_far_block_cliffs();
     test_v13_materials();
     test_scabbard_subtree();
     test_shape_classes();
