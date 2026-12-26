@@ -471,7 +471,7 @@ typedef struct OskDress {
 int osk_items_levelled_gear(u32 npc);
 int osk_loot_dress(const OskDressWho *who, OskDress *out);
 /* What a creature of that race looks like with one piece on: rows as OskDress.worn; the slots it takes in *covered. */
-u32 osk_items_worn_by(u32 armo, u32 race, u32 (*out)[4], u32 cap, u32 *covered);
+u32 osk_items_worn_by(u32 armo, u32 race, int female, u32 (*out)[4], u32 cap, u32 *covered);
 /* Who the body is: inventory = whose things are on it (0: as osk_loot_resolve_npc has it, at `level`), base and entry where
  * its death item is looked for, and the weapon and shield it was seen with. Returns 0 when not known. */
 typedef struct OskLootPerson { u32 base, entry, inventory, level, weapon, shield; } OskLootPerson;

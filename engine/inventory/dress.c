@@ -154,12 +154,12 @@ int osk_loot_dress(const OskDressWho *w, OskDress *o) {
     return 1;
 }
 
-u32 osk_items_worn_by(u32 armo, u32 race, u32 (*out)[4], u32 cap, u32 *covered) {
+u32 osk_items_worn_by(u32 armo, u32 race, int female, u32 (*out)[4], u32 cap, u32 *covered) {
     OskRecArmo p;
     if (osk_items_kind(armo) != OSK_ITEM_ARMOR || !osk_rec_lookup_row(inv_tab(INV_TAB_ARMO), armo, &p, sizeof p)) return 0;
     static OskDress d; /* (big; the game's thread) */
     u8 prio[OSK_DRESS_WORN];
-    const OskDressWho w = {.race = race, .weight = 100.f};
+    const OskDressWho w = {.race = race, .female = female != 0, .weight = 100.f};
     d.worn_n = d.covered = 0;
     put_on(&w, &p, &d, prio);
     const u32 n = d.worn_n < cap ? d.worn_n : cap;

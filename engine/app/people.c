@@ -158,7 +158,7 @@ u32 app_person_traits(u32 ref) {
     return osk_actors_traits_npc(ref);
 }
 
-/* What scripts have put on a creature and made its model do. */
+/* What scripts have put on somebody and made its model do. */
 static void body_fn(void *user, u32 ref, u32 race, OskActorBody *out) {
     (void)user;
     OskQuestSys *qs = osk_quest_app_sys();
@@ -168,7 +168,7 @@ static void body_fn(void *user, u32 ref, u32 race, OskActorBody *out) {
     f32 ago[OSK_ACTOR_EVENTS];
     const u32 n = osk_quest_script_worn(qs, ref, item, 8);
     for (u32 i = 0; i < n; i++)
-        out->pieces += osk_items_worn_by(item[i], race, out->piece + out->pieces, OSK_ACTOR_PIECES - out->pieces, &out->covered);
+        out->pieces += osk_items_worn_by(item[i], race, out->female != 0, out->piece + out->pieces, OSK_ACTOR_PIECES - out->pieces, &out->covered);
     out->events = osk_quest_body_events(qs, ref, name, ago, OSK_ACTOR_EVENTS);
     for (u32 i = 0; i < out->events; i++) out->event[i].name = name[i], out->event[i].age = ago[i];
 }

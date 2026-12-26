@@ -442,6 +442,7 @@ typedef struct Actor {
     OskResMesh bow_res;
     u32 covered;                   /* biped slots of what he wears: hides hair and ears (osk_head_part_hidden) ... */
     u8 head_first, head_end;       /* ... of these meshes: his head's */
+    u8 female;
     /* AnimObjects: what the clip playing has him hold ('AOBJ'); prop_on: which are in hand at this moment of it */
     u64 prop_clip;
     OskResMesh prop_res[OSK_ANIM_PROPS_MAX];
@@ -2991,15 +2992,25 @@ static u32 person_meshes(const OskRecNpcLook *B, const OskActorPerson *p, u32 (*
     for (u32 i = head; i < B->meshes.count && n < cap; i++) memcpy(out[n++], bl + i * 4, 16);
     return n;
 }
-/* What scripts have made of a creature's body so far. */
+/* A person's clothes are the ones it came in: of what scripts put on it, what goes over them, in places nothing else has. */
+static void body_extras(const Actor *a, OskActorBody *b, u32 own) {
+    u32 taken = a->covered | 0x7u, n = 0; /* (the head, its hair and the body are always there) */
+    for (u32 m = 0; m < own; m++) taken |= a->mesh_slots[m];
+    for (u32 i = 0; i < b->pieces && i < OSK_ACTOR_PIECES; i++)
+        if (!(b->piece[i][2] & taken) && !is_shield(b->piece[i][2])) memmove(b->piece[n++], b->piece[i], sizeof b->piece[0]);
+    b->pieces = n, b->covered = b->events = 0;
+}
+/* What scripts have made of a creature's body so far, and put on a person. */
 static void body_state(Actor *a) {
     const AnimSet *S = &G.sets[a->set];
-    if (!G.body_fn || (S->armed && !S->arm_built_in)) return;
+    if (!G.body_fn) return;
     static OskActorBody b; /* (main thread) */
     memset(&b, 0, sizeof b);
+    b.female = a->female;
     G.body_fn(G.body_user, a->ref_id, a->race, &b);
-    if (!b.pieces && !b.covered && !b.events && !a->body_first) return;
     const u32 own = a->body_first ? a->body_first : a->mesh_count;
+    if (S->armed && !S->arm_built_in) body_extras(a, &b, own);
+    if (!b.pieces && !b.covered && !b.events && !a->body_first) return;
     u32 had = 0;
     for (u32 i = 0; i < b.pieces && i < OSK_ACTOR_PIECES; i++) {
         u32 m = 0;
@@ -3100,6 +3111,7 @@ static int actor_spawn(Actor *a, u32 ref_id, const OskRecActorRef *r, const OskR
     a->race = L ? L->race : 0;
     a->covered = p ? p->covered : L->covered;
     a->shod = (a->covered & 0x80u) != 0;
+    a->female = L && (L->flags & OSK_LOOK_F_FEMALE);
     if (p) G.persons[a - G.actors] = *p, a->dressed = 1;
     a->set = (u8)set;
     a->sim = sim_index(ref_id);

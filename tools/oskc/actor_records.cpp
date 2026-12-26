@@ -947,6 +947,16 @@ bool convert_actors(const esm::LoadOrder &lo, const esm::StringTables *st, const
         std::memcpy(p.bytes.data() + h.rows_offset, pool.data(), pool.size());
         out.payloads.push_back(std::move(p));
     }
+    // what people carry that goes over their clothes, for scripts to put on them (Ulfric's gag; engine/actor/actor.c body_extras)
+    for (const auto &[form, n] : db.npc)
+        for (u32 item : n.items) {
+            auto it = db.armo.find(item);
+            if (it == db.armo.end() || (it->second.biped & 0x28Fu)) continue;  // head, hair, body, hands, feet, shield
+            for (u32 ad : db.addons_for(item, n.race)) {
+                const std::string m = db.arma_model(db.arma.at(ad), (n.flags & 1) ? 1 : 0, n.weight);
+                if (!m.empty() && db.has(m)) meshes_needed.insert(m);
+            }
+        }
     // the gore a beheading shows (the neck stump and the cut under the head; engine/actor/actor.c sever_begin)
     for (const char *g : {"decapitatedneck_1.nif", "decapitatedneckfemale_1.nif", "decapitatedheadgorehumanoidmale_1.nif",
                           "decapitatedheadgorehumanoidfemale_1.nif"})
