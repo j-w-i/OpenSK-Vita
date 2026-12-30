@@ -1006,6 +1006,8 @@ int gfx_program_plv(int idx) {
         const char *v2 = strstr(p->vname, "_pl2_v"), *f2 = strstr(p->fname, "_pl2_f");
         int t = -1;
         if (!p->abi) {
+        } else if (!strcmp(p->vname, "litnm_skin_eye_v")) { /* eyes have no per-pixel lit program: always this one */
+            t = twin_get("litnm_skin_eye_plv_v", p->fname, p->layout, p->blend);
         } else if (v2 && !strcmp(p->fname, "litnm_pl2_fast_nosh_f")) {
             snprintf(vs, sizeof vs, "%.*s_plv_v", (int)(v2 - p->vname), p->vname);
             t = twin_get(vs, "litnm_fast_nosh_f", p->layout, p->blend);

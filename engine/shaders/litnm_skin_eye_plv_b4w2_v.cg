@@ -1,0 +1,4 @@
+/* Compact 4-bone 2-weight twin of litnm_skin_eye_plv_v (192 B uBones). */
+#define OSK_SKIN_MAX_BONES 4
+#define OSK_SKIN_W2 1
+#include "litnm_skin_eye_plv_v.cg"

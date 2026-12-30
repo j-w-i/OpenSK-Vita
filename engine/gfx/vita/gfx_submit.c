@@ -3102,8 +3102,9 @@ static int prep_a_item(const PrepCtx *c, u32 i, int lazy, int guess, PrepWorldCa
                 const int pp = d->vb2 ? d->program
                                : at_solid_on(i, d) && s_at_solid == 2 && d->program_solid_pl > 0 ? d->program_solid_pl - 1 : d->program_pl;
                 int pv = -1;
-                if (d->vb2 || gfx_program(pp)->pl_n == 2u) {
-                    pv = gfx_program_plv_q(pp, lazy);
+                const int eye = d->xtex == GFX_XTEX_EYE && gfx_sub_program(d, 1) == d->program_pal; /* lit per vertex, whatever its size */
+                if (d->vb2 || eye || gfx_program(pp)->pl_n == 2u) {
+                    pv = gfx_program_plv_q(eye ? d->program_pal : pp, lazy);
                     if (pv == -2) {
                         s_pi[i].pf = PF_DEF_A;
                         return 0;
@@ -3130,6 +3131,9 @@ static int prep_a_item(const PrepCtx *c, u32 i, int lazy, int guess, PrepWorldCa
                 if (d->vb2) {
                     s_pi[i].plv = 1;
                     key = pv >= 0 ? osk_lset_lights(key) : 0;
+                } else if (eye) {
+                    s_pi[i].plv = pv >= 0;
+                    key = pv >= 0 ? osk_lset_mode(c->ls, key, px, 0, &(u8){0}) : 0;
                 } else {
                     key = osk_lset_mode(c->ls, key, px, pv >= 0, &s_pi[i].plv);
                     if (pv >= 0) s_pi[i].lpx = px;

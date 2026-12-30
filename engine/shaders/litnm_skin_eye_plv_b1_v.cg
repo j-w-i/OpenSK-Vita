@@ -1,0 +1,6 @@
+/* 1-bone rigid fast-path twin of litnm_skin_eye_plv_v (48 B uModel[3], zero uBones). */
+#define OSK_SPEC 1
+#define OSK_EYE 1
+#define OSK_PLV 1
+#define OSK_SKIN_1BONE 1
+#include "inc_litnm_vert.cg"

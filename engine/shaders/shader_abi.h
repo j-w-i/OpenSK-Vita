@@ -209,7 +209,7 @@
     X(litnm_facegen_f) X(litnm_facegen_pl2_f) X(litnm_tint_f) X(litnm_tint_pl2_f)                          \
     X(litnm_skin_msn_ss_v) X(litnm_skin_msn_ss_pl2_v) X(litnm_skin_msn_tint_ss_v) X(litnm_skin_msn_tint_ss_pl2_v)  \
     X(litnm_skin_tint_ss_v) X(litnm_skin_tint_ss_pl2_v) X(litnm_facegen_ss_f) X(litnm_facegen_ss_pl2_f)      \
-    X(litnm_tint_ss_f) X(litnm_tint_ss_pl2_f) X(litnm_skin_eye_v) X(litnm_eye_f)                          \
+    X(litnm_tint_ss_f) X(litnm_tint_ss_pl2_f) X(litnm_skin_eye_v) X(litnm_skin_eye_plv_v) X(litnm_eye_f)  \
     X(litnm_skin_hair_v) X(litnm_skin_hair_pl2_v)                                                     \
     X(litnm_tint_at_f) X(litnm_tint_at_pl2_f) X(litnm_tint_ss_at_f) X(litnm_tint_ss_at_pl2_f)              \
     X(litnm_facegen_at_f) X(litnm_facegen_at_pl2_f) X(litnm_facegen_ss_at_f) X(litnm_facegen_ss_at_pl2_f)  \
@@ -246,7 +246,7 @@
  *   T-CHARS2 (mesh v1.8: OSK_MAT_SUBSURFACE skin, class EYE; inc_litnm_vert/frag OSK_SS, OSK_EYE):
  *   litnm_skin_msn_ss_v -> litnm_facegen_ss_f, litnm_skin_msn_ss_pl2_v -> litnm_facegen_ss_pl2_f
  *   litnm_skin_msn_tint_ss_v | litnm_skin_tint_ss_v -> litnm_tint_ss_f, *_tint_ss_pl2_v -> litnm_tint_ss_pl2_f
- *   litnm_skin_eye_v -> litnm_eye_f
+ *   litnm_skin_eye_v | litnm_skin_eye_plv_v -> litnm_eye_f
  *   Issue 4 alpha-tested SKIN / FACEGEN (gfx_actorshade.h osk_actorshade_alpha_twin): the same vertex programs ->
  *   litnm_tint(_ss)_at_f / litnm_facegen(_ss)_at_f, the _pl2_v ones -> *_at_pl2_f (OSK_ALPHA_TEST, uMat PARAMS.x)
  *   T-SNOW twins (TEXCOORD7 vUp for litnm): lit_snow_v | lit_snow_pl1_v | lit_snow_pl4_v -> lit_f | lit_at_f | lit_glow_f,

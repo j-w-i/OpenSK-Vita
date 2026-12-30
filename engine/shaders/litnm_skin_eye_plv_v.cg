@@ -1,0 +1,6 @@
+/* litnm_skin_eye_v + 4 point lights per vertex (an eyeball is round and small: nothing to see per pixel). Pair with litnm_eye_f. */
+#define OSK_SKIN 1
+#define OSK_SPEC 1
+#define OSK_EYE 1
+#define OSK_PLV 1
+#include "inc_litnm_vert.cg"

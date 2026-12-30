@@ -14,7 +14,9 @@
 #include <psp2/io/stat.h>
 #include <psp2/kernel/sysmem.h>
 #include <psp2/sysmodule.h>
+#ifndef __APPLE__ /* (the test builds this file on the computer) */
 #include <malloc.h>
+#endif
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
