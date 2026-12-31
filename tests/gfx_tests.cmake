@@ -23,3 +23,5 @@ osk_add_test(test_fx_ptc_budget ${CMAKE_CURRENT_SOURCE_DIR}/fx_test_ptc_budget.c
 osk_add_test(test_light_slots light_slots_test.cpp) # T-LIGHTFADE
 osk_add_test(test_gfx_sort ${CMAKE_CURRENT_SOURCE_DIR}/gfx_test_sort.c)
 osk_add_test(test_gfx_shadowjitter ${CMAKE_CURRENT_SOURCE_DIR}/gfx_test_shadowjitter.c) # tree-shadow jitter / spin rebuilds (MQ101 cart)
+osk_add_test(test_actor_lights ${CMAKE_CURRENT_SOURCE_DIR}/actor_lights_test.c) # every actor program has one with lamps
+target_include_directories(test_actor_lights PRIVATE ${OSK_ROOT}/engine/shaders)
