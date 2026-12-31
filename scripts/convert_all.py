@@ -184,11 +184,12 @@ OPTIONAL_STAGES = ["film", "pvs"]
 #   physics v7 (buckets, baskets and kettles are hollow: made of more than eight pieces they were solid, and could not go over a head).
 #   anims v15 (the DLCs' clips for people have their movement and events: the shaft of Tel Mithryn, every step with a crossbow).
 #   wardrobe v2 (what fades in once it is put on, Dragon Aspect's armour, is seen).
+#   effects v23 (the DLCs' own palettes are fitted as well).
 #   records v32 (lines that an expansion moves to another topic: the children's bedroom of the town houses, a spouse who is to move to
 #   one of Hearthfire's homes).
 #   ui v12 (a map that is one sheet lies open as notes do: the one of the Skaal's smith showed its back).
 STAGE_FORMAT = {"env": 4, "records": 32, "scripts": 3, "doors": 16, "questai": 15, "actors": 13, "player": 11, "chargen": 2, "meshes": 8, "world": 3,
-                "world2": 4, "lodblk": 4, "anims": 15, "collision": 5, "effects": 22, "ui": 12, "audio": 5, "voices": 4,
+                "world2": 4, "lodblk": 4, "anims": 15, "collision": 5, "effects": 23, "ui": 12, "audio": 5, "voices": 4,
                 "occmesh": 3, "physics": 7, "navmesh": 3, "tails": 2, "waters": 2, "killmoves": 7, "wardrobe": 2}
 
 

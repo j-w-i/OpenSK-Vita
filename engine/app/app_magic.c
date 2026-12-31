@@ -1953,7 +1953,7 @@ static u32 spell_reaches(u32 caster, u32 spell, u32 target, AppMagicHitFn hit, i
     static OskMagicSpell s; /* (big; the effects it leaves keep no pointer to it) */
     if (!M.ok || !spell || !osk_magic_load_spell(&M.data, spell, &s)) return 0;
     for (u32 i = 0; i < s.effect_count; i++)
-        if (s.effects[i].archetype == OSK_MGEF_ARCH_SUMMON || s.effects[i].archetype == OSK_MGEF_ARCH_REANIMATE) return 0;
+        if (s.effects[i].archetype == OSK_MGEF_ARCH_SUMMON || (s.effects[i].archetype == OSK_MGEF_ARCH_REANIMATE && !osk_actors_is_dead(target))) return 0; /* (Soul Tear's script raises whom it killed) */
     return script_apply(caster, &s, target, hit, silent);
 }
 u32 app_magic_spell_reaches(u32 caster, u32 spell, u32 target, AppMagicHitFn hit) { return spell_reaches(caster, spell, target, hit, 0); }

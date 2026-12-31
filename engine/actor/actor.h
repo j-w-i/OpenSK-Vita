@@ -910,6 +910,7 @@ typedef struct OskActorState {
     u8 moving;
     u8 sneaking;             /* goes crouched (OskActorDirective.sneaks, or its schedule package's) */
     u8 swimming;
+    u8 kneels;               /* beaten to its knees (bleeding out), or getting up from there */
     u8 body_class;           /* OskBodyClass (game/collision.h) */
     /* the room its body takes, scaled (game/collision.h OskBody): half-width, half the length of its back along the
      * heading (0: people), height. cap_radius of a creature is the round average of these. Loaded actors only. */

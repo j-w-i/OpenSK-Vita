@@ -2,7 +2,7 @@
 //
 //   osk-effpal --data <Skyrim/Data> [--out effpal.osk] [--layers list.txt] [--rms 0.055] [--max 0.19] [--bsa "Skyrim - Textures.bsa"]
 //
-// Also the mean colours of the plants' diffuse textures and of the bodies' soft, rim and back light (osk/effpal.h). Opens the install READ-ONLY. Fits every textures/effects/gradients/*.dds with rgb = bilinear(u, v) by least squares and
+// Also the mean colours of the plants' diffuse textures and of the bodies' soft, rim and back light (osk/effpal.h). Opens the install READ-ONLY. Fits every textures/[dlc..]/effects/gradients/*.dds with rgb = bilinear(u, v) by least squares and
 // lists the ones under both error limits. --layers: for osk-tex, the textures of what stands still with two layers (shader type 11:
 // ice walls, glaciers, windows; subspec.h Layered). Prints every palette with its error.
 #include "bc_codec.h"
@@ -208,7 +208,7 @@ int main(int argc, char **argv) {
     size_t plants = 0;
     for (const BsaFile &f : visible(bsa)) {
         const bool plant = plant_diffuse(f.path);
-        if (!plant && (f.path.rfind("textures/effects/gradients/", 0) != 0 || f.path.size() < 4 ||
+        if (!plant && (f.path.find("/effects/gradients/") == std::string::npos || f.path.size() < 4 ||
                        f.path.compare(f.path.size() - 4, 4, ".dds") != 0))
             continue;
         std::vector<u8> bytes;

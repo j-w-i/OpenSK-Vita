@@ -9456,8 +9456,9 @@ static int q3_ref_position(void *user, u32 ref, f32 pos[3], u32 *world, u32 *cel
          * locked) */
         loaded = osk_actors_get_loaded(ref, &as);
         /* (nor one at a seat, a bed or his work: the actor module took him there. Pelagius lay in his bed, and the quest had him
-         * where he had stood before) */
-        if (qs && !(loaded && (as.at_furniture || (as.dragon && as.dragon != 255))) && osk_quest_ai_current_package(qs, ref)) {
+         * where he had stood before; nor one who fights or has been beaten to his knees: the fight took him there. The moth priest
+         * knelt some steps away from where he was looked for, and no power aimed at him reached him) */
+        if (qs && !(loaded && (as.at_furniture || as.combat || as.kneels || (as.dragon && as.dragon != 255))) && osk_quest_ai_current_package(qs, ref)) {
             /* (asked a hundred times a frame: the search through all the game's things comes last) */
             const OskRecRefLoc *home = loaded && !osk_quest_ref_moved(qs, ref, NULL, NULL, NULL, NULL) ? (const OskRecRefLoc *)osk_rec_find(osk_quest_tables(qs)->refl, ref) : NULL;
             const int away = home && (DR.interior ? home->cell != DR.interior_cell : home->cell || home->world != DR.cur_world);

@@ -226,6 +226,7 @@ static const Step k_steps[] = {
 #define CALLS(st) {"DLC1VQDragon", st, st, OSK_SIDE_VISIT, 0x00109826u, 500, 0}, {"DLC1VQDragon", st, st, OSK_SIDE_SHOUT, 0, 0x020030D2u, 0}, {"DLC1VQDragon", st, st, OSK_SIDE_WAIT, 0, 0, -60}, {"DLC1VQDragon", st, st, OSK_SIDE_WAIT, 0, 0, 2}
     CALLS(35), CALLS(40), CALLS(50),
     /* Castle Volkihar's moondial: the three crests lie about the courtyard */
+    {"DLC1VQ04", 20, 24, OSK_SIDE_TRIGGER, 0x0200D7EDu, 0, 0}, /* (Serana says what she sees first: with the dial opened before her, nothing leads on) */
     {"DLC1VQ04", 25, 30, OSK_SIDE_TAKE, 0x02011722u, 0, 0}, {"DLC1VQ04", 25, 30, OSK_SIDE_TAKE, 0x02011721u, 0, 0}, {"DLC1VQ04", 25, 30, OSK_SIDE_TAKE, 0x02011720u, 0, 0},
     {"DLC1VQ04", 25, 30, OSK_SIDE_USE, 0x020116CAu, 0, 0}, {"DLC1VQ04", 25, 30, OSK_SIDE_USE, 0x020116C9u, 0, 0}, {"DLC1VQ04", 25, 30, OSK_SIDE_USE, 0x020116CBu, 0, 0},
     {"DLC2TTR5", 100, 199, OSK_SIDE_USE, 0x74429u, 1, 0}, {"DLC2TTR5", 100, 199, OSK_SIDE_USE, 0x2C9A0u, 1, 0}, /* (a Briarheart warrior in the Reach, once he is dead: "Examine") */

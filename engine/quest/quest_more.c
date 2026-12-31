@@ -1139,7 +1139,7 @@ int osk_q_item_has_keyword(const OskQuestSys *qs, u32 item, u32 kw) {
     return 0;
 }
 /* The magic effects of a spell, enchantment, potion, ingredient or scroll. */
-static u32 magic_list(OskQuestSys *qs, u32 form, u32 e[4 * 16]) {
+u32 osk_q_magic_list(OskQuestSys *qs, u32 form, u32 e[4 * 16]) {
     union { OskRecSpel sp; OskRecEnch en; OskRecAlch al; OskRecIngr in; OskRecScrl sc; } r;
     const u32 t = osk_q_form_type(qs, form);
     OskRecList l = {0, 0};
@@ -1156,13 +1156,13 @@ static u32 magic_list(OskQuestSys *qs, u32 form, u32 e[4 * 16]) {
 }
 u32 osk_q_magic_effects(OskQuestSys *qs, u32 form, u32 *out, u32 cap) {
     u32 e[4 * 16], k = 0;
-    const u32 n = magic_list(qs, form, e);
+    const u32 n = osk_q_magic_list(qs, form, e);
     for (; k < n && k < cap; k++) out[k] = e[4 * k];
     return k;
 }
 u32 osk_q_magic_school(OskQuestSys *qs, u32 form) { /* the actor value of its costliest effect's school (the cost: 0x59bd10), 0 none */
     u32 e[4 * 16], school = 0;
-    const u32 n = magic_list(qs, form, e);
+    const u32 n = osk_q_magic_list(qs, form, e);
     f32 most = -1.f;
     for (u32 i = 0; i < n; i++) {
         OskRecMgef m;

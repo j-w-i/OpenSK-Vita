@@ -955,6 +955,7 @@ void osk_q_live_hit(OskQuestSys *qs, u32 victim, u32 aggressor, u32 source, u32 
 void osk_q_live_door(OskQuestSys *qs, u32 ref, int open);                /* it sets off now */
 void osk_q_live_combat_over(OskQuestSys *qs, u32 actor);
 void osk_q_live_arrest_over(OskQuestSys *qs, u32 who);
+u32 osk_q_magic_list(OskQuestSys *qs, u32 form, u32 e[4 * 16]); /* its effects as the record has them: MGEF, magnitude (f32), area, seconds */
 u32 osk_q_magic_effects(OskQuestSys *qs, u32 form, u32 *out, u32 cap); /* MGEF of a spell, enchantment, potion ... (quest_more.c) */
 u32 osk_q_magic_school(OskQuestSys *qs, u32 form);
 int osk_q_knock_state(OskQuestSys *qs, u32 actor);

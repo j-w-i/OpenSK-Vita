@@ -12054,7 +12054,7 @@ static void fill_loaded_actor_state(const Actor *a, u32 ref, OskActorState *o) {
     }
     o->at_furniture = a->furn_state != FS_NONE;
     o->moving = a->walk_w > 0.3f;
-    o->sneaking = a->sneak_w > 0.5f, o->swimming = a->swimming;
+    o->sneaking = a->sneak_w > 0.5f, o->swimming = a->swimming, o->kneels = a->bl_on || a->bl_st != BS_NONE;
     o->dragon = (G.sets[a->set].set_flags & OSK_ASET_DRAGON) ? (u8)(a->dstate ? a->dstate : 255) : 0;
     o->flies = o->dragon && ((a->q_dir == 1 && a->q_fly && !a->perched) || (a->dstate >= DS_PATROL && a->dstate < DS_GROUND) || a->dstate == DS_PERCH_FLY);
 }

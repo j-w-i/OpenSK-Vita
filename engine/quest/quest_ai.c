@@ -2083,7 +2083,15 @@ void osk_q_spell_lands(OskQuestSys *qs, u32 caster, u32 spell, u32 target) {
         osk_quest_actor_hit(qs, target, caster, spell); /* (and OnHit: the student's lesson counts those that come while the ward is up) */
         return;
     }
-    for (u32 i = 0; i < r->n; i++) osk_quest_magic_effect_applied(qs, target, caster, fx[i]);
+    u32 e[4 * 16];
+    const u32 n = osk_q_magic_list(qs, spell, e);
+    for (u32 i = 0; i < r->n; i++) { /* each for as long as the spell says (whom Soul Tear raises fell to ashes after ten seconds of sixty) */
+        u32 k = 0;
+        f32 mag = 0.f;
+        while (k < n && e[4 * k] != fx[i]) k++;
+        if (k < n) memcpy(&mag, &e[4 * k + 1], 4);
+        osk_quest_magic_effect_applied_ex(qs, target, caster, fx[i], k < n ? (f32)e[4 * k + 3] : 0.f, mag);
+    }
     if (hit) osk_quest_actor_hit(qs, target, caster, spell);
 }
 u32 osk_quest_actor_cast(OskQuestSys *qs, u32 caster, u32 form, u32 target) {
