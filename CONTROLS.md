@@ -13,6 +13,7 @@
 | D-pad down | Sneak |
 | D-pad left (tap) | First / third person |
 | D-pad left (hold) + right stick up / down | Third person: camera nearer / farther |
+| Right stick, standing in third person with the hands free | Look round yourself; you turn that way when you walk |
 | D-pad right | Shout |
 | D-pad up | Favorites |
 | SELECT + D-pad left / right | Quick keys: the two favorites set in the favorites menu |
@@ -26,6 +27,18 @@
 | SELECT + L | Free camera on / off |
 
 The buttons can be changed in Journal > System > Controls. Texts and help name the buttons you chose.
+
+**The touch halves.** The left and right half of the touchscreen and of the rear pad can be buttons too. They do nothing until you
+give them something: choose an action in Controls, press CROSS, then touch the half. The list also has Favorites, Wait, Quick
+Inventory, Quick Magic, Quick Map and Quick Stats, most of them without a button at first. For Wait on SELECT, for example, first
+give Character Menu a touch half, then give Wait the SELECT button.
+
+- The screen works like a button: held as long as the finger lies on it. A touch that begins at the edge is ignored, so thumbs
+  sliding off the sticks do nothing.
+- The rear pad answers only to a short tap, because fingers rest on it all the time. Put actions that are held (sprint, block) on
+  the screen.
+- Two actions never share a button: they swap. Choosing the same button again for one of the added actions takes it away. TRIANGLE
+  sets everything back.
 
 ## Menus
 

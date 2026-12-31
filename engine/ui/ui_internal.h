@@ -14,6 +14,7 @@
 void ui_panel(const OskUiDraw *d, int x, int y, int cols, int rows, int layers);
 void ui_bar(const OskUiDraw *d, int x, int y, int cols);
 /* ui.c: switch to s; inventory returns to `back` (PAUSE, TWEEN, or NONE = game). */
+int ui_journal_remapping(void); /* ui_swf_journal.c: the controls' list waits for a button */
 void ui_enter_screen(OskUiScreen s, OskUiScreen back);
 
 /* ui_map.c */

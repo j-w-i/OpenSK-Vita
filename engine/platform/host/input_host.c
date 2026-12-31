@@ -13,6 +13,8 @@ void osk_input_set_deadzone(f32 deadzone)
     s_deadzone = deadzone < 0 ? 0 : (deadzone > 0.9f ? 0.9f : deadzone);
 }
 
+void osk_input_touch(u32 wanted) { (void)wanted; }
+
 int osk_input_script_push(const OskInput *state)
 {
     if (s_count == SCRIPT_MAX)

@@ -1,7 +1,9 @@
 #include "platform/input.h"
+#include "platform/touch_areas.h"
 
 #include <psp2/ctrl.h>
 #include <psp2/io/stat.h>
+#include <psp2/kernel/processmgr.h>
 #include <psp2/touch.h>
 #include <string.h>
 
@@ -42,6 +44,49 @@ static void vita_input_lazy_init(void)
             s_by1 = info.maxAaY;
         }
     }
+}
+
+/* ---- the halves as buttons (settings, Controls) ---- */
+static u32 s_touch;
+static struct { OskTouchPad pad; int on; f32 x0, y0, w, h; } s_side[2]; /* front, rear */
+static u64 s_touch_at;
+
+void osk_input_touch(u32 wanted) { s_touch = wanted & OSK_BTN_TOUCH; }
+
+static u32 poll_touch_areas(void)
+{
+    static const u32 port[2] = {SCE_TOUCH_PORT_FRONT, SCE_TOUCH_PORT_BACK};
+    static const u32 bits[2][2] = {{OSK_BTN_FRONT_LEFT, OSK_BTN_FRONT_RIGHT}, {OSK_BTN_REAR_LEFT, OSK_BTN_REAR_RIGHT}};
+    const u64 now = sceKernelGetProcessTimeWide();
+    const f32 dt = s_touch_at ? (f32)(now - s_touch_at) * 1e-6f : 0.f;
+    u32 down = 0;
+    s_touch_at = s_touch ? now : 0;
+    for (int k = 0; k < 2; k++) {
+        if (!(s_touch & (bits[k][0] | bits[k][1]))) {
+            osk_touch_off(&s_side[k].pad);
+            continue;
+        }
+        if (!s_side[k].on) {
+            SceTouchPanelInfo info;
+            s_side[k].on = -1;
+            if (sceTouchSetSamplingState(port[k], SCE_TOUCH_SAMPLING_STATE_START) >= 0 && sceTouchGetPanelInfo(port[k], &info) >= 0 &&
+                info.maxAaX > info.minAaX && info.maxAaY > info.minAaY) {
+                s_side[k].on = 1;
+                s_side[k].x0 = (f32)info.minAaX, s_side[k].w = (f32)(info.maxAaX - info.minAaX);
+                s_side[k].y0 = (f32)info.minAaY, s_side[k].h = (f32)(info.maxAaY - info.minAaY);
+            }
+        }
+        SceTouchData td;
+        if (s_side[k].on < 0 || sceTouchPeek(port[k], &td, 1) <= 0) continue;
+        OskTouchPoint pt[OSK_TOUCH_FINGERS];
+        const u32 n = td.reportNum > OSK_TOUCH_FINGERS ? OSK_TOUCH_FINGERS : td.reportNum;
+        for (u32 i = 0; i < n; i++)
+            pt[i] = (OskTouchPoint){td.report[i].id, ((f32)td.report[i].x - s_side[k].x0) / s_side[k].w, ((f32)td.report[i].y - s_side[k].y0) / s_side[k].h};
+        const u32 half = osk_touch_areas(&s_side[k].pad, k, pt, n, dt);
+        if (half & OSK_TOUCH_LEFT) down |= bits[k][0];
+        if (half & OSK_TOUCH_RIGHT) down |= bits[k][1];
+    }
+    return down & s_touch;
 }
 
 void osk_input_set_deadzone(f32 deadzone)
@@ -102,7 +147,8 @@ void osk_input_poll(OskInput *out)
         btns = pad.buttons & 0xF3F9u;
     }
 
-    btns |= poll_rear_touch_quadrants();
+    if (!(s_touch & (OSK_BTN_REAR_LEFT | OSK_BTN_REAR_RIGHT))) btns |= poll_rear_touch_quadrants(); /* the settings go before the file */
+    btns |= poll_touch_areas();
 
     out->buttons = btns;
     out->pressed = out->buttons & ~s_prev;

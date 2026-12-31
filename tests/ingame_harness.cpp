@@ -215,6 +215,8 @@ const OskAppFrame *ig_step(OskInput in) {
             open_rest(0);
         } else if (k == OSK_MENU_SHORTCUT_INVENTORY) osk_ui_open_inventory(), osk_app_pause(1);
         else if (k == OSK_MENU_SHORTCUT_TWEEN) osk_ui_open(OSK_UI_TWEEN), osk_app_pause(1);
+        else if (k == OSK_MENU_SHORTCUT_MAP) osk_ui_open(OSK_UI_MAP), osk_app_pause(1);
+        else if (k == OSK_MENU_SHORTCUT_SKILLS) osk_ui_open(OSK_UI_SKILLS), osk_app_pause(1);
         if (k != OSK_MENU_SHORTCUT_NONE) in.pressed = 0, in.buttons = 0;
         if ((in.pressed & OSK_BTN_UP) && !osk_dialogue_active() && still) osk_ui_open(OSK_UI_FAVORITES), osk_app_pause(1);
         if ((in.pressed & OSK_BTN_START) && !osk_dialogue_active()) {

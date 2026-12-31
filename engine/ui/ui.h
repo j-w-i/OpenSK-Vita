@@ -94,8 +94,16 @@ typedef enum OskControlAction {
     OSK_ACT_SHOUT,
     OSK_ACT_SNEAK,
     OSK_ACT_JOURNAL,
-    OSK_ACT_COUNT
+    OSK_ACT_COUNT, /* (the size of `keybinds` in the settings file) */
+    OSK_ACT_FAVORITES = OSK_ACT_COUNT, /* the rest are in `more_binds` and may have no button */
+    OSK_ACT_WAIT,
+    OSK_ACT_INVENTORY,
+    OSK_ACT_MAGIC,
+    OSK_ACT_MAP,
+    OSK_ACT_SKILLS,
+    OSK_ACT_ALL
 } OskControlAction;
+#define OSK_ACT_MORE (OSK_ACT_ALL - OSK_ACT_COUNT)
 
 #define OSK_FOV_MIN 65.f /* Skyrim's */
 #define OSK_FOV_MAX 100.f
@@ -124,6 +132,7 @@ typedef struct OskUiSettings {
     s32 fps_counter;             /* the frames of a second in the screen's corner */
     s32 fine_mountains;          /* "Distant Mountains" (0 = off: 1 to 2 ms of the graphics chip in Performance): osk_quality_mountains */
     s32 mountain_clouds;         /* the cloud banks around the mountains (0 = off, a known cut): g_osk_world_clouds */
+    u32 more_binds[8];           /* OSK_ACT_FAVORITES and on; 0 = no button. The spare ones are 0 */
 } OskUiSettings;
 
 enum { OSK_UI_SPELL = 0, OSK_UI_POWER, OSK_UI_SHOUT, OSK_UI_ACTIVE };
@@ -267,11 +276,14 @@ u32 osk_ui_settings_image(void *buf, u32 cap);
 int osk_ui_settings_from_image(const void *data, u32 size);
 
 /* Controls remapping with conflict swap & persistence in settings.oss. */
-void osk_ui_controls_defaults(u32 out_binds[OSK_ACT_COUNT]);
+void osk_ui_controls_defaults(u32 out_binds[OSK_ACT_ALL]);
 int osk_ui_controls_remap(int action, u32 vita_btn);
 void osk_ui_controls_reset(void);
 const char *osk_ui_controls_button_name(u32 vita_btn);
 const char *osk_ui_controls_action_name(int action);
+u32 osk_ui_controls_button(int action);     /* 0 = none */
+const char *osk_ui_controls_touch_name(u32 b); /* one of OSK_BTN_TOUCH, in the data's language; "" for others */
+u32 osk_ui_controls_touch(int playing);     /* the touch halves to listen to: those with an action while playing, all while one is chosen */
 
 /* QuantityMenu / stack-split slider popup (Skyrim.esm iInventoryAskQuantityAt, default 5). */
 typedef void (*OskUiQuantityFn)(void *user, s32 amount); /* amount <= 0 means cancelled */

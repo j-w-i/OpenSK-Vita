@@ -44,7 +44,8 @@ void poly(int img, const SwfQuad *q) { osk::swf_raster(g_fb, *q, img > 0 ? &g_im
 u32 buttons(const std::string &s) {
     static const struct { const char *n; u32 b; } k[] = {{"up", OSK_BTN_UP}, {"down", OSK_BTN_DOWN}, {"left", OSK_BTN_LEFT}, {"right", OSK_BTN_RIGHT},
         {"cross", OSK_BTN_CROSS}, {"circle", OSK_BTN_CIRCLE}, {"square", OSK_BTN_SQUARE}, {"triangle", OSK_BTN_TRIANGLE},
-        {"start", OSK_BTN_START}, {"select", OSK_BTN_SELECT}, {"l", OSK_BTN_L}, {"r", OSK_BTN_R}};
+        {"start", OSK_BTN_START}, {"select", OSK_BTN_SELECT}, {"touchleft", OSK_BTN_FRONT_LEFT}, {"touchright", OSK_BTN_FRONT_RIGHT},
+        {"rearleft", OSK_BTN_REAR_LEFT}, {"rearright", OSK_BTN_REAR_RIGHT}, {"l", OSK_BTN_L}, {"r", OSK_BTN_R}};
     u32 b = 0;
     std::istringstream ss(s);
     for (std::string w; std::getline(ss, w, '+');)

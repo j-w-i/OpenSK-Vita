@@ -23,6 +23,11 @@ OskMenuShortcut osk_menu_input(OskMenuInput *s, const OskInput *in, f32 dt, int 
         if (out) s->used = 1;
     }
     if (enabled && !select && (s->previous & OSK_BTN_SELECT) && !s->used) out = OSK_MENU_SHORTCUT_TWEEN;
+    if (enabled && !out) { /* buttons the player gave these to (settings, Controls) */
+        const u32 p = in->pressed;
+        out = p & OSK_BTN_DO_WAIT ? OSK_MENU_SHORTCUT_WAIT : p & OSK_BTN_DO_INVENTORY ? OSK_MENU_SHORTCUT_INVENTORY : p & OSK_BTN_DO_MAGIC ? OSK_MENU_SHORTCUT_MAGIC :
+              p & OSK_BTN_DO_MAP ? OSK_MENU_SHORTCUT_MAP : p & OSK_BTN_DO_SKILLS ? OSK_MENU_SHORTCUT_SKILLS : OSK_MENU_SHORTCUT_NONE;
+    }
     s->previous = in->buttons;
     if (!select) s->hold = 0.f;
     return out;

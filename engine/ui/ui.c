@@ -5,6 +5,7 @@
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stddef.h>
 #include <string.h>
 
 #include "core/say.h"
@@ -96,13 +97,19 @@ static struct {
 } U;
 
 /* ---- Controls Remapping (defaults, conflict swap, button art names) ---- */
-static const char *const k_action_names[OSK_ACT_COUNT] = {
+static const char *const k_action_names[OSK_ACT_ALL] = { /* the menu's own words */
     "Left Attack/Block", "Right Attack/Block", "Activate", "Ready Weapon", "Tween Menu",
-    "Toggle POV", "Jump", "Sprint", "Shout", "Sneak", "Journal"
+    "Toggle POV", "Jump", "Sprint", "Shout", "Sneak", "Journal",
+    "Favorites", "Wait", "Quick Inventory", "Quick Magic", "Quick Map", "Quick Stats"
 };
+OSK_STATIC_ASSERT(OSK_ACT_MORE <= sizeof((OskUiSettings *)0)->more_binds / sizeof(u32), "more_binds has room for every action");
+#define PAD_BUTTONS (OSK_BTN_CROSS | OSK_BTN_CIRCLE | OSK_BTN_SQUARE | OSK_BTN_TRIANGLE | OSK_BTN_L | OSK_BTN_R | OSK_BTN_START | \
+                     OSK_BTN_SELECT | OSK_BTN_UP | OSK_BTN_DOWN | OSK_BTN_LEFT | OSK_BTN_RIGHT)
+static u32 *bind_of(OskUiSettings *s, int action) { return action < OSK_ACT_COUNT ? &s->keybinds[action] : &s->more_binds[action - OSK_ACT_COUNT]; }
 
-void osk_ui_controls_defaults(u32 out_binds[OSK_ACT_COUNT]) {
+void osk_ui_controls_defaults(u32 out_binds[OSK_ACT_ALL]) {
     if (!out_binds) return;
+    memset(out_binds, 0, OSK_ACT_ALL * sizeof *out_binds);
     out_binds[OSK_ACT_LEFT_HAND]  = OSK_BTN_L;
     out_binds[OSK_ACT_RIGHT_HAND] = OSK_BTN_R;
     out_binds[OSK_ACT_ACTIVATE]   = OSK_BTN_CROSS;
@@ -114,11 +121,19 @@ void osk_ui_controls_defaults(u32 out_binds[OSK_ACT_COUNT]) {
     out_binds[OSK_ACT_SHOUT]      = OSK_BTN_RIGHT;
     out_binds[OSK_ACT_SNEAK]      = OSK_BTN_DOWN;
     out_binds[OSK_ACT_JOURNAL]    = OSK_BTN_START;
+    out_binds[OSK_ACT_FAVORITES]  = OSK_BTN_UP;
+}
+static void default_binds(OskUiSettings *s) {
+    u32 b[OSK_ACT_ALL];
+    osk_ui_controls_defaults(b);
+    memset(s->more_binds, 0, sizeof s->more_binds);
+    for (int i = 0; i < OSK_ACT_ALL; i++) *bind_of(s, i) = b[i];
 }
 
 const char *osk_ui_controls_action_name(int action) {
-    return (action >= 0 && action < OSK_ACT_COUNT) ? k_action_names[action] : "";
+    return (action >= 0 && action < OSK_ACT_ALL) ? k_action_names[action] : "";
 }
+u32 osk_ui_controls_button(int action) { return action >= 0 && action < OSK_ACT_ALL ? *bind_of(&U.settings, action) : 0; }
 
 /* Frames of the menu's button pictures. Its PlayStation 3 has L1 and L2 and no pictures of the direction pad: the
  * keyboard's keys are what is written on the Vita. */
@@ -135,35 +150,42 @@ const char *osk_ui_controls_button_name(u32 vita_btn) {
     case OSK_BTN_DOWN:     return "Down";
     case OSK_BTN_LEFT:     return "Left";
     case OSK_BTN_RIGHT:    return "Right";
-    default:               return "PS3_A";
+    case OSK_BTN_CROSS:    return "PS3_A";
+    default:               return "UnknownKey"; /* the menu's empty key: a touch half's name is written in it, or it is hidden */
     }
 }
 
 int osk_ui_controls_remap(int action, u32 vita_btn) {
-    if (action < 0 || action >= OSK_ACT_COUNT || !vita_btn) return 0;
-    /* Only allow single valid Vita button bits */
-    const u32 allowed = OSK_BTN_CROSS | OSK_BTN_CIRCLE | OSK_BTN_SQUARE | OSK_BTN_TRIANGLE |
-                        OSK_BTN_L | OSK_BTN_R | OSK_BTN_START | OSK_BTN_SELECT |
-                        OSK_BTN_UP | OSK_BTN_DOWN | OSK_BTN_LEFT | OSK_BTN_RIGHT;
-    u32 bit = vita_btn & allowed;
+    if (action < 0 || action >= OSK_ACT_ALL) return 0;
+    u32 bit = vita_btn & (PAD_BUTTONS | OSK_BTN_TOUCH);
     if (!bit) return 0;
     /* Isolate lowest set bit if multiple pressed */
     bit &= (u32)(-(s32)bit);
-    const u32 prev = U.settings.keybinds[action];
-    if (prev == bit) return 1;
-    /* Conflict swap: if another action already uses `bit`, give it `prev`. */
-    for (int i = 0; i < OSK_ACT_COUNT; i++) {
-        if (i != action && U.settings.keybinds[i] == bit) {
-            U.settings.keybinds[i] = prev;
-            break;
-        }
+    u32 *mine = bind_of(&U.settings, action);
+    const u32 prev = *mine;
+    if (prev == bit) { /* its own once more: the actions that can do without a button give it back */
+        if (action >= OSK_ACT_COUNT) *mine = 0;
+        return 1;
     }
-    U.settings.keybinds[action] = bit;
+    /* Conflict swap: if another action already uses `bit`, give it `prev`. */
+    for (int i = 0; i < OSK_ACT_ALL; i++) {
+        u32 *other = bind_of(&U.settings, i);
+        if (i == action || *other != bit) continue;
+        if (!prev && i == OSK_ACT_JOURNAL) return 0; /* this list would be out of reach */
+        *other = prev;
+        break;
+    }
+    *mine = bit;
     return 1;
 }
 
-void osk_ui_controls_reset(void) {
-    osk_ui_controls_defaults(U.settings.keybinds);
+void osk_ui_controls_reset(void) { default_binds(&U.settings); }
+
+u32 osk_ui_controls_touch(int playing) {
+    if (ui_journal_remapping()) return OSK_BTN_TOUCH;
+    u32 b = 0;
+    for (int i = 0; playing && i < OSK_ACT_ALL; i++) b |= *bind_of(&U.settings, i);
+    return b & OSK_BTN_TOUCH;
 }
 
 /* ---- QuantityMenu popup ---- */
@@ -362,7 +384,7 @@ void osk_ui_init(void) {
     U.settings.hud_scale = U.settings.subtitle_scale = 1.f;
     U.settings.autosave_rest = U.settings.autosave_wait = U.settings.autosave_travel = U.settings.autosave_character = 1;
     U.settings.fade_actor = U.settings.fade_item = U.settings.fade_object = 1.f;
-    osk_ui_controls_defaults(U.settings.keybinds);
+    default_binds(&U.settings);
     U.settings.quantity_threshold = 5; /* Skyrim.esm iInventoryAskQuantityAt */
     U.settings.dialogue_font_scale = OSK_DIALOGUE_FONT_SCALE_DEFAULT;
     U.settings.autosave_minutes = 15; /* fAutosaveEveryXMins */
@@ -1144,11 +1166,13 @@ int osk_ui_settings_from_image(const void *data, u32 size) {
     if (!(s.fov >= OSK_FOV_MIN && s.fov <= OSK_FOV_MAX)) s.fov = 0.f;
     if (s.quantity_threshold < 2) s.quantity_threshold = 5;
     if (s.autosave_minutes < 1 || s.autosave_minutes > 1440) s.autosave_minutes = 15;
-    {
-        int any_bind = 0;
-        for (int i = 0; i < OSK_ACT_COUNT; i++)
-            if (s.keybinds[i]) any_bind = 1;
-        if (!any_bind) osk_ui_controls_defaults(s.keybinds);
+    u32 used = 0;
+    for (int i = 0; i < OSK_ACT_COUNT; i++) used |= s.keybinds[i];
+    if (!used) default_binds(&s);
+    else if (n < offsetof(OskUiSettings, more_binds) + sizeof s.more_binds) { /* from before these: the button the others leave */
+        memset(s.more_binds, 0, sizeof s.more_binds);
+        const u32 left = PAD_BUTTONS & ~used;
+        s.more_binds[OSK_ACT_FAVORITES - OSK_ACT_COUNT] = left & OSK_BTN_UP ? OSK_BTN_UP : left & (u32)(-(s32)left);
     }
     U.settings = s;
     return 1;

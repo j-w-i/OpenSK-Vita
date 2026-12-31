@@ -9,6 +9,10 @@
 #include "ui/ui_internal.h"
 
 /* ---- the controls' names in a text: "Press [Activate] to ..." ---- */
+const char *osk_ui_controls_touch_name(u32 b) {
+    return ui_say(b == OSK_BTN_FRONT_LEFT ? "Screen: left" : b == OSK_BTN_FRONT_RIGHT ? "Screen: right" : b == OSK_BTN_REAR_LEFT ? "Rear pad: left" :
+                  b == OSK_BTN_REAR_RIGHT ? "Rear pad: right" : "");
+}
 static const char *button_word(u32 b) {
     switch (b) {
     case OSK_BTN_CROSS: return "X";
@@ -22,22 +26,25 @@ static const char *button_word(u32 b) {
     case OSK_BTN_LEFT: return "Left";
     case OSK_BTN_RIGHT: return "Right";
     case OSK_BTN_SELECT: return "Select";
-    default: return "Start";
+    case OSK_BTN_START: return "Start";
+    case OSK_BTN_FRONT_LEFT: case OSK_BTN_FRONT_RIGHT: case OSK_BTN_REAR_LEFT: case OSK_BTN_REAR_RIGHT: return osk_ui_controls_touch_name(b);
+    default: return NULL;
     }
 }
 static const char *control_word(const char *t, u32 n, int menu) {
     static const char *const k_fixed[][2] = {
-        {"Look", "the right stick"}, {"Move", "the left stick"}, {"Favorites", "Up"}, {"Pause", "Start"}, {"Wait", "Select + Triangle"},
+        {"Look", "the right stick"}, {"Move", "the left stick"}, {"Pause", "Start"}, {"Wait", "Select + Triangle"},
         {"Accept", "X"}, {"Cancel", "Circle"}, {"RotatePick", "the left stick"}, {"RotateLock", "the right stick"}, {"LeftEquip", "L"},
         {"RightEquip", "R"}, {"ChargeItem", "Select"}, {"XButton", "Square"}, {"YButton", "Triangle"}, {"NextPage", "R"}, {"PrevPage", "L"},
         {"Rotate", "the right stick"}, {"Left", "Left"}, {"Right", "Right"},
     };
     if (menu && n == 8 && !strncmp(t, "Activate", 8)) return "X"; /* the menus' keys are never moved */
+    if (n == 4 && !strncmp(t, "Wait", 4) && osk_ui_controls_button(OSK_ACT_WAIT)) return button_word(osk_ui_controls_button(OSK_ACT_WAIT));
     for (u32 i = 0; i < OSK_ARRAY_COUNT(k_fixed); i++)
         if (strlen(k_fixed[i][0]) == n && !strncmp(k_fixed[i][0], t, n)) return k_fixed[i][1];
-    for (int i = 0; i < OSK_ACT_COUNT; i++) {
+    for (int i = 0; i < OSK_ACT_ALL; i++) {
         const char *a = osk_ui_controls_action_name(i);
-        if (strlen(a) == n && !strncmp(a, t, n)) return button_word(osk_ui_settings()->keybinds[i]);
+        if (strlen(a) == n && !strncmp(a, t, n)) return button_word(osk_ui_controls_button(i));
     }
     return NULL;
 }
@@ -62,15 +69,16 @@ void osk_ui_control_names(char *out, u32 cap, const char *text) { names(out, cap
 
 /* What the player set in the settings' control list: his buttons become the ones the game listens to. */
 void osk_ui_controls_apply(OskInput *in) {
-    u32 plain[OSK_ACT_COUNT], all = 0;
-    const u32 *mine = osk_ui_settings()->keybinds, b = in->buttons, p = in->pressed;
+    static const u32 more[OSK_ACT_MORE] = {OSK_BTN_UP, OSK_BTN_DO_WAIT, OSK_BTN_DO_INVENTORY, OSK_BTN_DO_MAGIC, OSK_BTN_DO_MAP, OSK_BTN_DO_SKILLS};
+    u32 plain[OSK_ACT_ALL], all = OSK_BTN_TOUCH;
+    const u32 b = in->buttons, p = in->pressed;
     osk_ui_controls_defaults(plain);
-    for (int i = 0; i < OSK_ACT_COUNT; i++) all |= plain[i];
+    for (int i = 0; i < OSK_ACT_ALL; i++) all |= plain[i];
     in->buttons &= ~all, in->pressed &= ~all;
-    for (int i = 0; i < OSK_ACT_COUNT; i++) {
-        const u32 to = i == OSK_ACT_SHOUT ? OSK_BTN_EXT_R2 : plain[i];
-        if (b & mine[i]) in->buttons |= to;
-        if (p & mine[i]) in->pressed |= to;
+    for (int i = 0; i < OSK_ACT_ALL; i++) {
+        const u32 to = i >= OSK_ACT_COUNT ? more[i - OSK_ACT_COUNT] : i == OSK_ACT_SHOUT ? OSK_BTN_EXT_R2 : plain[i], mine = osk_ui_controls_button(i);
+        if (b & mine) in->buttons |= to;
+        if (p & mine) in->pressed |= to;
     }
 }
 
