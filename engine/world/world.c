@@ -2239,17 +2239,25 @@ static void build_rooms(u32 idx) {
             linked++;
         }
     }
-    /* Linked rooms are one room cut in pieces, and a portal names only one of the pieces, not always the one it stands
-     * in: both doorways of Dragonsreach's upper floor name its right half. It opens to every piece it touches. */
+    /* Linked rooms are one room cut in pieces. Each piece is linked with every other of its room, also where the data names them
+     * only by way of a third: in Glenmoril Coven all six name the middle one, and the chamber beside the eye was seen only as
+     * far as it stood behind that. */
+    for (u32 r = 0; r < W.room_count; r++) {
+        u64 one = (u64)1 << r;
+        for (u64 todo = one; todo;) {
+            const u64 more = W.room_links[__builtin_ctzll(todo)] & ~one;
+            todo = (todo & (todo - 1u)) | more;
+            one |= more;
+        }
+        W.room_links[r] = one & ~((u64)1 << r); /* a later one finds the same pieces: the others' links only grew */
+    }
+    /* A portal names only one of the pieces, not always the one it stands in: both doorways of Dragonsreach's upper floor
+     * name its right half. It opens to every piece it touches. */
     for (u32 p = 0; p < W.portal_count; p++)
         for (u32 e = 0; e < 2; e++) {
             const u32 named = W.portal_rooms[p][e];
-            u64 one = named == ROOM_NONE ? 0 : (u64)1 << named, from = one;
-            for (u64 todo = one; todo;) { /* all pieces: links reach over several of them */
-                const u64 more = W.room_links[__builtin_ctzll(todo)] & ~one;
-                todo = (todo & (todo - 1u)) | more;
-                one |= more;
-            }
+            u64 from = named == ROOM_NONE ? 0 : (u64)1 << named;
+            const u64 one = named == ROOM_NONE ? 0 : from | W.room_links[named];
             for (u64 m = one; m; m &= m - 1u) {
                 const u32 r = (u32)__builtin_ctzll(m);
                 int touches = obb_touches(W.room_obb[r], W.portal_obb[p][0], W.portal_obb[p][1], W.portal_obb[p][2], 32.0f);

@@ -14,7 +14,7 @@ extern "C" {
 }
 #include <osk/cell_ext.h>
 
-static const u32 FORM = 0x165A3, HALL = 0x100, RIGHT = 0x200, LEFT = 0x300, FAR_L = 0x400;
+static const u32 FORM = 0x165A3, HALL = 0x100, RIGHT = 0x200, LEFT = 0x300, FAR_L = 0x400, NEAR = 0x700, SIDE = 0x800, MID = 0x900;
 static const u64 PILLAR = osk_path_key("meshes/pillar.nif"), TEX = osk_path_key("textures/pillar.dds");
 static OskDrawItem g_items[256];
 static OskDrawList g_list;
@@ -39,25 +39,30 @@ static std::string build() {
     mats[0].diffuse = TEX;
     auto m = make_mesh(mats, 0);
     w.add(PILLAR, OSK_ASSET_MESH, m.data(), m.size());
-    std::vector<TestRef> refs = {{PILLAR, -900.f, -800.f, 0.f, 40.f}, {PILLAR, 700.f, -800.f, 0.f, 40.f}}; // both in the hall
+    std::vector<TestRef> refs = {{PILLAR, -900.f, -800.f, 0.f, 40.f}, {PILLAR, 700.f, -800.f, 0.f, 40.f}, // both in the hall
+                                 {PILLAR, -900.f, 4000.f, 0.f, 40.f}}; // in the side of the cave
     auto c = make_cell(0, 0, 0, refs, 0, OSK_CELLF_INTERIOR, FORM);
     const u64 ck = osk_synth_key(OSK_ASSET_CELL, 0, FORM, 0);
     w.add(ck, OSK_ASSET_CELL, c.data(), c.size());
-    const u32 links[] = {LEFT, RIGHT, FAR_L, LEFT};
+    const u32 links[] = {LEFT, RIGHT, FAR_L, LEFT, MID, MID, NEAR, SIDE};
     std::vector<OskCellPrim> p = {
         box(HALL, OSK_PRIM_ROOM, 0, -1000, 0, 2000, 1000, 600, 0, 0),
         box(RIGHT, OSK_PRIM_ROOM, 1000, 1000, 0, 500, 1000, 600, 0, 1),
         box(LEFT, OSK_PRIM_ROOM, 0, 1000, 0, 500, 1000, 600, 1, 2),
         box(FAR_L, OSK_PRIM_ROOM, -1000, 1000, 0, 500, 1000, 600, 3, 1),
         box(0x600, OSK_PRIM_PORTAL, -1000, 0, 0, 90, 1, 90, RIGHT, HALL), // stands in the far left piece
+        // a cave in three pieces side by side, of which two are linked only with the third, behind them (Glenmoril Coven)
+        box(NEAR, OSK_PRIM_ROOM, 0, 4000, 0, 480, 900, 600, 4, 1),
+        box(SIDE, OSK_PRIM_ROOM, -1000, 4000, 0, 480, 900, 600, 5, 1),
+        box(MID, OSK_PRIM_ROOM, 0, 6000, 0, 1500, 1000, 600, 6, 2),
     };
     OskCellExtHeader h{};
     h.magic = OSK_CELLX_MAGIC, h.version = OSK_CELLX_VERSION, h.cell_key = ck, h.cell_form_id = FORM;
     h.prim_count = (u32)p.size(), h.prim_offset = sizeof h;
-    h.list_count = 4, h.list_offset = (u32)(sizeof h + p.size() * sizeof p[0]);
+    h.list_count = 8, h.list_offset = (u32)(sizeof h + p.size() * sizeof p[0]);
     std::vector<u8> x((u8 *)&h, (u8 *)(&h + 1));
     x.insert(x.end(), (u8 *)p.data(), (u8 *)(p.data() + p.size()));
-    x.insert(x.end(), (const u8 *)links, (const u8 *)(links + 4));
+    x.insert(x.end(), (const u8 *)links, (const u8 *)(links + 8));
     w.add(osk_synth_key(OSK_ASSET_RECORDS, OSK_CELLX_KIND, (u32)ck, (u32)(ck >> 32)), OSK_ASSET_RECORDS, x.data(), x.size());
     w.finish();
     return path;
@@ -106,6 +111,9 @@ int main() {
     CHECK(s.drawn == 0 && s.hidden > 0);
     s = look(-900.f, -300.f, south); // in the hall itself
     CHECK(s.drawn > 0 && s.hidden == 0);
+
+    s = look(300.f, 4000.f, 3.1415927f); // in the cave, looking across to its other side
+    CHECK(s.drawn > 0);
 
     osk_world_shutdown();
     osk_res_shutdown();
