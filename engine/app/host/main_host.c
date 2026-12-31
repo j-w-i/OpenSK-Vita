@@ -30,6 +30,7 @@
  *                 base, entry, traits, stats, inventory, name source, its level, name, weapon, shield, ammunition, slots,
  *                 worn ARMAs, loot; then exits
  * OSK_REACH="PLACE X Y Z GX GY GZ [doors]": could a player with a controller get from there to there? (host/reach.h)
+ * OSK_HOLES=FILE: what is hidden although it is in plain view, from the places in FILE (host/holes.h, scripts/holes_sweep.py).
  * OSK_FACTS=1: tells who stands in a T-pose or is frozen (host/facts.h, scripts/side_by_side.py).
  * OSK_PACE=FILE: where everybody walks and who sends them there, ten times a second (host/pace.h, scripts/pace_report.py).
  * OSK_SOAK="DIR [every=S burst=N health=S seed=N]": random saves and loads, compared, and memory lines (host/soak.h).
@@ -39,6 +40,7 @@
 #include "app/app_saves.h"
 #include "dialogue/dialogue.h"
 #include "app/host/facts.h"
+#include "app/host/holes.h"
 #include "app/host/pace.h"
 #include "app/host/reach.h"
 #include "app/host/soak.h"
@@ -1022,6 +1024,7 @@ int main(int argc, char **argv) {
     f32 race_open_t = 0.f;
     int sim_rm_open = 0;
 
+    if (getenv("OSK_HOLES")) return holes_run(getenv("OSK_HOLES"), reach_step);
     if (getenv("OSK_REACH")) return reach_run(getenv("OSK_REACH"), reach_step);
     const SoakHost soak = {soak_save, soak_load};
     soak_init(&soak);

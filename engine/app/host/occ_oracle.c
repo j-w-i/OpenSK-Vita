@@ -17,12 +17,14 @@
 #include <osk/mesh_cells.h>
 #include <osk/world.h>
 
-#define RW 960
-#define RH 544
+#define RMAX (960 * 544)
+static int g_w = 960, g_h = 544; /* the picture's size (occ_depth_frame draws smaller ones) */
+#define RW g_w
+#define RH g_h
 #define CLIPG 4.0f
 
-static f32 g_z[RW * RH]; /* nearest 1/w */
-static u32 g_id[RW * RH]; /* debug (OSK_OCC_CREDIT): occluder id of the nearest surface */
+static f32 g_z[RMAX]; /* nearest 1/w */
+static u32 g_id[RMAX]; /* debug (OSK_OCC_CREDIT): occluder id of the nearest surface */
 static u32 g_cur_id;
 #define CRED_MAX 4096
 static struct { u32 id; const f32 *world; f32 tris; f32 ext[3]; } g_cred[CRED_MAX];
@@ -307,7 +309,7 @@ void occ_oracle_frame(const OskDrawList *list, const OskFrameView *view, const f
                       const u32 *culled_mesh, u32 n_culled, OccOracleResult *acc) {
     memcpy(g_vp, view->view_proj, sizeof g_vp);
     g_near = view->z_near > 0.f ? view->z_near : 1.f;
-    for (u32 i = 0; i < RW * RH; i++) g_z[i] = 0.f;
+    for (u32 i = 0; i < (u32)(RW * RH); i++) g_z[i] = 0.f;
     acc->frames++;
     /* 1. reference depth: opaque occluders */
     static u32 terr_seen[4096];
@@ -347,7 +349,7 @@ void occ_oracle_frame(const OskDrawList *list, const OskFrameView *view, const f
             g_cells = 0;
         }
     }
-    for (u32 i = 0; i < RW * RH; i++) acc->occ_terrain_px += g_z[i] > 0.f;
+    for (u32 i = 0; i < (u32)(RW * RH); i++) acc->occ_terrain_px += g_z[i] > 0.f;
     /* 2. static ref groups */
     static ItemRef *ir;
     static Grp *gr;
@@ -416,7 +418,7 @@ void occ_oracle_frame(const OskDrawList *list, const OskFrameView *view, const f
             printf("occ at: depth %.0f\n", z > 0.f ? (double)(1.f / z) : 0.);
             for (u32 g = 0; g < ng; g++) {
                 f32 *px = &g_z[at[1] * RW + at[0]];
-                static f32 keep[RW * RH];
+                static f32 keep[RMAX];
                 memcpy(keep, g_z, sizeof keep);
                 g_mark = 1;
                 group_visible(list, ir, &gr[g]);
@@ -467,7 +469,7 @@ void occ_oracle_frame(const OskDrawList *list, const OskFrameView *view, const f
                 if (dd && vis >= (u32)env_i("OSK_OCC_DUMP_MINPX", 60)) { /* debug images: ref visible px marked */
                     static int dumped;
                     if (dumped++ < 3) {
-                        static f32 zc[RW * RH];
+                        static f32 zc[RMAX];
                         memcpy(zc, g_z, sizeof zc);
                         /* mark: rasterise the group with mode 1 writing 1e9 where visible */
                         for (u32 k = 0; k < gr[g].n; k++) {
@@ -510,10 +512,36 @@ static int cmp_cred(const void *a, const void *b) {
 }
 
 /* OSK_VOID=N: in an interior, every Nth frame, how much of the picture nothing is drawn in (rooms wrongly left out) */
+void occ_depth_frame(const OskDrawList *list, const OskFrameView *view, int w, int h, const f32 **z, const u32 **item) {
+    memcpy(g_vp, view->view_proj, sizeof g_vp);
+    g_near = view->z_near > 0.f ? view->z_near : 1.f;
+    g_w = w, g_h = h;
+    memset(g_z, 0, (size_t)(w * h) * sizeof g_z[0]);
+    memset(g_id, 0xFF, (size_t)(w * h) * sizeof g_id[0]);
+    for (u32 i = 0; i < list->count; i++) {
+        const OskDrawItem *it = &list->items[i];
+        u32 kind;
+        const u8 *pl = (const u8 *)mock_submit_payload(it->mesh, &kind);
+        g_cur_id = i;
+        if (kind == 2) draw_terrain((const OskTerrainHeader *)pl, 0);
+        if (kind != 1 || it->bones || it->particles) continue;
+        const OskMeshHeader *mh = (const OskMeshHeader *)pl;
+        if (it->submesh >= mh->submesh_count) continue;
+        const OskSubmesh *sm = (const OskSubmesh *)(pl + mh->submesh_offset) + it->submesh;
+        const OskMaterial *mt = sm->material < mh->material_count ? (const OskMaterial *)(pl + mh->material_offset) + sm->material : NULL;
+        if (!mat_drawn(mt) || (mt && (mt->flags & (OSK_MAT_EFFECT | OSK_MAT_ALPHA_BLEND)))) continue;
+        g_cells = it->lod ? it->lod_cell_mask : 0;
+        draw_submesh(pl, it->submesh, it->world, 0, 0);
+        g_cells = 0;
+    }
+    g_cur_id = 0, g_w = 960, g_h = 544;
+    *z = g_z, *item = g_id;
+}
+
 void occ_void_frame(const OskDrawList *list, const OskFrameView *view, u32 frame) {
     memcpy(g_vp, view->view_proj, sizeof g_vp);
     g_near = view->z_near > 0.f ? view->z_near : 1.f;
-    for (u32 i = 0; i < RW * RH; i++) g_z[i] = 0.f;
+    for (u32 i = 0; i < (u32)(RW * RH); i++) g_z[i] = 0.f;
     for (u32 i = 0; i < list->count; i++) {
         const OskDrawItem *it = &list->items[i];
         u32 kind;
@@ -527,8 +555,8 @@ void occ_void_frame(const OskDrawList *list, const OskFrameView *view, u32 frame
         draw_submesh(pl, it->submesh, it->world, 0, 0);
     }
     u32 n = 0, x0 = RW, x1 = 0, y0 = RH, y1 = 0;
-    for (u32 y = 0; y < RH; y++)
-        for (u32 x = 0; x < RW; x++)
+    for (u32 y = 0; y < (u32)RH; y++)
+        for (u32 x = 0; x < (u32)RW; x++)
             if (g_z[y * RW + x] <= 0.f) {
                 n++;
                 if (x < x0) x0 = x;

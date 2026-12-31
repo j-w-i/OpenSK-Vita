@@ -25,6 +25,8 @@ typedef struct OccOracleResult {
  * the list, so the oracle can rasterise them). */
 void occ_oracle_frame(const OskDrawList *list, const OskFrameView *view, const f32 *const *culled_world,
                       const u32 *culled_mesh, u32 n_culled, OccOracleResult *acc);
+/* What stands nearest in each pixel of a w x h picture (at most 960 x 544): 1/depth (0 = nothing) and the draw-list item. */
+void occ_depth_frame(const OskDrawList *list, const OskFrameView *view, int w, int h, const f32 **z, const u32 **item);
 void occ_void_frame(const OskDrawList *list, const OskFrameView *view, u32 frame);
 void occ_oracle_print(const char *tag, const OccOracleResult *r);
 

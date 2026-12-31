@@ -253,6 +253,7 @@ typedef struct WorldState {
     f32 room_aabb[OSK_WORLD_MAX_ROOMS][6];
     f32 room_v[OSK_WORLD_MAX_ROOMS][8][3]; /* padded OBB corners for screen-space scissor bounds */
     u8 portal_rooms[OSK_WORLD_MAX_PORTALS][2]; /* room index or 0xFF (outside / unknown) */
+    u64 portal_from[OSK_WORLD_MAX_PORTALS][2]; /* bit = room the portal can be looked through from, per side */
     f32 portal_obb[OSK_WORLD_MAX_PORTALS][16];
     f32 portal_aabb[OSK_WORLD_MAX_PORTALS][6];
     f32 portal_v[OSK_WORLD_MAX_PORTALS][8][3]; /* padded portal OBB corners for 2D scissor narrowing */
@@ -2238,6 +2239,26 @@ static void build_rooms(u32 idx) {
             linked++;
         }
     }
+    /* Linked rooms are one room cut in pieces, and a portal names only one of the pieces, not always the one it stands
+     * in: both doorways of Dragonsreach's upper floor name its right half. It opens to every piece it touches. */
+    for (u32 p = 0; p < W.portal_count; p++)
+        for (u32 e = 0; e < 2; e++) {
+            const u32 named = W.portal_rooms[p][e];
+            u64 one = named == ROOM_NONE ? 0 : (u64)1 << named, from = one;
+            for (u64 todo = one; todo;) { /* all pieces: links reach over several of them */
+                const u64 more = W.room_links[__builtin_ctzll(todo)] & ~one;
+                todo = (todo & (todo - 1u)) | more;
+                one |= more;
+            }
+            for (u64 m = one; m; m &= m - 1u) {
+                const u32 r = (u32)__builtin_ctzll(m);
+                int touches = obb_touches(W.room_obb[r], W.portal_obb[p][0], W.portal_obb[p][1], W.portal_obb[p][2], 32.0f);
+                for (u32 k = 0; k < 8 && !touches; k++)
+                    touches = obb_contains(W.room_obb[r], W.portal_v[p][k][0], W.portal_v[p][k][1], W.portal_v[p][k][2]);
+                if (touches) from |= (u64)1 << r;
+            }
+            W.portal_from[p][e] = from;
+        }
     if (!W.room_count || !(W.portal_count || linked)) {
         /* T-P3: say why there is no room culling (ROOMS 0/0 on the HUD): marker kinds present in the cell */
         u32 nk[6] = {0};
@@ -2455,10 +2476,10 @@ static int rooms_update(const f32 cam[3], const f32 vp[16]) {
             }
         }
         /* Explicit portals: narrow the 2D visibility window through the padded portal OBB. */
-        for (u32 p = 0; p < W.portal_count; p++) {
-            u32 a = W.portal_rooms[p][0], b = W.portal_rooms[p][1];
-            u32 other = a == r ? b : b == r ? a : ROOM_NONE;
-            if (other == ROOM_NONE) continue;
+        for (u32 q = 0; q < 2 * W.portal_count; q++) {
+            const u32 p = q >> 1, side = q & 1u;
+            const u32 other = W.portal_from[p][side] >> r & 1u ? W.portal_rooms[p][side ^ 1u] : ROOM_NONE;
+            if (other == ROOM_NONE || other == r) continue;
             f32 nr[4];
             if (!project_obb_rect(W.portal_v[p], W.portal_obb[p], cam, 80.f, vp, cur, nr)) continue;
             if (!(vis >> other & 1u)) {
