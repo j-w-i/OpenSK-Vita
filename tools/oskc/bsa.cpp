@@ -5,6 +5,8 @@
 #include <osk/hash.h>
 
 #include <cerrno>
+#include <cstdio>
+#include <cstdlib>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -41,6 +43,68 @@ bool BsaArchive::open_memory(std::vector<u8> bytes, const std::string &name) {
     mem_ = std::move(bytes);
     file_size_ = mem_.size();
     return parse();
+}
+
+bool carries_writing(const std::string &path) {
+    const std::string p = norm_path(path);
+    const bool texture = starts_with(p, "textures/"), model = starts_with(p, "meshes/");
+    const std::string ext = p.size() > 4 ? p.substr(p.size() - 4) : std::string();
+    if (!(texture && (ext == ".dds" || ext == ".png")) && !(model && ext == ".nif")) return false;
+    if (starts_with(p, "textures/interface/")) return true; // pictures in books, treasure maps
+    if (starts_with(p, "textures/actors/") || starts_with(p, "meshes/actors/") || starts_with(p, "textures/effects/")) return false;
+    for (const char *w : {"clutter/signage/", "clutter/books/", "bookflats", "gravestone", "tombstone", "dragonrunealphabet", "wordwall", "dragonmap/",
+                          "civilwarmap", "reachmenmap", "tgmap", "tgshippingmap", "battlemap", "observatoryskyrimmap"})
+        if (p.find(w) != std::string::npos) return true;
+    for (size_t at = p.find("sign"); at != std::string::npos; at = p.find("sign", at + 1)) // mrksigngengoods, dockcolstrsign; no "design"
+        if (at < 2 || p.compare(at - 2, 2, "de")) return true;
+    return false;
+}
+
+// What the converters read: Skyrim's (2011) own kinds. Files made for the Special Edition have the same names.
+static bool loose_ok(const std::string &file, const std::string &rel) {
+    u8 h[128] = {};
+    FILE *f = std::fopen(file.c_str(), "rb");
+    if (!f) return false;
+    const size_t n = std::fread(h, 1, sizeof h, f);
+    std::fclose(f);
+    const std::string ext = rel.substr(rel.size() - 4);
+    if (ext == ".dds") return n == 128 && !std::memcmp(h, "DDS ", 4) && std::memcmp(h + 84, "DX10", 4);
+    if (ext == ".png") return n > 8 && !std::memcmp(h, "\x89PNG", 4);
+    static const char kNif[] = "Gamebryo File Format, Version 20.2.0.7\n"; // then version, endian, user version, blocks, user version 2
+    if (n < 128 || std::memcmp(h, kNif, sizeof kNif - 1)) return false;
+    const u8 *q = h + sizeof kNif - 1;
+    return q[5] == 12 && q[13] == 83;
+}
+
+void BsaArchive::open_loose(const std::string &data_dir) {
+    path_ = data_dir + " (loose files)";
+    version_ = 104;
+    auto walk = [&](auto &&self, const std::string &dir, const std::string &rel, int deep) -> void {
+        for (const std::string &n : list_dir(dir)) {
+            const std::string at = dir + "/" + n, r = rel.empty() ? to_lower(n) : rel + "/" + to_lower(n);
+            struct stat st;
+            if (n[0] == '.' || ::stat(at.c_str(), &st) != 0) continue;
+            if (S_ISDIR(st.st_mode)) {
+                if (deep < 12 && (deep || r == "textures" || r == "meshes")) self(self, at, r, deep + 1);
+            } else if (carries_writing(r)) {
+                if (!loose_ok(at, r)) {
+                    std::fprintf(stderr, "warning: %s is not of Skyrim's (2011) kind: the archives' own is used\n", at.c_str());
+                    continue;
+                }
+                BsaFile f;
+                f.path = norm_path(r), f.offset = disk_.size(), f.size = (u32)st.st_size;
+                index_[osk_path_key(f.path.c_str())] = (u32)files_.size();
+                files_.push_back(f), disk_.push_back(at);
+            }
+        }
+    };
+    walk(walk, data_dir, "", 0);
+}
+
+void BsaArchive::keep_writing() {
+    files_.erase(std::remove_if(files_.begin(), files_.end(), [](const BsaFile &f) { return !carries_writing(f.path); }), files_.end());
+    index_.clear();
+    for (u32 i = 0; i < files_.size(); i++) index_[osk_path_key(files_[i].path.c_str())] = i;
 }
 
 bool BsaArchive::read_at(u64 off, void *dst, size_t n) const {
@@ -149,6 +213,7 @@ bool BsaArchive::extract(const BsaFile &f, std::vector<u8> &out, std::string *er
         if (err) *err = path_ + ":" + f.path + ": " + m;
         return false;
     };
+    if (!disk_.empty()) return read_file(disk_[(size_t)f.offset], out) || fail("read failed");
     std::vector<u8> raw(f.size);
     if (!read_at(f.offset, raw.data(), raw.size())) return fail("read failed");
     size_t p = 0;
@@ -199,6 +264,7 @@ std::vector<std::string> language_archives(const std::string &data_dir, const st
         {"english", {"en"}},        {"german", {"de", "ger"}},  {"french", {"fr", "fre"}},
         {"spanish", {"es", "spa"}}, {"italian", {"it", "ita"}}, {"polish", {"pl", "pol"}},
         {"russian", {"ru", "rus"}}, {"czech", {"cs", "cz"}},    {"japanese", {"ja", "jp"}},
+        {"chinese", {"zh", "cn", "ch", "tc", "zhhant"}},
     };
     std::vector<std::string> out;
     const std::string l = to_lower(lang);
@@ -223,8 +289,43 @@ std::vector<std::string> language_archives(const std::string &data_dir, const st
     return out;
 }
 
+std::vector<std::string> settings_archives(const std::string &data_dir) {
+    static const std::set<std::string> kOwn = {"skyrim - animations.bsa", "skyrim - interface.bsa", "skyrim - meshes.bsa", "skyrim - misc.bsa", "skyrim - shaders.bsa",
+                                               "skyrim - sounds.bsa", "skyrim - textures.bsa", "skyrim - voices.bsa", "skyrim - voicesextra.bsa", "update.bsa"};
+    std::map<std::string, std::string> have;
+    for (const std::string &n : list_dir(data_dir)) have[to_lower(n)] = data_dir + "/" + n;
+    std::vector<std::string> out;
+    for (const char *ini : {"/../Skyrim_default.ini", "/../Skyrim.ini", "/Skyrim.ini"}) {
+        std::vector<u8> d;
+        if (!read_file(data_dir + ini, d)) continue;
+        const std::string text = to_lower(std::string(d.begin(), d.end()));
+        for (const char *key : {"sresourcearchivelist", "sresourcearchivelist2"}) {
+            for (size_t at = text.find(key); at != std::string::npos; at = text.find(key, at + 1)) {
+                if (at && text[at - 1] != '\n' && text[at - 1] != '\r') continue; // a comment
+                size_t q = at + std::strlen(key);
+                while (q < text.size() && (text[q] == ' ' || text[q] == '\t')) q++;
+                if (q >= text.size() || text[q] != '=') continue;
+                const size_t end = std::min(text.find_first_of("\r\n", q), text.size());
+                for (q++; q < end;) {
+                    size_t c = std::min(text.find(',', q), end), a = q, b = c;
+                    q = c + 1;
+                    while (a < b && (text[a] == ' ' || text[a] == '\t')) a++;
+                    while (b > a && (text[b - 1] == ' ' || text[b - 1] == '\t')) b--;
+                    const std::string name = text.substr(a, b - a);
+                    auto it = have.find(name);
+                    if (it == have.end() || kOwn.count(name)) continue;
+                    if (std::find(out.begin(), out.end(), it->second) == out.end()) out.push_back(it->second);
+                }
+            }
+        }
+    }
+    return out;
+}
+
 bool BsaSet::open_data_dir(const std::string &data_dir, const std::vector<std::string> &names, std::string *err,
-                           const std::vector<std::string> &optional_names, const std::string &lang) {
+                           const std::vector<std::string> &optional_names, const std::string &language) {
+    const char *env = std::getenv("OSK_LANG");
+    const std::string lang = !language.empty() || !env ? language : std::string(env);
     std::vector<std::string> localized;  // opened last: they override the neutral archives
     for (auto &n : names) {
         std::string p = data_dir + "/Skyrim - " + n + ".bsa";
@@ -247,6 +348,16 @@ bool BsaSet::open_data_dir(const std::string &data_dir, const std::vector<std::s
         if (!add(p, err)) return false;
     std::string up = data_dir + "/Update.bsa";
     if (file_exists(up) && !add(up, err)) return false;
+    if (std::none_of(names.begin(), names.end(), [](const std::string &n) { return n == "Textures" || n == "Meshes"; })) return true;
+    for (const std::string &p : settings_archives(data_dir)) {
+        auto a = std::make_unique<BsaArchive>();
+        if (!a->open(p)) { std::fprintf(stderr, "warning: %s\n", a->error().c_str()); continue; }
+        a->keep_writing();
+        if (!a->files().empty()) arcs_.push_back(std::move(a));
+    }
+    auto loose = std::make_unique<BsaArchive>();
+    loose->open_loose(data_dir);
+    if (!loose->files().empty()) arcs_.push_back(std::move(loose));
     return true;
 }
 

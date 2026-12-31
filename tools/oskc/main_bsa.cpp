@@ -3,8 +3,11 @@
 //   osk-bsa list    [--prefix p] <a.bsa> [b.bsa ...]        (later archives override earlier ones)
 //   osk-bsa extract <path-in-archive> <out-file> <a.bsa> [b.bsa ...]
 //   osk-bsa extract-prefix <prefix> <out-dir> <a.bsa> [b.bsa ...]
+//   osk-bsa writing <Skyrim/Data> [language]                (signs, books and maps of the player's own: what overrides Bethesda's)
 #include "bsa.h"
 #include "util.h"
+
+#include <osk/hash.h>
 
 #include <cstdio>
 #include <cstring>
@@ -16,7 +19,8 @@ static int usage() {
                  "usage: osk-bsa info <bsa>...\n"
                  "       osk-bsa list [--prefix p] <bsa>...\n"
                  "       osk-bsa extract <path> <out-file> <bsa>...\n"
-                 "       osk-bsa extract-prefix <prefix> <out-dir> <bsa>...\n");
+                 "       osk-bsa extract-prefix <prefix> <out-dir> <bsa>...\n"
+                 "       osk-bsa writing <Skyrim/Data> [language]\n");
     return 2;
 }
 
@@ -30,6 +34,21 @@ int main(int argc, char **argv) {
         if (argc < 5) return usage();
         a1 = argv[i++];
         a2 = argv[i++];
+    }
+    if (cmd == "writing") {
+        BsaSet set;
+        std::string err;
+        if (!set.open_data_dir(argv[2], {"Textures", "Meshes"}, &err, {}, argc > 3 ? argv[3] : "")) { std::fprintf(stderr, "error: %s\n", err.c_str()); return 1; }
+        for (auto &p : set.list()) {
+            if (!carries_writing(p)) continue;
+            const BsaArchive *a = nullptr;
+            const BsaFile *f = set.find(p, &a);
+            std::vector<u8> d;
+            if (!a->extract(*f, d, &err)) std::fprintf(stderr, "warning: %s\n", err.c_str());
+            const std::string at = a->path(), n = norm_path(at.substr(at.find_last_of("/\\") + 1));
+            if (n != "skyrim - textures.bsa" && n != "skyrim - meshes.bsa" && n != "update.bsa") std::printf("%016llx %s %s\n", (unsigned long long)osk_fnv1a64(d.data(), d.size(), 0xCBF29CE484222325ull), p.c_str(), at.c_str());
+        }
+        return 0;
     }
     BsaSet set;
     for (; i < argc; i++) {

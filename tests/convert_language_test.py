@@ -146,6 +146,37 @@ if [ "$tool" = osk-soundscape ]; then echo x > "$out/soundscape.osk"; fi
             self.assertIn('completed stages will be rebuilt', run())
             self.assertEqual((root / 'out/.stages/language').read_text(), 'English 3\n')
 
+    def test_translated_signs(self):
+        """A translation's own signs arrive, change or go: what shows them is made again, the rest is kept."""
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cmd = self.make(root, ['Skyrim - Voices.bsa'], ['Chinese'])
+            signs, bsa = root / 'signs', root / 'bin' / 'osk-bsa'
+            signs.write_text('')
+            bsa.unlink()
+            bsa.write_text(f'#!/bin/bash\necho "$*" > "{root}/asked"\n[ "$1" = writing ] && cat "{signs}"\nexit 0\n')
+            bsa.chmod(0o755)
+            tell = root / 'bin' / 'osk-occmesh'
+            tell.unlink()
+            tell.write_text(f'#!/bin/bash\necho "$OSK_LANG" > "{root}/lang"\nwhile [ "$#" -gt 0 ]; do case "$1" in --out) shift; echo new > "$1" ;; esac; shift; done\n')
+            tell.chmod(0o755)
+            env = dict(os.environ, PATH=f"{root / 'bin'}{os.pathsep}{os.environ.get('PATH', '')}")
+            def run(only):
+                return subprocess.run(cmd[:-1] + [only], text=True, capture_output=True, check=True, env=env).stdout
+            self.assertIn('@@ DONE occmesh', run('occmesh'))
+            self.assertEqual((root / 'lang').read_text(), 'Chinese\n')
+            self.assertEqual((root / 'asked').read_text(), f"writing {root / 'Data'} Chinese\n")
+            run('audio')
+            self.assertIn('@@ SKIP occmesh', run('occmesh'))
+            signs.write_text('0123456789abcdef textures/clutter/signage/a.dds /x/Data (loose files)\n')
+            text = run('occmesh')
+            self.assertIn('@@ DONE occmesh', text)
+            self.assertIn('1 signs, books and maps', text)
+            self.assertIn('@@ SKIP occmesh', run('occmesh'))
+            self.assertIn('@@ SKIP audio', run('audio'))
+            signs.write_text('')
+            self.assertIn('@@ DONE occmesh', run('occmesh'))
+
     def test_upgrade_remakes_the_occluders(self):
         """v0.6.0 left occmesh at format 2; its file is made from meshes and cells that changed since."""
         with tempfile.TemporaryDirectory() as tmp:

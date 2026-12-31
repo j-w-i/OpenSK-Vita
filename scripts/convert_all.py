@@ -1210,6 +1210,17 @@ def has_strings(data, lang):
     return any(n.lower() == target and os.path.isfile(os.path.join(d, n)) for n in names)
 
 
+def found_languages(data):
+    """The languages of this copy of the game: those it was sold in first, then others (players' translations have their own names)"""
+    try:
+        names = os.listdir(strings_dir(data))
+    except OSError:
+        return []
+    here = {m.group(1).lower(): m.group(1) for m in (re.fullmatch(r"skyrim_(\w+)\.strings", n, re.I) for n in sorted(names)) if m}
+    known = [x for x in LANGUAGES if x.lower() in here]
+    return known + [v.capitalize() for k, v in sorted(here.items()) if k not in {x.lower() for x in LANGUAGES}]
+
+
 def thousands_of_letters(data, lang):
     """Is the text Chinese or Japanese (UTF-8)? Translations made by players often sit in the English files."""
     target = f"skyrim_{lang}.strings".lower()
@@ -1221,6 +1232,20 @@ def thousands_of_letters(data, lang):
     except (OSError, StopIteration):
         return False
     return len(re.findall(rb"[\xe3-\xe9][\x80-\xbf][\x80-\xbf]", text)) >= 1000
+
+
+# What signs, books and maps are made from. A translation often brings its own, as loose files or in an archive of its own.
+WRITING_STAGES = "meshes collision actors doors effects ui occmesh physics".split()
+
+
+def own_writing(bin_dir, data, lang):
+    """The signs, books and maps that override Bethesda's, one a line: their contents, name and where they are"""
+    try:
+        p = subprocess.run([tool_path(os.path.join(bin_dir, "osk-bsa" + EXE)), "writing", tool_path(data), lang], capture_output=True, text=True,
+                           encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    return p.stdout if p.returncode == 0 else ""
 
 
 def build_id(bin_dir):
@@ -1383,6 +1408,25 @@ def main(argv):
     with open(os.path.join(stages_dir, "language.tmp"), "w", newline="\n") as f:
         f.write(lang_mark + "\n")
     replace(os.path.join(stages_dir, "language.tmp"), os.path.join(stages_dir, "language"))
+    os.environ["OSK_LANG"] = lang  # every converter reads that language's archives (tools/oskc/bsa.h)
+    writing = own_writing(bin_dir, data, lang)
+    writing_mark = "".join(sorted(" ".join(x.split(" ")[:2]) + "\n" for x in writing.splitlines()))
+    try:
+        with open(os.path.join(stages_dir, "writing"), encoding="utf-8") as f:
+            had = f.read()
+    except OSError:
+        had = ""
+    if writing_mark != had:
+        say("convert_all: the game's own signs, books and maps changed; the stages that show them will be rebuilt")
+        for s in WRITING_STAGES:
+            try:
+                os.remove(os.path.join(stages_dir, s + ".done"))
+            except OSError:
+                pass
+        with open(os.path.join(stages_dir, "writing"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(writing_mark)
+    if writing:
+        say(f"convert_all: signs        {len(writing.splitlines())} signs, books and maps of this copy's own (translated)")
     t0 = time.time()
 
     conv = Converter({"data": tool_path(data), "out": tool_path(out), "bin": tool_path(bin_dir),
