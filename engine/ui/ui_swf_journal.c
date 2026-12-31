@@ -600,8 +600,14 @@ static void journal_request(const char *n, SwfVal id, int argc, const SwfVal *ar
     } else if (!strcmp(n, "updateStats")) {
         stats(id);
     } else if (!strcmp(n, "SetVersionText")) {
-        SwfVal v = swfm_str("OpenSK-Vita");
-        if (a0.t == SWF_OBJ) swf_method(W.p, a0, "SetText", 1, &v);
+        SwfVal v = swfm_str(W.ctx && W.ctx->version ? W.ctx->version : "OpenSK-Vita");
+        if (a0.t == SWF_OBJ) { /* the movie has it dark grey, at a third and 8 pixels high: not to be read on a Vita */
+            swf_method(W.p, a0, "SetText", 1, &v);
+            swf_set(W.p, a0, "textColor", swf_num(0xB0B0B0));
+            swf_set(W.p, a0, "_alpha", swf_num(300));
+            swf_set(W.p, a0, "_xscale", swf_num(135)), swf_set(W.p, a0, "_yscale", swf_num(135));
+            swf_set(W.p, a0, "_y", swf_num(swf_tonum(W.p, swf_get(W.p, a0, "_y")) - 8));
+        }
     } else if (!strcmp(n, "SetSaveDisabled")) {
         set_disabled(a0, W.ctx->io_busy);
         if (argc > 1) set_disabled(argv[1], osk_save_io_latest() < 0);

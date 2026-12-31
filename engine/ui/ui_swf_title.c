@@ -15,9 +15,9 @@ static struct {
     f32 wait;
 } T;
 
-static void properties(void) { /* quit button, saves exist, version (none shown), press start, add-on content */
+static void properties(void) { /* quit button, saves exist, version, press start, add-on content */
     T.seen = osk_save_io_latest() >= 0;
-    SwfVal a[5] = {swf_bool(1), swf_bool(T.seen), swf_undef(), swf_bool(0), swf_bool(0)};
+    SwfVal a[5] = {swf_bool(1), swf_bool(T.seen), W.ctx && W.ctx->version ? swfm_str(strncmp(W.ctx->version, "OpenSK-Vita ", 12) ? W.ctx->version : W.ctx->version + 12) : swf_undef(), swf_bool(0), swf_bool(0)};
     swf_delegate(W.p, "sendMenuProperties", 5, a);
 }
 static void title_open(void) {

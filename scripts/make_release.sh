@@ -53,6 +53,9 @@ APP_VER=$(printf '%02d.%02d' "$MAJOR" "$MINOR")
 if [ "$DIRTY" = 0 ] && ! git diff --quiet HEAD -- 2>/dev/null; then
   die "uncommitted changes in tracked files: commit them, or pass --allow-dirty"
 fi
+# The LiveArea's picture has the version painted on it (1.4.0 went out with the picture of 1.3.0). The file beside it says which.
+PICTURE=$(cat engine/app/sce_sys/livearea/VERSION)
+[ "$PICTURE" = "${VERSION%%[-+]*}" ] || die "engine/app/sce_sys/livearea/contents/bg0.png says $PICTURE: make the picture for $VERSION and write that into livearea/VERSION"
 SHA=$(git rev-parse --short HEAD)
 git diff --quiet HEAD -- 2>/dev/null || SHA="$SHA+"
 NAME="OpenSK-Vita-$VERSION"
@@ -69,7 +72,7 @@ if [ "$TEST" = 1 ]; then
 fi
 
 step "Vita build (app version $APP_VER)"
-cmake --preset vita -DOSK_APP_VERSION="$APP_VER" >/dev/null
+cmake --preset vita -DOSK_APP_VERSION="$APP_VER" -DOSK_RELEASE_VERSION="$VERSION" >/dev/null
 cmake --build --preset vita
 VPK="$ROOT/build/vita/engine/app/OpenSKVita.vpk"
 [ -f "$VPK" ] || die "no VPK was built"

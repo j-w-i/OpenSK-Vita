@@ -671,6 +671,7 @@ static void ui_context(OskUiContext *c, const OskAppFrame *F) {
     c->day = F->day;
     c->race_name = race_name;
     c->playtime_ms = osk_app_playtime_ms();
+    c->version = osk_app_version();
     c->quests = osk_quest_app_sys();
     c->skills = osk_app_player_skills(); /* T-SKILLS */
     c->level_up = osk_app_level_up;

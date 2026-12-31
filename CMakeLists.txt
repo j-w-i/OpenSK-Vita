@@ -104,8 +104,9 @@ endif()
 # Build id recorded in benchmark summaries and the GPU matrix (P0). Generated on every build (cmake/build_id.cmake):
 # a configure-time id went stale between re-configures and mislabelled HARDWARE run 3.
 set(OSK_BUILD_ID_H ${CMAKE_BINARY_DIR}/generated/osk_build_id.h)
+set(OSK_RELEASE_VERSION "" CACHE STRING "a release's version, shown in the game (empty: the last one and the commits since)")
 add_custom_target(osk_build_id ALL
-  COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR} -DOUT=${OSK_BUILD_ID_H} -P ${CMAKE_SOURCE_DIR}/cmake/build_id.cmake
+  COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_SOURCE_DIR} -DOUT=${OSK_BUILD_ID_H} "-DVERSION=${OSK_RELEASE_VERSION}" -P ${CMAKE_SOURCE_DIR}/cmake/build_id.cmake
   BYPRODUCTS ${OSK_BUILD_ID_H} VERBATIM)
 include_directories(${CMAKE_BINARY_DIR}/generated)
 

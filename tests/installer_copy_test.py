@@ -242,6 +242,32 @@ class InstallerCopyTest(unittest.TestCase):
         shutil.rmtree(os.path.join(self.out, ".stages"))
         self.assertIn("outdated", inst.manifest_state(self.out)[1])
 
+    def test_the_installed_program(self):
+        """Issue #231: what the VPK holds replaces what is installed, not only eboot.bin; the program itself comes last."""
+        import zipfile
+        vpk, app = os.path.join(self.tmp, "OpenSKVita.vpk"), os.path.join(self.card, "app", inst.TITLE_ID)
+        parts = {"eboot.bin": b"new program", "sce_sys/param.sfo": b"new version", "sce_sys/livearea/contents/bg0.png": b"new picture"}
+        with zipfile.ZipFile(vpk, "w") as z:
+            for n, d in parts.items():
+                z.writestr(n, d)
+        os.makedirs(os.path.join(app, "sce_sys", "package"))
+        for n in ("eboot.bin", "sce_sys/param.sfo", "sce_sys/package/head.bin"):
+            with open(os.path.join(app, *n.split("/")), "wb") as f:
+                f.write(b"old")
+        def read(n):
+            with open(os.path.join(app, *n.split("/")), "rb") as f:
+                return f.read()
+        inst.find_vpk = lambda: vpk
+        files, _ = inst.manifest_state(self.out)
+        job = inst.CopyJob({"out": self.out}, self.card, files)  # not asked for: left alone
+        self.assertEqual(wait(job), "ok", job.error)
+        self.assertEqual(read("eboot.bin"), b"old")
+        job = inst.CopyJob({"out": self.out}, self.card, files, update_eboot=True)
+        self.assertEqual(wait(job), "ok", job.error)
+        self.assertEqual({n: read(n) for n in parts}, parts)
+        self.assertEqual(read("sce_sys/package/head.bin"), b"old")  # the Vita's own
+        self.assertEqual(job.copied[-1][2], "eboot.bin (installed game)")
+
     def test_the_language(self):
         """Issues #193, #238: the languages of the player's copy are shown, one is chosen before converting and kept."""
         data = os.path.join(self.tmp, "Data")

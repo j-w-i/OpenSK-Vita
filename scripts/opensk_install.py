@@ -614,6 +614,12 @@ class ConvertJob:
         return done, len(self.stages) or self.total or 1
 
 
+# Issue #231: the Vita copies picture and version out of the VPK when it installs one, to where USB does not reach.
+LIVEAREA_NOTE = ("The LiveArea goes on showing the picture and the version of the VPK that was installed last: the Vita keeps its own copy "
+                 "of them. To change that too, install ux0:OpenSKVita.vpk in VitaShell (saves and data stay). The version that really runs "
+                 "is on the title screen and in the game's System page.")
+
+
 class CopyJob:
     """Copies the VPK and every converted file that differs, then reads each copied file back from the card."""
 
@@ -649,7 +655,8 @@ class CopyJob:
         if vpk:
             eboot_dir = os.path.join(self.vol, "app", TITLE_ID)
             if self.update_eboot and os.path.isdir(eboot_dir):
-                todo.append((None, os.path.join(eboot_dir, "eboot.bin"), "eboot.bin (installed game)"))
+                for name, data in vpk_app(vpk):  # eboot.bin last: a copy that stops half way leaves the old game whole
+                    todo.append((data, os.path.join(eboot_dir, *name.split("/")), f"{name} (installed game)"))
         return todo
 
     def _copy(self, src, dst, label, data=None):
@@ -678,13 +685,9 @@ class CopyJob:
             self.state = "planning"
             self._say(f"Vita: {self.vol}  ->  {self.dest_name}")
             todo = self.plan()
-            eboot = None
-            if any(t[0] is None for t in todo):
-                eboot = vpk_member(find_vpk(), "eboot.bin")
-                if eboot is None:
-                    todo = [t for t in todo if t[0] is not None]
-                    self._say("could not read eboot.bin from the VPK: install the VPK with VitaShell instead")
-            sizes = [len(eboot) if t[0] is None else os.path.getsize(t[0]) for t in todo]
+            if self.update_eboot and find_vpk() and not any(isinstance(t[0], bytes) for t in todo):
+                self._say("could not read the game from the VPK: install the VPK with VitaShell instead")
+            sizes = [len(t[0]) if isinstance(t[0], bytes) else os.path.getsize(t[0]) for t in todo]
             need = used = 0  # the most room taken at any time: the old file goes only once its new one is complete
             for (_, dst, _), sz in zip(todo, sizes):
                 need = max(need, used + sz)
@@ -698,18 +701,22 @@ class CopyJob:
             self.state = "copying"
             for (src, dst, label), sz in zip(todo, sizes):
                 self.current = label
-                self._copy(src, dst, label, data=eboot if src is None else None)
+                self._copy(src, dst, label, data=src if isinstance(src, bytes) else None)
                 self.copied.append((src, dst, label))
                 self._say(f"copied {label} ({human(sz)})")
             if self.dest_name != VITA_DIR:
                 self._say(f"the game reads its data from {self.dest_name} (data_root.txt)")
             self.state = "verifying"
-            self.done_bytes, self.total_bytes = 0, sum(sz for (s, _, _), sz in zip(todo, sizes) if s)
+            self.done_bytes, self.total_bytes = 0, sum(sz for (s, _, _), sz in zip(todo, sizes) if not isinstance(s, bytes))
             if not WINDOWS:  # every file was flushed to the card (fsync) as it was copied
                 subprocess.run(["sync"], check=False)
             bad = []
             for src, dst, label in self.copied:
-                if src is None:
+                if isinstance(src, bytes):
+                    with open(dst, "rb") as f:
+                        if f.read() != src:
+                            bad.append(label)
+                            self._say(f"BAD {label}: differs")
                     continue
                 self.current = label
                 why = compare_uncached(dst, src)
@@ -774,6 +781,17 @@ def vpk_member(vpk, name):
             return z.read(name)
     except (OSError, KeyError, zipfile.BadZipFile):
         return None
+
+
+def vpk_app(vpk):
+    """[(name, contents)] of the program in the VPK, eboot.bin last; [] when it cannot be read"""
+    import zipfile
+    try:
+        with zipfile.ZipFile(vpk) as z:
+            names = [n for n in z.namelist() if not n.endswith("/") and ".." not in n and n != "eboot.bin"]
+            return [(n, z.read(n)) for n in names + ["eboot.bin"]]
+    except (OSError, KeyError, zipfile.BadZipFile):
+        return []
 
 
 def vpk_build(vpk):
@@ -853,7 +871,8 @@ Steps
 
 Updating
   Convert again (only what changed is redone) and copy again (only changed files are copied). When the game itself
-  was installed before, "Copy" can also replace its eboot.bin directly, so no VPK install is needed.
+  was installed before, "Copy" can also replace the program directly, so no VPK install is needed. The LiveArea then goes
+  on showing the old version until the VPK is installed; the title screen and the System page show the one that runs.
 
 If the game shows "app init failed"
   The converted files are not where the game looks. Run "Check the copy on the Vita" (menu 6). The game reads
@@ -1367,14 +1386,13 @@ class UI:
             return
         update = False
         if installed:
-            update = self.confirm("Installed game", "OpenSK Vita is already installed on this Vita. Replace its "
-                                  "eboot.bin as well, so the new version runs without installing the VPK again?",
-                                  default=True)
+            update = self.confirm("Installed game", "OpenSK Vita is already installed on this Vita. Replace the program as well, so "
+                                  "the new version runs without installing the VPK again?\n\n" + LIVEAREA_NOTE, default=True)
         job = CopyJob(self.conf, v, files, update)
         self.run_transfer("Copying to the Vita", job)
         if job.result == "ok":
             steps = ("In VitaShell press CIRCLE to leave USB mode.\n" +
-                     ("The installed game was updated (eboot.bin): start OpenSK Vita from the LiveArea.\n" if update else
+                     ("The installed game was updated: start OpenSK Vita from the LiveArea.\n" + LIVEAREA_NOTE + "\n" if update else
                       "Open ux0: in VitaShell, select OpenSKVita.vpk, press CROSS and install it. Then start OpenSK Vita "
                       "from the LiveArea.\n") +
                      "Close VitaShell first (hold PS, close it): a suspended app slows the game down.")
@@ -1491,6 +1509,8 @@ def cli_copy(conf, args):
         return
     job = CopyJob(conf, v, files, update_eboot=args.update_eboot)
     cli_wait(job, "copy")
+    if job.result == "ok" and args.update_eboot:
+        print(LIVEAREA_NOTE)
     sys.exit(0 if job.result == "ok" else 1)
 
 
@@ -1527,7 +1547,7 @@ def main():
     ap.add_argument("--no-extra-voices", action="store_true")
     ap.add_argument("--no-pvs", action="store_true", help="convert: skip the city visibility tables (saves about 1-2 hours)")
     ap.add_argument("--redo", default="", help="convert: stages to run again (all = everything)")
-    ap.add_argument("--update-eboot", action="store_true", help="copy: also replace the installed game's eboot.bin")
+    ap.add_argument("--update-eboot", action="store_true", help="copy: also replace the installed game's program")
     ap.add_argument("--yes", action="store_true")
     args = ap.parse_args()
     conf = load_conf()

@@ -268,6 +268,7 @@ void osk_app_beast_refuses(void); /* the sound of a menu that stays shut in the 
 const char *osk_app_place(void); /* the name of the location the player is in, "" none */
 int osk_app_death_over(void);
 u64 osk_app_playtime_ms(void);
+const char *osk_app_version(void); /* "OpenSK-Vita 1.5.0 (1a2b3c4d)" */
 /* Extra chunks (e.g. UI map discoveries) appended after the app's PLYR/LOCN/ENVT/QUST chunks. */
 typedef void (*OskAppSaveExtraFn)(void *user, OskSaveWriter *w);
 /* Serialises the game state into `buf` (game thread, no IO). meta: label/flags/save_index (the rest is filled

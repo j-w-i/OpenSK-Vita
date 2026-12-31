@@ -194,6 +194,7 @@ typedef struct OskUiContext {
     u64 playtime_ms;
     struct OskQuestSys *quests; /* NULL = quests disabled */
     int io_busy;               /* a save/load is in flight */
+    const char *version;       /* "OpenSK-Vita 1.5.0 (1a2b3c4d)": on the title screen and on the System page; NULL = none */
     f32 av[3], av_max[3];      /* player health, magicka, stamina */
     const char *(*race_name)(u32 race_form);
     const OskUiMagic *magic;    /* NULL = none */
