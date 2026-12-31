@@ -242,6 +242,46 @@ class InstallerCopyTest(unittest.TestCase):
         shutil.rmtree(os.path.join(self.out, ".stages"))
         self.assertIn("outdated", inst.manifest_state(self.out)[1])
 
+    def test_the_language(self):
+        """Issues #193, #238: the languages of the player's copy are shown, one is chosen before converting and kept."""
+        data = os.path.join(self.tmp, "Data")
+        os.makedirs(os.path.join(data, "strings"))
+        conf = {"data": data, "out": self.out}
+        def add(*names):
+            for n in names:
+                open(os.path.join(data, "strings", n), "wb").close()
+        self.assertEqual(inst.language(conf), ("", []))
+        add("Skyrim_German.STRINGS", "Skyrim_German.DLSTRINGS", "Update_French.STRINGS")
+        self.assertEqual(inst.language(conf), ("German", ["German"]))
+        self.assertEqual(inst.convert_options(conf), ["--lang", "German"])  # the only one: nothing to ask
+        add("skyrim_english.strings", "Skyrim_turkish.STRINGS")
+        self.assertEqual(inst.language(conf), ("", ["English", "German", "Turkish"]))
+        self.assertEqual(inst.convert_options(conf), [])
+        conf["lang"] = "german"
+        self.assertEqual(inst.convert_options(conf), ["--lang", "German"])
+        # files in another language than the chosen one are not copied as if they were right
+        self.assertEqual(inst.converted_state(conf)[1], "")
+        for made, right in (("German 2", True), ("English", False), ("Chinese 3", False)):
+            with open(os.path.join(self.out, ".stages", "language"), "w") as f:
+                f.write(made + "\n")
+            files, problem = inst.converted_state(conf)
+            self.assertEqual(bool(files), right, made)
+            self.assertEqual("German is chosen" in problem, not right)
+        # the menu asks once, and again only from Settings
+        class Menu(inst.UI):
+            def __init__(self, conf, answer):
+                self.conf, self.answer, self.asked = conf, answer, []
+            def choose(self, title, items, text="", footer=""):
+                self.asked.append([v for _, v in items])
+                return self.answer
+        with mock.patch.object(inst, "save_conf"):
+            m = Menu({"data": data, "out": self.out, "lang": ""}, "Turkish")
+            self.assertTrue(m.ask_language() and m.ask_language())
+            self.assertEqual((m.asked, m.conf["lang"]), ([["English", "German", "Turkish"]], "Turkish"))
+            m.answer = None  # gone back: the choice stays
+            self.assertFalse(m.ask_language(again=True))
+            self.assertEqual(m.conf["lang"], "Turkish")
+
     def test_voice_archive_names(self):
         data = os.path.join(self.tmp, "Data")
         os.makedirs(data)

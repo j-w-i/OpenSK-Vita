@@ -8,8 +8,8 @@
   python3 scripts/opensk_install.py verify     read every copied file back from the Vita and compare it
   python3 scripts/opensk_install.py clean      remove test / benchmark switch files from the Vita (asks first)
 
-Options for the commands: --data DIR (Skyrim's Data folder), --out DIR (converted files), --vita /Volumes/NAME (Windows:
---vita E:), --no-extra-voices, --yes (do not ask). Settings are kept in ~/.opensk/installer.json.
+Options for the commands: --data DIR (Skyrim's Data folder), --lang LANGUAGE (when Skyrim has several), --out DIR (converted
+files), --vita /Volumes/NAME (Windows: --vita E:), --no-extra-voices, --yes (do not ask). Settings are kept in ~/.opensk/installer.json.
 
 Runs on macOS, Windows and Linux. Only the Python standard library is used (on Windows the menu also needs the
 windows-curses package, which the Windows release carries). The converted files are made from your own copy of the
@@ -71,6 +71,7 @@ def load_conf():
     c.setdefault("extra_voices", True)
     c.setdefault("pvs", True)
     c.setdefault("vita", "")
+    c.setdefault("lang", "")
     return c
 
 
@@ -156,6 +157,24 @@ def check_skyrim(path):
     return True, path
 
 
+def language(conf):
+    """(the language to convert, those this copy of Skyrim has): the player's choice, or the only one there is; "" = to be chosen"""
+    found = convert_all.found_languages(conf["data"]) if conf["data"] else []
+    for x in found:
+        if x.lower() == conf.get("lang", "").lower():
+            return x, found
+    return (found[0] if len(found) == 1 else ""), found
+
+
+def converted_language(out):
+    """The language the converted files are in, or "" when nothing says"""
+    try:
+        with open(os.path.join(out, ".stages", "language")) as f:
+            return (f.read().split() or [""])[0]  # "Chinese 3": the number is the way its texts are written
+    except OSError:
+        return ""
+
+
 def find_ffmpeg():
     return convert_all.find_ffmpeg()
 
@@ -227,6 +246,15 @@ def manifest_state(out):
         return None, (f"outdated: made by an older version ({len(old)} of {len(convert_all.STAGES)} parts). Convert "
                       "again to update them; the others are kept")
     return files, ""
+
+
+def converted_state(conf):
+    """manifest_state, and in the language that was chosen"""
+    files, problem = manifest_state(conf["out"])
+    want, have = language(conf)[0], converted_language(conf["out"])
+    if files and want and have and want.lower() != have.lower():
+        return None, f"in {have}, and {want} is chosen: convert again"
+    return files, problem
 
 
 def optional_pending(out):
@@ -485,7 +513,7 @@ def vita_leftovers(vol, current=None):
 
 # ------------------------------------------------------------------------------------------------------------ jobs
 def convert_options(conf):
-    o = []
+    o = ["--lang", language(conf)[0]] if language(conf)[0] else []
     if not conf.get("extra_voices", True):
         o.append("--no-extra-voices")
     if not conf.get("pvs", True):
@@ -763,11 +791,20 @@ def status(conf):
     rows = []
     ok, msg = check_skyrim(conf["data"])
     rows.append(("Skyrim data", ok, msg))
+    if ok:
+        lang, found = language(conf)
+        others = [x for x in found if x != lang]
+        if not found:
+            rows.append(("Language", False, "no texts found: Skyrim's Strings folder has no Skyrim_<language>.STRINGS"))
+        elif lang:
+            rows.append(("Language", True, lang + (f" (also there: {', '.join(others)}; Settings changes it)" if others else "")))
+        else:
+            rows.append(("Language", False, f"{', '.join(found)} found: Convert asks which one"))
     ff = find_ffmpeg()
     rows.append(("ffmpeg", bool(ff), ff or f"not found: {FFMPEG_HOW} (needed for music and voices)"))
     ok, msg = converters_ready()
     rows.append(("Converters", ok, msg))
-    files, problem = manifest_state(conf["out"])
+    files, problem = converted_state(conf)
     if files:
         extra = ""
         if conf.get("pvs", True) and optional_pending(conf["out"]):
@@ -1005,8 +1042,8 @@ class UI:
         while True:
             rows = status(self.conf)
             h, w = self.frame()
-            if h < 22 or w < 70:
-                self.put(4, 2, f"Make the terminal window bigger (at least 70 x 22, now {w} x {h}).", self.Y)
+            if h < 24 or w < 70:
+                self.put(4, 2, f"Make the terminal window bigger (at least 70 x 24, now {w} x {h}).", self.Y)
                 self.footer("q = quit")
                 self.scr.refresh()
                 if self.scr.getch() in (ord("q"), 27):
@@ -1106,6 +1143,22 @@ class UI:
             return
         self.conf["data"] = p
         save_conf(self.conf)
+        self.ask_language()
+
+    def ask_language(self, again=False):
+        """Which of the languages this copy of Skyrim has; asked once, or again from Settings. False = went back"""
+        lang, found = language(self.conf)
+        if not found or (lang and not again):
+            return True
+        x = self.choose("Language", [(f"{n}{'   (chosen now)' if n == lang else ''}", n) for n in found],
+                        "The language of the texts, menus and signs, as this copy of Skyrim has them. Voices are those of its "
+                        "voice archive." + ("" if len(found) > 1 else "\n\nThis copy has only this one. To add another, choose it for "
+                                            "Skyrim in Steam (Properties, Language) and let Steam download it."))
+        if not x:
+            return False
+        self.conf["lang"] = x
+        save_conf(self.conf)
+        return True
 
     def do_out(self):
         p = self.ask("Converted files", "Where should the converted files go? About 7 GB (17 GB free needed while "
@@ -1126,13 +1179,20 @@ class UI:
             v = "on" if self.conf.get("extra_voices", True) else "off"
             p = "on" if self.conf.get("pvs", True) else "off"
             choice = self.choose("Settings", [
+                (f"Language: {language(self.conf)[0] or 'not chosen'}   (texts, menus and signs; changing it converts nearly everything "
+                 "again)", "lang"),
                 (f"Extra voices: {v}   (~2.3 GB on the Vita: without them most people outside Riverwood and "
                  "Whiterun are silent)", "extra_voices"),
                 (f"City visibility: {p}   (precomputed for the walled cities: faster there; about 1-2 hours more; "
                  "runs last and can be stopped)", "pvs"),
                 ("Back", None)], "Changes apply to the next conversion. Turning something off later removes nothing "
                                  "from the Vita.")
-            if choice in ("extra_voices", "pvs"):
+            if choice == "lang":
+                if not language(self.conf)[1]:
+                    self.message("Language", "Choose the Skyrim Data folder first (menu 2).", self.Y)
+                else:
+                    self.ask_language(again=True)
+            elif choice in ("extra_voices", "pvs"):
                 self.conf[choice] = not self.conf.get(choice, True)
                 save_conf(self.conf)
             else:
@@ -1142,6 +1202,8 @@ class UI:
         ok, msg = check_skyrim(self.conf["data"])
         if not ok:
             self.message("Convert", "Choose the Skyrim Data folder first (menu 2).\n\n" + msg, self.Y)
+            return
+        if not self.ask_language():
             return
         if not find_ffmpeg() and winget():
             if not self.confirm("ffmpeg", "ffmpeg is needed for Skyrim's music and voices. Install it now with winget "
@@ -1162,7 +1224,7 @@ class UI:
             self.message("Convert", "ffmpeg is needed for Skyrim's music and voices.\n\n" + how, self.Y)
             return
         redo = ""
-        files, problem = manifest_state(self.conf["out"])
+        files, problem = converted_state(self.conf)
         if files:
             c = self.choose("Convert", [("Check and finish (only redo what is missing)", ""),
                                         ("Convert everything again", "all"),
@@ -1171,7 +1233,7 @@ class UI:
             if c is None:
                 return
             redo = c
-        elif problem.startswith("outdated"):
+        elif problem.startswith(("outdated", "in ")):
             if not self.confirm("Convert", f"The converted files in {self.conf['out']} are {problem}.\n\nStart now?",
                                 default=True):
                 return
@@ -1284,7 +1346,7 @@ class UI:
                 job.cancelled = True
 
     def do_copy(self):
-        files, problem = manifest_state(self.conf["out"])
+        files, problem = converted_state(self.conf)
         if not files:
             self.message("Copy", f"Convert the game first (menu 4): {problem}.", self.Y)
             return
@@ -1323,7 +1385,7 @@ class UI:
             self.message("Copy failed", job.error + "\n\n" + "\n".join(list(job.log)[-15:]), self.R)
 
     def do_verify(self):
-        files, problem = manifest_state(self.conf["out"])
+        files, problem = converted_state(self.conf)
         if not files:
             self.message("Check", f"Nothing to compare with: {problem}.", self.Y)
             return
@@ -1385,6 +1447,9 @@ def cli_convert(conf, args):
     ok, msg = check_skyrim(conf["data"])
     if not ok:
         sys.exit(f"Skyrim Data folder: {msg} (use --data)")
+    lang, found = language(conf)
+    if len(found) > 1 and not lang:
+        sys.exit(f"this copy of Skyrim has {', '.join(found)}: choose with --lang")
     cmd = convert_cmd("--data", conf["data"], "--out", conf["out"])
     cmd += convert_options(conf)
     if args.redo:
@@ -1417,7 +1482,7 @@ def cli_wait(job, label):
 
 
 def cli_copy(conf, args):
-    files, problem = manifest_state(conf["out"])
+    files, problem = converted_state(conf)
     if not files:
         sys.exit(f"convert first: {problem}")
     v = cli_vita(conf, args)
@@ -1430,7 +1495,7 @@ def cli_copy(conf, args):
 
 
 def cli_verify(conf, args):
-    files, problem = manifest_state(conf["out"])
+    files, problem = converted_state(conf)
     if not files:
         sys.exit(f"nothing to compare with: {problem}")
     job = VerifyJob(conf, cli_vita(conf, args), files)
@@ -1456,6 +1521,7 @@ def main():
                                  epilog=__doc__)
     ap.add_argument("command", nargs="?", default="menu", choices=["menu", "status", "convert", "copy", "verify", "clean"])
     ap.add_argument("--data")
+    ap.add_argument("--lang", help="the language to convert, when this copy of Skyrim has several (kept for the next time)")
     ap.add_argument("--out")
     ap.add_argument("--vita")
     ap.add_argument("--no-extra-voices", action="store_true")
@@ -1469,14 +1535,19 @@ def main():
         conf["data"] = clean_path(args.data)
     if args.out:
         conf["out"] = clean_path(args.out)
+    if not conf["data"]:
+        c = skyrim_candidates()
+        conf["data"] = c[0] if c else ""
+    if args.lang:
+        found = convert_all.found_languages(conf["data"]) if conf["data"] else []
+        conf["lang"] = next((x for x in found if x.lower() == args.lang.lower()), args.lang)
+        if found and conf["lang"] not in found:
+            sys.exit(f"this copy of Skyrim has no {args.lang} texts, only {', '.join(found)}")
     if args.no_extra_voices:
         conf["extra_voices"] = False
     if args.no_pvs:
         conf["pvs"] = False
-    if not conf["data"]:
-        c = skyrim_candidates()
-        conf["data"] = c[0] if c else ""
-    if args.data or args.out or args.no_extra_voices or args.no_pvs:
+    if args.data or args.lang or args.out or args.no_extra_voices or args.no_pvs:
         save_conf(conf)
     # a downloaded release: macOS quarantines its programs; the converters must be allowed to run
     if sys.platform == "darwin" and os.path.isdir(os.path.join(ROOT, "bin")):
