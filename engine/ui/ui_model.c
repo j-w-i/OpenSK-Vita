@@ -378,7 +378,7 @@ void osk_ui_model_tick(const OskInput *in, const OskFrameView *game, f32 dt) {
     const u32 form = osk_ui_swf_item();
     if (form != M.form) {
         M.form = form;
-        ui_row("INVM", form, &M.row, sizeof M.row);
+        ui_row("INVM", osk_item_base(form), &M.row, sizeof M.row); /* (improved or enchanted by him: it looks as before) */
         M.faces = osk_rec_lookup_list(ui_tab("INVM"), M.row.face, sizeof M.face[0] / 4, &M.face[0].submesh, FACES);
         if (magic) memset(M.row.sphere, 0, sizeof M.row.sphere), M.row.sphere[3] = BOUND_RADIUS; /* a sign keeps its own size, about its origin */
         memset(M.turn, 0, sizeof M.turn);

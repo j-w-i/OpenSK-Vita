@@ -8945,7 +8945,7 @@ void osk_app_ui_sound_loop(const char *editor_id, int on) {
 /* an item is taken (or put on), or let go */
 void osk_app_item_sound(u32 form, int up) {
     OskRecUsnd u;
-    ui_row("USND", form, &u, sizeof u);
+    ui_row("USND", osk_item_base(form), &u, sizeof u);
     const OskSoundDesc *d = osk_audio_find_desc(up ? u.up : u.down);
     if (d) osk_audio_play_desc(d, NULL, 1.f);
     else osk_app_ui_sound(up ? "UIItemGenericUpSD" : "UIItemGenericDownSD");

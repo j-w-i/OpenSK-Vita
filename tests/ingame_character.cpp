@@ -1,5 +1,7 @@
 // Scenario 6: what enchanted and improved things are worth, and the enchanting table with the game's own menu, on the real records.
 #include "ingame_harness.h"
+#include "ui/ui_model.h"
+#include "ui/ui_swf.h"
 
 static s32 have(u32 f) { return osk_inv_count(osk_inv_player(), f); }
 static void need(u32 f, s32 n) { if (have(f) < n) osk_inv_add(osk_inv_player(), f, n - have(f), 0); }
@@ -24,6 +26,29 @@ static void worth() { // 0x475450: the plain thing, and what its enchantment cos
     osk_made_reset();
     IG_CHECK(n && osk_made_load(b.data(), n) == OSK_OK && info(old).value == 77 && info(best).value == 20, "saved and loaded: %d, %d", (int)info(old).value, (int)info(best).value);
     osk_made_reset();
+}
+
+// What he improved or enchanted is seen in the menus like the plain thing (its own form is in no table: nothing was shown).
+static void seen() {
+    static const struct { u32 base; } k[] = {{0x1359D}, {0x13987}, {0x1CB64}, {0x13952}, {0x3B562}, {0x12EB6}}; // greatswords, a battle axe, armor, a bow, a shield
+    u32 forms[OSK_ARRAY_COUNT(k)];
+    for (u32 i = 0; i < OSK_ARRAY_COUNT(k); i++) {
+        OskMadeItem m{};
+        m.base = k[i].base, m.quality = 3;
+        osk_inv_add(osk_inv_player(), forms[i] = osk_items_make(&m), 1, 0);
+    }
+    osk_ui_open_inventory(), osk_app_pause(1);
+    IG_CHECK(ig_menu_up(OSK_UI_INVENTORY), "the inventory opens");
+    for (const auto &t : k) {
+        const std::string want = info(t.base).name;
+        const bool on = ig_pick_all(want.c_str(), 6, [] { return osk_item_made(osk_ui_swf_item()) != nullptr; });
+        const OskFrameView *v;
+        OskDrawList *l;
+        const bool there = on && ig_until(300, [&] { osk_ui_model_tick(nullptr, &ig_frame()->view, 1.f / 30.f); return osk_ui_model_draws(&v, &l) != 0; });
+        IG_CHECK(there && osk_item_made(osk_ui_swf_item()), "an improved \"%s\" is seen in the inventory (\"%s\")", want.c_str(), ig_sel().c_str());
+    }
+    ig_menus_close();
+    for (const u32 f : forms) osk_inv_remove(osk_inv_player(), f, 1);
 }
 
 static f32 fire_of(u32 base) { // the fire damage of the dagger the player made
@@ -54,6 +79,7 @@ static void table(int left, u32 button, u32 dagger, f32 *made) {
     *made = fire_of(dagger);
 }
 static void enchanting() {
+    seen();
     ig_console("player.setav enchanting 100");
     const u32 embers = 0x896AE; // Iron Dagger of Embers
     need(embers, 1);
