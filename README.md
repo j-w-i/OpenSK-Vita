@@ -76,8 +76,9 @@ cmake --build --preset vita
 ## Convert the game
 
 The converter takes the language your Skyrim is in: English, German, French, Italian, Spanish, Polish, Czech, Russian or Chinese
-(tested with English, and with invented German and Chinese texts). If several are installed, it uses English first; `scripts/convert_all.py --lang Polish`
-selects another. Chinese letters come from the fonts of your Skyrim; when those have none, from a font of your computer (`OSK_FONT=/path/to/font.ttf`
+(tested with English, and with invented German and Chinese texts). If several are installed, the installer asks which one to use, and `scripts/convert_all.py --lang Polish`
+selects one (English first without it). Road signs, books, maps and other pictures with writing on them come from the translation too, as loose
+files or as an archive that belongs to the language or is named in Skyrim's settings. Chinese letters come from the fonts of your Skyrim; when those have none, from a font of your computer (`OSK_FONT=/path/to/font.ttf`
 selects one). A Chinese translation installed over the English files is recognised as well. Changing languages rebuilds previously completed stages.
 `Skyrim - VoicesExtra.bsa` is optional when it is absent from your installation.
 

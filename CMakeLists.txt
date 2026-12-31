@@ -94,6 +94,19 @@ if(WIN32 AND NOT VITA)
     message(FATAL_ERROR "windres failed on compat/win32/utf8_manifest.rc")
   endif()
   string(APPEND CMAKE_EXE_LINKER_FLAGS " \"${OSK_BINMODE_O}\" \"${OSK_MANIFEST_O}\"")
+  # The programs we ship say which one they are (Explorer's Details, antivirus reports).
+  function(osk_program_version target what)
+    set(OSK_RC_NAME ${target})
+    set(OSK_RC_WHAT "${what}")
+    set(base ${CMAKE_BINARY_DIR}/generated/${target}_version)
+    configure_file(${OSK_WIN32_COMPAT}/version.rc.in ${base}.rc @ONLY)
+    execute_process(COMMAND ${CMAKE_RC_COMPILER} -I ${CMAKE_BINARY_DIR}/generated ${base}.rc -O coff -o ${base}.o
+      RESULT_VARIABLE rc_result)
+    if(NOT rc_result EQUAL 0)
+      message(FATAL_ERROR "windres failed on ${base}.rc")
+    endif()
+    target_link_libraries(${target} PRIVATE ${base}.o)
+  endfunction()
   # Link the MinGW runtime and zlib statically, so a natively built .exe runs without the
   # toolchain's DLLs (the cross toolchain file already does this).
   if(MINGW)

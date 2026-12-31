@@ -169,7 +169,9 @@ if [ "$WINDOWS" = 1 ]; then
   mkdir -p "$WSTAGE/bin" "$WSTAGE/lists" "$WSTAGE/scripts" "$WSTAGE/licenses" "$WSTAGE/python"
   for t in $TOOLS; do cp "$WB/tools/oskc/$t.exe" "$WSTAGE/bin/"; done
   cp "$WB/tools/osk-view.exe" "$WSTAGE/bin/"
-  x86_64-w64-mingw32-strip "$WSTAGE"/bin/*.exe  # the static runtime's symbols: ~13 MB -> ~1 MB each
+  # Without the runtime's debugging data (~13 MB -> ~1.5 MB each); the names of the functions stay, so that anybody who looks into
+  # a program, an antivirus analyst for one, can see what it does.
+  x86_64-w64-mingw32-strip --strip-debug "$WSTAGE"/bin/*.exe
   for f in "$WSTAGE"/bin/*.exe; do
     file "$f" | grep -q "PE32+ executable.*x86-64" || die "$f is not a 64-bit Windows program"
     if x86_64-w64-mingw32-objdump -p "$f" | grep -E "DLL Name: (libstdc|libgcc|libwinpthread|zlib)" >/dev/null; then

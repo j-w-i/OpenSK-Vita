@@ -1,0 +1,28 @@
+#include <winver.h>
+#include "osk_rc_version.h"
+/* What Explorer and antivirus programs show about a program of ours: @OSK_RC_NAME@.exe. */
+1 VERSIONINFO
+FILEVERSION OSK_RC_VERSION
+PRODUCTVERSION OSK_RC_VERSION
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "OpenSK-Vita"
+      VALUE "FileDescription", "OpenSK-Vita, @OSK_RC_NAME@: @OSK_RC_WHAT@"
+      VALUE "InternalName", "@OSK_RC_NAME@"
+      VALUE "OriginalFilename", "@OSK_RC_NAME@.exe"
+      VALUE "ProductName", "OpenSK-Vita"
+      VALUE "LegalCopyright", "MIT License, github.com/j-w-i/OpenSK-Vita"
+      VALUE "FileVersion", OSK_RC_VERSION_STR
+      VALUE "ProductVersion", OSK_RC_VERSION_STR
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END
