@@ -18357,6 +18357,7 @@ static void bot_frame(f32 dt) {
                         osk_quest_activate(qs, next, 0x14u);
                         if (next == 0x85D9Fu) turned_at = s_mq_clock;
                         if (osk_quest_puzzle_control(qs, next)) pulled = next, pulled_at = s_mq_clock;
+                        if (pulled == next && pulled_at == s_mq_clock && side_on()) puz = 0; /* (its gate is open now, and the way on is looked at before another puzzle: Kolbjorn's pit) */
                         s_mq_nearer_t = 0.f; /* a puzzle worked at is the way on (the claw door at the end of the barrow, MQ103 100) */
                     }
                 } else {
@@ -18387,7 +18388,7 @@ static void bot_frame(f32 dt) {
                             const f32 a = atan2f(-px, -py) + (f32)k * 0.7853982f;
                             const f32 o[3] = {pp[0] + sinf(a) * 110.f, pp[1] + cosf(a) * 110.f, pp[2] + 60.f}, down[3] = {0.f, 0.f, -1.f};
                             OskRayHit h;
-                            if (osk_collision_raycast(A.col, o, down, 220.f, &h) && h.distance > 40.f && h.normal[2] > 0.7f) { /* floor 0..160 below its middle */
+                            if (osk_collision_raycast(A.col, o, down, 220.f, &h) && h.distance > 40.f && h.normal[2] > 0.7f && (!side_on() || osk_nav_locate(h.point, NULL))) { /* floor 0..160 below its middle (where people walk: beside Kolbjorn's he was behind the wall) */
                                 at[0] = o[0], at[1] = o[1], at[2] = h.point[2] + 10.f;
                                 break;
                             }

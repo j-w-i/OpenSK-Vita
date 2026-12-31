@@ -1363,7 +1363,48 @@ static int sp_other_floor(OskQuestSys *qs, u32 q) { /* what its marker is on */
     f32 p[3];
     return osk_quest_ref_position(qs, 0x14u, p, NULL, NULL) && sp_floats(qs, q, p, &g);
 }
-static int sp_at_once(OskQuestSys *qs, u32 q) { return side_puzzle_at_once(qs, q) || sp_overseas(qs, q) || sp_other_floor(qs, q); }
+/* In a Black Book, with something to do outside it: he reads his copy of it again, which takes him home (three times at most, when
+ * it does not). A book is only read there; nobody walks out of one. */
+#define APOCRYPHA 0x04016E2Bu
+static int sp_leaves_book(OskQuestSys *qs, u32 q, OskSideGoal *g) {
+    static const u32 kBook[] = {0x04016E22u, 0x04016E2Cu, 0x04016E2Du, 0x0401E99Cu, 0x0401E99Du, 0x0401E99Eu, 0x0401E99Fu};
+    static u32 cell, tries;
+    static double at;
+    if (!osk_q_loc_within(qs, osk_q_ref_location(qs, 0x14u), APOCRYPHA)) { cell = 0; return 0; }
+    u32 to = g->ref;
+    if (!to) {
+        OskQuestTarget t[8];
+        if (g->how || osk_q_index(qs, q) < 0 || !bot_targets(qs, q, t, 8)) return 0;
+        to = t[0].container ? t[0].container : t[0].alias_ref;
+    }
+    f32 p[3];
+    u32 w = 0, c = 0;
+    if (!to || !osk_quest_ref_position(qs, to, p, &w, &c) || w == 0x0401C0B2u || (c && c == qs->player_cell) || osk_q_loc_within(qs, osk_q_editor_location(qs, to), APOCRYPHA)) return 0;
+    if (cell != qs->player_cell) cell = qs->player_cell, tries = 0, at = -1e9;
+    if (qs->fx_clock >= at && qs->fx_clock - at < 20.0) {
+        memset(g, 0, sizeof *g);
+        g->how = OSK_SIDE_WAIT, g->secs = 10.f;
+        return 1;
+    }
+    for (u32 i = 0; tries < 3 && i < OSK_ARRAY_COUNT(kBook); i++) {
+        if (osk_q_item_count(qs, 0x14u, kBook[i]) <= 0) continue;
+        memset(g, 0, sizeof *g);
+        g->how = OSK_SIDE_WEAR, g->item = kBook[i];
+        tries++, at = qs->fx_clock;
+        OSK_LOGI("side: out of the Black Book, the way he came: he reads it");
+        return 1;
+    }
+    return 0;
+}
+static int sp_book_shut(OskQuestSys *qs, u32 q) { /* his marker is outside the book he is in */
+    OskQuestTarget t[8];
+    f32 p[3];
+    u32 w = 0, c = 0;
+    if (!osk_q_loc_within(qs, osk_q_ref_location(qs, 0x14u), APOCRYPHA) || osk_q_index(qs, q) < 0 || !bot_targets(qs, q, t, 8)) return 0;
+    const u32 to = t[0].container ? t[0].container : t[0].alias_ref;
+    return to && osk_quest_ref_position(qs, to, p, &w, &c) && w != 0x0401C0B2u && c != qs->player_cell && !osk_q_loc_within(qs, osk_q_editor_location(qs, to), APOCRYPHA);
+}
+static int sp_at_once(OskQuestSys *qs, u32 q) { return side_puzzle_at_once(qs, q) || sp_overseas(qs, q) || sp_other_floor(qs, q) || sp_book_shut(qs, q); }
 static void sp_go(OskQuestSys *qs, u32 q, const f32 pos[3], u32 world, u32 cell, OskSideGoal *g) {
     if (sp_overseas(qs, q)) {
         OskQuestTarget t[8];
@@ -1373,8 +1414,9 @@ static void sp_go(OskQuestSys *qs, u32 q, const f32 pos[3], u32 world, u32 cell,
         if (sp_sail(qs, sp_shore(qs->player_world, qs->player_cell) ? 0x3Cu : SOLSTHEIM, 0, g)) return;
     }
     memset(g, 0, sizeof *g);
-    if (sp_floats(qs, q, pos, g)) { g_sp_goal = g; return; }
+    if (sp_leaves_book(qs, q, g) || sp_floats(qs, q, pos, g)) { g_sp_goal = g; return; }
     sp_next(qs, q, pos, world, cell, g);
+    if (g->how != OSK_SIDE_DID && sp_leaves_book(qs, q, g)) return;
     if (g->how && g->how != OSK_SIDE_WAIT && g->how != OSK_SIDE_DID && g->ref) {
         const OskSideGoal was = *g;
         if (sp_sail(qs, g->world, g->cell, g)) { g->hours = g->secs = g->from = 0.f, g->pass = 0, g->more = 0; return; }

@@ -43,6 +43,13 @@ int osk_world_ref_translate_to(u32 ref_id, const f32 pos[3], const f32 rot[3], f
 /* Stays where it is now; reports OSK_PROP_EV_STOPPED. */
 int osk_world_ref_stop_translation(u32 ref_id);
 
+/* ---- what hangs on it ----
+ * References that a machine carries (REFR XATR: a tower's bridge on the helper that turns it). The original hangs the 3D of
+ * `ref` on the node REF_ATTACH_NODE of `on`, where it was placed (TESV.exe 0x4ea500): from then on it goes wherever that
+ * goes, and so does what hangs on it in turn. Here it keeps its placement until `on` moves. The list is not copied. */
+typedef struct OskWorldPropAttach { u32 ref, on; } OskWorldPropAttach;
+void osk_world_prop_set_attached(const OskWorldPropAttach *list, u32 count);
+
 /* ---- events ----
  * What comes, in this order, for an animation: its text keys as they pass, the wait_event, then "end". A looping
  * sequence never ends: its wait_event comes the first time round. Translation: anim_name OSK_PROP_TRANSLATE, event_name

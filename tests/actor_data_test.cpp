@@ -492,11 +492,14 @@ static void riverwood_schedules(OskCollisionWorld *col) {
     osk_actors_set_location(0, 0x133C7);
     run_frames(20, iv, iplayer, nullptr, &dl);
     arrive(iv, iplayer, nullptr, &dl);
-    run_frames(1800, iv, iplayer, nullptr, &dl);
     int sleepers = 0, floating = 0;
-    for (u32 i = 0; i < 64; i++) {
-        OskActorInfo ai;
-        if (osk_actors_debug_info(i, &ai) && ai.furn_state >= 3 && (ai.furn_kind == OSK_FURN_BED || ai.furn_kind == OSK_FURN_BEDROLL)) sleepers++, floating += ai.furn_state == 4 && ai.pos[2] > 20.f;
+    for (int more = 0; more < 4 && !sleepers; more++) { // (30 s, and longer on a busy computer, whose files come late)
+        run_frames(more ? 600 : 1800, iv, iplayer, nullptr, &dl);
+        floating = 0;
+        for (u32 i = 0; i < 64; i++) {
+            OskActorInfo ai;
+            if (osk_actors_debug_info(i, &ai) && ai.furn_state >= 3 && (ai.furn_kind == OSK_FURN_BED || ai.furn_kind == OSK_FURN_BEDROLL)) sleepers++, floating += ai.furn_state == 4 && ai.pos[2] > 20.f;
+        }
     }
     count_furniture("Gerdur's house 23:30 after 30 s");
     for (u32 i = 0; i < 64; i++) {

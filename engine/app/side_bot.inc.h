@@ -105,9 +105,11 @@ static const OskCellRef *bot_drawn_ref(u32 form);
 static u32 side_targets(OskQuestSys *qs, OskQuestTarget *t, u32 cap) {
     if (!cap) return 0;
     if (!SIDE.have && SIDE.more) return 0; /* (the next step comes at once) */
+    if (!SIDE.have && SIDE.busy && SIDE.busy_t < 75.f && osk_side_brain->overseas(qs, SIDE.quest)) return 0; /* (he hears them out, and does not go to a marker that is not first) */
     if (!SIDE.have) return osk_side_brain->targets(qs, SIDE.quest, t, cap);
     memset(t, 0, sizeof *t);
     if (SIDE.g.how == OSK_SIDE_WAIT || !SIDE.g.ref) return 0;
+    if (SIDE.g.straight && space_is_here(SIDE.g.world, SIDE.g.cell)) SIDE.place = 1;
     if ((SIDE.place && space_is_here(SIDE.g.world, SIDE.g.cell)) || !osk_quest_ref_target(qs, SIDE.g.ref, t)) {
         t->alias_ref = SIDE.g.ref, memcpy(t->pos, SIDE.g.pos, 12), t->world = SIDE.g.world, t->cell = SIDE.g.cell;
         t->in_player_space = space_is_here(t->world, t->cell);

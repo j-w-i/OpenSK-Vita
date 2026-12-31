@@ -569,6 +569,8 @@ u32 osk_quest_puzzle_next(OskQuestSys *qs, const f32 pos[3], f32 range, f32 out_
     f32 pd = range * range, cd = range * range, pp[3] = {0}, cp[3] = {0};
     u32 two = 0;
     const s32 want = two_answers(qs, &two);
+    u32 turn = 0, pull = 0; /* its own two pillars and lever, before any other puzzle (the helm's room is below it) */
+    f32 tp[3] = {0}, lp[3] = {0};
     for (u32 i = 0; i < qs->nnear; i++) {
         QNearUse *n = &qs->near_use[i];
         if (!n->use) continue;
@@ -583,13 +585,17 @@ u32 osk_quest_puzzle_next(OskQuestSys *qs, const f32 pos[3], f32 range, f32 out_
         else if (var_of(qs, n->ref, "pillarsolved", &a) || var_of(qs, n->ref, "ringsolved", &a))
             solved = a != 0;
         else if (var_of(qs, n->ref, "pillarstate", &a) && var_of(qs, n->ref, "solution1", &b))
-            solved = !want || a == want;
+            { if (want && a != want) turn = n->ref, memcpy(tp, n->pos, 12); }
         /* (one whose turn turns others with it comes before those: Saarthal's second four) */
         if (solved == 0 && (works_ref(tabs, n->ref, part, 8) || (d2 < pd && !works_ref(tabs, part, n->ref, 8)))) part = n->ref, pd = d2, memcpy(pp, n->pos, 12);
         if (solved < 0 && (var_of(qs, n->ref, "numpillarssolved", &a) || var_of(qs, n->ref, "numringssolved", &a)) &&
             !(var_of(qs, n->ref, "dooropened", &b) && b) && !(var_of(qs, n->ref, "puzzlesolved", &b) && b) && d2 < cd)
             ctl = n->ref, cd = d2, memcpy(cp, n->pos, 12);
-        if (want && n->ref == two && d2 < cd) ctl = n->ref, cd = d2, memcpy(cp, n->pos, 12);
+        if (want && n->ref == two) pull = n->ref, memcpy(lp, n->pos, 12);
+    }
+    if (turn || pull) {
+        if (out_pos) memcpy(out_pos, turn ? tp : lp, 12);
+        return turn ? turn : pull;
     }
     if (out_pos) memcpy(out_pos, part ? pp : cp, 12);
     return part ? part : ctl;

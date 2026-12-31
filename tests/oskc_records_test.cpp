@@ -572,7 +572,7 @@ static void test_quest_alfe_and_nonpersist_refs() {
     Bytes r_xesp = record("REFR", 0, 0x502,
                           cat({sub("NAME", pod((u32)0x100)), sub("XESP", xesp), sub("DATA", floats({1, 0, 0, 0, 0, 0}))}));
     Bytes r_xlkr = record("REFR", 0, 0x503,
-                          cat({sub("NAME", pod((u32)0x100)), sub("XLKR", xlkr), sub("DATA", floats({2, 0, 0, 0, 0, 0}))}));
+                          cat({sub("NAME", pod((u32)0x100)), sub("XLKR", xlkr), sub("XATR", pod((u32)0x501u)), sub("DATA", floats({2, 0, 0, 0, 0, 0}))}));
     Bytes r_xloc = record("REFR", 0, 0x504,
                           cat({sub("NAME", pod((u32)0x100)), sub("XLOC", xloc), sub("DATA", floats({3, 0, 0, 0, 0, 0}))}));
     Bytes ich = group(0x500, esm::GRP_CELL_CHILDREN,
@@ -640,6 +640,13 @@ static void test_quest_alfe_and_nonpersist_refs() {
         CHECK(l_xesp && l_xesp->enable_parent == 0x501u && l_xesp->enable_flags == 1u);
         CHECK(l_xlkr && l_xlkr->linked.count == 1);
         CHECK(l_xloc && (l_xloc->flags & 0x00004000u) != 0);
+    }
+    // XATR: what a machine carries
+    const world::Payload *pa = find_payload(rr.payloads, osk_synth_key(OSK_ASSET_RECORDS, OSK_REC_KIND_TABLE, esm::tag("XATR"), 0));
+    CHECK(pa != nullptr);
+    if (pa) {
+        const u32 *on = (const u32 *)osk_rec_find(pa->bytes.data(), 0x503u);
+        CHECK(on && *on == 0x501u && !osk_rec_find(pa->bytes.data(), 0x502u));
     }
 }
 

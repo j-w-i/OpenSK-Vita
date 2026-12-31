@@ -7008,6 +7008,18 @@ static void trig_near_point(const OskRecTrig *t, const f32 from[3], f32 out[3]) 
     }
     for (int i = 0; i < 3; i++) out[i] = t->pos[i] + t->rot[i * 3 + 0] * l[0] + t->rot[i * 3 + 1] * l[1] + t->rot[i * 3 + 2] * l[2];
 }
+/* Three or more of its objectives that he never saw lie before that stage: not the way on yet (Kolbjorn Barrow's last room
+ * stands behind two more digs; its trigger, stepped into at stage 250, skips both). The main quest's are as they were. */
+static int trig_too_early(const OskQuestSys *qs, u32 quest, s32 stage) {
+    const int qi = osk_q_index(qs, quest);
+    const OskRecQust *q = qi < 0 ? NULL : &qs->qrows[qi];
+    const OskRecQuestObjective *o = q ? (const OskRecQuestObjective *)osk_q_list(qs->t.qust, q->objectives, 8) : NULL;
+    const s32 now = (s32)osk_quest_get_stage(qs, quest);
+    u32 n = 0;
+    for (u32 i = 0; q && q->type != 1u && i < q->objectives.count; i++)
+        n += !qs->obj_state[q->objectives.first + i] && (s32)o[i].index > now && (s32)o[i].index < stage;
+    return n >= 3;
+}
 static u32 pending_trigger(OskQuestSys *qs, const u32 *quests, u32 nquests, s32 only_stage, u32 world, u32 cell,
                            const f32 pos[3], f32 max_dist, f32 out_pos[3]) {
     if (!qs->t.trig || !qs->bind || !qs->vm) return 0;
@@ -7034,6 +7046,7 @@ static u32 pending_trigger(OskQuestSys *qs, const u32 *quests, u32 nquests, s32 
         if (pp && pp->value.type == OSK_SCR_T_INT && pp->value.v.i > 0 && !osk_quest_stage_done(qs, pq->value.v.u, (u32)pp->value.v.i)) continue;
         if (pa && pa->value.type == OSK_SCR_T_OBJECT && pa->value.v.u && pa->value.v.u != OSK_PLAYER_REF) continue;
         if (trig_disabled(qs, form, t) || !trig_for_player(qs, form)) continue;
+        if (only_stage < 0 && trig_too_early(qs, pq->value.v.u, ps->value.v.i)) continue;
         /* a stage the quest is past already: only close by, and last (MQ105 130, the Whirlwind Sprint gate: back down to
          * stage 12's trigger at the foot of the 7,000 steps, 27,000 units off) */
         const int past = only_stage < 0 && ps->value.v.i < osk_quest_get_stage(qs, pq->value.v.u);

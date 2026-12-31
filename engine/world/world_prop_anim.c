@@ -42,10 +42,11 @@ typedef struct Prop {
     f32 tt, tdur;
     f32 p0[3], p1[3], q0[4], q1[4];
     /* this tick's */
-    u8 posed, off, hidden, col_in, col_n, col_todo;
+    u8 posed, off, hidden, col_in, col_n, col_todo, hung;
     f32 base[12], world[12]; /* where it is without / with a transform of the whole */
     u32 look;
     u16 ref_flags;
+    u32 host; /* the reference it hangs on, 0 = none */
     /* another model (osk_world_ref_set_mesh) */
     u8 swap, swap_flags;
     u64 swap_mesh;
@@ -75,11 +76,14 @@ static struct { /* survives osk_world_shutdown: the app sets these once */
     void *motion_user;
     OskWorldPropCollider col;
     int has_col;
+    const OskWorldPropAttach *att;
+    u32 natt;
 } H;
 
 void osk_world_prop_set_event_fn(OskWorldPropEventFn fn, void *user) { H.ev = fn, H.ev_user = user; }
 void osk_world_prop_set_clip_fn(OskWorldPropClipFn fn, void *user) { H.clip = fn, H.clip_user = user; }
 void osk_world_prop_set_motion_fn(OskWorldPropMotionFn fn, void *user) { H.motion = fn, H.motion_user = user; }
+void osk_world_prop_set_attached(const OskWorldPropAttach *list, u32 count) { H.att = list, H.natt = list ? count : 0; }
 void osk_world_prop_set_collider(const OskWorldPropCollider *c) {
     memset(&H.col, 0, sizeof H.col);
     H.has_col = c != NULL;
@@ -315,6 +319,17 @@ static Prop *prop_get(u32 form) {
     prop_bind(p, cell, ref);
     return p;
 }
+/* What hangs on it goes with it from now on. */
+static void kids_in(const Prop *p, int depth) {
+    for (u32 i = 0; i < H.natt; i++) {
+        if (H.att[i].on != p->form || H.att[i].ref == p->form) continue;
+        Prop *k = prop_get(H.att[i].ref);
+        if (!k) continue;
+        k->host = p->form;
+        k->stamp = P.tick;
+        if (depth < 4) kids_in(k, depth + 1);
+    }
+}
 
 /* ---------------- animation ---------------- */
 static void ref_bounds(const Prop *p, const OskCellRef *r, f32 mn[3], f32 mx[3]) {
@@ -381,6 +396,7 @@ int osk_world_prop_play(u32 ref_id, const char *anim, const char *wait_event, f3
     p->v1 = to;
     p->stamp = P.tick;
     parts_in(p);
+    kids_in(p, 0);
     return source;
 }
 
@@ -476,6 +492,7 @@ int osk_world_ref_translate_to(u32 ref_id, const f32 pos[3], const f32 rot[3], f
     p->tt = s > 1e-4f ? 0.f : p->tdur;
     p->gliding = p->held = 1;
     p->stamp = P.tick;
+    kids_in(p, 0);
     return 1;
 }
 int osk_world_ref_stop_translation(u32 ref_id) {
@@ -529,12 +546,27 @@ static u32 solid_parts(const Prop *p, int pose, OskWorldPropPart *out) {
     }
     return k;
 }
+/* On from where it stands by itself to where the thing it hangs on has taken it: as far as that is from its placement. */
+static void host_move(const Prop *p, f32 m[12]) {
+    const Prop *h = prop_find(p->host);
+    const OskCellRef *r = h ? prop_ref(h) : NULL;
+    if (!r || !h->posed || !memcmp(h->world, r->world, sizeof h->world)) return;
+    f32 d[12];
+    const f32 k = 1.f / (h->scale * h->scale);
+    for (int a = 0; a < 3; a++) {
+        for (int b = 0; b < 3; b++)
+            d[a * 4 + b] = (h->world[a * 4] * r->world[b * 4] + h->world[a * 4 + 1] * r->world[b * 4 + 1] + h->world[a * 4 + 2] * r->world[b * 4 + 2]) * k;
+        d[a * 4 + 3] = h->world[a * 4 + 3] - (d[a * 4] * r->world[3] + d[a * 4 + 1] * r->world[7] + d[a * 4 + 2] * r->world[11]);
+    }
+    osk_m34_mul(d, m, m);
+}
 /* Where it is now, whether world.c still draws the placement, and what one bumps into. */
 static void prop_pose(Prop *p) {
     const OskCellRef *r = prop_ref(p);
     if (!r) return;
     f32 base[12], m[12];
     base_matrix(p, r, base);
+    if (p->host) host_move(p, base);
     const int off = we_ref_off(p->cell, p->ref), whole = whole_pose(p, m), pose = whole || (p->seq && tracks_posed(p));
     const int away = memcmp(base, r->world, sizeof base) != 0;
     if (memcmp(base, p->base, sizeof base) || off != p->off) p->col_todo = 1;
@@ -565,7 +597,14 @@ static void prop_pose(Prop *p) {
     p->col_n = (u8)n;
     p->col_todo = 0;
 }
+static void hung_pose(Prop *p, int depth) { /* after what it hangs on */
+    Prop *h = p->hung && depth < 4 ? prop_find(p->host) : NULL;
+    if (h) hung_pose(h, depth + 1);
+    if (p->hung && p->cell) prop_pose(p);
+    p->hung = 0;
+}
 void wp_update(f32 dt) {
+    u32 hung = 0;
     P.tick++;
     grave_run(0);
     for (u32 i = 0; i < P.n; i++) {
@@ -584,9 +623,11 @@ void wp_update(f32 dt) {
                 if (!p->playing) p->col_todo = 1;
             }
         }
-        if (p->cell) prop_pose(p);
+        if (p->host) p->hung = 1, hung++;
+        else if (p->cell) prop_pose(p);
         for (u32 k = P.qn; k && event_pop(); k--) {} /* with everything in its place; may start, stop or clear any */
     }
+    for (u32 i = 0; hung && i < P.n; i++) if (P.e[i].hung) hung_pose(&P.e[i], 0);
     for (u32 k = P.qn; k && event_pop(); k--) {} /* of references that went with their cell */
 }
 
@@ -614,6 +655,8 @@ void wp_cell_event(const OskWorldCell *c, int ready) {
         prop_bind(p, c->id, k);
         any--;
     }
+    for (u32 i = 0; H.natt && i < P.n; i++) /* (what came back moved, or moves) */
+        if (P.e[i].form && P.e[i].cell == c->id && !P.e[i].host && !at_rest(&P.e[i])) kids_in(&P.e[i], 0);
 }
 void osk_world_prop_clear(u32 ref_id) {
     Prop *p = prop_find(ref_id);

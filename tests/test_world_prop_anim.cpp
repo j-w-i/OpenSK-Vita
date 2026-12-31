@@ -765,6 +765,42 @@ int main() {
         frame();
         CHECK(blocked(X(GATE)) && blocked(X(DOOR)) && instances() == all && drawn_x(X(FAR_GATE), m) == 1 && m[11] == 0.f);
     }
+    { // 7b. what hangs on a machine goes with it, and what hangs on that; it comes back with its cell, and home when that does
+        static const OskWorldPropAttach hung[] = {{form(WALL), form(GATE)}, {form(CART), form(WALL)}, {form(LEVER), form(PILLAR)}, {0x99999, form(GATE)}};
+        osk_world_prop_set_attached(hung, 4);
+        osk_world_prop_play(form(GATE), "open", nullptr, 1, 0);
+        run(1.f);
+        CHECK(drawn_x(X(GATE), m) == 1);
+        const f32 z = m[11];
+        CHECK(z > 10.f && z < 90.f && drawn_x(X(WALL), m) == 1 && near_(m[11], z) && osk_world_ref_matrix(form(CART), m) && near_(m[11], z));
+        run(1.5f);
+        CHECK(drawn_x(X(WALL), m) == 1 && near_(m[11], 100.f) && !blocked(X(WALL)) && blocked(X(WALL), 60.f));
+        // it can move by itself too: on top of that
+        CHECK(osk_world_prop_play(form(WALL), "open", nullptr, 1, OSK_PROP_PLAYF_INSTANT) != OSK_PROP_PLAY_NONE);
+        CHECK_EQ(osk_world_open_interior(ROOM2), OSK_OK);
+        settle();
+        CHECK_EQ(osk_world_open_interior(ROOM), OSK_OK);
+        settle();
+        statics_in(cell());
+        frame();
+        CHECK(osk_world_ref_matrix(form(CART), m) && near_(m[11], 200.f) && osk_world_ref_matrix(form(WALL), m) && near_(m[11], 200.f) && !blocked(X(WALL)));
+        osk_world_prop_play(form(WALL), "close", nullptr, 1, OSK_PROP_PLAYF_INSTANT);
+        frame();
+        CHECK(osk_world_ref_matrix(form(CART), m) && near_(m[11], 100.f));
+        // a third of a turn about the pillar: the lever, 300 units from it, goes round
+        osk_world_prop_play(form(PILLAR), "rotate", nullptr, 1, OSK_PROP_PLAYF_INSTANT);
+        frame();
+        CHECK(osk_world_ref_matrix(form(PILLAR), m) && near_(m[0], -0.5f, 1e-3f));
+        const f32 way = X(LEVER) - X(PILLAR), c = m[0], s = m[4];
+        CHECK(osk_world_ref_matrix(form(LEVER), m) && near_(m[3], X(PILLAR) + way * c) && near_(m[7], way * s) && near_(m[0], c, 1e-3f) && !blocked(X(LEVER)));
+        osk_world_prop_play(form(PILLAR), "stage3", nullptr, 1, OSK_PROP_PLAYF_INSTANT);
+        osk_world_prop_play(form(GATE), "close", nullptr, 1, 0);
+        run(2.5f);
+        CHECK(blocked(X(WALL)) && blocked(X(LEVER)) && instances() == all && !osk_world_prop_owns_collision(cid, WALL));
+        osk_world_prop_set_attached(nullptr, 0);
+        osk_world_prop_clear_all();
+        frame();
+    }
     { // 8. picking
         OskWorldPickHit h;
         CHECK(pick(X(LEVER) + 20, 10, OSK_PICK_ACTI, &h) && h.ref_id == form(LEVER) && h.ref_index == LEVER && h.cell_id == cid && h.exact);

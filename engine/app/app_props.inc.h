@@ -12,7 +12,7 @@
 
 /* ---- where a model's animation comes from */
 #define PROP_CLIP_SLOTS 2048u /* bases with an answer (about 1300 have clips); a power of two */
-static struct { struct { u32 base, size; void *mem; } e[PROP_CLIP_SLOTS]; u32 n; u8 *rows, *pool, *dmdl, *parts, *nodes, *graphs, *hangs; ptrdiff_t tracked; } s_clips;
+static struct { struct { u32 base, size; void *mem; } e[PROP_CLIP_SLOTS]; u32 n; u8 *rows, *pool, *dmdl, *parts, *nodes, *graphs, *hangs; OskWorldPropAttach *hung; ptrdiff_t tracked; } s_clips;
 static u32 prop_base_type(u32 base) { /* record type of a base, 0 = not known */
     const OskQuestSys *qs = osk_quest_app_sys();
     const OskQuestTables *q = qs && base ? osk_quest_tables(qs) : NULL;
@@ -38,7 +38,19 @@ static u8 *prop_table(u32 type, u32 row_size) {
     s_clips.tracked += (ptrdiff_t)e->size;
     return b;
 }
+static void prop_hung_open(void) { /* 'XATR' of records.osk: what machines carry (some DLC dungeons) */
+    u8 *t = prop_table(OSK_FOURCC('X', 'A', 'T', 'R'), 4u);
+    const OskRecTableHeader *h = (const OskRecTableHeader *)(const void *)t;
+    OskWorldPropAttach *a = t && h->count ? (OskWorldPropAttach *)malloc(h->count * sizeof *a) : NULL;
+    for (u32 i = 0; a && i < h->count; i++)
+        a[i].ref = ((const u32 *)(const void *)(t + h->keys_offset))[i], a[i].on = ((const u32 *)(const void *)(t + h->rows_offset))[i];
+    if (a) OSK_LOGI("app: %u things hang on machines", (unsigned)h->count);
+    osk_world_prop_set_attached(a, a ? h->count : 0);
+    s_clips.hung = a;
+    free(t); /* (what it counted for stays counted: the list is as large) */
+}
 static void prop_clips_open(void) { /* doors.osk is mounted */
+    if (!s_clips.hung) prop_hung_open();
     if (!s_clips.dmdl) s_clips.dmdl = prop_table(OSK_FOURCC('D', 'M', 'D', 'L'), sizeof(OskRecList));
     if (!s_clips.nodes) s_clips.nodes = prop_table(OSK_FOURCC('P', 'N', 'O', 'D'), sizeof(OskRecList));
     if (!s_clips.graphs) s_clips.graphs = prop_table(OSK_FOURCC('P', 'G', 'R', 'F'), sizeof(OskRecList));
@@ -193,6 +205,7 @@ static const void *app_prop_clip(void *user, u64 mesh, u32 base, u32 *size) {
 }
 static void prop_clips_free(void) { /* after the world: what moves in a cell points into them */
     for (u32 i = 0; i < PROP_CLIP_SLOTS; i++) free(s_clips.e[i].mem);
+    osk_world_prop_set_attached(NULL, 0), free(s_clips.hung);
     free(s_clips.rows), free(s_clips.pool), free(s_clips.dmdl), free(s_clips.parts), free(s_clips.nodes), free(s_clips.graphs), free(s_clips.hangs);
     osk_mem_track(OSK_MEM_WORLD, -s_clips.tracked);
     memset(&s_clips, 0, sizeof s_clips);

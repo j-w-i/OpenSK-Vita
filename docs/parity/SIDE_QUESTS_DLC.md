@@ -14,9 +14,9 @@ Every quest with a journal entry has its row. No stage is ever set and no quest 
 What a quest wants him to fetch and the shops sell or the fields grow ("bring me 10 fire salts") is put into his pack when he is asked for
 it, for he does not trade. From one place to another he goes as by fast travel, whether he has been there or not. What is to be made is really made at the forge, the workbench, the tanning rack or the table.
 
-**31 of 112 are played to the end**, 10 more with a hand, 71 are not; 1 are cut.
+**27 of 112 are played to the end**, 8 more with a hand, 77 are not; 1 are cut.
 
-## Dawnguard: 9 of 14
+## Dawnguard: 5 of 14
 
 | quest | played to the end | stage | reason |
 |---|---|---|---|
@@ -26,13 +26,13 @@ it, for he does not trade. From one place to another he goes as by fast travel, 
 | DLC1VQ02 | yes | 200 |  |
 | DLC1HunterBaseIntro | yes | 200 |  |
 | DLC1VQ03Hunter | yes | 200 |  |
-| DLC1VQElder | yes | 200 |  |
-| DLC1VQElderHandler | yes | 200 |  |
-| DLC1VQ04 | yes | 200 | set on along his way 2 times |
-| DLC1VQ05 | helped | 200 | set down behind the door 465 units on: no way there on foot |
+| DLC1VQElder | no | 10 | the run's time was up at stage 10 |
+| DLC1VQElderHandler | no | 20 | the run's time was up at stage 20 |
+| DLC1VQ04 | no | 30 | stage 30, running: 2400 s without a new stage, at (891 2731 2099) cell 00000000 world 02007202; open objective: 30 "Investigate the moondial" |
+| DLC1VQ05 | no |  | did not begin |
 | DLC1VQ05SoulGemHandler | no |  | not played yet |
-| DLC1VQ06 | yes | 200 |  |
-| DLC1VQ07 | no | 120 | the run's time was up at stage 120 |
+| DLC1VQ06 | no |  | did not begin |
+| DLC1VQ07 | no |  | did not begin |
 | DLC1VQ08 | no |  | did not begin |
 
 ## Dawnguard, the vampires' side: 2 of 3
@@ -41,7 +41,7 @@ it, for he does not trade. From one place to another he goes as by fast travel, 
 |---|---|---|---|
 | DLC1VampireBaseIntro | yes | 200 |  |
 | DLC1VampireTutorial | yes | 200 |  |
-| DLC1VQ03Vampire | no | 67 | the run's time was up at stage 67 |
+| DLC1VQ03Vampire | no | 67 | stage 67, running: 2400 s without a new stage, at (-1521 381 1088) cell 00000000 world 02002f64; open objective: 38 "Capture the Moth Priest"; 40 "Use your Vampire's Seduction power on the Moth Priest" |
 
 ## Dawnguard, the hunters' work: 9 of 9
 
@@ -79,7 +79,7 @@ it, for he does not trade. From one place to another he goes as by fast travel, 
 |---|---|---|---|
 | DLC01SoulCairnHorseQuest2 | yes | 255 |  |
 | DLC1LD_Misc | yes | 255 |  |
-| DLC1LD | helped | 255 | taken to the spot 0200cfe0, 86 away: no way there on foot |
+| DLC1LD | no | 200 | stage 200, running: 2400 s without a new stage, at (12184 9854 753) cell 02005734 world 0000003c; open objective: 200 "Defeat the Guardians of the Forge" |
 | DLC1Surgery | yes | 50 |  |
 | DLC1VQDragon | yes | 60 |  |
 | DLC1VQDragonMisc | no |  | not played yet |

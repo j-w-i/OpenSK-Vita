@@ -17,6 +17,8 @@
  *                            are activated when it is (lever -> gate, button -> puzzle piece, coffin -> draugr).
  *   'XLRT' OskRecRefType     location ref types that only the reference itself names (REFR/ACHR XLRT), not the list of a
  *                            location: the centres of the roadside encounters. Key = LCRT; optional (records.osk v14).
+ *   'XATR' u32                key = REFR/ACHR, the reference whose machinery carries it (engine/world/world_prop.h,
+ *                            osk_world_prop_set_attached); optional (records.osk v32).
  * Little-endian, C11/C++17, used in place. */
 #ifndef OSK_RECORDS_QUEST_H
 #define OSK_RECORDS_QUEST_H

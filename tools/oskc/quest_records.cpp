@@ -686,6 +686,18 @@ void convert_quest_tables(const esm::LoadOrder &lo, QuestSink &sink, std::vector
         counts["XLRT"] += (int)t.second.size();
     }
     out.push_back(txlrt.payload("records:XLRT"));
+    TableB txatr(tag("XATR"), 4); // what a machine carries (a DLC's: the base game has none)
+    for (const Record &r : lo.records()) {
+        if ((r.type != T_REFR && r.type != T_ACHR) || lo.winner(r.form_id) != &r || r.deleted() || !body_has(r, tag("XATR")) || !lo.read(r, d)) continue;
+        const Subrecord *s = d.find(tag("XATR"));
+        const u32 on = s && s->size >= 4 ? lo.resolve(r.plugin, rd32(s->data)) : 0;
+        const Record *h = on ? lo.winner(on) : nullptr;
+        if (h && !h->deleted() && on != r.form_id) txatr.add(r.form_id, on);
+    }
+    if (!txatr.rows.empty()) {
+        counts["XATR"] = (int)txatr.rows.size();
+        out.push_back(txatr.payload("records:XATR"));
+    }
     counts["QALX"] = (int)tqalx.rows.size();
     out.push_back(tqalx.payload("records:QALX"));
 
