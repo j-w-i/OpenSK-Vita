@@ -52,6 +52,35 @@ void all_ways(const char *what) {
         IG_CHECK(worst < most, "%s, %s: no foot slides (worst %s, %.2f of the way)", what, k ? "run" : "walk", kWay[at], (double)worst);
     }
 }
+// Issue #209: while he stands with his hands free, the right stick swings the view round him and he stays as he is, so his face is
+// seen; walking off he turns to where it looks, and with a weapon out he turns with it.
+f32 body_yaw() { // from his shoulders
+    f32 l[3], r[3];
+    if (!osk_body_bone_pos("NPC L UpperArm [LUar]", l) || !osk_body_bone_pos("NPC R UpperArm [RUar]", r)) return 0.f;
+    return std::atan2(-(r[1] - l[1]), r[0] - l[0]);
+}
+f32 view_yaw() { const f32 *v = ig_frame()->view.view; return std::atan2(-v[8], -v[9]); }
+f32 between(f32 a, f32 b) { return std::fabs(std::remainder(a - b, 6.2831853f)); }
+void half_round() { // the stick held until the view looks the other way
+    OskInput in{};
+    in.rx = 1.f;
+    const f32 from = view_yaw();
+    for (int i = 0; i < 300 && between(view_yaw(), from) < 3.f; i++) ig_step(in);
+    ig_idle(10);
+}
+void look_round() {
+    ig_stand(AT, 0.f), ig_idle(60);
+    const f32 was = body_yaw();
+    IG_CHECK(between(was, view_yaw()) < 0.5f, "the view is behind him (%.2f, %.2f)", (double)was, (double)view_yaw());
+    half_round();
+    IG_CHECK(between(body_yaw(), was) < 0.35f && between(view_yaw(), was) > 2.6f, "hands free, the view looks him in the face (%.2f, %.2f)", (double)body_yaw(), (double)view_yaw());
+    OskInput in{};
+    in.ly = 1.f;
+    const IgV3 a = ig_player();
+    for (int i = 0; i < 45; i++) ig_step(in);
+    const IgV3 b = ig_player();
+    IG_CHECK(between(body_yaw(), view_yaw()) < 0.5f && between(std::atan2(b.x - a.x, b.y - a.y), view_yaw()) < 0.3f, "walking off he turns to where it looks (%.2f, %.2f)", (double)body_yaw(), (double)view_yaw());
+}
 } // namespace
 
 void ig_steps(const std::string &data) { // 23
@@ -59,11 +88,14 @@ void ig_steps(const std::string &data) { // 23
     ig_until(900, ig_arrived), ig_idle(60);
     ig_console("tgm"), ig_console("killall"), ig_console("player.forceav stamina 5000"), ig_read_boxes(true);
     osk_app_test_view(3), ig_idle(60);
+    look_round();
     all_ways("hands free");
     ig_press(OSK_BTN_DOWN, 30);
     all_ways("crouched");
     ig_press(OSK_BTN_DOWN, 30);
     ig_arm(IG_SWORD, 0x12EB7u), osk_app_test_view(3), ig_idle(60);
+    half_round();
+    IG_CHECK(between(body_yaw(), view_yaw()) < 0.9f, "sword in hand he turns with the view (%.2f, %.2f)", (double)body_yaw(), (double)view_yaw());
     all_ways("sword in hand");
     ig_arm(IG_SWORD, 0x1359Du), osk_app_test_view(3), ig_idle(60);
     all_ways("greatsword in hand");

@@ -62,6 +62,7 @@ typedef struct OskPlayer {
     u8 holds;             /* OskMoveType of what is held ready: OSK_MOVE_1H, OSK_MOVE_MAGIC, else 0 */
     u8 perk_shield_charge;/* Shield Charge: allows sprinting while blocking with a shield */
     u8 lock_heading;      /* 1 = do not sync heading = view_yaw (e.g. vanity camera orbit) */
+    u8 free_look;         /* 1 = the view may swing round him while he stands (third person, weapon away): walking off turns him to it */
     u8 in_jump;           /* 1 while airborne from an explicit jump (not stepping off a ledge/steep slope) */
     /* Landing impact velocity and jump animation delay (additive; 0-init safe) */
     f32 last_land_vz;     /* vertical velocity (< 0) captured in set_grounded() before vel[2] is zeroed */

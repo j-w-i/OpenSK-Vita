@@ -45,8 +45,12 @@ typedef struct OskCamera {
     u8 sitting;            /* 1 when player is sitting/mounted (uses 45 u fade radius instead of 30 u) */
     /* View button in third person: a tap changes to first person when let go, held with the right stick it zooms */
     u8 view_held;          /* 0 no, 1 armed (letting go changes the view), 2 used up (it already did something) */
-    u8 cam_pad[2];
+    u8 combat;             /* set by the game: a weapon is out, so the view goes behind him and farther back */
+    u8 cam_pad;
     f32 view_hold_t;       /* seconds held */
+    f32 orbit;             /* turned round him with the view button held; his own direction stays, and the view goes back to it */
+    f32 over[3];           /* right, forward, up of the third-person view now: goes from over the shoulder to the fighting place */
+    u8 has_over;
     OskCameraShake shake;
     /* The first-person clips turn and move the head (Camera1st: a swing, a weapon being drawn): osk_camera_set_head */
     f32 head_look[3];      /* pitch, yaw, roll beside this camera's */
@@ -59,7 +63,7 @@ void osk_camera_set_head(OskCamera *c, const f32 rot[9], const f32 off[3]);
 void osk_camera_init(OskCamera *c, const OskGameSettings *s, f32 yaw);
 /* Right-stick look + zoom + view toggle. Call before osk_player_update and copy c->yaw into
  * player->view_yaw (not while in free mode). In third person the view button held with the right stick up / down moves
- * the camera nearer / farther; a tap goes back to first person. */
+ * the camera nearer / farther, left / right round him; a tap goes back to first person. */
 void osk_camera_look(OskCamera *c, const OskInput *input, f32 dt);
 /* Advances idle timer and enters/exits Skyrim LE vanity orbit camera mode. */
 void osk_camera_vanity_tick(OskCamera *c, const OskInput *input, f32 dt);

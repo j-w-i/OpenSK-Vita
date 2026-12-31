@@ -13,7 +13,7 @@ void osk_camera_init(OskCamera *c, const OskGameSettings *s, f32 yaw) {
 }
 
 void osk_camera_basis(const OskCamera *c, f32 forward[3], f32 right[3], f32 up[3]) {
-    f32 eff_yaw = c->yaw + (c->mode != OSK_CAMERA_FREE && c->vanity_active ? c->vanity_yaw : 0.f);
+    f32 eff_yaw = c->yaw + (c->mode != OSK_CAMERA_FREE && c->vanity_active ? c->vanity_yaw : 0.f) + (c->mode == OSK_CAMERA_THIRD ? c->orbit : 0.f);
     f32 sy = sinf(eff_yaw), cy = cosf(eff_yaw), sp = sinf(c->pitch), cp = cosf(c->pitch);
     f32 f[3] = { sy * cp, cy * cp, sp };
     f32 r[3] = { cy, -sy, 0 }, u[3];
@@ -88,8 +88,8 @@ void osk_camera_vanity_tick(OskCamera *c, const OskInput *in, f32 dt) {
 
 #define VIEW_HOLD_S 0.2f /* a tap is shorter: the stick zooms after this long */
 
-/* The view button. Returns 1 while the right stick's up / down zooms instead of looking. */
-static int view_button(OskCamera *c, const OskInput *in, f32 up, f32 dt) {
+/* The view button. Returns 1 while the right stick zooms (up / down) and goes round him (left / right) instead of looking. */
+static int view_button(OskCamera *c, const OskInput *in, f32 side, f32 up, f32 dt) {
     const OskGameSettings *s = c->settings;
     if (in->pressed & s->btn_view) {
         c->view_hold_t = 0.f;
@@ -104,11 +104,15 @@ static int view_button(OskCamera *c, const OskInput *in, f32 up, f32 dt) {
         if (c->view_held == 1 && c->mode == OSK_CAMERA_THIRD) c->mode = OSK_CAMERA_FIRST, c->distance = 0;
         c->view_held = 0;
     }
-    if (!c->view_held || c->mode != OSK_CAMERA_THIRD) return 0;
+    if (!c->view_held || c->mode != OSK_CAMERA_THIRD) return c->orbit = 0.f, 0;
     c->view_hold_t += dt;
     if (c->view_hold_t < VIEW_HOLD_S) return 0;
     if (up != 0.f) {
         c->zoom -= up * s->zoom_speed * dt;
+        c->view_held = 2;
+    }
+    if (side != 0.f) {
+        c->orbit = remainderf(c->orbit + side * s->look_speed_x * dt, 2.f * GM_PI);
         c->view_held = 2;
     }
     return 1;
@@ -118,6 +122,7 @@ void osk_camera_look(OskCamera *c, const OskInput *in, f32 dt) {
     const OskGameSettings *s = c->settings;
     if (!in || !(dt > 0.f)) { /* a menu or a loading screen came up: whatever happens to the button there is not for us */
         osk_camera_view_cancel(c);
+        c->orbit = 0.f;
         return;
     }
     if (has_any_input(s, in)) {
@@ -126,7 +131,7 @@ void osk_camera_look(OskCamera *c, const OskInput *in, f32 dt) {
     }
     f32 x = look_curve(s, in->rx);
     f32 y = look_curve(s, s->stick_y_down_positive ? -in->ry : in->ry);
-    if (c->mode != OSK_CAMERA_FREE && view_button(c, in, y, dt)) y = 0;
+    if (c->mode != OSK_CAMERA_FREE && view_button(c, in, x, y, dt)) x = y = 0;
     if (s->invert_y) y = -y;
     c->yaw += x * s->look_speed_x * dt;
     c->yaw -= floorf((c->yaw + GM_PI) / (2 * GM_PI)) * (2 * GM_PI);
@@ -270,10 +275,16 @@ void osk_camera_update(OskCamera *c, const OskPlayer *player, const OskCollision
     if (c->mode == OSK_CAMERA_FIRST) {
         gm_copy(c->pos, pivot);
         c->actor_fade = 1.0f;
+        c->has_over = 0;
         return;
     }
 
-    behind(c, pivot, s->shoulder_x, s->shoulder_z, c->zoom, w, dt);
+    const f32 to[3] = {c->combat ? s->combat_x : s->shoulder_x, c->combat ? s->combat_y : 0.f, c->combat ? s->combat_z : s->shoulder_z};
+    const f32 k = c->has_over ? gm_minf(1.f, s->dolly_speed * dt) : 1.f;
+    for (int i = 0; i < 3; i++) c->over[i] += (to[i] - c->over[i]) * k;
+    c->has_over = 1;
+    /* looking down on him it is farther away */
+    behind(c, pivot, c->over[0], c->over[2], c->zoom - c->over[1] + s->pitch_zoom_out * gm_maxf(0.f, -c->pitch) / (0.5f * GM_PI), w, dt);
 }
 
 void osk_camera_ride(OskCamera *c, const f32 pivot[3], f32 side, f32 up, f32 dist, const OskCollisionWorld *w, f32 dt) {

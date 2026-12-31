@@ -22,6 +22,78 @@ static void view_frames(OskCamera *c, u32 *held, u32 buttons, f32 ry, int n) {
         osk_camera_look(c, &in, 1.0f / 60);
     }
 }
+/* Third person as the original has it (TESV.exe FUN_00840330, 00840440, 0083f880, 0083fcf0). */
+static void test_third_person(void) {
+    OskGameSettings s;
+    osk_game_settings_defaults(&s);
+    const u32 V = 0x0080;
+    s.btn_view = V;
+    OskCollisionWorld *w = test_world();
+    test_floor(w, -3000, -3000, 3000, 3000, 0);
+    const f32 start[3] = { 0, 0, 0.5f };
+    OskPlayer p;
+    OskCamera c;
+    OskInput in;
+    osk_player_init(&p, &s, start, 0);
+    osk_camera_init(&c, &s, 0);
+    c.mode = OSK_CAMERA_THIRD;
+    test_run(&p, NULL, 10, 1.0f / 60, w);
+    /* he stands, nothing in his hands: the view goes all the way round, he stays as he is and his face is seen */
+    memset(&in, 0, sizeof in);
+    p.free_look = 1;
+    while (c.yaw < 3.1f && c.yaw >= 0.f) {
+        in.rx = 1.f;
+        osk_camera_look(&c, &in, 1.0f / 60);
+        p.view_yaw = c.yaw;
+        test_run(&p, &in, 1, 1.0f / 60, w);
+    }
+    CHECK(p.heading == 0.f);
+    for (int i = 0; i < 120; i++) osk_camera_update(&c, &p, w, 1.0f / 30);
+    CHECK(c.pos[1] > s.third_dist_default - 5.f); /* before him, not behind */
+    /* a step: he turns to where the view looks, and goes there */
+    in.rx = 0.f, in.ly = s.stick_y_down_positive ? -1.f : 1.f;
+    test_run(&p, &in, 30, 1.0f / 60, w);
+    CHECK_NEAR(p.heading, c.yaw, 1e-5);
+    CHECK(p.pos[1] < -10.f);
+    /* he stops: the view is free again */
+    in.ly = 0.f;
+    test_run(&p, &in, 30, 1.0f / 60, w);
+    const f32 at = p.heading;
+    p.view_yaw = 0.5f;
+    test_run(&p, &in, 5, 1.0f / 60, w);
+    CHECK(p.heading == at);
+    /* a weapon out: he turns with the view, which goes behind him and 100 units farther back */
+    p.free_look = 0;
+    test_run(&p, &in, 5, 1.0f / 60, w);
+    CHECK(p.heading == 0.5f);
+    osk_player_place(&p, start, 0);
+    c.yaw = c.pitch = 0.f, c.combat = 1;
+    osk_camera_update(&c, &p, w, 1.0f / 30);
+    CHECK(c.over[0] > 25.f && c.over[0] < s.shoulder_x); /* (goes there, no jump) */
+    for (int i = 0; i < 200; i++) osk_camera_update(&c, &p, w, 1.0f / 30);
+    CHECK_NEAR(c.pos[0] - p.pos[0], s.combat_x, 0.5);
+    CHECK_NEAR(c.pos[1] - p.pos[1], -s.third_dist_default - 100.f, 1);
+    /* the view button held: round him even so, and back behind him when it is let go; that was no tap */
+    u32 held = 0;
+    in = (OskInput){.rx = 1.f, .buttons = V, .pressed = V};
+    for (int i = 0; i < 45; i++, held = V) {
+        in.pressed = V & ~held;
+        osk_camera_look(&c, &in, 1.0f / 60);
+    }
+    f32 f[3];
+    osk_camera_basis(&c, f, NULL, NULL);
+    CHECK(c.yaw < 0.7f && c.orbit > 0.5f && f[0] > 0.5f);
+    in = (OskInput){0};
+    osk_camera_look(&c, &in, 1.0f / 60);
+    CHECK(c.orbit == 0.f && c.mode == OSK_CAMERA_THIRD);
+    /* down on him: farther away */
+    c.combat = 0, c.yaw = 0.f, c.pitch = -1.5707963f * 0.9f, c.has_over = 0;
+    osk_camera_update(&c, &p, NULL, 1.0f / 30);
+    for (int i = 0; i < 200; i++) osk_camera_update(&c, &p, NULL, 1.0f / 30);
+    CHECK_NEAR(c.distance, s.third_dist_default + 90.f, 1);
+    free(w);
+}
+
 static void test_view_button(void) {
     OskGameSettings s;
     osk_game_settings_defaults(&s);
@@ -212,6 +284,7 @@ static void test_head(void) {
 
 int main(void) {
     test_view_button();
+    test_third_person();
     test_head();
     test_shake();
     OskGameSettings s;

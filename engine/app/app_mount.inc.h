@@ -286,7 +286,7 @@ static void mount_frame(const OskInput *in, f32 dt) {
     A.player.accumulator = 0.f;
 }
 
-/* The view: fixed as the horse turns under it, dragged along once it would be more than fHorseMaxAngleBeforeTurn from behind. */
+/* The view: fixed as the horse turns under it, dragged along when it goes and it would be more than fHorseMaxAngleBeforeTurn from behind. */
 static void mount_camera(f32 dt) {
     if (!s_mount.active || A.camera.mode != OSK_CAMERA_THIRD) return;
     OskCamera *c = &A.camera;
@@ -297,7 +297,7 @@ static void mount_camera(f32 dt) {
             c->yaw = wrapf_pi(MT.cam_from[0] + wrapf_pi(s_mount.heading - MT.cam_from[0]) * k);
             c->pitch = MT.cam_from[1] * (1.f - k);
         }
-        const f32 off = wrapf_pi(c->yaw - s_mount.heading);
+        const f32 off = s_mount.speed > 1.f ? wrapf_pi(c->yaw - s_mount.heading) : 0.f; /* (all the way round it while it stands) */
         if (off > OSK_HORSE_CAMERA_ARC) c->yaw = wrapf_pi(s_mount.heading + OSK_HORSE_CAMERA_ARC);
         else if (off < -OSK_HORSE_CAMERA_ARC) c->yaw = wrapf_pi(s_mount.heading - OSK_HORSE_CAMERA_ARC);
         c->pitch = c->pitch > MOUNT_LOOK_UP ? MOUNT_LOOK_UP : c->pitch < -MOUNT_LOOK_DOWN ? -MOUNT_LOOK_DOWN : c->pitch;

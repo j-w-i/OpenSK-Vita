@@ -104,9 +104,10 @@ static void desired_velocity(OskPlayer *p, const OskInput *in, f32 out[2]) {
     p->sprinting = 0;
     /* Keep body facing synchronized with view yaw even when standing still (1st person / turning in place),
      * so blocking facing checks, melee swings, and arrow spawns match where the player looks. */
-    if (!p->lock_heading) p->heading = p->view_yaw;
+    if (!p->lock_heading && !p->free_look) p->heading = p->view_yaw;
     if (!in) return;
     if (p->driven && !p->swimming) {
+        if (!p->lock_heading) p->heading = p->view_yaw;
         const f32 cy = cosf(p->view_yaw), sy = sinf(p->view_yaw);
         out[0] = sy * p->drive[1] + cy * p->drive[0], out[1] = cy * p->drive[1] - sy * p->drive[0];
         return;
