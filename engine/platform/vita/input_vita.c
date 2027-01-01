@@ -1,4 +1,5 @@
 #include "platform/input.h"
+#include "platform/menu_swipe.h"
 #include "platform/touch_areas.h"
 
 #include <psp2/ctrl.h>
@@ -53,6 +54,167 @@ static u64 s_touch_at;
 
 void osk_input_touch(u32 wanted) { s_touch = wanted & OSK_BTN_TOUCH; }
 
+static int touch_ready(int k, u32 port)
+{
+    if (!s_side[k].on) {
+        SceTouchPanelInfo info;
+        s_side[k].on = -1;
+        if (sceTouchSetSamplingState(port, SCE_TOUCH_SAMPLING_STATE_START) >= 0 && sceTouchGetPanelInfo(port, &info) >= 0 &&
+            info.maxAaX > info.minAaX && info.maxAaY > info.minAaY) {
+            s_side[k].on = 1;
+            s_side[k].x0 = (f32)info.minAaX, s_side[k].w = (f32)(info.maxAaX - info.minAaX);
+            s_side[k].y0 = (f32)info.minAaY, s_side[k].h = (f32)(info.maxAaY - info.minAaY);
+        }
+    }
+    return s_side[k].on > 0;
+}
+
+/* A short stroke can begin and end inside one game frame. Peek a small
+ * overlapping history and consume fresh samples in panel time order.
+ * The first poll is a boundary, never a replay of gameplay touches. */
+enum { SWIPE_HISTORY = 8 };
+static struct {
+    OskMenuSwipe stroke;
+    u64 last, retry_at;
+    int open, ready, primed, lifted, single, width, height;
+} sw;
+
+static void swipe_start(void)
+{
+    const u32 port = SCE_TOUCH_PORT_FRONT;
+    SceTouchPanelInfo info = {0};
+    const int start_rc = sceTouchSetSamplingState(port, SCE_TOUCH_SAMPLING_STATE_START);
+    const int info_rc = sceTouchGetPanelInfo(port, &info);
+    /* A missing calibration must not disable the front panel. Only the
+     * delta matters, so an offset from the physical origin cancels out. */
+    sw.width = 1920;
+    sw.height = 1088;
+    if (info_rc >= 0 && info.maxAaX > info.minAaX && info.maxAaY > info.minAaY) {
+        sw.width = info.maxAaX - info.minAaX + 1;
+        sw.height = info.maxAaY - info.minAaY + 1;
+    }
+    sw.ready = start_rc >= 0;
+    sw.retry_at = sceKernelGetProcessTimeWide() + 250000u;
+}
+
+static u32 swipe_read(int mode, const OskInput *in)
+{
+    if (!mode) {
+        if (sw.open) {
+            memset(&sw, 0, sizeof sw);
+        }
+        return 0;
+    }
+    if (!sw.open || (!sw.ready && sceKernelGetProcessTimeWide() >= sw.retry_at)) {
+        swipe_start();
+    }
+    if (mode != sw.open) {
+        /* A stamped lift at the end of the previous poll is already a
+         * clean boundary. Keep its timestamp so a quick second stroke
+         * between frames is accepted exactly once on the new screen. */
+        const int lifted = sw.open && sw.primed && sw.lifted;
+        sw.open = mode;
+        sw.primed = lifted;
+        sw.stroke = (OskMenuSwipe){.active = lifted};
+    }
+    const u32 navigation = OSK_BTN_UP | OSK_BTN_DOWN | OSK_BTN_LEFT | OSK_BTN_RIGHT |
+                           OSK_BTN_CROSS | OSK_BTN_CIRCLE | OSK_BTN_START | OSK_BTN_SELECT | OSK_BTN_SQUARE;
+    const u32 pad = in->buttons | in->pressed;
+    if ((pad & navigation) ||
+        (mode == OSK_SWIPE_PLAY && (pad & (OSK_BTN_TRIANGLE | OSK_BTN_L | OSK_BTN_R))) ||
+        (mode == OSK_SWIPE_COMPASS && (in->lx > .6f || in->lx < -.6f || in->ly > .6f || in->ly < -.6f))) {
+        sw.primed = 0;
+        sw.stroke = (OskMenuSwipe){0};
+        return 0;
+    }
+
+    static SceTouchData td[SWIPE_HISTORY];
+    int n = sceTouchPeek(SCE_TOUCH_PORT_FRONT, td, sw.single ? 1 : SWIPE_HISTORY);
+    if (n <= 0 && !sw.single) {
+        n = sceTouchPeek(SCE_TOUCH_PORT_FRONT, td, 1);
+        if (n == 1) sw.single = 1;
+    }
+    if (n <= 0 || n > SWIPE_HISTORY) {
+        sw.primed = sw.ready = 0;
+        sw.stroke = (OskMenuSwipe){0};
+        return 0;
+    }
+    const int step = td[0].timeStamp > td[n-1].timeStamp ? -1 : 1;
+    const int newest = step == 1 ? n-1 : 0;
+    const int stamped = td[newest].timeStamp != 0;
+    sw.lifted = stamped && td[newest].reportNum == 0;
+    /* A driver without timestamps can still supply a single live sample. */
+    const int start = (!sw.primed || !stamped) ? newest : (step == 1 ? 0 : n-1);
+    sw.primed = 1;
+    u32 action = 0;
+    for (int i = start; i >= 0 && i < n; i += step) {
+        const SceTouchData *d = td + i;
+        const u64 time = stamped ? d->timeStamp : sceKernelGetProcessTimeWide();
+        if (stamped && time <= sw.last) continue;
+        if (stamped) sw.last = time;
+        if (action) continue; /* drain the rest of this batch, one open at most */
+        int x = 0, y = 0, id = 0;
+        if (d->reportNum == 1) {
+            id = d->report[0].id;
+            x = (int)d->report[0].x * 960 / sw.width;
+            y = (int)d->report[0].y * 544 / sw.height;
+        }
+        action = osk_menu_swipe(&sw.stroke, 1, (int)d->reportNum, id, x, y, time);
+    }
+    return action;
+}
+
+/* A front half can also be assigned to a gameplay action. A short tap
+ * fires on lift, a held button wins after 90 ms, a flick owns the contact.
+ * Rear bindings and physical buttons bypass this arbitration. */
+u32 osk_vita_tween_swipe(int mode, OskInput *in)
+{
+    static u32 pending;
+    static u64 began;
+    static int committed;
+    const u32 front = OSK_BTN_FRONT_LEFT | OSK_BTN_FRONT_RIGHT;
+    const u32 down = in->buttons & front;
+    u32 action = swipe_read(mode, in);
+    if (mode != OSK_SWIPE_PLAY) {
+        committed = 0;
+        pending = 0;
+        return action;
+    }
+    if (committed) {
+        if (!down) committed = 0;
+        else sw.stroke.blocked = 1;
+        return 0;
+    }
+    if (action) {
+        pending = 0;
+        in->pressed &= ~front;
+        in->buttons &= ~front;
+        return action;
+    }
+    if (!down && !pending) return 0;
+    const u64 now = sceKernelGetProcessTimeWide();
+    if (!pending) {
+        /* A held contact carried across a screen boundary is not a tap. */
+        if (!(in->pressed & down)) {
+            committed = 1;
+            return 0;
+        }
+        began = now;
+        pending = down;
+    }
+    in->pressed &= ~front;
+    in->buttons &= ~front;
+    if (!down || now - began >= 90000u) {
+        const u32 emit = down ? down : pending;
+        in->pressed |= emit;
+        in->buttons |= emit;
+        pending = 0;
+        committed = down != 0;
+        if (down) sw.stroke.blocked = 1;
+    }
+    return 0;
+}
+
 static u32 poll_touch_areas(void)
 {
     static const u32 port[2] = {SCE_TOUCH_PORT_FRONT, SCE_TOUCH_PORT_BACK};
@@ -66,18 +228,8 @@ static u32 poll_touch_areas(void)
             osk_touch_off(&s_side[k].pad);
             continue;
         }
-        if (!s_side[k].on) {
-            SceTouchPanelInfo info;
-            s_side[k].on = -1;
-            if (sceTouchSetSamplingState(port[k], SCE_TOUCH_SAMPLING_STATE_START) >= 0 && sceTouchGetPanelInfo(port[k], &info) >= 0 &&
-                info.maxAaX > info.minAaX && info.maxAaY > info.minAaY) {
-                s_side[k].on = 1;
-                s_side[k].x0 = (f32)info.minAaX, s_side[k].w = (f32)(info.maxAaX - info.minAaX);
-                s_side[k].y0 = (f32)info.minAaY, s_side[k].h = (f32)(info.maxAaY - info.minAaY);
-            }
-        }
         SceTouchData td;
-        if (s_side[k].on < 0 || sceTouchPeek(port[k], &td, 1) <= 0) continue;
+        if (!touch_ready(k, port[k]) || sceTouchPeek(port[k], &td, 1) <= 0) continue;
         OskTouchPoint pt[OSK_TOUCH_FINGERS];
         const u32 n = td.reportNum > OSK_TOUCH_FINGERS ? OSK_TOUCH_FINGERS : td.reportNum;
         for (u32 i = 0; i < n; i++)

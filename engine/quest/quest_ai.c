@@ -9,6 +9,8 @@
 #include "core/fidelity.h"
 #include "game/stats.h"
 #include "quest/quest_internal.h"
+#include "quest/ambush_morale.h"
+#include "world/world_prop_ambush.h"
 
 #include <osk/actor_values.h>
 #include <osk/packages.h>
@@ -8801,6 +8803,31 @@ f32 osk_quest_actors_near(OskQuestSys *qs, u32 a, u32 npc_a, u32 b, u32 npc_b) {
 int osk_quest_confidence(OskQuestSys *qs, u32 actor, u32 npc) {
     const OskRecNpc *na = qs ? osk_q_actor_npc_part_as(qs, actor, npc, OSK_TPL_AI_DATA) : NULL;
     return qs ? (int)temper_of(qs, actor, na, OSK_AV_CONFIDENCE, 2.f) : 2;
+}
+/* Some levelled ambush placements keep passive, average AI for the
+ * dormant actor. Limit this rule to morale during combat. The placement
+ * still owns its activation, aggression, packages and dialogue. */
+int osk_quest_combat_confidence(OskQuestSys *qs, u32 actor, u32 npc) {
+    if (!qs) return 2;
+    const OskRecNpc *na = osk_q_actor_npc_part_as(qs, actor, npc, OSK_TPL_AI_DATA);
+    if (qs->people && na && na->ai[OSK_AV_CONFIDENCE] == 2 && !na->ai[OSK_AV_AGGRESSION] &&
+        na->template_form && (na->template_flags & OSK_TPL_TRAITS) && !(na->template_flags & OSK_TPL_AI_DATA)) {
+        const u32 link = linked_ref(qs, actor, 0), seat = link ? osk_q_ref_base(qs, link) : 0;
+        for (u32 i = 0; seat && i < OSK_PROP_AMBUSH_ROWS; i++) {
+            const OskPropAmbush *amb = &kOskPropAmbush[i];
+            if (amb->furniture != seat || strcmp(amb->actor, "draugr")) continue;
+            const u32 base = osk_q_ref_base(qs, actor);
+            const u32 entry = base ? osk_q_entry(qs, actor, base) : 0;
+            const OskRecNpc *traits = entry ? osk_q_npc_part(qs, entry, OSK_TPL_TRAITS) : NULL;
+            if (traits && osk_q_race_has_keyword(qs, traits->race, 0x00013796u)) { /* ActorTypeUndead */
+                const OskRecNpc *active = osk_q_npc_part(qs, entry, OSK_TPL_AI_DATA);
+                if (active && active->ai[OSK_AV_CONFIDENCE] == 4) na = active;
+            }
+            break;
+        }
+    }
+    /* Preserve even an explicit script override to the placement's default. */
+    return (int)temper_of(qs, actor, na, OSK_AV_CONFIDENCE, 2.f);
 }
 int osk_quest_actor_friend(OskQuestSys *qs, u32 actor) {
     const RefState *r = osk_q_ref(qs, actor, 0);

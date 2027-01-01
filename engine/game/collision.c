@@ -1,4 +1,5 @@
 #include "game/collision.h"
+#include "game/actor_sweep.h"
 
 #include <string.h>
 
@@ -1110,12 +1111,125 @@ f32 osk_collision_scale_in(const OskCollisionWorld *w, const f32 mn[3], const f3
 }
 
 typedef struct SweepQuery {
+    const OskCollisionWorld *world;
     const f32 *feet, *motion;
     f32 radius, seg_len, target, tol, motion_len, backoff;
-    f32 best_t;
+    f32 best_t, wall_step;
+    OskStairNav nav_floor;
     OskSweepHit hit;
     int found;
 } SweepQuery;
+
+/* A capsule can reach the next riser before its centre gets onto the
+ * first tread. Exempt only this low face, and only if real walkable tops
+ * lead from the feet to just beyond it. A tall face, a single ledge or a
+ * thin wall interleaved with stairs still takes part in the same sweep.
+ * Floor queries use the ray visitor and do not start another sweep. */
+static int sweep_stair(const SweepQuery *s, const f32 contact[3], f32 top, const OskColShape *shape, u32 owner) {
+    if (top > s->wall_step + 64.f || s->motion_len > 128.f) return 0;
+    const f32 x = contact[0], y = contact[1], len = sqrtf(x*x + y*y);
+    /* A scaled, single riser gets the player's scaled-step ceiling only
+     * when this very collision piece is enlarged and has a solid tread. */
+    if (shape && top<=38.05f && top>s->wall_step && s->wall_step>=31.99f) {
+        const f32 lo[3]={s->feet[0]+x-1.f,s->feet[1]+y-1.f,s->feet[2]+top-1.f};
+        const f32 hi[3]={lo[0]+2.f,lo[1]+2.f,lo[2]+2.f};
+        if (top<=s->wall_step*osk_collision_scale_in(s->world,lo,hi,shape,owner)+.05f) {
+            const f32 fx=len>.1f ? x/len : s->motion[0]/s->motion_len;
+            const f32 fy=len>.1f ? y/len : s->motion[1]/s->motion_len;
+            const f32 o[3]={s->feet[0]+x+3.f*fx,s->feet[1]+y+3.f*fy,s->feet[2]+top+2.f};
+            OskRayHit h;
+            if (osk_collision_floor(s->world,o,3.f,&h) && h.normal[2]>=.97f &&
+                fabsf(h.point[2]-s->feet[2]-top)<=1.f) return 1;
+        }
+    }
+    if (len < 4.f || len > 96.f || top > s->wall_step + 1.3f * len ||
+        x*s->motion[0] + y*s->motion[1] <= 0.f) return 0;
+    const int count = (int)ceilf((len + 2.f) / 10.f);
+    f32 z = s->feet[2];
+    int climbs = 0;
+    for (int i = 1; i <= count; ++i) {
+        const f32 k = (len + 2.f) * (f32)i / ((f32)count * len);
+        const f32 o[3] = {s->feet[0] + k*x, s->feet[1] + k*y, z + s->wall_step + 0.5f};
+        OskRayHit h;
+        if (!osk_collision_floor(s->world, o, s->wall_step + 1.f, &h) ||
+            h.normal[2] < 0.6156615f || h.point[2] > z + s->wall_step + 0.05f) return 0;
+        if (h.point[2] > z + 1.f) ++climbs;
+        z = h.point[2];
+    }
+    return climbs >= 2 && fabsf(z - s->feet[2] - top) <= 1.f;
+}
+
+
+/* The front of a capsule can meet the lip of the next step while the
+ * feet are still below the first. On some stone stairs a short bevel
+ * is steeper than the walkable slope. A ray there sees the floor below.
+ * Test the treads bracketing THIS face instead of treating the bevel as
+ * floor or discarding the entire object. Nav alone never grants a step. */
+static int sweep_treads(const SweepQuery *s, const f32 at[3], const f32 face[3],
+                        f32 top, u32 owner) {
+    if (!s->nav_floor || s->motion_len > 18.f || s->wall_step < 1.f ||
+        top > 3.f*s->wall_step + .1f || at[2] < 0.f) return 0;
+    /* Orient the horizontal axis into the face. Only rising fronts. */
+    const f32 xy = hypotf(face[0],face[1]);
+    const f32 dot = face[0]*s->motion[0] + face[1]*s->motion[1];
+    if (fabsf(dot) < .12f*s->motion_len || dot*face[2] > .01f*s->motion_len) return 0;
+    const f32 k = (dot > 0.f ? 1.f : -1.f) / xy;
+    const f32 dx = face[0]*k, dy = face[1]*k;
+    const f32 x = s->feet[0]+at[0], y = s->feet[1]+at[1], z = s->feet[2];
+    f32 h[2], nav[2];
+    /* The raw hit may be well above the feet. Look across the nose in
+     * both directions, allowing a narrow join or the steep connecting
+     * strip, never a long unsupported span. */
+    for (int side=0; side<2; ++side) {
+        int found=0;
+        for (int j=1; j<=5; ++j) {
+            const f32 d=(side ? 4.f : -4.f)*j;
+            f32 p[3]={x+d*dx,y+d*dy,z+top+s->wall_step+1.f};
+            OskRayHit hit;
+            if (!osk_collision_floor(s->world,p,2.f*s->wall_step+2.f,&hit)) {
+                if (j>1) return 0;
+                continue;
+            }
+            if (hit.terrain || hit.normal[2] < .48f) return 0;
+            if (hit.normal[2] < .85f) {
+                if (hit.owner!=owner) return 0;
+                continue;
+            }
+            h[side]=p[2]=hit.point[2];
+            if (hit.owner!=owner && (side || fabsf(p[2]-z)>2.f)) {
+                if (j==1) continue;
+                return 0;
+            }
+            if (!s->nav_floor(p,&nav[side])) return 0;
+            if (fabsf(nav[side]-p[2])>24.f) {
+                /* A smoothed navigation ramp can lag the first point
+                 * past a riser. Check one more point on this tread. */
+                if (side && j==1 && hit.owner==owner && p[2]>nav[side] &&
+                    p[2]-nav[side]<=s->wall_step+.1f) continue;
+                return 0;
+            }
+            found=1;
+            break;
+        }
+        if (!found) return 0;
+    }
+    if (h[0] < z-3.f || h[0] > z+s->wall_step+.1f ||
+        h[1]-h[0] < 4.f || h[1]-h[0] > s->wall_step+.1f ||
+        z+top > h[1]+.5f || z+at[2] < h[0]-.5f || nav[1] < nav[0]+1.f) return 0;
+    /* A high contact needs an intervening step within the footprint.
+     * Check its support from the current feet, including the initial rise. */
+    f32 last=z;
+    int n=(int)ceilf(hypotf(at[0],at[1])/8.f);
+    for (int i=1; i<n; ++i) {
+        const f32 t=(f32)i/(f32)n;
+        f32 p[3]={s->feet[0]+at[0]*t,s->feet[1]+at[1]*t,last+s->wall_step+.5f};
+        OskRayHit hit;
+        if (!osk_collision_floor(s->world,p,s->wall_step+4.f,&hit) ||
+            hit.normal[2]<.48f || hit.point[2]>last+s->wall_step+.1f) return 0;
+        last=hit.point[2];
+    }
+    return h[1] <= last+s->wall_step+.1f;
+}
 
 /* Conservative advancement of the capsule's core segment against one triangle. Both shapes are
  * convex and the motion is a pure translation, so advancing by gap/approach never overshoots.
@@ -1133,6 +1247,11 @@ static void sweep_tri(void *user, const f32 wa[3], const f32 wb[3], const f32 wc
     gm_sub(e2, c, a);
     gm_cross(face, e1, e2);
     if (gm_normalize(face, face) < 1e-6f) return;
+
+    /* Filter before finding the nearest hit. A stair tread or floor must
+     * never mask a wall behind it. A negative limit is the regular sweep. */
+    if (s->wall_step >= 0.f && (fabsf(face[2]) >= 0.6156615f ||
+        gm_maxf(a[2], gm_maxf(b[2], c[2])) <= s->wall_step)) return;
 
     const f32 *m = s->motion;
     f32 t = 0, n[3], on_seg[3], on_tri[3];
@@ -1159,6 +1278,11 @@ static void sweep_tri(void *user, const f32 wa[3], const f32 wb[3], const f32 wc
         if (t > 1.0f || (s->found && t > s->best_t + s->backoff / approach)) return;
     }
     if (t > s->best_t + 1e-6f) return;
+    if (s->wall_step > 0.f) {
+        const f32 top = gm_maxf(a[2], gm_maxf(b[2], c[2]));
+        if (sweep_stair(s, on_tri, top, shape, owner)) return;
+        if (!terrain && shape && s->nav_floor && sweep_treads(s,on_tri,face,top,owner)) return;
+    }
     if (s->found) {
         if (t > s->best_t + 1e-6f) return;
         /* simultaneous contacts: report the most floor-like one */
@@ -1177,6 +1301,35 @@ static void sweep_tri(void *user, const f32 wa[3], const f32 wb[3], const f32 wc
     s->hit.tri = tri;
 }
 
+typedef struct TableSweep {
+    SweepQuery query;
+    const OskRayHit *top;
+    f32 rim_top;
+    int rim;
+} TableSweep;
+
+static void table_obstacle(void *user,const f32 a[3],const f32 b[3],const f32 c[3],
+                           u32 owner,int terrain,const OskColShape *shape,u32 tri) {
+    TableSweep *s=user;
+    /* Skip only the embedded instance up to its top. An adjacent wall,
+     * even one sharing the owner's ID, still stops the correction. */
+    if (!terrain && shape==s->top->shape && owner==s->top->owner) {
+        const f32 high=gm_maxf(a[2],gm_maxf(b[2],c[2]));
+        if (!s->rim && high<=s->top->point[2]+1.f) return;
+        if (s->rim && high<=s->rim_top+1.f) {
+            /* Only the sloping face through the starting axis and its
+             * coplanar triangles can be separating. A neighbouring wall
+             * or post in the same collision object still blocks travel. */
+            const f32 *n=s->top->normal;
+            const f32 plane=gm_dot(n,s->top->point);
+            if (tri==s->top->tri ||
+                (fabsf(gm_dot(n,a)-plane)<.25f && fabsf(gm_dot(n,b)-plane)<.25f &&
+                 fabsf(gm_dot(n,c)-plane)<.25f)) return;
+        }
+    }
+    sweep_tri(&s->query,a,b,c,owner,terrain,shape,tri);
+}
+
 static void capsule_bounds(const OskCapsule *cap, const f32 feet[3], const f32 motion[3], f32 pad, f32 mn[3],
                            f32 mx[3]) {
     for (int a = 0; a < 3; a++) {
@@ -1193,10 +1346,43 @@ static void capsule_bounds(const OskCapsule *cap, const f32 feet[3], const f32 m
     }
 }
 
-int osk_collision_sweep_capsule(const OskCollisionWorld *w, const OskCapsule *cap, const f32 feet[3],
-                                const f32 motion[3], f32 skin, OskSweepHit *hit) {
+static int clear_overlap(const OskCollisionWorld *w,const OskCapsule *cap,const f32 feet[3],
+                          const f32 motion[3],const OskRayHit *top,int rim,f32 rim_top) {
+    TableSweep s;
+    memset(&s,0,sizeof s);
+    s.top=top; s.rim=rim; s.rim_top=rim_top;
+    SweepQuery *q=&s.query;
+    q->world=w; q->feet=feet; q->motion=motion; q->motion_len=gm_len(motion);
+    q->radius=cap->radius; q->seg_len=gm_maxf(0.f,cap->height-2.f*cap->radius);
+    q->wall_step=-1.f; q->target=q->radius; q->tol=.01f; q->best_t=1.f;
+    /* Lift 2 units off floor contact for the cross sweep. The caller
+     * independently checks support under every segment and final fit. */
+    const f32 raised[3]={feet[0],feet[1],feet[2]+2.f};
+    q->feet=raised;
+    f32 mn[3],mx[3];
+    capsule_bounds(cap,raised,motion,1.f,mn,mx);
+    for_triangles(w,mn,mx,table_obstacle,&s);
+    return !q->found;
+}
+
+int osk_actor_clear_table(const OskCollisionWorld *w,const OskCapsule *cap,const f32 feet[3],
+                          const f32 motion[3],const OskRayHit *top) {
+    return clear_overlap(w,cap,feet,motion,top,0,0.f);
+}
+
+int osk_actor_clear_rim(const OskCollisionWorld *w,const OskCapsule *cap,const f32 feet[3],
+                        const f32 motion[3],const OskRayHit *rim,f32 top) {
+    if (gm_dot(rim->normal,motion)<=0.f) return 0;
+    return clear_overlap(w,cap,feet,motion,rim,1,top);
+}
+
+static int sweep_capsule(const OskCollisionWorld *w, const OskCapsule *cap, const f32 feet[3],
+                         const f32 motion[3], f32 skin, f32 wall_step, OskStairNav nav, OskSweepHit *hit) {
     SweepQuery s;
     memset(&s, 0, sizeof(s));
+    s.world = w;
+    s.wall_step = wall_step;
+    s.nav_floor = nav;
     s.feet = feet;
     s.motion = motion;
     s.motion_len = gm_len(motion);
@@ -1214,6 +1400,79 @@ int osk_collision_sweep_capsule(const OskCollisionWorld *w, const OskCapsule *ca
     for_triangles(w, mn, mx, sweep_tri, &s);
     if (s.found && hit) *hit = s.hit;
     return s.found;
+}
+
+int osk_collision_sweep_capsule(const OskCollisionWorld *w, const OskCapsule *cap, const f32 feet[3],
+                                const f32 motion[3], f32 skin, OskSweepHit *hit) {
+    return sweep_capsule(w, cap, feet, motion, skin, -1.f, NULL, hit);
+}
+
+/* A horizontal sweep above a step can miss a wall beside the lower
+ * tread. The only new volume when lowering an upright capsule is the
+ * path of its bottom sphere. Query that whole column before committing
+ * the step, including long falls from a navigation link. */
+typedef struct DescentCheck {
+    const OskCollisionWorld *world;
+    const f32 *feet;
+    f32 end[3], radius, step, nearest, dx, dy;
+    f32 *normal;
+} DescentCheck;
+
+static void descent_tri(void *user, const f32 wa[3], const f32 wb[3], const f32 wc[3], u32 owner,
+                        int terrain, const OskColShape *shape, u32 tri) {
+    (void)owner; (void)terrain; (void)shape; (void)tri;
+    DescentCheck *s = user;
+    if (gm_maxf(wa[2],gm_maxf(wb[2],wc[2])) <= s->feet[2]+s->step+.05f) return;
+    f32 a[3],b[3],c[3],face[3],e1[3],e2[3];
+    gm_sub(a,wa,s->feet); gm_sub(b,wb,s->feet); gm_sub(c,wc,s->feet);
+    gm_sub(e1,b,a); gm_sub(e2,c,a); gm_cross(face,e1,e2);
+    if (gm_normalize(face,face)<1e-6f || fabsf(face[2])>=.6156615f) return;
+    const f32 start[3]={0,0,s->radius};
+    f32 axis[3],contact[3];
+    const f32 d=closest_seg_tri(start,s->end,a,b,c,axis,contact);
+    if (d>=s->nearest) return;
+    /* A large body may still overlap the nose of the previous tread
+     * behind it. Only discount a receding riser one step above the
+     * departure, well behind the feet, on an ordinary step down. */
+    if (s->end[2]-s->radius<=s->step+.05f &&
+        gm_maxf(a[2],gm_maxf(b[2],c[2]))<=s->end[2]-s->radius+s->step+.05f &&
+        contact[0]*s->dx+contact[1]*s->dy < -.6f*s->radius &&
+        fabsf(face[0]*s->dx+face[1]*s->dy)>.7f) {
+        /* A receding side wall has no matching tread on its far side. */
+        const f32 top=gm_maxf(wa[2],gm_maxf(wb[2],wc[2]));
+        const f32 behind[3]={s->feet[0]+contact[0]-3.f*s->dx,s->feet[1]+contact[1]-3.f*s->dy,top+2.f};
+        OskRayHit tread;
+        if (osk_collision_floor(s->world,behind,3.f,&tread) && tread.normal[2]>=.85f &&
+            fabsf(tread.point[2]-top)<=1.f) return;
+    }
+    s->nearest=d;
+    if (s->normal) {
+        const f32 l=hypotf(contact[0],contact[1]);
+        s->normal[0]=l>.01f ? -contact[0]/l : face[0];
+        s->normal[1]=l>.01f ? -contact[1]/l : face[1];
+    }
+}
+int osk_actor_descent_blocked(const OskCollisionWorld *w, const OskCapsule *cap, const f32 feet[3],
+                              const f32 from[3], f32 step_height, f32 normal[2]) {
+    const f32 from_z=from[2],dx=feet[0]-from[0],dy=feet[1]-from[1];
+    if (!w || from_z<=feet[2]) return 0;
+    const f32 dir=1.f/gm_maxf(hypotf(dx,dy),.001f);
+    const f32 r=cap->radius, limit=r-.05f;
+    DescentCheck s={w,feet,{0,0,r+(from_z-feet[2])},r,step_height,limit,dx*dir,dy*dir,normal};
+    const f32 mn[3]={feet[0]-r,feet[1]-r,feet[2]};
+    const f32 mx[3]={feet[0]+r,feet[1]+r,from_z+2.f*r};
+    for_triangles(w,mn,mx,descent_tri,&s);
+    return s.nearest<limit;
+}
+
+int osk_actor_sweep_wall(const OskCollisionWorld *w, const OskCapsule *cap, const f32 feet[3],
+                         const f32 motion[3], f32 step_height, OskSweepHit *hit) {
+    return sweep_capsule(w, cap, feet, motion, 1.f, step_height, NULL, hit);
+}
+
+int osk_actor_sweep_ascent(const OskCollisionWorld *w, const OskCapsule *cap, const f32 feet[3],
+                           const f32 motion[3], f32 step_height, OskStairNav nav, OskSweepHit *hit) {
+    return sweep_capsule(w, cap, feet, motion, 1.f, step_height, nav, hit);
 }
 
 int osk_collision_ground_probe(const OskCollisionWorld *w, const OskCapsule *cap, const f32 feet[3],

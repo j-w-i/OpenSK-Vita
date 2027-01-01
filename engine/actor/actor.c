@@ -41,6 +41,7 @@
 #include "combat/combat.h"
 #include "game/bow_rig.h"
 #include "game/collision.h"
+#include "game/actor_sweep.h"
 #include "game/tails.h"
 #include "game/physics.h"
 #include "game/rec_check.h"
@@ -461,6 +462,12 @@ enum { MODE_IDLE = 0, MODE_WALK = 1, MODE_FACE = 2, MODE_TRAVEL = 3, MODE_TURN =
 enum { TRAVEL_NONE = 0, TRAVEL_HOME, TRAVEL_DOOR, TRAVEL_VANISH };
 
 enum { SB_SEAT = 0, SB_MARKER, SB_WORK, SB_WANDER, SB_COUNT }; /* what one does who is about a place */
+/* Per-encounter locomotion only. No save data or quest state. */
+typedef struct Doorway {
+    f32 start[2], target[3], age, next_test, away, walk, goal;
+    u8 phase;
+} Doorway;
+
 typedef struct Actor {
     u32 ref_id, npc_id;
     u8 skin_tint[4], hair_tint[4]; /* T-CHARS: OskDrawItem.actor_tint for SKIN / HAIR class submeshes ([3] = 0 none) */
@@ -521,6 +528,7 @@ typedef struct Actor {
     u8 leaves;                   /* a conjured one goes: dead to everybody, but it stands while it fades */
     u8 warn_want, warn_clip;      /* a clip to threaten with (index into S->warn + 1): wanted, playing (as an attack that strikes nobody) */
     u8 atk_row, atk_n;             /* the attack it makes (row of S->atk + 1, 0 the plain one); how many it has made */
+    f32 bash_cool;                 /* time until this fighter can commit to another bash */
     f32 fight_think, atk_since;    /* seconds until it thinks again of striking, guarding, bashing; since its last blow */
     f32 guard_w, guard_hit;        /* its guard's pose; seconds since a blow landed on it, 0 none */
     OskActorFoe foe;               /* what it sees of whom it fights */
@@ -575,10 +583,15 @@ typedef struct Actor {
     f32 cpath[CPATH_MAX][3];
     f32 cpath_age, cpath_retry;    /* seconds the detour has been followed; cooldown before asking again */
     f32 cpath_to[3];               /* where the target was when it asked */
+    f32 step_from[2];          /* upper support if the route closes mid-stride */
+    f32 step_out[2];           /* remaining travel to clear a verified low lip */
     f32 drop_z, drop_v;            /* jumping down a ledge: the ground below, how fast it falls (0 not) */
-    f32 chase_graze;               /* past a corner without looking for walls, this long */
-    u32 graze_owner;               /* ... whose corner; a barrier or a gate of another it does not go through */
     f32 chase_at[2], chase_near, chase_idle, chase_blind, chase_blinds; /* the waypoint it heads for, the nearest it came to that, how long since; so long straight on instead, and next time */
+    Doorway doorway;
+    f32 stall_age, stall_x, stall_y;
+    f32 local_way[3], local_goal[3], local_t, local_retry; /* temporary grounded detour */
+    u8 rock_pending;
+    f32 chase_side_retry;          /* delay before retrying four failed sidesteps */
     f32 chase_look, chase_stuck;   /* until the straight run is looked at again; how long a chase has not moved */
     f32 chase_hold;                /* no way there: it stands this long before it tries again */
     u8 chase_lost;                 /* the last time it asked there was no way */
@@ -710,6 +723,7 @@ typedef struct Actor {
     u8 hides;                   /* and it has got away: crouched where the foe does not see it (flee_hides) */
     f32 speed_k;                /* actor value SpeedMult / 100, 0 = 1: osk_actors_set_speed_mult */
     f32 back_dir;               /* the heading it walks away along (kept while it can), 0 none yet */
+    f32 flee_x, flee_y, flee_wait; /* net progress while following an escape route */
     f32 flee_goal[3], flee_round; /* who flees and cannot go straight on: seconds it still goes round to there (flee_round) */
     u8 flee_tries;              /* goals tried from here */
     f32 restrict_t[OSK_ASPELL_KINDS];
@@ -745,7 +759,7 @@ typedef struct Actor {
     u8 up_clip, gait_on, gait_was, gait_arm; /* gait_on: steps to this side now (gait_way), its eyes on its target */
     /* actors_separate: seconds he still counts as touching someone, held up by them on his way, and let through */
     f32 sep_touch, sep_held, sep_ghost;
-    f32 wall_t, wall_ghost, wall_at[2]; /* held up by a wall so long; goes through it so long; where one last stopped him */
+
 } Actor;
 static int bare(const Actor *a) { return a->fists || (a->q_dir && a->q_unarmed); } /* no weapon in hand, nor drawn */
 
@@ -2771,29 +2785,41 @@ static f32 body_knee(const Actor *a) {
     const f32 h = 0.5f * body_of(a)->height;
     return (h < 24.f ? 24.f : h > 40.f ? 40.f : h) * a->scale;
 }
-/* His body on a path: the way leads round what stands there, but by the middle of him, and his shoulders went through posts and
- * corners (the original's character controller is a capsule that slides along what it touches). Looks ahead and to one of eight
- * sides a frame, and moves the step (x, y) out of the wall. 1 = it did. */
-static int body_slide(const Actor *a, const OskCollisionWorld *col, int turns, f32 fwd, f32 *x, f32 *y) {
-    static const f32 side[4] = {0.55f, -0.55f, 1.2f, -1.2f};
-    const f32 R = (body_of(a)->radius + 1.f) * a->scale, knee = body_knee(a), h0 = a->heading;
-    const u32 k = G.frame + a->ref_id;
-    int touched = 0;
-    for (int i = 0; i < 2; i++) {
-        if (turns && (G.frame + (a->ref_id >> 1) & 1u) == (u32)i) continue; /* far off: one of the two a frame */
-        const f32 h = i ? h0 + side[k & 3u] : h0, d[3] = {sinf(h), cosf(h), 0.f};
-        const f32 o[3] = {a->pos[0], a->pos[1], a->pos[2] + (k >> 2 & 1u ? 1.75f * knee : knee)};
-        OskRayHit hit;
-        if (!osk_collision_raycast(col, o, d, R + fwd, &hit) || hit.terrain || fabsf(hit.normal[2]) > 0.5f) continue;
-        const f32 nl = hypotf(hit.normal[0], hit.normal[1]), nx = hit.normal[0] / nl, ny = hit.normal[1] / nl;
-        if (nx * d[0] + ny * d[1] > -0.05f) continue; /* (from behind: he stands in it) */
-        const f32 in = R - ((*x - hit.point[0]) * nx + (*y - hit.point[1]) * ny); /* how deep the step would have him in it */
-        if (in <= 0.f) continue;
-        const f32 by = in < 1.5f * fwd ? in : 1.5f * fwd;
-        *x += nx * by, *y += ny * by;
-        touched = 1;
-    }
-    return touched;
+/* Navigation suggests a path for a point. Validate the actual displacement
+ * with the scaled body width, including on a navmesh route. Keep the width
+ * for low creatures such as spiders, even when wider than they are tall.
+ * Floor, ledge and hover handling stay with the movement mode. */
+static int actor_sweep(const Actor *a, const OskCollisionWorld *col, f32 x, f32 y, OskSweepHit *hit, int climbing) {
+    if (!col) return 0;
+    const OskBodyShape *b = body_of(a);
+    const f32 radius = b->radius * a->scale, height = b->height * a->scale;
+    const OskCapsule cap = {radius, fmaxf(height, 2.f * radius)};
+    const f32 motion[3] = {x - a->pos[0], y - a->pos[1], 0.f};
+    const f32 limit = fminf(ACTOR_STEP_HEIGHT, height * 0.4f);
+    if (climbing) return osk_actor_sweep_ascent(col, &cap, a->pos, motion, limit, osk_nav_over, hit);
+    return osk_actor_sweep_wall(col, &cap, a->pos, motion, limit, hit);
+}
+static int actor_wall(const Actor *a, const OskCollisionWorld *col, f32 x, f32 y, OskSweepHit *hit) {
+    return actor_sweep(a, col, x, y, hit, 0);
+}
+
+#include "actor/actor_terrain.inc.h"
+
+/* Keep the part of a walk up to contact and slide the rest. Check the
+ * adjusted motion too, since a second wall may meet the first at a corner. */
+static int walk_wall(const Actor *a, const OskCollisionWorld *col, f32 *x, f32 *y) {
+    OskSweepHit hit;
+    if (!actor_wall(a, col, *x, *y, &hit)) return 0;
+    const f32 dx = *x - a->pos[0], dy = *y - a->pos[1];
+    const f32 nx = hit.normal[0], ny = hit.normal[1], n2 = nx * nx + ny * ny;
+    if (n2 < 0.01f) return 1;
+    const f32 into = (dx * nx + dy * ny) * (1.f - hit.t) / n2;
+    const f32 sx = dx - into * nx, sy = dy - into * ny;
+    if (sx * dx + sy * dy < 0.05f * (dx * dx + dy * dy)) return 1;
+    const f32 tx = a->pos[0] + sx, ty = a->pos[1] + sy;
+    if (actor_wall(a, col, tx, ty, NULL)) return 1;
+    *x = tx, *y = ty;
+    return 0;
 }
 static int nav_supports_z(f32 x, f32 y, f32 z) {
     if (!G.nav_ok) return 0;
@@ -3603,7 +3629,13 @@ static int actor_spawn(Actor *a, u32 ref_id, const OskRecActorRef *r, const OskR
     } else {
         a->on_terrain = ok && fabsf(gz - a->pos[2]) < 24.f;
     }
-    if (a->on_terrain && !ref_dead(ref_id)) a->pos[2] = gz + a->hover;
+    if (a->on_terrain && !ref_dead(ref_id)) {
+        a->pos[2] = gz + a->hover;
+        if (!G.loc.cell && a->hover==0.f && !a->q_moved) {
+            if (solid_here(a->pos[0],a->pos[1])) rock_fit(a,col,1);
+            a->rock_pending=1; /* nearby rocks may stream after the actor */
+        }
+    }
     a->ground_t = 0.25f + rng_f(&a->rng); /* first re-probe (staggered) */
     a->sun_vis = -1.f; /* T-CHARS3: unknown until the first probe (snaps, no fade-in) */
     a->sun_target = 1.f;
@@ -6708,7 +6740,7 @@ static void behave(Actor *a, const f32 player[3], const OskCollisionWorld *col, 
         const int far_off = a->hidden_t > 2.f && pd > SNAP_FAR && hypotf(to[0] - player[0], to[1] - player[1]) > SNAP_FAR;
         int snap = (travel || a->furn_state == FS_GOTO) &&
                    (a->q_dir ? far_off && a->dist > 4000.f && d > 64.f /* (a quest actor is expected on the way) */
-                             : far_off || (a->fresh_t > 0.f && !a->fresh_stood && !a->fresh_way && travel) || !can_walk || (a->blocked_t > 3.f && !a->visible));
+                             : far_off || (a->fresh_t > 0.f && !a->fresh_stood && !a->fresh_way && travel) || !can_walk);
         if (!snap && d < arrive && path_next(a)) break; /* next waypoint */
         if (a->path_wait && !snap) { /* path not ready: wait instead of drifting off-navmesh toward a->goal */
             if ((a->path_t += dt) > 2.f) { osk_nav_cancel(a->nav_ticket); a->nav_ticket = 0; a->path_wait = 0; G.stats.nav_failed++; }
@@ -6843,36 +6875,25 @@ static void behave(Actor *a, const f32 player[3], const OskCollisionWorld *col, 
         const f32 clear = body_clear(a, !a->q_dir); /* (a quest's walk must get there, nose to the wall or not) */
         f32 sx = sinf(a->heading), cy = cosf(a->heading);
         f32 nx = a->pos[0] + sx * fwd, ny = a->pos[1] + cy * fwd;
-        if (a->wall_ghost > 0.f) a->wall_ghost -= dt;
-        else if (col && a->path_n && fwd > 0.f && a->hover == 0.f && pd < (a->visible ? WALL_FAR : 512.f) && !(a->furn_state == FS_GOTO && a->path_i + 1 >= a->path_n && hypotf(a->target[0] - a->pos[0], a->target[1] - a->pos[1]) < 64.f)) {
-            const int touched = body_slide(a, col, pd > 1000.f, fwd, &nx, &ny);
-            /* held up: a stroll ends there; who has somewhere to be, or was held up here before, gets past it */
-            const f32 on = (nx - a->pos[0]) * sx + (ny - a->pos[1]) * cy;
-            a->wall_t = touched && on < 0.35f * fwd ? a->wall_t + dt : a->wall_t > 0.5f * dt ? a->wall_t - 0.5f * dt : 0.f;
-            if (a->wall_t > 0.8f) {
-                const int again = hypotf(a->pos[0] - a->wall_at[0], a->pos[1] - a->wall_at[1]) < 100.f;
-                a->wall_t = 0.f, a->wall_at[0] = a->pos[0], a->wall_at[1] = a->pos[1];
-                if (a->mode == MODE_WALK && a->furn_state == FS_NONE && !again) {
-                    a->mode = MODE_IDLE, a->path_n = 0, a->timer = 2.f + 4.f * rng_f(&a->rng);
-                    return;
-                }
-                a->wall_ghost = 1.5f;
-            }
-        }
+        /* Ordinary paths need collision too, even on a retry. Keep distant
+         * schedule simulation and final alignment with furniture separate. */
+        const int solid_walk = col && fwd > 0.f && (a->visible || pd < WALL_FAR) &&
+            !(a->furn_state == FS_GOTO && a->path_i + 1 >= a->path_n &&
+              hypotf(a->target[0] - a->pos[0], a->target[1] - a->pos[1]) < 64.f);
+        const int wall = solid_walk && walk_wall(a, col, &nx, &ny);
         OskRayHit hit;
         f32 o[3] = {a->pos[0], a->pos[1], a->pos[2] + body_knee(a)}, dir[3] = {sx, cy, 0.f};
         int ok = 0;
         /* (nobody sees it, far off on its path: the floor is felt for in one frame of four, 4 % of the frame in a city) */
         const int unfelt = a->path_n && !a->visible && a->dist > 1000.f && a->blocked_t <= 0.f && ((G.frame + a->ref_id) & 3u);
         f32 gz = unfelt ? (ok = 1, a->pos[2] - a->hover) : ground_of(a, col, nx, ny, a->pos[2], &ok);
-        /* on a navmesh path the navmesh already routes around static geometry: the collision probe is only used for
-         * straight walks (furniture exits can start inside a station's collision hull) */
+        /* Retain the cheap forward probe for straight walks outside the active area. */
         const f32 dz = gz + a->hover - a->pos[2];
         const int onpath = a->path_n && a->q_dir && dz > -170.f && dz < 64.f; /* (a ledge, a heap: the path goes there) */
         const int q_push = a->mode == MODE_TRAVEL && a->q_dir && a->blocked_t > 1.8f; /* sustained quest block: climb rubble/steps */
-        const int ray_hit = col && !a->path_n && osk_collision_raycast(col, o, dir, fwd + clear, &hit);
+        const int ray_hit = col && !a->path_n && !solid_walk && osk_collision_raycast(col, o, dir, fwd + clear, &hit);
         /* q_push climbs sloped rubble/steps (normal.z > 0.25) without walking through solid vertical walls/log piles. */
-        int blocked = !ok || (fabsf(dz) > (q_push ? 72.f : 40.f) && !onpath && !(q_push && dz > -120.f && dz < 72.f)) ||
+        int blocked = wall || !ok || (fabsf(dz) > (q_push ? 72.f : 40.f) && !onpath && !(q_push && dz > -120.f && dz < 72.f)) ||
                       (ray_hit && (!q_push || hit.normal[2] <= 0.25f));
         if (blocked && a->mode == MODE_TRAVEL) {
             /* Obstacle wall-sliding / lateral sidestep so travelling quest NPCs walk around corners, rocks & carts! */
@@ -6886,7 +6907,8 @@ static void behave(Actor *a, const f32 player[3], const OskCollisionWorld *col, 
                 f32 tdz = tgz + a->hover - a->pos[2];
                 f32 tdir[3] = {asx, acy, 0.f};
                 if (tok && fabsf(tdz) <= (q_push ? 72.f : 40.f) &&
-                    (!col || a->path_n || !osk_collision_raycast(col, o, tdir, fwd + clear, &hit))) {
+                    (solid_walk ? !actor_wall(a, col, tx, ty, NULL) :
+                     !col || a->path_n || !osk_collision_raycast(col, o, tdir, fwd + clear, &hit))) {
                     nx = tx; ny = ty; gz = tgz; ok = 1;
                     a->heading = wrap_pi(a->heading + kSteer[si] * (dt * 4.f < 1.f ? dt * 4.f : 1.f));
                     blocked = 0;
@@ -6901,18 +6923,18 @@ static void behave(Actor *a, const f32 player[3], const OskCollisionWorld *col, 
                 f32 nz = 0; int nl = osk_nav_locate(a->pos, &nz);
                 OSK_LOGI("walk %08x blocked at (%.0f %.0f %.0f) to (%.0f %.0f) goal (%.0f %.0f %.0f): ground %d %.0f, path %u/%u, nav here %d %.0f, hit %d", (unsigned)a->ref_id,
                          (double)a->pos[0], (double)a->pos[1], (double)a->pos[2], (double)a->target[0], (double)a->target[1], (double)a->goal[0], (double)a->goal[1], (double)a->goal[2], ok, (double)gz, a->path_i, a->path_n, nl, (double)nz,
-                         col && !a->path_n && osk_collision_raycast(col, o, dir, fwd + clear, &hit));
+                         wall || ray_hit);
             }
             if (a->mode == MODE_TRAVEL) {
                 const f32 prev_b = a->blocked_t;
                 a->blocked_t += dt; /* keep trying (replan navmesh at 0.6s, relax step at 1.8s, escape trap at 3.5s) */
                 if (!a->path_wait && G.nav_ok && ((prev_b < 0.6f && a->blocked_t >= 0.6f) || (prev_b < 2.4f && a->blocked_t >= 2.4f)))
                     move_to(a, a->goal[0], a->goal[1], a->goal[2]);
-                if (a->blocked_t >= 3.5f && a->path_n > 0 && a->path_i < a->path_n) {
+                if (a->blocked_t >= 3.5f && a->blocked_t < 4.f && !a->visible && a->path_n > 0 && a->path_i < a->path_n) {
                     /* Escaped from an off-navmesh pocket / prop trap onto the nearest navmesh waypoint. */
                     const f32 *wp = a->path[a->path_i];
                     const f32 wdx = wp[0] - a->pos[0], wdy = wp[1] - a->pos[1];
-                    if (wdx * wdx + wdy * wdy <= 512.f * 512.f) {
+                    if (wdx * wdx + wdy * wdy <= 512.f * 512.f && !actor_wall(a, col, wp[0], wp[1], NULL)) {
                         int gok = 0;
                         f32 wgz = ground_of(a, col, wp[0], wp[1], wp[2], &gok);
                         a->pos[0] = wp[0];
@@ -6920,7 +6942,7 @@ static void behave(Actor *a, const f32 player[3], const OskCollisionWorld *col, 
                         a->pos[2] = gok ? wgz + a->hover : wp[2];
                         a->blocked_t = 0.f;
                     }
-                } else if (a->blocked_t >= 4.0f && a->q_dir) {
+                } else if (a->blocked_t >= 4.0f) {
                     a->mode = MODE_IDLE;
                     a->travel = TRAVEL_NONE;
                     a->blocked_t = 0.f;
@@ -8262,6 +8284,7 @@ static f32 fight_half_len(const Actor *a, f32 radius, f32 half_len) {
 }
 #define SEP_DRAGON 96u /* (three dragons about) */
 static const Actor *s_sep_of[MAX_ACTORS + SEP_DRAGON];
+/* How near it goes: well within its reach, but not into whom it fights (a mammoth is broader than it reaches). */
 static f32 chase_stop(const Actor *a);
 static int sep_ground(void *user, u32 i, f32 p[3]) { /* the walkers' ground rules */
     const Actor *a = s_sep_of[i];
@@ -8604,6 +8627,10 @@ void osk_actors_update(const OskFrameView *v, const f32 player_in[3], const OskC
             }
             settle(a, col);
         }
+        if (col && a->rock_pending && (G.frame+a->ref_id)%31u==0 && solid_here(a->pos[0],a->pos[1])) {
+            a->rock_pending=0;
+            if (!a->q_moved && a->speed<2.f) rock_fit(a,col,1);
+        }
         if (col && a->combat && !a->combat_dead && !a->rag && !a->furn_state && a->q_dir < 2 && (G.frame + a->ref_id) % 15u == 0) out_of_wall(a, col), settle(a, col), off_perch(a, col); /* (a fight took him over an edge) */
         if (col && !a->combat_dead && !a->rag && !a->furn_state && a->q_dir < 2 && (G.frame + a->ref_id) % 45u == 0) dig_out(a, col);
         if (col && a->fall_v > 0.f && !a->rag) fall_step(a, col, dt);
@@ -8640,7 +8667,7 @@ void osk_actors_update(const OskFrameView *v, const f32 player_in[3], const OskC
                     room = now >= was || now >= chase_stop(a);
                 }
                 const f32 gz = ground_of(a, col, p[0], p[1], p[2], &ok);
-                if (room && ok && fabsf(gz - a->pos[2]) < ACTOR_STEP_HEIGHT) a->pos[0] = p[0], a->pos[1] = p[1], a->pos[2] = gz;
+                if (room && ok && fabsf(gz - a->pos[2]) < ACTOR_STEP_HEIGHT && !actor_wall(a, col, p[0], p[1], NULL)) a->pos[0] = p[0], a->pos[1] = p[1], a->pos[2] = gz;
             }
         }
         swim_step(a, dt);
@@ -10037,17 +10064,27 @@ f32 osk_actors_npc_spell_cost(f32 base, f32 skill) {
 }
 static int has_melee(const Actor *a) { return a->arm_kind == AK_1H || a->arm_kind == AK_2H; }
 /* A step along (ux, uy) with the chase's ground rules (step height, walls, closed doors). */
+/* Strafe, recoil and forward pursuit must all clear the lower part
+ * of the capsule. A sweep at departure height misses short stone lips. */
+static int combat_landing_blocked(const Actor *a,const OskCollisionWorld *col,
+                                  const f32 np[3],f32 *normal) {
+    if (!col || a->hover || a->swimming || a->pos[2]-np[2]<=2.f ||
+        (G.sets[a->set].set_flags & (OSK_ASET_FLOAT | OSK_ASET_SWIM | OSK_ASET_DRAGON))) return 0;
+    const f32 r=body_of(a)->radius*a->scale,h=body_of(a)->height*a->scale;
+    const OskCapsule cap={r,fmaxf(2.f*r,h)};
+    return osk_actor_descent_blocked(col,&cap,np,a->pos,fminf(ACTOR_STEP_HEIGHT,h*.4f),normal);
+}
 static int cs_step(Actor *a, const OskCollisionWorld *col, f32 ux, f32 uy, f32 v, f32 dt) {
     if (!col || v <= 0.f) return 0;
     v *= speed_k(a);
     const f32 step = v * dt, nx = a->pos[0] + ux * step, ny = a->pos[1] + uy * step;
     int ok = 0;
-    const f32 gz = ground_of(a, col, nx, ny, a->pos[2], &ok);
-    OskRayHit hit;
-    f32 o[3] = {a->pos[0], a->pos[1], a->pos[2] + body_knee(a)}, dir[3] = {ux, uy, 0.f};
-    if (!ok || gz - a->pos[2] > ACTOR_STEP_HEIGHT + 8.f || a->pos[2] - gz > 64.f || osk_collision_raycast(col, o, dir, step + body_clear(a, 0), &hit))
+    f32 gz = ground_of(a, col, nx, ny, a->pos[2], &ok);
+    if (step<=18.f) gz=stair_ground(a,col,nx,ny,ux,uy,gz,&ok);
+    if (!ok || gz - a->pos[2] > ACTOR_STEP_HEIGHT + 8.f || a->pos[2] - gz > 64.f || actor_wall(a, col, nx, ny, NULL))
         return 0;
     const f32 np[3] = {nx, ny, gz};
+    if (combat_landing_blocked(a,col,np,NULL)) return 0;
     if (G.nav_ok && osk_nav_blocked(np)) return 0;
     a->pos[0] = nx, a->pos[1] = ny, a->pos[2] = gz + a->hover;
     a->speed = v;
@@ -10188,7 +10225,8 @@ static void cast_start(Actor *a, const OskActorSpell *sp, f32 d) {
     cast_begin(a, sp, ready, hold);
 }
 /* The tactics of a fighting actor with a target (chase state). 1 = handled this frame. */
-static int cs_tactics(Actor *a, const AnimSet *S, const OskCollisionWorld *col, f32 d, f32 dt) {
+#include "actor/actor_spacing.inc.h"
+static int cs_tactics(Actor *a, AnimSet *S, const OskCollisionWorld *col, f32 d, f32 dt) {
     const OskCombatStyle *cs = style_of(a);
     const f32 *T = a->combat_target, reach = a->combat_reach;
     const f32 hp = 1.f - a->hp_lost;
@@ -10398,46 +10436,8 @@ static int cs_tactics(Actor *a, const AnimSet *S, const OskCollisionWorld *col, 
             }
         }
     }
-    /* between blows near the target: circle (strafe / flank) */
-    if (d <= reach * 1.6f && (G.pick_fn || a->combat_cool > 0.35f)) {
-        /* too near: back a few steps, now and then (TESV.exe 0x7f7380: nearer than fCombatBackoffMinDistanceMult of its range,
-         * by fCombatBackoffChance each time it thinks about where to stand, out to the full range) */
-        if (a->back_t <= 0.f && d < 0.75f * reach && d > 1.f && rng_f(&a->rng) < 0.25f * dt / 0.25f) a->back_t = 2.f;
-        if (a->back_t > 0.f) {
-            a->back_t -= dt;
-            if (d >= reach || gait_go(a, S, col, (a->pos[0] - T[0]) / d, (a->pos[1] - T[1]) / d, dt) <= 0) a->back_t = 0.f;
-            else return 1;
-        }
-        const int circling = a->tactic == OSK_TACTIC_STRAFE || a->tactic == OSK_TACTIC_FLANK;
-        if (!circling && a->tac_cool <= 0.f && rng_f(&a->rng) < (cs->strafe + (cs->flank ? 0.3f : 0.f)) * dt * 2.f) {
-            a->tactic = cs->flank ? OSK_TACTIC_FLANK : OSK_TACTIC_STRAFE;
-            a->tac_t = cs->flank ? 2.5f : 1.0f + rng_f(&a->rng);
-            a->strafe_dir = rng_f(&a->rng) < 0.5f ? -1.f : 1.f;
-        }
-        if (a->tactic == OSK_TACTIC_STRAFE || a->tactic == OSK_TACTIC_FLANK) {
-            a->tac_t -= dt;
-            /* round the target at about the reach: the tangent, pulled in / out to keep the distance */
-            const f32 dx = a->pos[0] - T[0], dy = a->pos[1] - T[1], l = d > 1.f ? d : 1.f;
-            const f32 keep = reach * (a->tactic == OSK_TACTIC_FLANK ? 0.9f : 0.95f);
-            const f32 pull = 3.f * (keep - d) / keep; /* (firm enough that it does not wind its way into the target) */
-            f32 ux = -dy / l * a->strafe_dir + dx / l * pull, uy = dx / l * a->strafe_dir + dy / l * pull;
-            const f32 ul = sqrtf(ux * ux + uy * uy);
-            if (ul > 1e-3f) ux /= ul, uy /= ul;
-            int went = gait_go(a, S, col, ux, uy, dt);
-            if (went < 0) { /* it has no steps to the side: it turns and walks */
-                cs_face(a, a->pos[0] + ux, a->pos[1] + uy, 5.f, dt);
-                cs_walk_anim(a, S, 0.f, dt);
-                went = cs_step(a, col, ux, uy, S->walk_speed * a->walk_w * a->scale, dt);
-            }
-            if (a->tac_t <= 0.f || !went) {
-                a->tactic = OSK_TACTIC_CLOSE;
-                a->tac_cool = 2.f + 2.f * cs->offensive;
-                a->combat_cool = a->combat_cool < 0.2f ? a->combat_cool : 0.2f; /* came round: strike soon */
-            }
-            return 1;
-        }
-    }
-    a->tactic = OSK_TACTIC_CLOSE;
+    if (combat_spacing(a, S, col, d, dt)) return 1;
+    a->tactic = a->blocking ? OSK_TACTIC_BLOCK : OSK_TACTIC_CLOSE;
     return 0;
 }
 /* ---- the chase. The original paths every step of it over the navmesh; here that is asked for only where the straight run
@@ -10446,6 +10446,14 @@ static int cs_tactics(Actor *a, const AnimSet *S, const OskCollisionWorld *col, 
 #define CHASE_LOOK 512.f       /* how far ahead the straight run is looked at */
 #define SEARCH_NEAR 96.f       /* who looks for somebody has got to the place */
 #define CHASE_DROP 400.f       /* what it jumps down where the navmesh leads down a ledge (the game's go to about 300) */
+static int chase_level(Actor *a) {
+    /* Closing to strike on a staircase must account for vertical separation.
+     * Other combatants retain the normal floor test. */
+    const int melee = !a->combat_soft && a->combat_reach <= OSK_ACTOR_REACH_FAR &&
+        !(SHOOTS(a->arm_kind) && !a->by_hand) && !(a->keep_max > 0.f && style_of(a)->magic > .5f) && ground_mover(a);
+    const f32 height = melee ? fminf(CHASE_LEVEL,fmaxf(36.f,body_of(a)->height*a->scale*.28f)) : CHASE_LEVEL;
+    return a->hover > 0.f || fabsf(a->combat_target[2]-a->pos[2])<=height;
+}
 /* How near it goes: well within its reach, but not into whom it fights (a mammoth is broader than it reaches). */
 static f32 chase_stop(const Actor *a) {
     const f32 in = 0.8f * a->combat_reach, body = body_of(a)->radius * a->scale + 24.f;
@@ -10460,10 +10468,19 @@ static int chase_clear(const Actor *a, const OskCollisionWorld *col, f32 d) {
     const f32 ux = (a->combat_target[0] - p[0]) / (d > 1.f ? d : 1.f), uy = (a->combat_target[1] - p[1]) / (d > 1.f ? d : 1.f);
     if (!col) return 1;
     for (f32 at = 0.f; at < len;) {
-        const f32 step = len - at < 64.f ? len - at : 64.f;
+        /* A 64-unit lookahead may miss a whole flight when its next sample
+         * is above the floor probe. Keep uphill samples within a step. */
+        const f32 span = a->combat_target[2] > p[2] + ACTOR_STEP_HEIGHT ? 20.f : 64.f;
+        const f32 step = fminf(len - at, span);
         const f32 q[2] = {p[0] + ux * step, p[1] + uy * step};
         int ok = 0;
         const f32 gz = ground_of(a, col, q[0], q[1], p[2], &ok);
+        /* At a switchback a ray toward the target can run back up
+         * the same flight. Keep the routed turn if the shortcut would
+         * climb above both ends or dip below both ends by a tread. */
+        if (ok && a->cpath_n && ground_mover(a) &&
+            (gz > fmaxf(a->pos[2],a->combat_target[2])+16.f ||
+             gz < fminf(a->pos[2],a->combat_target[2])-16.f)) return 0;
         if (!ok || gz - p[2] > 56.f || p[2] - gz > 72.f) return 0; /* (64 units on: a stair's or a slope's rise) */
         OskRayHit hit;
         const f32 k = body_knee(a);
@@ -10479,10 +10496,24 @@ static int chase_clear(const Actor *a, const OskCollisionWorld *col, f32 d) {
     /* beyond what was looked at, no more up or down than a slope makes of the rest: else it is another floor */
     return fabsf(a->combat_target[2] - p[2]) <= CHASE_LEVEL + 0.5f * (d - stop - len);
 }
+/* The same two-height check for pathing and an imminent strike.
+ * A low obstacle leaves the high ray free. */
+static int melee_obstructed(const Actor *a, const OskCollisionWorld *col) {
+    if (!col) return 0;
+    int blocked = 1;
+    for (int up = 0; up < 2 && blocked; up++) { /* (a stone it can strike over is none) */
+        const f32 o[3] = {a->pos[0], a->pos[1], a->pos[2] - a->hover + fminf(0.7f * body_of(a)->height * a->scale, 100.f) + 30.f * (f32)up};
+        f32 dir[3] = {a->combat_target[0] - o[0], a->combat_target[1] - o[1], a->combat_target[2] + 70.f + 40.f * (f32)up - o[2]};
+        const f32 l = sqrtf(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
+        OskRayHit hit;
+        for (int j = 0; j < 3; j++) dir[j] /= l > 1.f ? l : 1.f;
+        blocked = (u8)(l > 24.f && osk_collision_raycast(col, o, dir, l - 20.f, &hit));
+    }
+    return blocked;
+}
 /* Where the chase heads: the next waypoint of its way over the navmesh, NULL straight for the target. */
 static const f32 *chase_way(Actor *a, const OskCollisionWorld *col, f32 d, int there, f32 dt) {
     if (a->cpath_retry > 0.f) a->cpath_retry -= dt;
-    if (a->chase_graze > 0.f) a->chase_graze -= dt;
     if (a->cnav_ticket) {
         f32 pts[OSK_NAV_MAX_PATH][3];
         u32 pn = 0;
@@ -10502,19 +10533,15 @@ static const f32 *chase_way(Actor *a, const OskCollisionWorld *col, f32 d, int t
     }
     if ((a->chase_look -= dt) <= 0.f) {
         a->chase_look = 0.35f + 0.1f * rng_f(&a->rng);
-        a->chase_direct = (u8)(!there && chase_clear(a, col, d));
+        /* A centre ray can see through a gap too narrow for the body. Give the
+         * route a chance after a blocked step, even with line of sight. */
+        /* A short ray over a landing is not a shortcut to a lower floor.
+         * Keep the path around a bend while the target remains below. */
+        const int stacked = !there && (d<=a->combat_reach || a->cpath_n) && !chase_level(a);
+        a->chase_direct = (u8)(!there && !stacked && a->chase_stuck <= 0.f && chase_clear(a, col, d));
         a->chase_wall = 0;
-        if (there && col && !a->combat_soft && a->combat_reach <= OSK_ACTOR_REACH_FAR) { /* near enough, but bars or a wall between them (the skeever bit through Bleak Falls' shut gate) */
-            a->chase_wall = 1;
-            for (int up = 0; up < 2 && a->chase_wall; up++) { /* (a stone it can strike over is none) */
-                const f32 o[3] = {a->pos[0], a->pos[1], a->pos[2] - a->hover + fminf(0.7f * body_of(a)->height * a->scale, 100.f) + 30.f * (f32)up};
-                f32 dir[3] = {a->combat_target[0] - o[0], a->combat_target[1] - o[1], a->combat_target[2] + 70.f + 40.f * (f32)up - o[2]};
-                const f32 l = sqrtf(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
-                OskRayHit hit;
-                for (int j = 0; j < 3; j++) dir[j] /= l > 1.f ? l : 1.f;
-                a->chase_wall = (u8)(l > 24.f && osk_collision_raycast(col, o, dir, l - 20.f, &hit));
-            }
-        }
+        if (there && col && !a->combat_soft && a->combat_reach <= OSK_ACTOR_REACH_FAR)
+            a->chase_wall = (u8)melee_obstructed(a, col);
         if (a->chase_direct) a->cpath_n = 0;
     }
     if (there && !a->chase_wall) { a->cpath_n = 0; return NULL; }
@@ -10523,7 +10550,8 @@ static const f32 *chase_way(Actor *a, const OskCollisionWorld *col, f32 d, int t
     int stale = !a->cpath_n;
     if (a->cpath_n) {
         const f32 ex = a->combat_target[0] - a->cpath_to[0], ey = a->combat_target[1] - a->cpath_to[1];
-        stale = ex * ex + ey * ey > 128.f * 128.f || a->cpath_age > 5.f; /* (it goes on along the old way until the new one is there) */
+        const f32 ez = a->combat_target[2] - a->cpath_to[2];
+        stale = ex * ex + ey * ey > 128.f * 128.f || fabsf(ez) > 64.f || a->cpath_age > 5.f; /* (it goes on along the old way until the new one is there) */
         while (a->cpath_i < a->cpath_n) {
             const f32 wx = a->cpath[a->cpath_i][0] - a->pos[0], wy = a->cpath[a->cpath_i][1] - a->pos[1];
             const f32 up = a->cpath[a->cpath_i][2] - a->pos[2]; /* (under a stair is not on it; from a ledge it jumps) */
@@ -10546,52 +10574,40 @@ static const f32 *chase_way(Actor *a, const OskCollisionWorld *col, f32 d, int t
     else if (a->chase_hold <= 0.f && (a->chase_idle += dt) > 2.5f) { a->chase_idle = 0.f, a->chase_blinds = fminf(a->chase_blinds + 2.f, 8.f), a->chase_blind = a->chase_blinds; return NULL; }
     return w;
 }
-/* What it is caught on is a corner, or a stone in the way: a little to one side of it, or over it, the way is free. A shut
- * gate or a magic barrier (the one round the Moth Priest at Forebears' Holdout) is not: nobody grazes through those. */
-static int chase_corner(const Actor *a, const OskCollisionWorld *col, const f32 *way) {
-    const f32 o[3] = {a->pos[0], a->pos[1], a->pos[2] - a->hover + chase_chest(a)};
-    f32 d[3] = {way[0] - o[0], way[1] - o[1], 0.f};
-    const f32 l = sqrtf(d[0] * d[0] + d[1] * d[1]);
-    if (l < 1.f) return 1;
-    d[0] /= l, d[1] /= l;
-    const f32 side[3][3] = {{-d[1], d[0], 0.f}, {d[1], -d[0], 0.f}, {0.f, 0.f, 1.f}};
-    for (int k = 0; k < 3; k++)
-        for (int far_ = 1; far_ <= 2; far_++) {
-            OskRayHit hit;
-            const f32 off = 32.f * (f32)far_, p[3] = {o[0] + side[k][0] * off, o[1] + side[k][1] * off, o[2] + side[k][2] * off};
-            if (osk_collision_raycast(col, o, side[k], off, &hit)) break;
-            if (!osk_collision_raycast(col, p, d, fminf(l, 128.f), &hit)) return 1;
-        }
-    return 0;
-}
 /* One step of the chase along (ux, uy). On its way over the navmesh a ledge that leads down is jumped off. */
 static u32 s_chase_owner; /* whose collision that was */
 static f32 s_chase_n[2]; /* the wall the last refused step ran into, its face */
 static char s_chase_why[96]; /* (OSK_CHASE_TRACE: what the last refused step ran into) */
-static int chase_grazes(const Actor *a, const OskRayHit *hit) { return hit->owner == a->graze_owner || !G.door_fn || G.door_fn(G.door_user, a->ref_id, hit->owner) != 4; }
-static int chase_step(Actor *a, const OskCollisionWorld *col, const f32 *way, f32 ux, f32 uy, f32 v, f32 step) {
+static int chase_stride(Actor *a, const OskCollisionWorld *col, const f32 *way, f32 ux, f32 uy, f32 v, f32 step) {
     const f32 nx = a->pos[0] + ux * step, ny = a->pos[1] + uy * step, z = a->pos[2] - a->hover;
     int ok = 0;
     s_chase_n[0] = s_chase_n[1] = 0.f, s_chase_owner = 0;
     f32 gz = ground_of(a, col, nx, ny, z, &ok);
-    if (way && (!ok || z - gz > 40.f) && z - way[2] > 40.f && z - way[2] <= CHASE_DROP) { /* (deeper than the ground is looked for) */
-        int low = 0;
-        const f32 lz = ok ? gz : ground_any(col, nx, ny, way[2] + 48.f, &low);
-        if ((ok || low) && z - lz <= CHASE_DROP) gz = lz, ok = 2;
-    }
-    if (!ok || gz - z > 40.f || (ok != 2 && z - gz > 64.f)) { snprintf(s_chase_why, sizeof s_chase_why, "ground %d %.0f", ok, (double)(gz - z)); return 0; }
-    OskRayHit hit;
-    const f32 o[3] = {a->pos[0], a->pos[1], a->pos[2] + body_knee(a)}, dir[3] = {ux, uy, 0.f}, np[3] = {nx, ny, gz};
-    const int graze = way && a->chase_graze > 0.f;
-    if (osk_collision_raycast(col, o, dir, step + (way ? 8.f : body_clear(a, 0)), &hit) && hit.normal[2] < 0.6f && !(graze && chase_grazes(a, &hit))) {
-        s_chase_n[0] = hit.normal[0], s_chase_n[1] = hit.normal[1], s_chase_owner = hit.owner;
-        snprintf(s_chase_why, sizeof s_chase_why, "wall %x at %.0f normal %.1f %.1f %.1f", (unsigned)hit.owner, (double)hit.distance, (double)hit.normal[0], (double)hit.normal[1], (double)hit.normal[2]);
+    if (step<=18.f && (!way || way[2]>=z-8.f || a->combat_target[2]<z-2.f))
+        gz=stair_ground(a,col,nx,ny,ux,uy,gz,&ok);
+    if (way==a->local_way && (!ok || fabsf(z-gz)>ACTOR_STEP_HEIGHT+.1f)) {
+        snprintf(s_chase_why,sizeof s_chase_why,"unsupported local step");
         return 0;
     }
-    const f32 c[3] = {o[0], o[1], z + chase_chest(a)};
-    if (osk_collision_raycast(col, c, dir, step + (way ? 2.f : 8.f), &hit) && (!way || fabsf(hit.normal[2]) < 0.6f) && !(graze && chase_grazes(a, &hit))) {
+    if (way && way!=a->local_way && (!ok || z - gz > 40.f) && z - way[2] > 40.f && z - way[2] <= CHASE_DROP) { /* (deeper than the ground is looked for) */
+        int low = 0;
+        const f32 lz = ok ? gz : ground_any(col, nx, ny, way[2] + 48.f, &low);
+        if ((ok || low) && z - lz <= CHASE_DROP && lz >= way[2] - 40.f) gz = lz, ok = 2;
+    }
+    if (!ok || gz - z > 40.f || (ok != 2 && z - gz > 64.f)) { snprintf(s_chase_why, sizeof s_chase_why, "ground %d %.0f", ok, (double)(gz - z)); return 0; }
+    const f32 np[3] = {nx, ny, gz};
+    OskSweepHit hit;
+    const int climbing = G.nav_ok && step <= 18.f && a->combat_target[2] > z + 2.f &&
+        (!way || way[2] >= z - 8.f) && ground_mover(a);
+    if (actor_sweep(a, col, nx, ny, &hit, climbing)) {
         s_chase_n[0] = hit.normal[0], s_chase_n[1] = hit.normal[1], s_chase_owner = hit.owner;
-        snprintf(s_chase_why, sizeof s_chase_why, "at its chest %x", (unsigned)hit.owner);
+        snprintf(s_chase_why, sizeof s_chase_why, "body wall %x at %.0f normal %.1f %.1f %.1f",
+                 (unsigned)hit.owner, (double)(step * hit.t), (double)hit.normal[0], (double)hit.normal[1], (double)hit.normal[2]);
+        return 0;
+    }
+    if (combat_landing_blocked(a,col,np,s_chase_n)) {
+        snprintf(s_chase_why,sizeof s_chase_why,"landing wall down %.1f normal %.1f %.1f",
+                 (double)(z-gz),(double)s_chase_n[0],(double)s_chase_n[1]);
         return 0;
     }
     if (G.nav_ok && osk_nav_blocked(np)) { snprintf(s_chase_why, sizeof s_chase_why, "a closed door"); return 0; }
@@ -10601,10 +10617,89 @@ static int chase_step(Actor *a, const OskCollisionWorld *col, const f32 *way, f3
     a->speed = v;
     return 1;
 }
+/* A running step at low frame rates can span several treads. Probe
+ * both ways in short increments so each rise and drop is checked.
+ * Commit the whole stride or none, preserving side-step and door handling. */
+static int chase_step(Actor *a, const OskCollisionWorld *col, const f32 *way, f32 ux, f32 uy, f32 v, f32 step) {
+    const f32 goal_z = way ? way[2] : a->combat_target[2];
+    if (step <= 14.f || step > 128.f || a->hover > 0.f || (way!=a->local_way && fabsf(goal_z - a->pos[2]) <= 2.f))
+        return chase_stride(a, col, way, ux, uy, v, step);
+    const int n = (int)ceilf(step / 14.f);
+    const f32 origin[3] = {a->pos[0], a->pos[1], a->pos[2]}, speed = a->speed;
+    const f32 dz = a->drop_z, dv = a->drop_v;
+    for (int i = 0; i < n; ++i) {
+        if (!chase_stride(a, col, way, ux, uy, v, step / (f32)n)) {
+            memcpy(a->pos, origin, sizeof origin);
+            a->speed = speed, a->drop_z = dz, a->drop_v = dv;
+            return 0;
+        }
+        if (a->drop_v != dv) break; /* stop at the start of a drop */
+    }
+    return 1;
+}
+#include "actor/actor_landing.inc.h"
+/* A short stone ledge can be too high to step down vertically at the
+ * first pixel beyond its rim. A downward sweep there correctly reports
+ * the departing wall. Only carry forward off a measured outward slope,
+ * over a nearby lower floor with nav support and full body clearance. */
+static int short_step_off(Actor *a,const OskCollisionWorld *w,const f32 *way) {
+    if (!G.nav_ok || !way || way==a->local_way || !a->cpath_n || a->q_dir || a->q_still ||
+        a->fol_owned || a->qi_slot>=0 || a->by_hand || SHOOTS(a->arm_kind) ||
+        a->combat_soft || a->flees || a->searching || !ground_mover(a)) return 0;
+    const f32 *p=a->pos;
+    const f32 r=body_of(a)->radius*a->scale, h=body_of(a)->height*a->scale;
+    if (r<14.f || r>36.f || h<3.f*r || body_of(a)->half_len*a->scale>12.f) return 0;
+    const f32 dx=way[0]-p[0], dy=way[1]-p[1], len=hypotf(dx,dy);
+    if (len<r+42.f || way[2]>p[2]-35.f || a->combat_target[2]>p[2]-35.f) return 0;
+    const f32 x=dx/len,y=dy/len;
+    if (x*sinf(a->heading)+y*cosf(a->heading)<.85f) return 0;
+    OskRayHit top,face,base;
+    if (!ground_ray(w,p[0],p[1],p[2]+3.f,6.f,&top) || top.terrain || top.normal[2]<.85f) return 0;
+    f32 edge=0.f;
+    for (int k=1;k<=8;k++) {
+        const f32 q[3]={p[0]+x*2.f*k,p[1]+y*2.f*k,p[2]+4.f};
+        if (!osk_collision_floor(w,q,70.f,&face)) return 0;
+        if (face.point[2]>p[2]-2.f) continue;
+        if (face.terrain || face.normal[2]<.08f || face.normal[2]>.35f ||
+            x*face.normal[0]+y*face.normal[1]<.85f) return 0;
+        edge=2.f*k;
+        break;
+    }
+    if (!edge || !ground_ray(w,p[0]+x*edge,p[1]+y*edge,p[2]+3.f,67.05f,&base)) return 0;
+    const f32 z=base.point[2], fall=p[2]-z;
+    if (fall<35.f || fall>64.05f || face.point[2]<z+3.f || base.normal[2]<.85f) return 0;
+    /* Clear the entire bevel and a full radius before lowering the body. */
+    const f32 beyond=edge+(face.point[2]-z)*face.normal[2]/(x*face.normal[0]+y*face.normal[1])+2.f;
+    const f32 travel=beyond+r+3.f;
+    if (travel>len || travel>68.f) return 0;
+    const f32 dest[3]={p[0]+x*travel,p[1]+y*travel,z};
+    const f32 low[3]={p[0]+x*beyond,p[1]+y*beyond,z}, motion[3]={x*(travel-beyond),y*(travel-beyond),0.f};
+    const OskCapsule cap={r,h};
+    f32 nav;
+    if (!osk_nav_over(dest,&nav) || fabsf(z-nav)>12.f || osk_nav_blocked(dest) ||
+        actor_wall(a,w,dest[0],dest[1],NULL) ||
+        osk_actor_sweep_wall(w,&cap,low,motion,ACTOR_STEP_HEIGHT,NULL) ||
+        combat_landing_blocked(a,w,dest,NULL)) return 0;
+    for (int i=1;i<=12;i++) {
+        f32 q[3]={p[0]+x*travel*i/12.f,p[1]+y*travel*i/12.f,z};
+        if (osk_nav_blocked(q)) return 0;
+        if (travel*i/12.f>=edge && (!ground_ray(w,q[0],q[1],p[2]+4.f,fall+9.f,&base) ||
+            fabsf(base.point[2]-z)>4.f)) return 0;
+    }
+    for(int k=-1;k<=1;k+=2) {
+        if(!ground_ray(w,dest[0]+k*y*r*.7f,dest[1]-k*x*r*.7f,z+5.f,10.f,&base)) return 0;
+    }
+    a->step_from[0]=p[0]; a->step_from[1]=p[1];
+    a->step_out[0]=travel*x; a->step_out[1]=travel*y;
+    a->drop_v=100.f; a->drop_z=z;
+    a->chase_hold=a->chase_stuck=a->stall_age=a->local_t=0.f;
+    return 1;
+}
+
 #define CHASE_TURN 5.f /* radians a second */
 /* On towards the target, d away: along the way or straight, dh what it still has to turn, how much of a run it wants. */
-static int chase_walk(Actor *a, const AnimSet *S, const OskCollisionWorld *col, const f32 *way, f32 d, f32 dh, f32 run, f32 dt) {
-    const int level = fabsf(a->combat_target[2] - a->pos[2]) <= CHASE_LEVEL || a->hover > 0.f;
+static int chase_advance(Actor *a, const AnimSet *S, const OskCollisionWorld *col, const f32 *way, f32 d, f32 dh, f32 run, f32 dt) {
+    const int level = chase_level(a);
     if (way || a->chase_direct) a->chase_hold = 0.f;
     if (a->chase_hold > 0.f) { /* no way there: it stands and watches, and tries again */
         a->chase_hold -= dt;
@@ -10614,7 +10709,7 @@ static int chase_walk(Actor *a, const AnimSet *S, const OskCollisionWorld *col, 
         a->t_idle = osk_anim_time(&S->clip[CLIP_IDLE], a->t_idle + dt, 1);
         return 1;
     }
-    /* move (same ground rules as walking: terrain/static ground, obstacle ray) */
+    /* Move over terrain or static ground with a swept body. */
     int can = S->have[CLIP_WALK] && col;
     a->walk_w = approach(a->walk_w, can ? 1.f : 0.f, dt * 4.f);
     a->run_w = approach(a->run_w, run, dt * 3.f);
@@ -10631,25 +10726,31 @@ static int chase_walk(Actor *a, const AnimSet *S, const OskCollisionWorld *col, 
         const f32 wx = way[0] - a->pos[0], wy = way[1] - a->pos[1], tight = CHASE_TURN * 0.5f * sqrtf(wx * wx + wy * wy) / (fabsf(dh) > 1.57f ? 1.f : sinf(fabsf(dh)));
         v = fminf(v, fmaxf(tight, 60.f * a->scale));
     }
-    if (!way && d <= a->combat_reach) { a->speed = 0.f; a->walk_w = approach(a->walk_w, 0.f, dt * 8.f); return 1; } /* right above or below, or behind a wall, and no way there */
+    if (!way && d <= a->combat_reach && (level || d<=body_clear(a,0)+16.f || !stair_at_edge(a,col,sinf(a->heading),cosf(a->heading)))) { a->speed = 0.f; a->walk_w = approach(a->walk_w, 0.f, dt * 8.f); return 1; } /* right above or below, or behind a wall, and no way there */
     f32 step = v * dt;
-    if ((!way || a->cpath_i + 1u >= a->cpath_n) && level && step > d - chase_stop(a)) step = d - chase_stop(a);
+    if (way==a->local_way) {
+        if (fabsf(dh)>.18f) { a->speed=0.f; return 1; }
+        step=fminf(step,hypotf(way[0]-a->pos[0],way[1]-a->pos[1]));
+    } else if ((!way || a->cpath_i + 1u >= a->cpath_n) && level && step > d - chase_stop(a)) step = d - chase_stop(a);
     if (step <= 0.f || fabsf(dh) > 1.2f) { a->speed = 0.f; return 1; }
     if (!way && a->chase_lost && !a->chase_direct && G.nav_ok) { /* no way there: as near as the floor people walk on goes */
         const f32 np[3] = {a->pos[0] + sinf(a->heading) * step, a->pos[1] + cosf(a->heading) * step, a->pos[2]};
-        if (osk_nav_over(a->pos, NULL) && !osk_nav_over(np, NULL)) { a->speed = 0.f, a->chase_hold = 2.f; return 1; }
+        if (osk_nav_over(a->pos, NULL) && !osk_nav_over(np, NULL) &&
+            !stair_at_edge(a,col,sinf(a->heading),cosf(a->heading))) {
+            snprintf(s_chase_why,sizeof s_chase_why,"nav edge");
+            a->speed = 0.f, a->chase_hold = 2.f;
+            return 1;
+        }
     }
     if (chase_step(a, col, way, sinf(a->heading), cosf(a->heading), v, step)) { a->chase_stuck = 0.f; return 1; }
     /* blocked: round what is in the way (another body, a post at a corner), and look for a way at once */
     static const f32 k_side[4] = {0.7f, -0.7f, 1.3f, -1.3f};
     a->chase_direct = 0;
     a->chase_stuck += dt;
-    int bars = 0; /* a magic barrier or a gate that is shut: no corner to graze past */
     if (s_chase_owner && G.door_fn && (s_chase_n[0] != 0.f || s_chase_n[1] != 0.f)) {
         const int door = G.door_fn(G.door_user, a->ref_id, s_chase_owner);
         if (door && door != 4) a->speed = 0.f, a->walk_w = approach(a->walk_w, 0.f, dt * 8.f);
         if (door == 1) { a->chase_stuck = 0.f; return 1; } /* it swings open */
-        bars = door == 4;
         if (door == 2 || door == 3) { /* locked, or a lever's, or it has paws: another way round, else it stands before it */
             a->chase_no_doors = door == 3;
             osk_nav_shut_door(a->pos, s_chase_n, door == 2);
@@ -10665,17 +10766,43 @@ static int chase_walk(Actor *a, const AnimSet *S, const OskCollisionWorld *col, 
         const f32 tx = hx - in * nx, ty = hy - in * ny, tl = sqrtf(tx * tx + ty * ty);
         if (nl > 0.1f && tl > 0.2f && chase_step(a, col, way, tx / tl, ty / tl, v, step)) { a->speed = v; return 1; }
     }
-    if (a->chase_stuck > 0.15f)
+    if (a->chase_side_retry > 0.f) a->chase_side_retry -= dt;
+    if (a->chase_stuck > 0.15f && a->chase_side_retry <= 0.f) {
         for (int k = 0; k < 4; k++) {
             const f32 h = a->heading + k_side[k];
             if (!chase_step(a, col, way, sinf(h), cosf(h), v, step)) continue;
             a->speed = v;
             return 1;
         }
-    if (way && a->chase_stuck > 1.f && a->chase_graze <= 0.f && (!bars || chase_corner(a, col, way))) a->chase_graze = 0.8f, a->graze_owner = s_chase_owner; /* caught on a corner the way grazes: on past it, as who walks a way does */
-    if (a->chase_stuck > 1.5f) a->cpath_n = 0, a->chase_stuck = 0.f; /* the way itself is blocked: another, from here */
+        a->chase_side_retry = 0.2f;
+    }
+    if (a->chase_stuck > 1.f) {
+        /* A stale waypoint never grants permission to cross collision. Ask
+         * for a fresh route, preserving any pending async request. */
+        a->cpath_n = a->cpath_i = 0;
+        a->chase_stuck = 0.f;
+        if (!a->cnav_ticket) a->cpath_retry = 0.f;
+        a->chase_hold = 0.25f;
+    }
     a->speed = 0.f;
     return 1;
+}
+/* Observe actual displacement, including failed replans and wall slides.
+ * Animation speed alone can be nonzero throughout a blocked chase. */
+static int chase_walk(Actor *a,const AnimSet *S,const OskCollisionWorld *col,const f32 *way,f32 d,f32 dh,f32 run,f32 dt) {
+    s_chase_why[0]=0;
+    int result=chase_advance(a,S,col,way,d,dh,run,dt);
+    if (!col || a->combat_soft || a->searching || a->flees || a->combat_reach<=0.f ||
+        a->combat_reach>OSK_ACTOR_REACH_FAR || !ground_mover(a)) { a->stall_age=0; return result; }
+    const f32 dx=a->pos[0]-a->stall_x,dy=a->pos[1]-a->stall_y;
+    if (a->stall_age<=0.f || dx*dx+dy*dy>24.f*24.f) {
+        a->stall_x=a->pos[0]; a->stall_y=a->pos[1]; a->stall_age=dt;
+    } else a->stall_age+=dt;
+    if (a->stall_age>=1.15f) {
+        (void)rock_fit(a, col, 0);
+        a->stall_age=0;
+    }
+    return result;
 }
 /* Searching (combat state 2): to the last place it saw the target or heard something, then looking around. 1 = handled. */
 static int search_behave(Actor *a, const AnimSet *S, const OskCollisionWorld *col, f32 dt) {
@@ -10730,11 +10857,28 @@ static int combat_strikes(Actor *a, AnimSet *S, f32 d, f32 dx, f32 dy) {
         a->tactic = OSK_TACTIC_CLOSE;
         if (what == 2) a->tactic = OSK_TACTIC_POWER_ATTACK, cev(a, OSK_ACTOR_CEV_POWER_ATTACK, s.event, a->combat_target);
     }
+    a->back_t = a->tac_t = 0.f;
     atk_begin(a, S, s.event, s.held, s.pace, s.side);
     a->atk_since = 0.f, a->fight_think = 0.f; /* (as soon as it is done with it, it thinks of the next) */
     a->combat_cool = 1.2f + 1.3f * rng_f(&a->rng); /* (a bow's, and where nobody picks) */
     return 1;
 }
+#include "actor/actor_doorway.inc.h"
+
+/* The chase and escape share an async path. A route to the old goal
+ * must never survive a change of direction. */
+static void flee_reset(Actor *a) {
+    doorway_route_reset(a);
+    a->flee_round = a->flee_wait = a->back_dir = 0.f;
+}
+static void flee_set(Actor *a, int on) {
+    if (on == a->flees) return;
+    flee_reset(a);
+    a->flees = (u8)on;
+    a->hides = a->flee_tries = 0;
+    a->keep_cornered = 0.f;
+}
+
 /* Straight on is shut (a hollow in the rocks): round over the navmesh, as a chase goes, to a place farther from the foe. 0: there
  * is no way out, it is cornered. (A deer ran to and fro on one spot for good.) */
 static int flee_round(Actor *a, const AnimSet *S, const OskCollisionWorld *col, f32 away, f32 dt) {
@@ -10745,19 +10889,39 @@ static int flee_round(Actor *a, const AnimSet *S, const OskCollisionWorld *col, 
         a->flee_round -= dt;
         if (gx * gx + gy * gy < 200.f * 200.f) a->flee_round = 0.f, a->flee_tries = 0;
         else if (a->chase_lost) a->flee_round = 0.f;
-        if (a->flee_round <= 0.f) { a->cpath_n = 0; return a->flee_tries == 0; }
+        if (a->flee_round <= 0.f) { flee_reset(a); return a->flee_tries == 0; }
     } else {
         if (!G.nav_ok || a->flee_tries >= 6u) { a->flee_tries = 0; return 0; }
         const f32 h = away + k_to[a->flee_tries++];
         a->flee_goal[0] = a->pos[0] + sinf(h) * 1400.f, a->flee_goal[1] = a->pos[1] + cosf(h) * 1400.f, a->flee_goal[2] = a->pos[2];
-        a->back_dir = 0.f;
-        if (a->cnav_ticket) osk_nav_cancel(a->cnav_ticket), a->cnav_ticket = 0;
-        a->flee_round = 6.f, a->cpath_n = 0, a->cpath_retry = a->chase_look = a->chase_blind = 0.f, a->chase_lost = 0;
+        flee_reset(a);
+        a->flee_round = 6.f;
+        a->flee_x = a->pos[0], a->flee_y = a->pos[1];
     }
     memcpy(foe, a->combat_target, sizeof foe);
     memcpy(a->combat_target, a->flee_goal, sizeof foe);
     f32 ax = a->flee_goal[0] - a->pos[0], ay = a->flee_goal[1] - a->pos[1];
     const f32 d = sqrtf(ax * ax + ay * ay), *way = chase_way(a, col, d, 0, dt);
+    /* A guessed point behind masonry is not a waypoint. Wait at rest for
+     * the broker. Bound a stale route even if the feet shuffle sideways. */
+    const f32 mx = a->pos[0] - a->flee_x, my = a->pos[1] - a->flee_y;
+    if (mx * mx + my * my > 8.f * 8.f) {
+        a->flee_wait = 0.f;
+        a->flee_x = a->pos[0], a->flee_y = a->pos[1];
+    } else a->flee_wait += dt;
+    if (a->flee_wait >= .65f || (!way && !a->chase_direct && !a->cnav_ticket)) {
+        memcpy(a->combat_target, foe, sizeof foe);
+        flee_reset(a);
+        return 0;
+    }
+    if (!way && !a->chase_direct) {
+        memcpy(a->combat_target, foe, sizeof foe);
+        a->mode = MODE_FACE;
+        a->speed = 0.f;
+        a->walk_w = approach(a->walk_w, 0.f, dt * 8.f);
+        a->run_w = approach(a->run_w, 0.f, dt * 6.f);
+        return 1;
+    }
     if (way) ax = way[0] - a->pos[0], ay = way[1] - a->pos[1];
     const f32 dh = wrap_pi(atan2f(ax, ay) - a->heading), turn = CHASE_TURN * dt;
     a->heading = wrap_pi(a->heading + (dh > turn ? turn : dh < -turn ? -turn : dh));
@@ -10766,19 +10930,8 @@ static int flee_round(Actor *a, const AnimSet *S, const OskCollisionWorld *col, 
     memcpy(a->combat_target, foe, sizeof foe);
     return 1;
 }
-static int combat_behave(Actor *a, const OskCollisionWorld *col, f32 dt) {
-    const AnimSet *S = &G.sets[a->set];
-    if (S->set_flags & OSK_ASET_DRAGON) return 0; /* dragons use dragon_behave, never human stagger/chase */
-    arm_step(a, S, dt);
-    staff_step(a, dt);
-    guard_step(a, dt);
-    if (a->drop_v > 0.f) { /* off a ledge */
-        a->drop_v += 1100.f * dt;
-        a->pos[2] -= a->drop_v * dt;
-        if (a->pos[2] > a->drop_z && !a->combat_dead) return 1;
-        a->pos[2] = a->drop_z, a->drop_v = 0.f;
-    }
-    if ((a->combat || a->combat_dead) && a->furn_state) furn_cancel(a); /* F5 furniture: fights stand up first */
+
+static void combat_knockback(Actor *a, const OskCollisionWorld *col, f32 dt) {
     if (a->kb_t > 0.f && col) { /* M1 knockback: linear decay over its time, same ground rules as the chase step */
         f32 k = a->kb_len > 0.f ? a->kb_t / a->kb_len : 0.f, step_t = dt < a->kb_t ? dt : a->kb_t;
         a->kb_t -= dt;
@@ -10786,14 +10939,52 @@ static int combat_behave(Actor *a, const OskCollisionWorld *col, f32 dt) {
         if (len > 0.01f) {
             int ok = 0;
             f32 gz = ground_of(a, col, a->pos[0] + sx, a->pos[1] + sy, a->pos[2], &ok);
-            OskRayHit hit;
-            f32 o[3] = {a->pos[0], a->pos[1], a->pos[2] + body_knee(a)}, dir[3] = {sx / len, sy / len, 0.f};
-            if (ok && fabsf(gz - a->pos[2]) <= 60.f && !osk_collision_raycast(col, o, dir, len + body_clear(a, 0), &hit))
+            const f32 np[3]={a->pos[0]+sx,a->pos[1]+sy,gz};
+            if (ok && fabsf(gz - a->pos[2]) <= 60.f && !actor_wall(a, col, np[0], np[1], NULL) &&
+                !combat_landing_blocked(a,col,np,NULL) && (!G.nav_ok || !osk_nav_blocked(np)))
                 a->pos[0] += sx, a->pos[1] += sy, a->pos[2] = gz;
             else
                 a->kb_t = 0.f; /* wall / ledge: stop */
         }
     }
+}
+static int combat_behave(Actor *a, const OskCollisionWorld *col, f32 dt) {
+    const AnimSet *S = &G.sets[a->set];
+    if (S->set_flags & OSK_ASET_DRAGON) return 0; /* dragons use dragon_behave, never human stagger/chase */
+    arm_step(a, S, dt);
+    staff_step(a, dt);
+    guard_step(a, dt);
+    if (a->drop_v > 0.f) { /* off a ledge */
+        const f32 left=hypotf(a->step_out[0],a->step_out[1]);
+        if (left>.01f) {
+            const f32 speed=fminf(330.f,S->run_speed*a->scale);
+            const f32 k=fminf(1.f,fmaxf(120.f,speed)*dt/left);
+            const f32 x=a->pos[0]+k*a->step_out[0], y=a->pos[1]+k*a->step_out[1];
+            const f32 low[3]={x,y,a->drop_z};
+            if (col && !actor_wall(a,col,x,y,NULL) && !(G.nav_ok && osk_nav_blocked(low))) {
+                a->pos[0]=x; a->pos[1]=y;
+                a->step_out[0]*=1.f-k; a->step_out[1]*=1.f-k;
+                a->speed=speed;
+                return 1;
+            }
+            /* Restore the upper support if a door closes during the stride.
+             * The old position may already be over the bevel. */
+            if (col && !actor_wall(a,col,a->step_from[0],a->step_from[1],NULL)) {
+                a->pos[0]=a->step_from[0]; a->pos[1]=a->step_from[1];
+            }
+            a->speed=0.f;
+            a->step_out[0]=a->step_out[1]=a->drop_v=0.f;
+            a->cpath_n=0;
+            return 1;
+        }
+        a->step_out[0]=a->step_out[1]=0.f;
+        a->drop_v += 1100.f * dt;
+        a->pos[2] -= a->drop_v * dt;
+        if (a->pos[2] > a->drop_z && !a->combat_dead) return 1;
+        a->pos[2] = a->drop_z, a->drop_v = 0.f;
+    }
+    if ((a->combat || a->combat_dead) && a->furn_state) furn_cancel(a); /* F5 furniture: fights stand up first */
+    combat_knockback(a, col, dt);
     if (a->combat_dead) {
         a->combat = 2;
         a->combat_t += dt;
@@ -10809,7 +11000,9 @@ static int combat_behave(Actor *a, const OskCollisionWorld *col, f32 dt) {
         const OskAnimClip *c = combat_clip(a, S, &at, &dur);
         const f32 hit_t = draws ? S->clip[a->atk_clip].duration + (a->arm_kind == AK_XBOW ? OSK_XBOW_FLIES_S : OSK_BOW_FLIES_S) : a->hit_at > 0.f ? a->hit_at : dur * 0.45f;
         if (a->combat == 3 && !a->combat_hit_fired && a->combat_t >= hit_t) {
-            const f32 next = draws || !c || !(a->hit_at > 0.f) ? 0.f : hit_time(c, a->hit_at); /* (a combination strikes again) */
+            /* One bash is one impact, including clips with duplicate HitFrame markers. */
+            const f32 next = draws || a->tactic == OSK_TACTIC_BASH || !c || !(a->hit_at > 0.f)
+                                 ? 0.f : hit_time(c, a->hit_at);
             if (next > 0.f) a->hit_at = next;
             else a->combat_hit_fired = 1;
             if (G.attack_fn) G.attack_fn(G.attack_user, a->ref_id);
@@ -10831,6 +11024,7 @@ static int combat_behave(Actor *a, const OskCollisionWorld *col, f32 dt) {
         return 1;
     }
     if (a->combat_reach <= 0.f) {
+        doorway_lost(a);
         a->hides = 0;
         if (a->combat == 4) a->combat = 0;
         if (a->blocking) block_end(a);
@@ -10854,13 +11048,14 @@ static int combat_behave(Actor *a, const OskCollisionWorld *col, f32 dt) {
     if (a->combat_cool > 0.f) a->combat_cool -= dt;
     f32 dx = a->combat_target[0] - a->pos[0], dy = a->combat_target[1] - a->pos[1], d = sqrtf(dx * dx + dy * dy);
     const int flees = a->flees && !a->combat_soft && a->keep_cornered <= 0.f && d > 1.f;
-    const int level = fabsf(a->combat_target[2] - a->pos[2]) <= CHASE_LEVEL || a->hover > 0.f; /* a blow does not reach another floor */
+    const int level = chase_level(a); /* a blow does not reach another floor */
     const int strikes = G.pick_fn && !a->combat_soft && a->combat_reach <= OSK_ACTOR_REACH_FAR && !(SHOOTS(a->arm_kind) && !a->by_hand); /* (else: shoots, or just swings) */
     const int casts = a->keep_max > 0.f && style_of(a)->magic > 0.5f; /* its hands are for its spells, as long as it has magicka for them */
     if (!flees) a->hides = 0;
     else if (flee_hides(a, (AnimSet *)S, col, d, dt)) return 1;
-    if (strikes && !casts && !flees && ready && a->cast_t <= 0.f && S->have[CLIP_ATTACK] && fight_thinks(a, (AnimSet *)S, d, dx, dy, level && !a->chase_wall, dt)) return 1;
-    if (!flees && !a->combat_soft && cs_tactics(a, S, col, d, dt)) {
+    if (doorway_behave(a, S, col, d, dt)) return 1;
+    if (strikes && !casts && !flees && ready && a->cast_t <= 0.f && S->have[CLIP_ATTACK] && fight_thinks(a, (AnimSet *)S, col, d, dx, dy, level, dt)) return 1;
+    if (!flees && !a->combat_soft && cs_tactics(a, (AnimSet *)S, col, d, dt)) {
         a->mode = MODE_FACE;
         a->t_idle = osk_anim_time(&S->clip[CLIP_IDLE], a->t_idle + dt, 1);
         return 1;
@@ -10875,8 +11070,8 @@ static int combat_behave(Actor *a, const OskCollisionWorld *col, f32 dt) {
     if (a->keep_cornered > 0.f) a->keep_cornered -= dt;
     if (flees || (a->keep_min > 0.f && d < a->keep_min && d > 1.f && ready && a->keep_cornered <= 0.f)) {
         /* straight away from the target, else as near that as the ground lets it (a rock, a ledge behind it) */
-        static const f32 k_off[9] = {0.f, 0.6f, -0.6f, 1.2f, -1.2f, 1.8f, -1.8f, 2.4f, -2.4f}; /* (the last ones: who flees goes round) */
-        const int ways = flees ? 9 : 5;
+        static const f32 k_off[11] = {0.f, 0.6f, -0.6f, 1.2f, -1.2f, 1.5707963f, -1.5707963f, 1.8f, -1.8f, 2.4f, -2.4f}; /* (the last ones: who flees goes round) */
+        const int ways = flees ? 11 : 5;
         const f32 away = atan2f(-dx, -dy);
         if (!flees)
             for (int k = 0; k < 5; k++) { /* back with its eyes on him, if its kind has the steps */
@@ -10885,7 +11080,8 @@ static int combat_behave(Actor *a, const OskCollisionWorld *col, f32 dt) {
                 if (went) { a->mode = MODE_FACE, a->cpath_n = 0; return 1; }
             }
         a->gait_on = 0;
-        if (flees && a->flee_round > 0.f && flee_round(a, S, col, away, dt)) return 1;
+        const int tried_route = flees && a->flee_round > 0.f;
+        if (tried_route && flee_round(a, S, col, away, dt)) return 1;
         cs_walk_anim(a, S, flees ? 1.f : 0.f, dt);
         const f32 v = (S->walk_speed + (S->run_speed - S->walk_speed) * a->run_w) * a->walk_w * a->scale;
         a->mode = MODE_FACE;
@@ -10897,7 +11093,10 @@ static int combat_behave(Actor *a, const OskCollisionWorld *col, f32 dt) {
         for (int k = -1; k < ways; k++) { /* (-1: the way it went last frame, while that stays within the fan) */
             if (k < 0 && (a->back_dir == 0.f || fabsf(wrap_pi(a->back_dir - away)) > (flees ? 2.5f : 1.3f))) continue;
             const f32 h = k < 0 ? a->back_dir : wrap_pi(away + k_off[k]);
-            if (flees && k > 2 && a->back_dir != 0.f && fabsf(wrap_pi(a->back_dir - h)) > 1.9f && flee_round(a, S, col, away, dt)) return 1; /* (back the way it came: to and fro in a hollow) */
+            /* Try both wall tangents before giving up on a local exit.
+             * Do not bounce between two opposite tiny steps in a corner. */
+            if (flees && k > 0 && col && v * dt < 10.f &&
+                actor_wall(a, col, a->pos[0] + 10.f * sinf(h), a->pos[1] + 10.f * cosf(h), NULL)) continue;
             if (cs_step(a, col, sinf(h), cosf(h), v, dt)) {
                 cs_face(a, a->pos[0] + sinf(h), a->pos[1] + cosf(h), 6.f, dt);
                 a->back_dir = h;
@@ -10905,7 +11104,10 @@ static int combat_behave(Actor *a, const OskCollisionWorld *col, f32 dt) {
             }
         }
         a->back_dir = 0.f;
-        if (flees && flee_round(a, S, col, away, dt)) return 1;
+        if (flees && !tried_route && flee_round(a, S, col, away, dt)) return 1;
+        if (flees) {
+            a->speed = a->walk_w = a->run_w = 0.f;
+        }
         a->keep_cornered = 2.f; /* [ASSUMED] cornered: it fights from here a while before it tries again */
     }
     /* a caster within its stand-off distance (its spell's optimal range): holds there, facing the target, and casts */
@@ -10922,10 +11124,13 @@ static int combat_behave(Actor *a, const OskCollisionWorld *col, f32 dt) {
     /* the way there: straight while nothing stands between, else over the navmesh */
     f32 ax = dx, ay = dy;
     const f32 *way = chase_way(a, col, d, d <= a->combat_reach && (level || (a->combat_soft && a->combat_soft != SOFT_USE) || a->combat_reach > OSK_ACTOR_REACH_FAR), dt);
+    if (col && strikes && !casts && ready && a->stall_age>=.55f && a->local_retry<=0.f &&
+        a->local_t<=0.f && short_step_off(a,col,way)) return 1;
+    way=landing_way(a,col,way,strikes && !casts && !a->flees && !a->fol_owned && ready,level,d,dt);
     { /* OSK_CHASE_TRACE: once a second how each chase goes */
         const int on = chase_trace();
         if (on && (G.frame % (on > 1 ? 1u : 30u)) == 0) /* (2: every frame) */
-            OSK_LOGI("chase %08x%s at (%.0f %.0f %.0f) d %.0f up %.0f reach %.0f %s way %u/%u (%.0f %.0f %.0f) ticket %x look %.2f stuck %.2f walk %.2f run %.2f v %.0f tactic %d (%s)", (unsigned)a->ref_id, a->chase_graze > 0.f ? " grazes" : "", (double)a->pos[0],
+            OSK_LOGI("chase %08x at (%.0f %.0f %.0f) d %.0f up %.0f reach %.0f %s way %u/%u (%.0f %.0f %.0f) ticket %x look %.2f stuck %.2f walk %.2f run %.2f v %.0f tactic %d (%s)", (unsigned)a->ref_id, (double)a->pos[0],
                      (double)a->pos[1], (double)a->pos[2], (double)d, (double)(a->combat_target[2] - a->pos[2]), (double)a->combat_reach, a->chase_direct ? "straight" : "round", a->cpath_i, a->cpath_n,
                      way ? (double)way[0] : 0., way ? (double)way[1] : 0., way ? (double)way[2] : 0., (unsigned)a->cnav_ticket, (double)a->chase_look, (double)a->chase_stuck, (double)a->walk_w,
                      (double)a->run_w, (double)a->speed, (int)a->tactic, s_chase_why);
@@ -11032,6 +11237,7 @@ int osk_actors_revive(u32 ref, int gets_up) {
     }
     Actor *a = G.ok ? find_actor(ref) : NULL;
     if (!a || !a->combat_dead) return k >= 0;
+    memset(&a->doorway, 0, sizeof a->doorway);
     a->combat = a->combat_dead = a->collapse = 0, a->combat_t = a->combat_reach = 0.f;
     if (a->arm_dropped && a->weapon) a->arm_dropped = 0, cev(a, OSK_ACTOR_CEV_PICKUP_WEAPON, a->weapon, a->pos);
     if (gets_up && (a->rag == RAG_LIES || a->rag == RAG_LANDED) && !(G.sets[a->set].set_flags & OSK_ASET_DRAGON)) {
@@ -11200,7 +11406,19 @@ int osk_actors_knockback(u32 ref, const f32 vel[2], f32 time) {
 void osk_actors_set_combat_target(u32 ref, const f32 target[3], f32 reach) {
     Actor *a = find_actor(ref);
     if (!a || a->combat_dead) return;
-    if (!target || reach <= 0.f) { a->combat_reach = 0.f; return; }
+    if (!target || reach <= 0.f) {
+        flee_set(a, 0);
+        a->local_t = a->local_retry = a->stall_age = 0.f;
+        doorway_lost(a);
+        if (a->combat_reach > 0.f) {
+            if (spacing_active(a) || a->back_t > 0.f) spacing_end(a, 0.f);
+            a->fight_think = 0.f;
+            a->chase_look = 0.f;
+            a->chase_wall = a->chase_direct = 0;
+        }
+        a->combat_reach = 0.f;
+        return;
+    }
     memcpy(a->combat_target, target, sizeof a->combat_target);
     a->combat_reach = reach;
     a->combat_soft = 0;
@@ -11213,7 +11431,7 @@ void osk_actors_set_combat_keep(u32 ref, f32 near, f32 far) {
 }
 void osk_actors_set_combat_flee(u32 ref, int on) {
     Actor *a = find_actor(ref);
-    if (a) a->flees = on && !(G.sets[a->set].set_flags & OSK_ASET_DRAGON);
+    if (a) flee_set(a, on && !(G.sets[a->set].set_flags & OSK_ASET_DRAGON));
 }
 void osk_actors_set_speed_mult(u32 ref, f32 k) {
     Actor *a = find_actor(ref);

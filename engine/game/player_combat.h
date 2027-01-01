@@ -136,6 +136,7 @@ typedef struct OskPlayerCombat {
     u8 first_person;         /* the app's: whose release clip times the arrow */
     u8 shot_pending;         /* let go: the arrow leaves at the release clip's arrowRelease */
     u8 bash_pending;         /* bash_event to be, at the clip's HitFrame */
+    f32 impact_recovery;     /* transient stagger protection after movement resumes, shared by incoming physical blows */
 } OskPlayerCombat;
 
 void osk_pcombat_init(OskPlayerCombat *pc);
