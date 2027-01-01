@@ -363,7 +363,7 @@ static void write_journal_movie(const std::string &dir) {
 }
 static void write_movies(const std::string &dir) {
     for (const char *n : {"giftmenu", "magicmenu", "favoritesmenu", "sleepwaitmenu", "loadingmenu", "trainingmenu", "craftingmenu", "lockpickingmenu",
-                          "bookmenu", "messagebox", "statsmenu", "inventorymenu", "bartermenu", "containermenu"})
+                          "bookmenu", "messagebox", "statsmenu", "bartermenu", "containermenu"})
         write_movie(dir, n);
     write_talk_movie(dir);
     { // pages 0..4; turning past either end does nothing and says so
@@ -377,6 +377,18 @@ static void write_movies(const std::string &dir) {
         turn.b.insert(turn.b.end(), no.b.begin(), no.b.end());
         all.object("BookMenu_mc").set("BookMenu_mc", "iLeftPageNumber", 0).set("BookMenu_mc", "iPageSetIndex", 0).method("BookMenu_mc", "TurnPage", "by", turn);
         write_movie(dir, "book", all);
+    }
+    { // the inventory: gives its place in the lists when asked, and notes what it is told while it opens
+        Script all, hear, save, show;
+        all.object("Menu_mc").var("Menu_mc").str("InventoryLists_mc").num(0).op(0x43).op(0x4f);
+        save.num(5).num(7).num(2).op(0x42).num(0).str("SaveIndices").num(3).var("flash").get("external").get("ExternalInterface").call(3, "call");
+        all.method("Menu_mc", "SaveIndices", nullptr, save);
+        show.set("Menu_mc", "items", 1);
+        all.method("Menu_mc.InventoryLists_mc", "ShowItemsList", nullptr, show);
+        hear.var("Menu_mc").var("what").var("arguments").num(1).op(0x4e).op(0x4f);
+        all.method("Menu_mc", "hear", "what", hear);
+        all.var("Menu_mc").get("hear").var("Menu_mc").str("call").num(3).var("flash").get("external").get("ExternalInterface").call(3, "addCallback");
+        write_movie(dir, "inventorymenu", all);
     }
     { // each button tells the game its name, as the original's
         Script all;
@@ -677,6 +689,17 @@ static void book_menu() {
     EXPECT(read.size() == 2 && read[1] == BOOK && r.done && r.to == OSK_UI_BOOK);
     ui_swf.out = nullptr;
     osk_ui_set_book_hook(nullptr);
+    leave();
+    // once it is read, the inventory is where it was: in the same list, on the same row
+    osk_ui_open_inventory();
+    EXPECT(up(OSK_UI_INVENTORY) && shown("Menu_mc.items") != "1");
+    s_on_told = [](const std::string &what, int, const SwfVal *) { if (what == "AttemptEquip") ui_inv_activate_stack((u32)osk_inv_find(osk_inv_player(), BOOK)); };
+    step(OSK_BTN_L);
+    s_on_told = nullptr;
+    EXPECT(up(OSK_UI_BOOK));
+    step(OSK_BTN_CIRCLE);
+    EXPECT(up(OSK_UI_INVENTORY) && shown("Menu_mc.RestoreIndices") == "7" && shown("Menu_mc.items") == "1");
+    EXPECT(count(s_sounds, "UIInventoryOpenSD") == 1);
     leave();
 }
 
