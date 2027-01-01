@@ -463,7 +463,7 @@ u32 osk_loot_resolve_npc(u32 npc_form, u32 seed, u32 level, OskInventory *out);
 /* Saves from before issue #29 hold levelled lists as items (the player's, in containers, dropped): each becomes what it gives at
  * osk_loot_level(). Call it once the loaded game's level is known. Returns how many there were. */
 u32 osk_loot_unlist(void);
-/* Takes what is not playable (osk_item_shown) out of the player's bag and the containers a save holds. Returns the stacks. */
+/* Takes the gear that is not playable (osk_item_shown) out of the player's bag and the containers a save holds. Returns the stacks. */
 u32 osk_loot_drop_hidden(void);
 int osk_items_is_list(u32 form); /* LVLI: osk_inv_add adds what it gives, never the list */
 

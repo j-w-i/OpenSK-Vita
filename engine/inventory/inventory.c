@@ -1642,12 +1642,14 @@ u32 inv_unlist(OskInventory *inv) {
     return n;
 }
 
-/* Not playable things that saves made before 1.1.2 let people take off the dead. The cuffs are a script's (MQ101). */
+/* Not playable things that saves made before 1.1.2 let people take off the dead. The cuffs are a script's (MQ101). What is no
+ * gear stays: the game keeps it there unseen and counts it (each part of a Hearthfire house, by which its recipes know what
+ * stands). */
 u32 inv_drop_hidden(OskInventory *inv) {
     u32 n = 0;
     for (u32 i = inv->n; i-- > 0;) {
         const u32 form = inv->s[i].form;
-        if (form == 0x00103941u || form == 0x0010E2D8u || osk_item_shown(form)) continue;
+        if (form == 0x00103941u || form == 0x0010E2D8u || osk_item_shown(form) || osk_items_kind(form) == OSK_ITEM_MISC) continue;
         osk_inv_remove_at(inv, i, inv->s[i].count);
         n++;
     }
