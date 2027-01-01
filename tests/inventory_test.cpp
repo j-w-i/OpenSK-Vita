@@ -581,6 +581,11 @@ static void test_dress() {
     CHECK(c && osk_inv_count(c, HELMET) == 1 && osk_inv_count(c, 0xF) == 5);
     osk_loot_set_person_fn(nullptr);
 }
+static u32 test_added(u32 list, u32 i, u32 *form, s32 *level, s32 *count) {
+    if (list != LVL_EACH) return 0;
+    if (i < 2) *form = i ? GREATSWORD : DAGGER, *level = i ? 5 : 1, *count = i ? 2 : 1;
+    return 2;
+}
 static void test_loot() {
     OskInvStack a[48], b[48];
     OskInventory ia, ib;
@@ -620,6 +625,19 @@ static void test_loot() {
     osk_loot_resolve_lvli(LVL_PICK, 4, &seed, 1, &ia);
     CHECK_EQ(osk_inv_count(&ia, GEM) + osk_inv_count(&ia, POTION), 4);
     CHECK_EQ(ia.n, 1);
+    // what a script added to a list (LeveledItem.AddForm: Hearthfire's straw at the merchants) is rolled like its own entries
+    osk_loot_set_added_fn(test_added);
+    osk_inv_init(&ia, a, 48);
+    for (int i = 0; i < 10; i++) osk_loot_resolve_lvli(LVL_EACH, 30, &seed, 1, &ia);
+    CHECK(osk_inv_count(&ia, DAGGER) > 50 && osk_inv_count(&ia, GEM) > 50 && osk_inv_count(&ia, POTION) > 50);
+    CHECK_EQ(osk_inv_count(&ia, GREATSWORD), 0); // added for level 5: not at level 1
+    osk_inv_init(&ia, a, 48);
+    for (int i = 0; i < 10; i++) osk_loot_resolve_lvli(LVL_EACH, 30, &seed, 5, &ia);
+    CHECK(osk_inv_count(&ia, GREATSWORD) > 30 * 2); // two at a time
+    osk_loot_set_added_fn(nullptr);
+    osk_inv_init(&ia, a, 48);
+    for (int i = 0; i < 10; i++) osk_loot_resolve_lvli(LVL_EACH, 30, &seed, 5, &ia);
+    CHECK_EQ(osk_inv_count(&ia, DAGGER) + osk_inv_count(&ia, GREATSWORD), 0);
     // NPC: inventory + outfit + death item; template with "use inventory"
     osk_inv_init(&ia, a, 48);
     osk_loot_resolve_npc(BANDIT, 3, 1, &ia);
