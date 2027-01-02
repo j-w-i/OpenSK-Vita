@@ -41,7 +41,9 @@ extern "C" {
 #include <osk/records_ui.h>
 #include <chrono>
 #include <cstdarg>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <thread>
 #include <unistd.h>
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "menus: %s:%d: %s\n", __FILE__, __LINE__, #x); return 1; } } while (0)
@@ -259,7 +261,7 @@ static void write_records(const std::string &path) {
     PakWriter w;
     w.open(path);
     for (auto &kv : t) add_table(w, kv.first, kv.second);
-    add_pool(w, "STRP", strp), add_pool(w, "STRU", stru), add_pool(w, "STRL", strl);
+    add_pool(w, "STRP", strp), add_pool(w, "STRU", stru), strl.add(std::string(1600u << 10, ' ').c_str()), add_pool(w, "STRL", strl); // (as large as the game's: read from the card, not kept)
     const u8 mesh[16] = {};
     w.add(k_model, OSK_ASSET_MESH, mesh, sizeof mesh);
     w.finish();
@@ -636,6 +638,20 @@ static void effect_texts() {
 // A form list is read whole: the thing at its end is in it too.
 static void long_lists() {
     EXPECT(ui_item_in_list(ROCK, "MISC", FLST_LONG) && !ui_item_in_list(ROSE, "MISC", FLST_LONG) && ui_item_in_list(ROSE, "MISC", FLST_FLOWERS));
+}
+static std::string s_pak; // records.osk
+// The card cannot be read as a book is opened: it opens, and its text is there as soon as the card is.
+static void book_when_the_card_is_away() {
+    std::ifstream in(s_pak, std::ios::binary);
+    const std::string whole((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::ofstream(s_pak, std::ios::binary | std::ios::trunc).close();
+    EXPECT(osk_ui_open_book(NOTE, 0, 0, 0) && up(OSK_UI_BOOK));
+    for (int i = 0; i < 5; i++) step(0, .3f);
+    EXPECT(!*osk_ui_book_text(nullptr));
+    std::ofstream(s_pak, std::ios::binary | std::ios::trunc) << whole;
+    for (int i = 0; i < 5; i++) step(0, .3f);
+    EXPECT(*osk_ui_book_text(nullptr));
+    leave();
 }
 static void book_menu() {
     EXPECT(osk_ui_open_book(BLANK, 0, 0, 0) && up(OSK_UI_BOOK) && !strcmp(osk_ui_book_text(nullptr), "")); // nothing written: empty pages (a map is one)
@@ -1672,6 +1688,7 @@ static int run() {
     if (fd < 0) return 1;
     close(fd);
     const std::string dir = std::string(tmp) + "-", pak = dir + "records.osk";
+    s_pak = pak;
     s_dir = dir;
     write_records(pak);
     write_movies(dir);
@@ -1704,7 +1721,7 @@ static int run() {
     s_ctx.pick_broke = [] { s_broken++; };
     s_ctx.take_book = [](u32 ref) { s_take_book = ref; };
     const std::pair<const char *, void (*)()> all[] = {
-        {"magic", magic_menu}, {"favorites", favorites_menu}, {"gift", gift_menu}, {"book", book_menu}, {"effect texts", effect_texts}, {"long lists", long_lists}, {"wait", wait_menu}, {"training", training_menu},
+        {"magic", magic_menu}, {"favorites", favorites_menu}, {"gift", gift_menu}, {"book", book_menu}, {"a book when the card is away", book_when_the_card_is_away}, {"effect texts", effect_texts}, {"long lists", long_lists}, {"wait", wait_menu}, {"training", training_menu},
         {"skills and level up", skills_menu}, {"lockpicking", lock_menu}, {"crafting", crafting_menu}, {"loading", loading_menu}, {"titles", titles},
         {"credits and help", credits_and_help}, {"console help", console_help}, {"barter", barter_menu}, {"pickpocket", pickpocket_menu}, {"trade", trade_menu}, {"making keeps", making_keeps}, {"talk", talk_sizes},
         {"the page Performance", settings_page}, {"the frame counter", frame_counter}};
