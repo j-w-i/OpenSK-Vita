@@ -1,7 +1,9 @@
 // Scenario 40: what a follower is given, puts on, takes off and shows, through the trade menu with the pad.
 #include "ingame_harness.h"
 #include <algorithm>
+#include <chrono>
 #include <map>
+#include <thread>
 extern "C" {
 #include "ui/ui_swf_int.h"
 }
@@ -95,12 +97,15 @@ void trade(u32 ref, const std::vector<u32> &take, const std::vector<u32> &give) 
 }
 void follower(const Who &w) {
     say("%08x.enable", w.ref), say("%08x.moveto player", w.ref);
-    ig_until(3000, [&] { OskActorState s; return state(w.ref, &s) && osk_combatant_get(w.ref); }); // the files come in real time, the frames as fast as they can
     OskScriptVM *vm = osk_quest_app_vm();
     OskScriptValue who = osk_script_obj(w.ref, 0);
     const OskScriptInst q = osk_script_instance_find(vm, 0x750BAu, 0, osk_script_name(vm, "dialoguefollowerscript"));
     if (q) osk_script_call(vm, q, osk_script_name(vm, "setfollower"), &who, 1);
+    // Hired at once, at the player's side. The files come in real time, the frames as fast as they can: whoever was waited for first had gone home through the door by then.
+    for (int k = 0; k < 300 && !ig_until(3, [&] { OskActorState s; return state(w.ref, &s) && osk_combatant_get(w.ref); }); k++)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
     ig_idle(150);
+    ig_until(300, [&] { OskActorState s; return state(w.ref, &s); }); // (on the way back in)
     OskActorState s{};
     IG_CHECK(state(w.ref, &s) && !s.dead && osk_quest_is_teammate(ig_qs(), w.ref), "%s comes along", w.name);
     const std::vector<u32> armour(DAEDRIC, DAEDRIC + 4);
