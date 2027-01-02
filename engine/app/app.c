@@ -17267,7 +17267,8 @@ f32 osk_app_test_blow(u32 by, u32 at, const char *event, int left) {
         const OskPlayerCombat now = CB.pc;
         CB.pc.power_dir = (u8)(k[m].mode == OSK_PATK_DUAL ? OSK_PATK_NONE : k[m].mode), CB.pc.dual_power = k[m].mode == OSK_PATK_DUAL, CB.pc.offhand_swing = (u8)(left != 0);
         CB.pc.weapon.power_mult = CB.pc.offhand_weapon.power_mult = osk_pcombat_power_damage_mult(k[m].mode);
-        if (i >= 0) cb_player_strikes((u32)i, left ? CB.pc.offhand_weapon : CB.pc.weapon, m != 0);
+        const int bash = strncasecmp(event, "bash", 4) ? 0 : strstr(event, "Power") ? 2 : 1;
+        if (i >= 0) cb_player_strikes((u32)i, bash ? osk_pcombat_make_bash_hit(&CB.pc, bash == 2, &CB.gmst) : left ? CB.pc.offhand_weapon : CB.pc.weapon, bash ? bash == 2 : m != 0);
         CB.pc.power_dir = now.power_dir, CB.pc.dual_power = now.dual_power, CB.pc.offhand_swing = now.offhand_swing;
         CB.pc.weapon.power_mult = now.weapon.power_mult, CB.pc.offhand_weapon.power_mult = now.offhand_weapon.power_mult;
     } else {

@@ -101,7 +101,12 @@ static void play(const char *path) {
             placed = osk_quest_spawn(ig_qs(), (u32)std::stoul(b, nullptr, 16), p, 3.14f, 0), ig_idle(2);
         } else if (w == "find") s >> a, s_who[a] = placed;
         else if (w == "press") s >> s_down >> s_up;
-        else if (w == "guard") s >> s_guard, ig_press(OSK_BTN_R, 60); /* 1: drawn, and the block button is held from now on */
+        else if (w == "sneak") { /* (1: down, 0: up) */
+            int n = 0, down = 0, drawn = 0;
+            s >> n, osk_app_test_stance(&down, &drawn);
+            if (down != n) ig_press(OSK_BTN_DOWN, 1);
+            pass(20);
+        } else if (w == "guard") s >> s_guard, ig_press(OSK_BTN_R, 60); /* 1: drawn, and the block button is held from now on */
         else if (w == "con" && l.find("player.setangle z") != std::string::npos) {
             const IgV3 me = ig_player();
             const float z = std::stof(l.substr(l.find(" z ") + 3)) / 57.29578f;

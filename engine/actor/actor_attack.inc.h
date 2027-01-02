@@ -20,6 +20,11 @@ static f32 hit_time(const OskAnimClip *c, f32 t) {
  * own time to it: 0.04 to 0.13 s from standing, 0.20 to 0.24 s while the blow before it still runs. */
 #define ATK_LEAD 0.08f
 #define ATK_LEAD_CHAINED 0.22f
+/* A frostbite spider, large or small, takes as much again round each of its blows (measured: hits 0.2 s after its clips', ready 0.63 s after
+ * their end); chaurus, wolves, sabre cats, trolls, skeevers and draugr keep to their clips. */
+#define ATK_LEAD_SPIDER 0.2f
+#define ATK_REST_SPIDER 0.43f
+static int is_spider(const AnimSet *S) { return set_of(S, "frostbitespider"); }
 static void window_opens(void *user, const OskAnimEvent *ev, const char *text) {
     f32 *t = (f32 *)user;
     if (text && *t <= 0.f && (!strcmp(text, "AttackWinStart") || !strcmp(text, "AttackWinStartLeft"))) *t = ev->time;

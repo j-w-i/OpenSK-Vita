@@ -10780,8 +10780,9 @@ static int combat_strikes(Actor *a, AnimSet *S, f32 d, f32 dx, f32 dy) {
         a->tactic = OSK_TACTIC_CLOSE;
         if (what == 2) a->tactic = OSK_TACTIC_POWER_ATTACK, cev(a, OSK_ACTOR_CEV_POWER_ATTACK, s.event, a->combat_target);
     }
-    if (S->set_flags & OSK_ASET_HUMAN && s.event) {
-        a->atk_next.in = a->combat == 3 ? ATK_LEAD_CHAINED : ATK_LEAD;
+    const int spider = is_spider(S);
+    if ((S->set_flags & OSK_ASET_HUMAN || spider) && s.event) {
+        a->atk_next.in = spider ? ATK_LEAD_SPIDER : a->combat == 3 ? ATK_LEAD_CHAINED : ATK_LEAD;
         a->atk_next.event = s.event, a->atk_next.held = (u8)s.held, a->atk_next.pace = s.pace, a->atk_next.side = s.side;
     } else atk_begin(a, S, s.event, s.held, s.pace, s.side);
     a->atk_since = 0.f, a->fight_think = 0.f; /* (as soon as it is done with it, it thinks of the next) */
@@ -10891,6 +10892,7 @@ static int combat_behave(Actor *a, const OskCollisionWorld *col, f32 dt) {
         a->walk_w = approach(a->walk_w, 0.f, dt * 6.f);
         if (a->combat_t >= dur) {
             if (a->combat == 1 && G.event_fn && a->dist < G.cfg.event_radius) G.event_fn(G.event_user, a->ref_id, "staggerStop", a->pos);
+            if (a->combat == 3 && is_spider(S)) a->fight_think = ATK_REST_SPIDER;
             a->combat = a->combat_reach > 0.f ? 4 : 0;
             a->combat_t = 0.f;
         }
