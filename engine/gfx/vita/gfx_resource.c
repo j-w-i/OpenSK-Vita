@@ -761,6 +761,16 @@ static s16 sum_program(const OskMaterial *m, int layout, const OskMatAnimTable *
     return (s16)(p > 0 ? p : 0);
 }
 
+const void *gfx_texture_blocks(OskGpuTexture h, u32 *bw, u32 *bh, int *bc2) {
+    const int i = gfx_handles_index(&s_tex_h, h);
+    if (i < 0 || h == s_default_tex || h == s_default_normal) return NULL;
+    const SceGxmTexture *t = &s_tex[i].tex;
+    const u32 w = sceGxmTextureGetWidth(t), hh = sceGxmTextureGetHeight(t);
+    if ((s_tex[i].format != OSK_TEX_UBC2 && s_tex[i].format != OSK_TEX_UBC3) || sceGxmTextureGetType(t) != SCE_GXM_TEXTURE_SWIZZLED || !gfx_tl_is_pot(w) || !gfx_tl_is_pot(hh) || w < 4u || hh < 4u || w > 1024u || hh > 1024u) return NULL;
+    *bw = w / 4u, *bh = hh / 4u, *bc2 = s_tex[i].format == OSK_TEX_UBC2;
+    return sceGxmTextureGetData(t);
+}
+
 /* The opacities of a swizzled BC3 picture's first level into a[w * h]; 0 = it is something else, or larger than `cap`. */
 int gfx_texture_alpha(OskGpuTexture h, u8 *a, u32 cap, u32 *w, u32 *hh) {
     const int i = gfx_handles_index(&s_tex_h, h);
@@ -1593,6 +1603,7 @@ static void api_mesh_destroy(void *user, OskGpuMesh mesh) { osk_gfx_rt_sync();
     GfxMeshObj *m = &s_mesh[i];
     if (m->subs) subs_release_blocks(m->subs, m->sub_count); /* recycled after this frame retires */
     if (m->subs_node != GFX_NONE) gfx_range_free(&s_cpu_range, m->subs_node); /* CPU-only */
+    gfx_cutout_free(m);
     free(m->runs);
     free(m->fx);
     free(m->skv);

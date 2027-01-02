@@ -519,6 +519,7 @@ typedef struct GfxMeshObj {
     struct OskSkinView *skv;  /* asset/skin_view.h: spheres around a body's pieces (malloc), NULL = none */
     struct OskFxTrim *fx;     /* asset/fx_trim.h: haze whose transparent parts are left out (malloc), NULL = none */
     GfxMem fx_mem;            /* its cloud bank's lists (clear_seen) */
+    struct GfxCutouts *cutouts; /* gfx_cutout.c (malloc), NULL = none of its pieces has holes */
     struct OskMeshRuns *runs; /* asset/mesh_runs.h: large index lists in runs with their boxes (malloc), NULL = none */
     void *cpu_skin_vb;       /* T-NEON: cached MAIN-RAM bind-pose vertex copy for OSK_VF_SKINNED (0 B CDRAM) */
     u32 cpu_skin_vb_bytes;
@@ -544,6 +545,19 @@ void gfx_matblock_stats(u32 *unique_live, u32 *refs_live, u32 *zero_cached, u32 
 
 const void *gfx_sub_block(const GfxSubDraw *d, const f32 (**cpu)[4]); /* this frame's material block, and it in cached memory */
 int gfx_texture_alpha(OskGpuTexture h, u8 *a, u32 cap, u32 *w, u32 *hh);
+/* The blocks (16 bytes each, swizzled) of a BC2 or BC3 picture's first level and how many; NULL = it is something else. */
+const void *gfx_texture_blocks(OskGpuTexture h, u32 *bw, u32 *bh, int *bc2);
+/* A piece with holes (gfx_cutout.h): ib[0, solid) never shows one, ib[solid, count) may. */
+typedef struct GfxCutoutPart {
+    GfxMem mem;
+    const u16 *ib;
+    u32 solid, count;
+    const void *data; /* the picture it was made from */
+} GfxCutoutPart;
+/* Of level `lod` of the submesh, `d` with that level's list; NULL = not known yet, or nothing gained. The same answer until gfx_cutout_work. */
+const GfxCutoutPart *gfx_cutout_part(OskGpuMesh h, u32 sub, u32 lod, const GfxSubDraw *d);
+void gfx_cutout_work(void); /* once a frame, after the draws */
+void gfx_cutout_free(GfxMeshObj *m);
 
 int gfx_resources_init(void);
 void gfx_resources_shutdown(void);

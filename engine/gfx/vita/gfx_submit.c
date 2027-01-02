@@ -3547,8 +3547,11 @@ static int prep_b_item(const PrepCtx *c, u32 i, int lazy) {
             u32 grp = d->mat_slot != GFX_MAT_SLOT_NONE ? d->mat_slot : (0x100u | (it->mesh & 0xFFu));
             u32 band = (d->state & GFX_ST_NO_ZWRITE) ? 7u : at_band((u32)(key & 0xFFFFFFu), c->view->z_near, c->z_range);
             if (!(d->state & GFX_ST_NO_ZWRITE) && band > 6u) band = 6u;
-            key = ((u64)pass << 60) | ((u64)(band & 7u) << 57) | ((u64)((u32)sort_prog & 0xFFFu) << 45) |
-                  ((u64)(d->diffuse & 0xFFFu) << 33) | ((u64)(grp & 0x1FFu) << 24) | (key & 0xFFFFFFu);
+            if (at_two_on(i, d)) /* side by side and before all others: most of them is solid (gfx_cutout.h) */
+                key = ((u64)pass << 60) | ((u64)((u32)sort_prog & 0xFFFu) << 33) | ((u64)(d->diffuse & 0x1FFu) << 24) | (key & 0xFFFFFFu);
+            else
+                key = ((u64)pass << 60) | ((u64)(band & 7u) << 57) | ((u64)((u32)sort_prog & 0xFFFu) << 45) |
+                      ((u64)(d->diffuse & 0xFFFu) << 33) | ((u64)(grp & 0x1FFu) << 24) | (key & 0xFFFFFFu);
         } else {
             u32 grp = d->mat_slot != GFX_MAT_SLOT_NONE ? d->mat_slot : (0x800u | (it->mesh & 0x7FFu));
             key = hi | ((u64)(grp & 0xFFFu) << 24) | (key & 0xFFFFFFu);
@@ -4335,9 +4338,9 @@ void osk_gfx_submit(const OskFrameView *view, OskDrawList *list) {
         int next_cut = -1;
         OskRunSpan next_span[DRAW_SPANS_MAX];
         u32 apart_to = 0; /* items before it are not drawn instanced (inst_better_apart) */
-        u32 veil_a = 0, veil_b = 0, veil_ph = 0; /* a see-through body: its pieces' depth (1), then again their colour (2) */
+        u32 veil_a = 0, veil_b = 0, veil_ph = 0; /* a see-through body: its pieces' depth (1), then again their colour (2). Pieces with holes: first what of them has none (3) */
         s32 veil_of = -1; /* that body, while what it wears is still to be drawn */
-        for (u32 k = seg[si].a; veil_ph == 1 && k >= veil_b ? (k = veil_a, veil_ph = 2, 1) : k < seg[si].b || veil_of >= 0; k++) {
+        for (u32 k = seg[si].a; (veil_ph & 1u) && k >= veil_b ? (k = veil_a, veil_ph = veil_ph == 3 ? 1 : 2, 1) : k < seg[si].b || veil_of >= 0; k++) {
             if (veil_of >= 0 && veil_ph == 2 && k >= veil_b) {
                 if (frame_ub) draw_membranes(list, view, frame_ub, veil_of);
                 veil_of = -1;
@@ -4398,9 +4401,10 @@ void osk_gfx_submit(const OskFrameView *view, OskDrawList *list) {
             const int two = !veiled && m && d && at_phase != 1 && (holed || at_two_on(ii, d)); /* the same way, its holes first */
             GfxSubDraw holes_d;
             if ((veiled || two) && k >= veil_b) {
-                veil_a = k, veil_ph = 1;
+                veil_a = k, veil_ph = two && !holed ? 3 : 1;
                 veil_of = veiled ? (s32)(skeys[k] & 0xFFFFFFu) : -1;
                 for (veil_b = k + 1; veiled && veil_b < seg[si].b && (s_pi[order[veil_b]].fade & OSK_FADE_VEIL) && !((skeys[veil_b] ^ skeys[k]) & 0xFFFFFFu);) veil_b++;
+                while (veil_ph == 3 && veil_b < seg[si].b && s_pi[order[veil_b]].sub_of && !(s_pi[order[veil_b]].fade & OSK_FADE_VEIL) && at_two_on(order[veil_b], s_pi[order[veil_b]].sub_of)) veil_b++;
             }
             if (!m || !d) continue;
             if (d->program < 0 || !d->index_count) continue;
@@ -4515,7 +4519,7 @@ void osk_gfx_submit(const OskFrameView *view, OskDrawList *list) {
                         prog = veil_ph == 1 ? dp : cp;
                         if (veil_ph == 2) at_split = 1;
                     } else if (veil_ph == 1) continue; /* no such twin: the pattern of holes */
-                } else if (two) {
+                } else if (two && veil_ph != 3) {
                     const int dp = holed ? gfx_program_holes(prog) : gfx_program_at_depth(prog);
                     if (veil_ph == 2) at_split = dp >= 0;
                     else if (dp >= 0) {
@@ -4728,6 +4732,17 @@ void osk_gfx_submit(const OskFrameView *view, OskDrawList *list) {
                     g_gfx_extra_building.run_tris_skipped += d->index_count / 3;
                     continue;
                 }
+                GfxSubDraw part_d;
+                if (two && !holed) { /* what of it has no holes is drawn by itself, once (the same answer in all three turns) */
+                    const GfxCutoutPart *cp = cut < 0 ? gfx_cutout_part(it->mesh, it->submesh, lod, d) : NULL;
+                    if (veil_ph == 3 ? !cp : cp && cp->solid == cp->count) continue;
+                    if (cp) {
+                        part_d = *d;
+                        part_d.ib = cp->ib + (veil_ph == 3 ? 0 : cp->solid);
+                        part_d.index_count = veil_ph == 3 ? cp->solid : cp->count - cp->solid;
+                        d = &part_d;
+                    }
+                }
                 s_draw_spans = cut > 0 ? (u32)cut : 0u;
                 GfxSubDraw fx_d;
                 if (fx_ib) {
@@ -4796,7 +4811,7 @@ void osk_gfx_submit(const OskFrameView *view, OskDrawList *list) {
                 s_draw_lset = 0;
                 if (d->vb2) g_gfx_extra_building.terrain_draws++;
                 if (it->pass == OSK_PASS_TRANSLUCENT) g_gfx_extra_building.translucent_draws++;
-                if (d->shine && decals_done && veil_ph != 1 && !look && !s_shine_off && !view->local_map && !view->world_map) shine_draw(list, ii, view, frame_ub);
+                if (d->shine && decals_done && !(veil_ph & 1u) && !look && !s_shine_off && !view->local_map && !view->world_map) shine_draw(list, ii, view, frame_ub);
                 continue;
             }
             if (at_phase == 1) continue; /* T-ALPHA: non-ABI (bring-up) items draw in phase 2 */
@@ -4880,6 +4895,7 @@ void osk_gfx_submit(const OskFrameView *view, OskDrawList *list) {
             st->triangles += d->index_count / 3;
         }
     }
+    gfx_cutout_work();
     draw_shadows(shadow);
     if (!decals_done && frame_ub) draw_shine(list, order, n, view, frame_ub), draw_lichen(list, order, n, view, frame_ub), draw_decals(view, frame_ub), draw_membranes(list, view, frame_ub, -1);
     if (!sky_done && frame_ub) draw_sky(view, frame_ub);
