@@ -55,6 +55,13 @@ measured with osk-view. Only formulas were reconstructed. Nothing was copied fro
    0.5 s and is steady from then on: the game takes the new place as adapted at once (`ClearAdaptedLight`).
    The IMGS is the weather's per time of day outside and the cell's XCIM inside (every interior has one: Riverwood
    Trader FarmInteriorIS speed 15 / strength 1.5, Bleak Falls Barrow BleakFallsBarrowImagespace01 35 / 7).
+   **What the game does with it** (1.6, the player's wish: the original's rule looked restless and jumpy on the Vita). Two things
+   differ from the above, both in env.c `adapt_from_raw`:
+   - The Vita measures one picture in eight (measuring each costs 0.8 ms). Followed as it came in, the light rose in stairs, up to a
+     tenth of the brightness in one frame, seven times a second. Now the way to a new value takes those eight frames (OSK_EYE_GLIDE).
+   - k is raised to the power of the setting "Eye Adaptation" (`osk_env_set_eye_swing`): 1 is the original, 0 keeps the brightness
+     still, 0.35 is the default. Recorded on the Vita turning from ground to sky at Helgen: a mid grey moved by 55 % in all and by
+     9.3 % in one frame before, by 23 % and 2.3 % now. Script word `turn … 1` records the light of every frame for this.
 5. **Data** [D]: IMGS `white` is 0.85 to 1.08 in every shipped imagespace (71 of 271 are exactly 1.00).
    `Param.x` behaves as "receive bloom threshold" (pixels below it receive bloom), so `Param.y` is taken to be IMGS
    `white` [INF]. With white ≈ 1, `Ld ≈ L`, so Skyrim's tonemap is close to the identity at steady state: the HDR sun

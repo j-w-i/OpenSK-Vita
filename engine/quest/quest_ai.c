@@ -2213,7 +2213,7 @@ static void summon_gone(OskQuestSys *qs, u32 slot) { /* out of the world */
     const u32 ref = qs->summons[slot].ref;
     RefState *rs = ref ? osk_q_ref(qs, ref, 0) : NULL;
     qs->summons[slot].ref = 0;
-    if (rs) rs->flags |= RS_DELETED, osk_q_bump_enable_gen(qs);
+    if (rs) rs->flags |= RS_DELETED, osk_q_bump_enable_ref(qs, ref);
     if (ref) osk_q_kv_remove(qs, KV_COMMANDER, ref, 0);
 }
 u32 osk_quest_summoned(const OskQuestSys *qs, u32 i, u32 *form) {
@@ -2271,6 +2271,7 @@ u32 osk_quest_dynamic_base(const OskQuestSys *qs, u32 ref) {
 u32 osk_quest_dynamic_actors_near(const OskQuestSys *qs, const f32 pos[3], u32 world, u32 cell, f32 range, u32 *out, u32 cap) {
     u32 n = 0;
     for (u32 i = 0; i < qs->ref_cap && n < cap; i++) {
+        REFS_AHEAD(qs, i);
         const RefState *r = &qs->refs[i];
         if (!r->form || !(r->flags & RS_DYNAMIC) || (r->flags & (RS_DEAD | RS_DELETED)) || !r->base) continue;
         /* (here first: a look into the game's tables costs 5 us on the Vita, and a built house has a thousand rows) */
@@ -3228,7 +3229,7 @@ static void on_with_his_day(OskQuestSys *qs, const AiActor *a) {
     if (ax) ax->day = 0;
     if (!r || !(r->flags & RS_MOVED) || RS_PLACE(r->flags) || in_body(qs, a->ref) || memcmp(r->pos, ax->day_pos, sizeof ax->day_pos)) return;
     r->flags &= ~(u32)RS_MOVED;
-    osk_q_bump_enable_gen(qs);
+    osk_q_bump_enable_ref(qs, r->form);
 }
 static void evaluate_now(OskQuestSys *qs, AiActor *a) {
     u32 quest, scene;
@@ -3864,13 +3865,13 @@ static void back_to_schedule(OskQuestSys *qs, u32 ref) {
     if (!r || (r->flags & (RS_MOVED | RS_DYNAMIC)) != RS_MOVED || RS_PLACE(r->flags) || osk_q_ref_loaded(qs, ref) || !osk_q_refl(qs, ref)) return;
     if (qs->wf.let_go) (void)qs->wf.let_go(qs->wf.user, ref, r->pos, r->world, r->cell); /* (from where he is: he had just gone through a door, #263) */
     r->flags &= ~(u32)RS_MOVED;
-    osk_q_bump_enable_gen(qs);
+    osk_q_bump_enable_ref(qs, r->form);
 }
 void osk_quest_ref_went_on(OskQuestSys *qs, u32 ref) {
     RefState *r = qs && ref != OSK_PLAYER_REF ? osk_q_ref(qs, ref, 0) : NULL;
     if (!r || (r->flags & (RS_MOVED | RS_DYNAMIC | RS_DELETED)) != RS_MOVED || !osk_q_refl(qs, ref)) return;
     r->flags &= ~(u32)RS_MOVED;
-    osk_q_bump_enable_gen(qs);
+    osk_q_bump_enable_ref(qs, r->form);
 }
 /* The same for him who has no row in the schedule, since all his packages keep him about the place he was put at in the editor:
  * the one of them that runs says where he belongs. */
@@ -3896,7 +3897,7 @@ static void home_again(OskQuestSys *qs, RefState *r) {
         memcpy(pos, home->pos, sizeof pos);
     }
     if (cell ? r->cell == cell : !r->cell && r->world == world && dist2d(r->pos, pos) < 4096.f) return; /* there he is */
-    if (cell ? home->cell == cell : !home->cell && home->world == world) r->flags &= ~(u32)RS_MOVED, osk_q_bump_enable_gen(qs);
+    if (cell ? home->cell == cell : !home->cell && home->world == world) r->flags &= ~(u32)RS_MOVED, osk_q_bump_enable_ref(qs, ref);
     else osk_quest_ref_place(qs, ref, pos, 0.f, world, cell);
 }
 /* ---------------------------------------------------------------- those without a slot
@@ -3968,7 +3969,7 @@ static void turn_of(OskQuestSys *qs, u32 ref) {
         return;
     }
     set_logical(qs, ref, a.goal, a.goal_world, a.goal_cell);
-    osk_q_bump_enable_gen(qs);
+    osk_q_bump_enable_ref(qs, ref);
     if (quest_trace_on()) OSK_LOGI("TRACE turn %08X package %08X is at (%.0f %.0f) world %08X cell %08X", (unsigned)ref, (unsigned)a.pkg, (double)a.goal[0],
                                    (double)a.goal[1], (unsigned)a.goal_world, (unsigned)a.goal_cell);
 }
@@ -6037,6 +6038,7 @@ u32 osk_quest_moved_props(const OskQuestSys *qs, u32 *forms, u32 max) {
     u32 n = 0;
     for (u32 i = 0; i < qs->ntethers && n < max; i++) forms[n++] = qs->tethers[i].cart;
     for (u32 i = 0; i < qs->ref_cap && n < max; i++) {
+        REFS_AHEAD(qs, i);
         const RefState *r = &qs->refs[i];
         if (!r->form || !(r->flags & RS_MOVED) || (r->flags & (RS_DYNAMIC | RS_DELETED)) || r->form == OSK_PLAYER_REF) continue;
         /* (what is home_loaded and not elsewhere is in the player's space; asked first, as this costs nothing) */
@@ -6054,6 +6056,7 @@ u32 osk_quest_moved_props(const OskQuestSys *qs, u32 *forms, u32 max) {
 u32 osk_quest_moved_actors_in(const OskQuestSys *qs, u32 world, u32 cell, const f32 at[3], f32 range, u32 *forms, u32 max) {
     u32 n = 0;
     for (u32 i = 0; qs && i < qs->ref_cap && n < max; i++) {
+        REFS_AHEAD(qs, i);
         const RefState *r = &qs->refs[i];
         if (!r->form || !(r->flags & RS_MOVED) || (r->flags & (RS_DYNAMIC | RS_DELETED)) || r->form == OSK_PLAYER_REF) continue;
         const f32 dx = r->pos[0] - at[0], dy = r->pos[1] - at[1];

@@ -304,9 +304,13 @@ int app_script_frame(const OskAppFrame *F, f32 dt) {
             const f32 at[3] = {F->view.cam_pos[0] + 4000.f * sinf(yaw) * cosf(pitch), F->view.cam_pos[1] + 4000.f * cosf(yaw) * cosf(pitch),
                                F->view.cam_pos[2] + 4000.f * sinf(pitch)};
             osk_app_test_aim(at);
-        } else if (!strcmp(cmd, "turn")) { /* YAW PITCH YAW2 PITCH2 T: from there to there in T seconds, the eye in the log as by `eye` */
-            f32 v5[5] = {0.f, 0.f, 0.f, 0.f, 1.f}, e[6];
-            sscanf(a, "%f %f %f %f %f", &v5[0], &v5[1], &v5[2], &v5[3], &v5[4]);
+        } else if (!strcmp(cmd, "turn")) { /* YAW PITCH YAW2 PITCH2 T [1]: from there to there in T seconds, the eye in the log as by `eye`; 1: every picture is measured */
+            f32 v5[6] = {0.f, 0.f, 0.f, 0.f, 1.f, 0.f}, e[6];
+            sscanf(a, "%f %f %f %f %f %f", &v5[0], &v5[1], &v5[2], &v5[3], &v5[4], &v5[5]);
+#ifdef __vita__
+            static u8 luma[32 * 18];
+            if (v5[5] > 0.f) (void)osk_gfx_luma_points(luma); /* (the light of every picture, not of one in eight) */
+#endif
             const f32 u = v5[4] > 0.f && SC.waited < v5[4] ? SC.waited / v5[4] : 1.f;
             const f32 yaw = (v5[0] + (v5[2] - v5[0]) * u) * 0.01745329f, pitch = (v5[1] + (v5[3] - v5[1]) * u) * 0.01745329f;
             const f32 at[3] = {F->view.cam_pos[0] + 4000.f * sinf(yaw) * cosf(pitch), F->view.cam_pos[1] + 4000.f * cosf(yaw) * cosf(pitch),
@@ -508,20 +512,26 @@ int app_script_frame(const OskAppFrame *F, f32 dt) {
             g_osk_app_leave_out = 0, osk_gfx_set_gpu_timing_ex(0, 1);
         } else if (!strcmp(cmd, "debug")) { /* OSK_GFX_DBG_* bits from now on (0 = none) */
             osk_gfx_set_debug((u32)strtoul(a, NULL, 0));
-        } else if (!strcmp(cmd, "parts")) { /* for T seconds: what each kind of thing drawn takes of the graphics chip's time, left out by turns */
+        } else if (!strcmp(cmd, "parts")) { /* for T seconds: what each kind of thing drawn takes of the graphics chip's time, left out by turns ("parts T BITS": of a picture without those OSK_GFX_DBG_* bits) */
             static const struct { u32 flag; const char *what; } part[] = {
                 {0, "all"}, {OSK_GFX_DBG_SKIP_TERRAIN, "terrain"}, {OSK_GFX_DBG_SKIP_STATIC, "models"}, {OSK_GFX_DBG_SKIP_ACTORS, "people"},
                 {OSK_GFX_DBG_SKIP_LOD, "distant models"}, {OSK_GFX_DBG_SKIP_TREELOD, "distant trees"}, {OSK_GFX_DBG_SKIP_GRASS, "grass"},
                 {OSK_GFX_DBG_SKIP_WATER, "water"}, {OSK_GFX_DBG_SKIP_SKY, "sky"}, {OSK_GFX_DBG_SKIP_BLENDED, "see-through"},
                 {OSK_GFX_DBG_NO_DISCARD, "alpha test"}, {OSK_GFX_DBG_NO_NORMALMAP, "normal maps"}, {OSK_GFX_DBG_NO_POINT_LIGHTS, "lamps"},
-                {OSK_GFX_DBG_QUARTER_VIEWPORT, "3/4 of the pixels"}, {OSK_GFX_DBG_SKIP_ALL, "the world"}};
+                {OSK_GFX_DBG_QUARTER_VIEWPORT, "3/4 of the pixels"}, {OSK_GFX_DBG_FLAT_FRAG, "pixel programs"}, {OSK_GFX_DBG_TEX_TINY, "texture reads"},
+                {OSK_GFX_DBG_SKIP_DISCARD, "tested things"}, {OSK_GFX_DBG_SKIP_ALL, "the world"}};
             enum { PARTS = sizeof part / sizeof *part };
             static double sum[PARTS], tris[PARTS], draws[PARTS];
-            static u32 cnt[PARTS], on, had;
-            if (SC.waited <= 0.f) memset(sum, 0, sizeof sum), memset(tris, 0, sizeof tris), memset(draws, 0, sizeof draws), memset(cnt, 0, sizeof cnt), on = had = 0, osk_gfx_set_gpu_timing_ex(4, 1);
+            static u32 cnt[PARTS], on, had, without;
+            if (SC.waited <= 0.f) {
+                memset(sum, 0, sizeof sum), memset(tris, 0, sizeof tris), memset(draws, 0, sizeof draws), memset(cnt, 0, sizeof cnt), on = had = 0, without = 0;
+                const char *bits = strchr(a, ' ');
+                if (bits) without = (u32)strtoul(bits, NULL, 0), osk_gfx_set_debug(without);
+                osk_gfx_set_gpu_timing_ex(4, 1);
+            }
             const f32 ms = osk_gfx_stats()->gpu_frame_ms;
             if (ms > 0.f && had++ % 6u > 2u) sum[on] += (double)ms, tris[on] += osk_gfx_stats()->triangles, draws[on] += osk_gfx_stats()->draw_calls, cnt[on]++; /* (the first ones after a change are still from before it) */
-            if (ms > 0.f && had % 6u == 0u) on = (on + 1u) % PARTS, osk_gfx_set_debug(part[on].flag);
+            if (ms > 0.f && had % 6u == 0u) on = (on + 1u) % PARTS, osk_gfx_set_debug(part[on].flag | without);
             if (SC.waited < (f32)atof(a)) return 0;
             const double all = cnt[0] ? sum[0] / cnt[0] : 0.;
             const double n0 = cnt[0] ? cnt[0] : 1.;

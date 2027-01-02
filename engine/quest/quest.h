@@ -529,6 +529,8 @@ int osk_quest_ref_resolved_state(const OskQuestSys *qs, u32 ref);
 /* T-NEON2 (cpu_opt.txt / OSK_CPU_OPT): monotonic counter bumped on every script Enable/Disable/Delete or save load
  * (never 0 on a live system; 0 if qs == NULL). Used by world_enable.c to skip idle 30-frame rescans. */
 u32 osk_quest_enable_gen(const OskQuestSys *qs);
+/* The references switched or moved since that generation; a count above max = too many, or not known which. */
+u32 osk_quest_enable_changes(const OskQuestSys *qs, u32 since, u32 *refs, u32 max);
 /* 1 = a script had its own word about this reference (turned it on or off, deleted it, took it to another place). */
 int osk_quest_ref_has_word(const OskQuestSys *qs, u32 ref);
 /* The references scripts had such a word about since the last call; *any: too many to say, or a game was loaded. */

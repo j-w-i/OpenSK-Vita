@@ -560,7 +560,7 @@ static int r_move_to_editor(OskScriptCall *c, void *u) {
     RefState *r = osk_q_ref(qs, ref, 0);
     if (r) {
         const int was_loaded = osk_q_ref_loaded(qs, ref);
-        osk_q_bump_enable_gen(qs);
+        osk_q_bump_enable_ref(qs, ref);
         r->flags = RS_PLACE_NEXT(r->flags & ~RS_MOVED); /* (as Reset: the game puts him back) */
         osk_q_cell_crossed(qs, ref, was_loaded);
     }
@@ -1244,7 +1244,7 @@ int osk_quest_ref_resurrect(OskQuestSys *qs, u32 f) {
         if (osk_quest_actor_state(qs, f) & OSK_QAS_ASH_PILE) osk_q_ashes_gone(qs, f);
         osk_q_combat_over(qs, f);
         osk_quest_ai_evaluate(qs, f);
-        osk_q_bump_enable_gen(qs);
+        osk_q_bump_enable_ref(qs, f);
         osk_q_boss_state(qs, f);
     }
     return r != NULL;

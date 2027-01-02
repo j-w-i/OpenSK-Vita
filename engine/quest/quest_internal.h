@@ -68,6 +68,8 @@ typedef struct RefState {
     f32 rot[3];
     s32 lock_level;
 } RefState;
+/* A walk over all of them (4096 rows and more, a memory access each: 1 ms on the Vita): asks for the rows to come. */
+#define REFS_AHEAD(qs, i) __builtin_prefetch((const char *)(qs)->refs + ((size_t)(i) + 10u) * sizeof(RefState))
 /* flags, bits 24..30: the times (mod 128) a script put the ref somewhere (MoveTo, SetPosition) */
 #define RS_PLACE_SHIFT 24
 #define RS_PLACE(f) (((f) >> RS_PLACE_SHIFT) & 0x7Fu)
@@ -444,6 +446,7 @@ struct OskQuestSys {
     u32 door_gen;           /* a door opened or shut */
     u32 said[OSK_Q_SAID_MAX], n_said; /* references a script turned, deleted or moved since osk_quest_refs_said (more than fit: any) */
     u32 enable_gen;         /* T-NEON2: bumped on every RS_DISABLED_SET/RS_DISABLED/RS_DELETED mutation or load */
+    struct { u32 gen, ref; } enable_log[32]; /* which reference each of the last generations was about, 0 = not known */
     u32 lock_gen;           /* issue #21: bumped when a reference is locked or unlocked */
     u32 *lcrt;              /* HasRefType: (ref type, ref) pairs of every location, sorted (osk_q2_lcrt_build) */
     u32 nlcrt;
@@ -708,15 +711,17 @@ static inline void osk_q_refl_prime(OskQuestSys *qs, u32 form, const OskRecRefLo
     qs->refl_memo[k].form = form;
     qs->refl_memo[k].row = row;
 }
-static inline void osk_q_bump_enable_gen(OskQuestSys *qs) {
+static inline void osk_q_bump_enable_ref(OskQuestSys *qs, u32 ref) { /* ref: the one that was switched or moved; 0 = many */
     qs->enable_gen++;
     if (!qs->enable_gen) qs->enable_gen = 1u;
+    qs->enable_log[qs->enable_gen & 31u].gen = qs->enable_gen, qs->enable_log[qs->enable_gen & 31u].ref = ref;
 }
+static inline void osk_q_bump_enable_gen(OskQuestSys *qs) { osk_q_bump_enable_ref(qs, 0); }
 /* ... and of a reference that the world may not have asked about so far (it is neither persistent nor has it an enable parent) */
 static inline void osk_q_ref_said(OskQuestSys *qs, u32 ref) {
     if (qs->n_said < OSK_Q_SAID_MAX) qs->said[qs->n_said] = ref;
     if (qs->n_said <= OSK_Q_SAID_MAX) qs->n_said++;
-    osk_q_bump_enable_gen(qs);
+    osk_q_bump_enable_ref(qs, ref);
 }
 static inline void osk_q_any_ref_said(OskQuestSys *qs) { /* a game was loaded */
     qs->n_said = OSK_Q_SAID_MAX + 1u;

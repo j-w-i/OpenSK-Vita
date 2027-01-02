@@ -226,15 +226,32 @@ static OskSchedLoc door_dest(const OskDoorLink *l) {
     OskSchedLoc d = {l->dest_world_form_id, l->dest_world_form_id ? 0u : l->dest_cell_form_id};
     return d;
 }
+static u32 loc_key(OskSchedLoc l) { return l.world ? l.world : l.cell; }
+u32 osk_sched_doors_index(const void *ador, u32 *out) {
+    u32 n = 0;
+    const OskDoorLink *rows = ador ? door_rows(ador, &n) : NULL;
+    for (u32 i = 0; out && i < n; i++) {
+        OskSchedLoc own;
+        const OskDoorLink *partner;
+        const int ok = !(rows[i].flags & OSK_DOORLINK_DEST_UNRESOLVED) && door_own_loc(ador, &rows[i], &own, &partner);
+        out[2u * i] = ok ? loc_key(own) : 0xFFFFFFFFu;
+        out[2u * i + 1u] = ok ? loc_key(door_dest(&rows[i])) : 0xFFFFFFFFu;
+    }
+    return 2u * n;
+}
 /* Locations from which `to` is reachable through doors, by hop count (backwards search over the door links):
  * lv[k] = locations with a door into a location of lv[k - 1] (lv[0] = {to}). Small fixed sets: routing is rare. */
 #define PRE_MAX 16
 typedef struct PreSet { OskSchedLoc l[PRE_MAX]; u32 n; } PreSet;
+static int pre_has_key(const PreSet *s, u32 key) {
+    for (u32 i = 0; i < s->n; i++) if (loc_key(s->l[i]) == key) return 1;
+    return 0;
+}
 static int pre_has(const PreSet *s, OskSchedLoc l) {
     for (u32 i = 0; i < s->n; i++) if (osk_sched_loc_eq(s->l[i], l)) return 1;
     return 0;
 }
-static void pre_levels(const void *ador, OskSchedLoc to, OskSchedLoc from, PreSet *lv, int levels) {
+static void pre_levels(const void *ador, const u32 *doors, OskSchedLoc to, OskSchedLoc from, PreSet *lv, int levels) {
     u32 n;
     const OskDoorLink *rows = door_rows(ador, &n);
     lv[0].n = 1;
@@ -243,6 +260,7 @@ static void pre_levels(const void *ador, OskSchedLoc to, OskSchedLoc from, PreSe
         lv[k].n = 0;
         for (u32 i = 0; i < n && lv[k].n < PRE_MAX; i++) {
             const OskDoorLink *l = &rows[i];
+            if (doors && !pre_has_key(&lv[k - 1], doors[2u * i + 1u])) continue;
             if (l->flags & OSK_DOORLINK_DEST_UNRESOLVED || !pre_has(&lv[k - 1], door_dest(l))) continue;
             OskSchedLoc own;
             const OskDoorLink *partner;
@@ -280,11 +298,12 @@ u32 osk_sched_route_to(const OskSchedTables *t, OskSchedLoc from, const f32 pos[
          * a door into a location from which `to` is reachable (issue #10: exterior -> interior A -> interior B) */
         if (pass == 1) {
             if (best_rank >= 4) break;
-            pre_levels(t->ador, to, from, lv, 3);
+            pre_levels(t->ador, t->doors, to, from, lv, 3);
             if (!lv[1].n) break;
         }
         for (u32 i = 0; i < n; i++) {
             const OskDoorLink *l = &rows[i];
+            if (t->doors && t->doors[2u * i] != loc_key(from)) continue;
             if (l->flags & OSK_DOORLINK_DEST_UNRESOLVED) continue;
             OskSchedLoc own;
             const OskDoorLink *partner;
@@ -507,17 +526,24 @@ u32 osk_sched_sim_tick_batch(const OskSchedTables *t, OskSimActor *sims, u32 cou
     if (minute >= 1440) minute %= 1440;
     const int minute_changed = minute != batch->last_minute;
 
-    /* Fast path: on ordinary frames between 15-frame cadences and within the same game minute, do ZERO work! */
-    if (!jump && !minute_changed && (batch->frame % 15u) != 0u) return 0u;
+    /* Between rounds (every 15 frames, and with each game minute), once the last one is through, nothing is done. */
+    const int round = jump || minute_changed || (batch->frame % 15u) == 0u;
+    if (!round && !batch->scan_left) return 0u;
 
-    const f32 elapsed_gh = (game_hours > 0.f && batch->last_game_hours > 0.f && game_hours > batch->last_game_hours)
+    f32 elapsed_gh = (game_hours > 0.f && batch->last_game_hours > 0.f && game_hours > batch->last_game_hours)
                                ? (game_hours - batch->last_game_hours)
                                : 0.f;
-    if (game_hours > 0.f) batch->last_game_hours = game_hours;
-    batch->last_minute = minute;
+    if (round) {
+        if (game_hours > 0.f) batch->last_game_hours = game_hours;
+        batch->last_minute = minute;
+        batch->round_hours = elapsed_gh;
+    } else {
+        elapsed_gh = batch->round_hours;
+    }
 
     u32 transitions = 0u;
     if (jump) {
+        batch->scan_left = 0u;
         batch->last_hour = hour;
         batch->tier_counts[0] = batch->tier_counts[1] = batch->tier_counts[2] = batch->tier_counts[3] = 0u;
         for (u32 i = 0; i < count; i++) {
@@ -539,34 +565,34 @@ u32 osk_sched_sim_tick_batch(const OskSchedTables *t, OskSimActor *sims, u32 cou
         return transitions;
     }
 
-    /* Amortized fixed slice across tiers: MiddleHigh gets half the slice, MiddleLow a quarter, Low a quarter. */
+    /* Amortized fixed slice across tiers: MiddleHigh gets half the slice, MiddleLow a quarter, Low a quarter. The round goes
+     * on over the frames up to the next, one step a frame: a step asks for the conditions of packages, and eight of them in
+     * one frame were 3 to 11 ms on the Vita at Helgen, every quarter of a second. */
     if (max_slice == 0u) max_slice = 8u;
     if (max_slice > count) max_slice = count;
-    const u32 bud_mh = (max_slice + 1u) / 2u;
-    const u32 bud_ml = (max_slice - bud_mh + 1u) / 2u;
-    const u32 bud_lo = max_slice - bud_mh - bud_ml;
-    u32 done_mh = 0u, done_ml = 0u, done_lo = 0u;
-
-    /* Scan at most 4 * max_slice candidates per tick so worst-case cost stays strictly < 10 us! */
-    const u32 scan_cap = (max_slice * 4u) < count ? (max_slice * 4u) : count;
+    if (round) {
+        batch->left[0] = (max_slice + 1u) / 2u;
+        batch->left[1] = (max_slice - batch->left[0] + 1u) / 2u;
+        batch->left[2] = max_slice - batch->left[0] - batch->left[1];
+        /* Scan at most 4 * max_slice candidates per round so worst-case cost stays strictly < 10 us! */
+        batch->scan_left = (max_slice * 4u) < count ? (max_slice * 4u) : count;
+    }
+    const u32 a_frame = (max_slice + 14u) / 15u; /* all of them done by the next round */
     u32 cursor = batch->cursor_low % count;
-    for (u32 step = 0; step < scan_cap && (done_mh < bud_mh || done_ml < bud_ml || done_lo < bud_lo); step++) {
+    for (u32 done = 0u; done < a_frame && batch->scan_left && (batch->left[0] || batch->left[1] || batch->left[2]); batch->scan_left--) {
         OskSimActor *sm = &sims[cursor];
         cursor = (cursor + 1u) % count;
         const u8 lvl = (u8)osk_sched_classify_process_level(sm, current, player_pos, high_radius);
         sm->process_level = lvl;
         if (lvl == OSK_PROC_LVL_HIGH) continue;
-        if (lvl == OSK_PROC_LVL_MIDDLE_HIGH && done_mh >= bud_mh) continue;
-        if (lvl == OSK_PROC_LVL_MIDDLE_LOW && done_ml >= bud_ml) continue;
-        if (lvl == OSK_PROC_LVL_LOW && done_lo >= bud_lo) continue;
+        u32 *left = &batch->left[lvl == OSK_PROC_LVL_MIDDLE_HIGH ? 0 : lvl == OSK_PROC_LVL_MIDDLE_LOW ? 1 : 2];
+        if (!*left) continue;
 
         if (sm->flags & OSK_SIM_F_DEAD) {
             if (elapsed_gh > 0.f && osk_sched_sim_step_respawn(sm, elapsed_gh) && respawn_fn)
                 respawn_fn(user, sm->ref);
             if (sm->flags & OSK_SIM_F_DEAD) {
-                if (lvl == OSK_PROC_LVL_MIDDLE_HIGH) done_mh++;
-                else if (lvl == OSK_PROC_LVL_MIDDLE_LOW) done_ml++;
-                else done_lo++;
+                --*left;
                 continue;
             }
         }
@@ -575,10 +601,9 @@ u32 osk_sched_sim_tick_batch(const OskSchedTables *t, OskSimActor *sims, u32 cou
         if (osk_sched_sim_step(t, sm, hour, day_of_week, allow, current, visible, user) &&
             !osk_sched_loc_eq(before, sm->loc))
             transitions++;
-        if (lvl == OSK_PROC_LVL_MIDDLE_HIGH) done_mh++;
-        else if (lvl == OSK_PROC_LVL_MIDDLE_LOW) done_ml++;
-        else done_lo++;
+        --*left, done++;
     }
+    if (!batch->left[0] && !batch->left[1] && !batch->left[2]) batch->scan_left = 0u;
     if (cursor < batch->cursor_low) batch->last_hour = hour;
     batch->cursor_low = cursor;
     return transitions;

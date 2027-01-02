@@ -23,6 +23,11 @@
 #undef quad
 #endif
 
+#ifdef __vita__ /* newlib renames every `quad` from there on (OskTerrainHeader.quad), so its own line comes first and goes */
+#include <sys/types.h>
+#undef quad
+#endif
+
 #define OSK_WORLD_MAGIC OSK_FOURCC('O', 'S', 'K', 'W')
 #define OSK_CELL_MAGIC OSK_FOURCC('O', 'S', 'K', 'C')
 #define OSK_TERRAIN_MAGIC OSK_FOURCC('O', 'S', 'K', 'L')

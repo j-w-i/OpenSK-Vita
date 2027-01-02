@@ -677,13 +677,13 @@ static void test_eye_adaptation(OskEnv &e) {
     for (int i = 0; i < 600; i++) osk_env_measured(&e, &s, 0.40f, dt); /* the ground */
     CHECK_NEAR(e.exposure_scale, 1.0, 1e-6);
     CHECK_NEAR(e.adapt_luma, 0.40, 1e-4); /* the contrast pivot is the adapted luminance */
-    for (int i = 0; i < 6; i++) osk_env_measured(&e, &s, 0.72f, dt); /* up at the sky */
+    for (int i = 0; i < 10; i++) osk_env_measured(&e, &s, 0.72f, dt); /* up at the sky (eight frames' way: OSK_EYE_GLIDE) */
     CHECK(e.exposure_scale > 1.3f);
-    for (int i = 0; i < 24; i++) osk_env_measured(&e, &s, 0.72f, dt);
+    for (int i = 0; i < 20; i++) osk_env_measured(&e, &s, 0.72f, dt);
     CHECK(e.exposure_scale > 1.02f); /* half a second on: still settling */
-    for (int i = 0; i < 36; i++) osk_env_measured(&e, &s, 0.72f, dt);
-    CHECK_NEAR(e.exposure_scale, 1.0, 1e-6); /* settled after 1.1 s; the sky is not normalised back to the ground */
-    for (int i = 0; i < 6; i++) osk_env_measured(&e, &s, 0.40f, dt); /* back down */
+    for (int i = 0; i < 44; i++) osk_env_measured(&e, &s, 0.72f, dt);
+    CHECK_NEAR(e.exposure_scale, 1.0, 1e-6); /* settled after 1.2 s; the sky is not normalised back to the ground */
+    for (int i = 0; i < 10; i++) osk_env_measured(&e, &s, 0.40f, dt); /* back down */
     CHECK(e.exposure_scale < 0.8f);
     const f32 up60 = settle_s(e, s, 0.40f, 0.72f, dt);
     const f32 down60 = settle_s(e, s, 0.72f, 0.40f, dt);
@@ -702,6 +702,30 @@ static void test_eye_adaptation(OskEnv &e) {
     osk_env_measured(&e, &s, 0.72f, dt); /* out into the day */
     CHECK_NEAR(e.exposure_scale, 1.0, 1e-6);
     CHECK_NEAR(e.adapt_luma, 0.72, 1e-4);
+
+    /* As on the Vita: the camera swings between ground and sky, and only one picture in eight is measured. The brightness must
+     * glide (it went in stairs, a tenth and more in one frame), and with the game's own setting swing a little only. */
+    for (f32 swing : {1.0f, 0.35f}) {
+        osk_env_set_eye_swing(&e, swing);
+        osk_env_adapt_reset(&e);
+        for (int i = 0; i < 60; i++) osk_env_measured(&e, &s, 0.40f, dt);
+        f32 held = 0.40f, was = e.exposure_scale, most = 0, lo = 1, hi = 1;
+        for (int i = 0; i < 480; i++) {
+            const f32 light = 0.56f - 0.16f * std::cos((f32)i * 0.0524f); /* there and back in 2 s */
+            if (i % 8 == 0) held = light;
+            osk_env_measured(&e, &s, held, dt);
+            most = std::max(most, std::fabs(e.exposure_scale / was - 1.0f));
+            was = e.exposure_scale, lo = std::min(lo, was), hi = std::max(hi, was);
+        }
+        std::printf("eye adaptation, swing %.2f: exposure %.2f..%.2f, at most %.1f %% in a frame\n", (double)swing, (double)lo, (double)hi, 100.0 * (double)most);
+        CHECK(hi > 1.02f && lo < 0.98f);
+        CHECK(most < (swing < 1 ? 0.012f : 0.035f));
+        if (swing < 1) CHECK(hi < 1.13f && lo > 0.87f);
+    }
+    osk_env_set_eye_swing(&e, 0.0f);
+    osk_env_measured(&e, &s, 0.40f, dt);
+    CHECK(e.exposure_scale == 1.0f);
+    osk_env_set_eye_swing(&e, 1.0f);
 }
 
 // ---------------- roofs over rain (issue #248) ----------------

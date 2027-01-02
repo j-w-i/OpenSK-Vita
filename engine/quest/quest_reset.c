@@ -121,7 +121,7 @@ int osk_quest_ref_placed_again(OskQuestSys *qs, u32 ref) {
     if (!r || (r->flags & (RS_DISABLED_SET | RS_DISABLED)) != (RS_DISABLED_SET | RS_DISABLED)) return 1;
     r->flags &= ~(u32)(RS_DISABLED_SET | RS_DISABLED);
     osk_q_ref_set_container(qs, ref, 0);
-    osk_q_bump_enable_gen(qs);
+    osk_q_bump_enable_ref(qs, ref);
     return 1;
 }
 

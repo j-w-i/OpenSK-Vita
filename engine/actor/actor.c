@@ -63,6 +63,7 @@
 #define SKIN_SLOTS 192
 #define SKIN_HEAP_BYTES (1024u * 1024u)
 #define SPAWN_CANDIDATES 128
+#define SPAWN_PARTS 8u
 #define MAX_ATTACH 4          /* rigid attachments per actor */
 #define REMEMBER 256          /* last positions of despawned unscheduled actors (saved); was 64: the 65th sent the first back to its start */
 #define DEAD_MAX 512          /* killed refs remembered (saved); was 64: kill #65 brought #1 back to life on reload */
@@ -783,6 +784,7 @@ static struct {
     void *body_user;
     OskActorPerson *persons;       /* [max_actors] who the ones with `dressed` are */
     void *achr, *npca, *actc, *actc_int, *pack, *asch, *ador, *atta, *aobj;
+    u32 *ador_doors;    /* osk_sched_doors_index */
     u32 achr_size, npca_size, actc_size, actc_int_size, pack_size, asch_size, ador_size, atta_size, aobj_size;
     u32 player_level;              /* synced from app_skills() */
     u32 actc_world;                /* world the loaded 'actc' belongs to */
@@ -3716,10 +3718,10 @@ static int actor_enabled(const OskRecActorRef *r, const OskActorRefState *qst) {
     return (r->flags & OSK_ACTOR_F_DEFAULT_ENABLED) != 0;
 }
 
-/* Non-scheduled placements of one ACTC row (scheduled actors spawn from their low state instead). */
-static void cand_from_list(const void *tab, const OskRecList *l, const f32 cam[3], f32 r2, Cand *cand, u32 *nc) {
+/* Non-scheduled placements of one ACTC row (scheduled actors spawn from their low state instead); every `of`-th, beginning at `at`. */
+static void cand_from_list(const void *tab, const OskRecList *l, const f32 cam[3], f32 r2, u32 at, u32 of, Cand *cand, u32 *nc) {
     const u32 *ids = osk_rec_list(tab, *l, 1);
-    for (u32 k = 0; k < l->count; k++) {
+    for (u32 k = at; k < l->count; k += of) {
         if (is_spawned(ids[k]) || sim_index(ids[k]) >= 0) continue;
         const OskRecActorRef *r = achr_row(ids[k]);
         if (!r || !(r->flags & OSK_ACTOR_F_HAS_LOOK)) continue;
@@ -3774,8 +3776,8 @@ static int is_visitor(u32 ref) {
     for (u32 k = 0; k < g_nvisitors; k++) if (g_visitors[k] == ref) return 1;
     return 0;
 }
-static void cand_from_visitors(const f32 cam[3], f32 r2, Cand *cand, u32 *nc) {
-    for (u32 k = 0; k < g_nvisitors; k++) {
+static void cand_from_visitors(const f32 cam[3], f32 r2, u32 at, u32 of, Cand *cand, u32 *nc) {
+    for (u32 k = at; k < g_nvisitors; k += of) {
         u32 id = g_visitors[k];
         const OskRecActorRef *r = achr_row(id);
         if (!r || !(r->flags & OSK_ACTOR_F_HAS_LOOK) || is_spawned(id)) continue;
@@ -3830,33 +3832,35 @@ static void spawn_update(const f32 cam[3], const OskCollisionWorld *col) {
             if (d2 > dr2 && !((G.sets[a->set].set_flags & OSK_ASET_DRAGON) && (a->combat_dead || is_visitor(a->ref_id)) && d2 < far * far)) actor_release(a);
         }
     }
-    /* who is in reach: every placement in the cells around and everybody on a schedule. Eight times a second will do,
-     * or at once when the place changed or there was more to spawn than one update does. */
-    static u32 s_next;
+    /* who is in reach: every placement in the cells around and everybody on a schedule, an eighth of them a frame (all in one was 2 ms
+     * of every eighth frame in Helgen), or all at once when the place changed or there was more to spawn than one update does. */
+    static u32 s_part, s_last;
     static OskSchedLoc s_at;
     static f32 s_cam[2];
-    if (!s_next || G.frame >= s_next || s_next - G.frame > 8u || !osk_sched_loc_eq(s_at, G.loc)) s_next = G.frame + 8u;
-    else return;
-    if (!osk_sched_loc_eq(s_at, G.loc) || hypotf(cam[0] - s_cam[0], cam[1] - s_cam[1]) > 3000.f) G.arrived = G.frame; /* (loaded, travelled) */
+    static Cand cand[SPAWN_CANDIDATES];
+    static u32 nc;
+    const int elsewhere = !osk_sched_loc_eq(s_at, G.loc) || hypotf(cam[0] - s_cam[0], cam[1] - s_cam[1]) > 3000.f; /* (loaded, travelled) */
+    const int all = s_part >= SPAWN_PARTS || s_last + 1u != G.frame || elsewhere;
+    if (elsewhere) G.arrived = G.frame;
     s_cam[0] = cam[0], s_cam[1] = cam[1];
-    s_at = G.loc;
-    Cand cand[SPAWN_CANDIDATES];
-    u32 nc = 0;
+    s_at = G.loc, s_last = G.frame;
+    if (all) s_part = 0;
+    if (!s_part) nc = 0;
+    const u32 at = s_part, of = all ? 1u : SPAWN_PARTS;
     if (interior) {
         const OskRecList *l = G.actc_int ? (const OskRecList *)osk_rec_find(G.actc_int, G.loc.cell) : NULL;
-        if (l) cand_from_list(G.actc_int, l, cam, sr2, cand, &nc);
+        if (l) cand_from_list(G.actc_int, l, cam, sr2, at, of, cand, &nc);
     } else if (G.actc && G.actc_world == G.loc.world) {
         s32 R = (s32)ceilf(G.cfg.spawn_radius / OSK_CELL_SIZE);
         s32 cgx = (s32)floorf(cam[0] / OSK_CELL_SIZE), cgy = (s32)floorf(cam[1] / OSK_CELL_SIZE);
         for (s32 gy = cgy - R; gy <= cgy + R; gy++)
             for (s32 gx = cgx - R; gx <= cgx + R; gx++) {
                 const OskRecList *l = (const OskRecList *)osk_rec_find(G.actc, osk_rec_grid_key(gx, gy));
-                if (l) cand_from_list(G.actc, l, cam, sr2, cand, &nc);
+                if (l) cand_from_list(G.actc, l, cam, sr2, at, of, cand, &nc);
             }
     }
-    cand_from_visitors(cam, sr2, cand, &nc); /* T-QUEST */
-    cand_from_followers(cam, sr2, cand, &nc);
-    for (u32 i = 0; i < G.sim_count; i++) { /* scheduled actors whose low state is here */
+    cand_from_visitors(cam, sr2, at, of, cand, &nc); /* T-QUEST */
+    for (u32 i = at; i < G.sim_count; i += of) { /* scheduled actors whose low state is here */
         OskSimActor *sm = &G.sims[i];
         if (!sm->row || sm->slot) continue;
         /* (the simulation comes round to each of them twice a minute: on a new place, and for who is on his way here, now) */
@@ -3874,6 +3878,15 @@ static void spawn_update(const f32 cam[3], const OskCollisionWorld *col) {
         } /* Q3 */
         cand_add(cand, &nc, sm->ref, d2);
     }
+    if (!all && ++s_part < SPAWN_PARTS) return;
+    s_part = 0;
+    for (u32 i = 0; !all && i < nc;) { /* (found some frames ago: a script may have sent them away since) */
+        OskActorRefState qst;
+        ref_state(cand[i].id, &qst);
+        if (is_spawned(cand[i].id) || !actor_enabled(achr_row(cand[i].id), &qst) || (qst.moved && !ref_state_here(&qst))) cand[i] = cand[--nc];
+        else i++;
+    }
+    cand_from_followers(cam, sr2, cand, &nc);
     for (u32 i = 0; i < nc; i++)
         if (cand[i].d2 > 1500.f * 1500.f) {
             const OskRecActorRef *r = achr_row(cand[i].id);
@@ -3887,14 +3900,8 @@ static void spawn_update(const f32 cam[3], const OskCollisionWorld *col) {
     }
     u32 spawned = 0;
     for (u32 i = 0; i < nc && spawned < 4; i++) { /* at most 4 spawns per frame (mesh acquire + skin reads) */
-        const OskRecActorRef *r = achr_row(cand[i].id);
-        static OskActorPerson who; /* (big) */
-        const int own = r && G.person_fn && G.persons && G.person_fn(G.person_user, cand[i].id, r->npc, &who);
-        const OskRecNpcLook *B = own ? osk_actors_body(who.traits) : NULL, *L = B ? B : r ? look_or_body(r->npc) : NULL;
-        if (!L) continue;
-        int set = set_for(L->skeleton_hkx_key, 1); /* (one the converter gave to nobody placed: storm atronachs are only ever summoned) */
-        if (set >= 0 && !G.sets[set].ok) set = -1;
-        if (set < 0) { set_want(L->skeleton_hkx_key); continue; } /* T-CHARS4: creature sets load on demand */
+        /* a place for it, before it is asked who it is and what it wears (2.5 ms on the Vita, every eighth frame at Helgen,
+         * where there are more in reach than places): who comes after is farther still */
         Actor *slot = NULL;
         for (u32 k = 0; k < G.cfg.max_actors && !slot; k++)
             if (!G.actors[k].active) slot = &G.actors[k];
@@ -3907,12 +3914,20 @@ static void spawn_update(const f32 cam[3], const OskCollisionWorld *col) {
                 if (d2 > worst) { worst = d2; slot = a; }
             }
             if (!slot || sqrtf(worst) < sqrtf(cand[i].d2) + 512.f) break;
-            actor_release(slot);
         }
+        const OskRecActorRef *r = achr_row(cand[i].id);
+        static OskActorPerson who; /* (big) */
+        const int own = r && G.person_fn && G.persons && G.person_fn(G.person_user, cand[i].id, r->npc, &who);
+        const OskRecNpcLook *B = own ? osk_actors_body(who.traits) : NULL, *L = B ? B : r ? look_or_body(r->npc) : NULL;
+        if (!L) continue;
+        int set = set_for(L->skeleton_hkx_key, 1); /* (one the converter gave to nobody placed: storm atronachs are only ever summoned) */
+        if (set >= 0 && !G.sets[set].ok) set = -1;
+        if (set < 0) { set_want(L->skeleton_hkx_key); continue; } /* T-CHARS4: creature sets load on demand */
+        if (slot->active) actor_release(slot);
         actor_spawn(slot, cand[i].id, r, L, B ? &who : NULL, set, col);
         spawned++;
     }
-    if (spawned) s_next = 0;
+    if (spawned) s_part = SPAWN_PARTS; /* (everybody again in the next frame) */
 }
 
 /* ------------------------------------------------------------------ schedules (F4) */
@@ -7654,6 +7669,9 @@ OskResult osk_actors_init(const OskActorConfig *cfg) {
     G.sched.pack = G.pack;
     G.sched.asch = G.asch;
     G.sched.ador = G.ador;
+    G.ador_doors = (u32 *)malloc(osk_sched_doors_index(G.ador, NULL) * sizeof(u32) + sizeof(u32));
+    if (G.ador_doors) osk_sched_doors_index(G.ador, G.ador_doors);
+    G.sched.doors = G.ador_doors;
     G.hour = 12.f;
     G.dow = G.cfg.start_day_of_week % 7;
     G.heap_mem = malloc(SKIN_HEAP_BYTES);
@@ -7762,7 +7780,7 @@ void osk_actors_shutdown(void) {
     osk_tails_shutdown();
     free(G.body); free(G.persons); free(G.askn);
     free(G.achr); free(G.npca); free(G.actc); free(G.actc_int);
-    free(G.pack); free(G.asch); free(G.ador); free(G.atta); free(G.aobj); free(G.sims);
+    free(G.pack); free(G.asch); free(G.ador); free(G.ador_doors); free(G.atta); free(G.aobj); free(G.sims);
     furn_cancel_pending(1); /* T-P3: wait for in-flight clip reads (their callbacks write into G.sets[].furn) */
     furn_unload_all();
     for (u32 i = 0; i < G.set_count; i++) {
@@ -8299,15 +8317,21 @@ static f32 fight_half_len(const Actor *a, f32 radius, f32 half_len) {
 }
 #define SEP_DRAGON 96u /* (three dragons about) */
 static const Actor *s_sep_of[MAX_ACTORS + SEP_DRAGON];
+static struct { f32 at[3]; int ok; } s_sep_ground[MAX_ACTORS + SEP_DRAGON]; /* ok: 0 not asked yet, 1 stands there, -1 not */
 static f32 chase_stop(const Actor *a);
 static int sep_ground(void *user, u32 i, f32 p[3]) { /* the walkers' ground rules */
     const Actor *a = s_sep_of[i];
     const OskCollisionWorld *col = (const OskCollisionWorld *)user;
     if (!col) return 1;
+    /* (he was pushed there by a hair a moment ago: at a stair's edge it is ten rays each time) */
+    f32 *const at = s_sep_ground[i].at;
+    if (s_sep_ground[i].ok && fabsf(p[0] - at[0]) + fabsf(p[1] - at[1]) < OSK_BODY_REST && fabsf(p[2] - at[2]) < 1.f) return s_sep_ground[i].ok > 0;
     int ok = 0;
+    at[0] = p[0], at[1] = p[1], at[2] = p[2], s_sep_ground[i].ok = -1;
     const f32 gz = ground_of(a, col, p[0], p[1], p[2], &ok), dz = gz + a->hover - p[2];
     if (!ok || dz > ACTOR_STEP_HEIGHT + 8.f || dz < -64.f || (G.nav_ok && osk_nav_blocked(p))) return 0;
     p[2] += dz;
+    at[2] = p[2], s_sep_ground[i].ok = 1;
     return 1;
 }
 /* A dragon on the ground gives way to nobody: they go round what its body has at their height. */
@@ -8364,6 +8388,7 @@ static u32 actors_separate(const OskCollisionWorld *col, f32 dt) {
         s_sep_of[n++] = a;
     }
     if (n < 2) return 0;
+    memset(s_sep_ground, 0, sizeof s_sep_ground[0] * n);
     const u32 pairs = osk_bodies_separate(col, b, n, sep_ground, (void *)(uintptr_t)col);
     for (u32 i = 0; i < n; i++) {
         Actor *a = &G.actors[s_sep_of[i] - G.actors];

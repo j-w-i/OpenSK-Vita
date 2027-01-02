@@ -42,6 +42,21 @@ static inline u32 osk_meshlod_select(const f32 *err, u32 levels, f32 k, f32 thr_
     return osk_meshlod_pick(err, levels, k, thr_px);
 }
 
+/* The level of a piece of somebody (k = osk_meshlod_k of it, thr_px = the people's threshold). Close up (128 units taller than
+ * 200 px: who sits across from the player, whoever they speak to) only a level less than a pixel off will do; of the
+ * ordinary ones none is. From there to 110 px none coarser than 1.3 units, which would show in the folds. Faces and eyes
+ * keep their full detail down to 45 px. */
+#define OSK_MESHLOD_CLEAN 1.3f
+static inline u32 osk_meshlod_person(const f32 *err, u32 levels, f32 k, f32 thr_px, int face) {
+    const f32 h = 128.0f * k;
+    if (!levels || (face && h > 45.0f)) return 0;
+    if (h > 200.0f) return err[0] * k < 1.0f ? 1u : 0u;
+    u32 lv = osk_meshlod_select(err, levels, k, thr_px, ~0u);
+    if (h >= 110.0f)
+        while (lv > 1u && err[lv - 1u] > OSK_MESHLOD_CLEAN) lv--;
+    return lv;
+}
+
 /* k for osk_meshlod_select: ref_scale * proj_scale / distance, where distance is from the camera to the nearest point of
  * the instance's bounding sphere (not its centre), so a large mesh seen from close to its surface keeps full detail.
  * W = object->world 3x4 row-major (NULL = identity); sphere = mesh-space bounding sphere (OskMeshHeader.sphere). */

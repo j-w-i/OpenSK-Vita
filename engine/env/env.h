@@ -174,6 +174,9 @@ typedef struct OskEnv {
     f32 adapt_luma;          /* Avg.x: the slow adapted scene luminance, also the contrast pivot (0 = none yet) */
     f32 fast_luma;           /* Avg.y: the fast one */
     f32 scene_luma;          /* the last measured scene luminance before the grade */
+    f32 glide_luma;          /* ... and the way to it: what the two above follow */
+    u32 glide_left;          /* calls until it is there */
+    f32 eye_swing;           /* osk_env_set_eye_swing */
     u32 adapt_snap;          /* osk_env_adapt_reset: measurements still taken at once */
     OskEnvImod imod;         /* osk_env_set_imod */
     OskEnvWater water;       /* osk_env_set_water */
@@ -215,6 +218,8 @@ void osk_env_set_legacy_lighting(OskEnv *env, int legacy);
 /* Mean luminance of the lit scene before the grade, once a frame: drives Skyrim's eye adaptation (imagespace002 PS #14/#19)
  * at the eye adapt speed and strength of `drawn`. */
 void osk_env_measured(OskEnv *env, const OskEnvState *drawn, f32 scene, f32 dt);
+/* How far the picture's brightness swings while the eye adapts: 1 = as in Skyrim, 0 = not at all (the setting "Eye Adaptation"). */
+void osk_env_set_eye_swing(OskEnv *env, f32 swing);
 /* View-based scene luminance estimate fallback (when GPU framebuffer readback is unavailable, e.g. Vita3K/host):
  * estimates pre-grade scene luminance from camera pitch, sun look alignment, sky/ambient/sun and interior lights. */
 void osk_env_adapt_view(OskEnv *env, const OskEnvState *drawn, f32 cam_pitch, f32 cam_sun_dot, u32 pl_count, f32 dt);

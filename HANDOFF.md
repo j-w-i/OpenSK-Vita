@@ -2812,6 +2812,8 @@ are shown without the word; a few bodies (spriggan matron, Wrathman, magic anoma
 - MQ102 by console: stage 20 of MQ102A or MQ102B must be done, or the guide does not get the package for the road.
 - **Touches** go by finger (`touch_areas.c`), on both pads, until it is lifted. `osk_menu_let_go` comes before `osk_ui_controls_apply`: the button that
   closes a menu stays out of the game.
+- **Eye adaptation** glides and swings less than the original's, as the player asked (docs/env/LIGHTING.md section 1.4): `OSK_EYE_GLIDE`, the setting
+  "Eye Adaptation" (`OskUiSettings.eye_swing`, default 0.35, 1 = the original). Don't put the original's full swing back as the default.
 - **Brightness** (docs/env/LIGHTING.md section 10): gamma 1.4 - 0.8 x slider over everything, by the frame's last triangle. Full-screen steps that read
   the tile memory are paid by the instruction: `c ^ gamma` itself took 1.9 ms of GPU a frame, so it is a fitted curve. Vita3K cannot read frames back.
 - **The crafting menu is live** (0x84eaf0: flags 0x6488, no pause and no saving): `osk_ui_live()`, `osk_ui_pauses()`; its item is drawn by
@@ -2856,3 +2858,12 @@ are shown without the word; a few bodies (spriggan matron, Wrathman, magic anoma
   that rest invisible are listed in `world_prop_seen.h`. What a script turned off or on follows it, persistent or not. `scripts/shown_check.py` compares
   every placed thing with the plugins (test 63). The first ride to Solstheim is `app_ship.inc.h`; its sounds need a new conversion. `OSK_LANDINGS=FILE`
   with scenario 78 tests any list of landing places. Windhelm's market ruins could not be reproduced.
+- **Speed** (real Vita, Performance, the released 1.5.1 against this): the ride to the execution 53.4 to 55.4 fps, late frames 15.9 % to about 10 %; what is left there
+  is the graphics chip (about 18 ms in the last stretches). Helgen 58 to 59, from Riverwood to Whiterun 60. In-game test 72 holds down what the ride costs the CPU.
+- **What a script switches names its object**: `osk_q_ref_said` or `osk_q_bump_enable_ref`; a change without one has every object of the neighbourhood judged again.
+  Cells that have been read are taken in one step a frame, the closest first. People far off think in turn (`schedule.c`).
+- `actorlod` is stage format 2 (a finer level for worn meshes with very many triangles); older data keeps working without it. The Vita build stops when a main shader
+  grows (`scripts/check_gxp.py`).
+- Tried and dropped: foliage front to back, the chip's visibility test, coarser riders (0.6 ms, but visible), joint shadow tiles. `gxmcheck` still reports an older
+  `vertex-wait`.
+- **A power attack's cry** comes with the swing (`cry_attack`, TESV.exe 0x7445c0), once for a blow.

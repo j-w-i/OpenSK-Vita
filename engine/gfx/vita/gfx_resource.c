@@ -761,6 +761,16 @@ static s16 sum_program(const OskMaterial *m, int layout, const OskMatAnimTable *
     return (s16)(p > 0 ? p : 0);
 }
 
+const void *gfx_texture_blocks(OskGpuTexture h, u32 *bw, u32 *bh, int *bc2) {
+    const int i = gfx_handles_index(&s_tex_h, h);
+    if (i < 0 || h == s_default_tex || h == s_default_normal) return NULL;
+    const SceGxmTexture *t = &s_tex[i].tex;
+    const u32 w = sceGxmTextureGetWidth(t), hh = sceGxmTextureGetHeight(t);
+    if ((s_tex[i].format != OSK_TEX_UBC2 && s_tex[i].format != OSK_TEX_UBC3) || sceGxmTextureGetType(t) != SCE_GXM_TEXTURE_SWIZZLED || !gfx_tl_is_pot(w) || !gfx_tl_is_pot(hh) || w < 4u || hh < 4u || w > 1024u || hh > 1024u) return NULL;
+    *bw = w / 4u, *bh = hh / 4u, *bc2 = s_tex[i].format == OSK_TEX_UBC2;
+    return sceGxmTextureGetData(t);
+}
+
 /* The opacities of a swizzled BC3 picture's first level into a[w * h]; 0 = it is something else, or larger than `cap`. */
 int gfx_texture_alpha(OskGpuTexture h, u8 *a, u32 cap, u32 *w, u32 *hh) {
     const int i = gfx_handles_index(&s_tex_h, h);
@@ -887,6 +897,24 @@ static const OskNmTilt *nm_tilt_find(const OskMaterial *m) {
     return lo < OSK_ARRAY_COUNT(k_nm_tilt) && k_nm_tilt[lo].key == key ? &k_nm_tilt[lo] : NULL;
 }
 
+/* Soft, rim and back light of a body (osk_edge_light): its numbers into `b`. Returns whether it has any, and so needs the _edge programs. */
+static int edge_light(OskShMaterial *b, const OskMaterial *m) {
+    if ((m->shader_class != OSK_SHADER_LIT && m->shader_class != OSK_SHADER_LIT_NM) || (m->flags & OSK_MAT_TREE_ANIM)) return 0;
+    const OskEffPal *e = effpal_find(osk_edge_key(m->diffuse_key));
+    if (!e) e = effpal_find(osk_edge_key(m->normal_key));
+    b->v[OSK_M_PARAMS][2] = 0.0f;
+    if (!e) return 0;
+    const u8 *s = e->corner[0], *k = e->corner[1];
+    const int on = (m->flags & (OSK_MAT_SOFT_LIGHT | OSK_MAT_RIM_LIGHT)) != 0;
+    b->v[OSK_M_PARAMS][1] = m->flags & OSK_MAT_RIM_LIGHT ? 1.0f + half_to_f32(m->param_h[1]) : 1.0f;
+    b->v[OSK_M_PARAMS][2] = m->flags & OSK_MAT_SOFT_LIGHT ? half_to_f32(m->param_h[0]) : 0.0f;
+    b->v[OSK_M_EXTRA1][2] = on ? (f32)((u32)s[0] << 16 | (u32)s[1] << 8 | s[2]) : 0.0f;
+    b->v[OSK_M_EXTRA1][3] = (f32)((u32)k[0] << 16 | (u32)k[1] << 8 | k[2]);
+    if (b->v[OSK_M_EXTRA1][2] + b->v[OSK_M_EXTRA1][3] > 0.0f) return 1;
+    b->v[OSK_M_PARAMS][1] = 0.0f;
+    return 0;
+}
+
 static void build_material_block(OskShMaterial *b, const OskMaterial *m, const f32 pos_scale[3], const f32 pos_bias[3],
                                  u32 synth, f32 height_u) {
     memset(b, 0, sizeof *b);
@@ -954,21 +982,7 @@ static void build_material_block(OskShMaterial *b, const OskMaterial *m, const f
             for (int i = 0; i < 3; i++) b->v[OSK_M_SPEC][i] = e ? e->corner[0][i] / 255.0f : 1.0f;
         }
     }
-    if (!effect && !synth && (m->shader_class == OSK_SHADER_LIT || m->shader_class == OSK_SHADER_LIT_NM) && !(m->flags & OSK_MAT_TREE_ANIM)) {
-        /* soft, rim and back light of a body (osk_edge_light, skinned programs) */
-        const OskEffPal *e = effpal_find(osk_edge_key(m->diffuse_key));
-        if (!e) e = effpal_find(osk_edge_key(m->normal_key));
-        b->v[OSK_M_PARAMS][2] = 0.0f;
-        if (e) {
-            const u8 *s = e->corner[0], *k = e->corner[1];
-            const int on = (m->flags & (OSK_MAT_SOFT_LIGHT | OSK_MAT_RIM_LIGHT)) != 0;
-            b->v[OSK_M_PARAMS][1] = m->flags & OSK_MAT_RIM_LIGHT ? 1.0f + half_to_f32(m->param_h[1]) : 1.0f;
-            b->v[OSK_M_PARAMS][2] = m->flags & OSK_MAT_SOFT_LIGHT ? half_to_f32(m->param_h[0]) : 0.0f;
-            b->v[OSK_M_EXTRA1][2] = on ? (f32)((u32)s[0] << 16 | (u32)s[1] << 8 | s[2]) : 0.0f;
-            b->v[OSK_M_EXTRA1][3] = (f32)((u32)k[0] << 16 | (u32)k[1] << 8 | k[2]);
-            if (b->v[OSK_M_EXTRA1][2] + b->v[OSK_M_EXTRA1][3] <= 0.0f) b->v[OSK_M_PARAMS][1] = 0.0f;
-        }
-    }
+    if (!effect && !synth) edge_light(b, m);
     /* foliage_shv_v's shadow bias over the shadow map's depth (~2350 u): 20 u clears roots sunk into the ground; a crown
      * is a caster itself and sways, so what shades a branch is at least 60 u nearer to the sun */
     if (!effect && !synth && (m->shader_class == OSK_SHADER_FOLIAGE || (m->flags & OSK_MAT_TREE_ANIM)))
@@ -1409,6 +1423,8 @@ static OskGpuMesh api_mesh_create(void *user, void *cookie, const OskMaterialTex
         d->tree_shade = mesh_h >= PLANT_LOW_U && d->program >= 0 && !strcmp(gfx_program(d->program)->vname, "foliage_shv_v");
         d->bone_count = 0;
         d->max_weights = 0;
+        OskShMaterial lit;
+        d->edge = (u8)(h->vertex_format == OSK_VF_SKINNED && h->material_count && edge_light(&lit, mt));
         if (h->vertex_format == OSK_VF_SKINNED) {
             u32 bc = skin_sub ? skin_sub[i].palette_count : 1;
             d->bone_count = (u16)(bc > OSK_SKIN_PALETTE ? OSK_SKIN_PALETTE : bc);
@@ -1587,6 +1603,7 @@ static void api_mesh_destroy(void *user, OskGpuMesh mesh) { osk_gfx_rt_sync();
     GfxMeshObj *m = &s_mesh[i];
     if (m->subs) subs_release_blocks(m->subs, m->sub_count); /* recycled after this frame retires */
     if (m->subs_node != GFX_NONE) gfx_range_free(&s_cpu_range, m->subs_node); /* CPU-only */
+    gfx_cutout_free(m);
     free(m->runs);
     free(m->fx);
     free(m->skv);

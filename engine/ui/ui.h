@@ -135,7 +135,9 @@ typedef struct OskUiSettings {
     u32 more_binds[8];           /* OSK_ACT_FAVORITES and on; 0 = no button. The spare ones are 0 */
     s32 swap_sticks;             /* the right stick walks and the left one looks */
     f32 brightness;              /* the original's slider, 0..1; 0.5 = as it is (osk_ui_gamma) */
+    f32 eye_swing;               /* "Eye Adaptation" 0..1: 0 = the brightness stays, 1 = it swings as far as in the original (osk_env_set_eye_swing) */
 } OskUiSettings;
+#define OSK_EYE_SWING_DEFAULT 0.35f /* (on the small screen the original's was too restless: players, again and again) */
 
 enum { OSK_UI_SPELL = 0, OSK_UI_POWER, OSK_UI_SHOUT, OSK_UI_ACTIVE };
 typedef struct OskUiSpell {

@@ -4,6 +4,8 @@
   check_gxp.py FILE.gxp|DIR [...]    exit 1 and one line per fault when a program has it
   check_gxp.py --selftest            the decoder against known instruction words
 
+It also stops a build in which one of the programs that nearly everything is drawn with has grown (MOST).
+
 The fault: VPCK (pack) reads 32-bit floats from two register pairs, .xy from its first source and .zw from its second.
 When .zw is needed psp2cgc -O3 can still leave the second source at its "unused" value, the immediate 0, so the
 hardware packs zeros. That was the black hair of the 4-bone hair program (lit_skin_hair_pl4_nosh_b4_v: light * 0).
@@ -18,6 +20,18 @@ import sys
 F32 = 6           # source format
 TEMP, IMM = 0, 2  # register banks: first source, second source with its extension bit
 INTERNAL = 60     # temp pairs from here on are the internal registers i0-i2: 128 bit, all four components in one
+
+# The primary instructions of what most vertices and pixels of a frame run through, and a tenth on top: 60 frames a second leave no
+# more. From 1.1 to 1.5.1 the skinned ones carried 70 more for the light of furs that hardly anybody wears, and the cart ride to Helgen
+# was late for every sixth frame. What only some things need goes into a twin of its own (the _edge programs).
+MOST = {
+    "litnm_skin_b1_v": 97, "litnm_skin_b4w2_v": 155, "litnm_skin_b4_v": 173, "litnm_skin_b24_v": 163, "litnm_skin_spec_b4_v": 178,
+    "litnm_skin_spec_b24_v": 175, "lit_skin_b4_v": 158, "lit_skin_b24_v": 142, "lit_skin_hair_b4_v": 168, "litnm_skin_msn_ss_b4_v": 213,
+    "litnm_skin_msn_tint_ss_b4_v": 219, "shadow_skin_b4_v": 55, "lit_v": 76, "lit_shi_v": 55, "lit_nt_shi_v": 63, "litnm_v": 75,
+    "litnm_shi_v": 63, "litnm_spec_shi_v": 77, "lodmsn_v": 58, "lodmsn_f": 12, "treelod_v": 54, "foliage_v": 73, "foliage_shv_v": 111,
+    "grass_v": 87, "terrain_shi_v": 46, "terrain_f": 18, "litnm_fast_f": 15, "litnm_spec_fast_f": 29, "litnm_fast_nosh_f": 12, "lit_f": 10,
+    "lit_at_f": 17, "lit_nosh_f": 6, "effect2_v": 56, "effect2_f": 6, "particle2_v": 58,
+}
 
 
 def bits(w, lo, n):
@@ -74,6 +88,14 @@ def main():
                 n += 1
                 print(f"{f}: psp2cgc fault: instruction {i} ({w:016x}) packs .z/.w from an empty second source, "
                       "zeros on a real Vita (scripts/check_gxp.py)", file=sys.stderr)
+        name = os.path.basename(f)[:-4]
+        if name in MOST:
+            with open(f, "rb") as g:
+                size = struct.unpack_from("<I", g.read(0x40), 0x3C)[0]
+            if size > MOST[name]:
+                n += 1
+                print(f"{f}: {size} instructions, more than the {MOST[name]} a program of nearly everything may have "
+                      "(scripts/check_gxp.py MOST)", file=sys.stderr)
     if n:
         raise SystemExit(1)
     print(f"{len(files)} programs without the VPCK fault")

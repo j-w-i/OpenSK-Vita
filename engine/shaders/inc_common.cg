@@ -165,7 +165,8 @@ float3 osk_vertex_light(float3 n)
 
 /* Soft, rim and back light of a body (Skyrim's pixel shader terms 0x800, 0x1000, 0x2000, docs/visual/SKYRIM_RENDERING.md 1.1), per
  * vertex with the maps' mean colours: furs lit past the terminator and around the edge, the sun through a dragon's wings, ice.
- * v = towards the eye, l = towards the light (unit), n = the normal. Only within `if (uMat[OSK_M_PARAMS].y > 0.0)`. */
+ * v = towards the eye, l = towards the light (unit), n = the normal. Only in the _edge twins of the skinned programs (OSK_EDGE): it is
+ * 70 instructions for each vertex, and hardly anybody wears what needs it. */
 float3 osk_unpack_rgb(float c)
 {
     float r = floor(c * (1.0 / 65536.0));

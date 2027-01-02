@@ -140,8 +140,11 @@ void ig_vampire(const std::string &data) {
 
     // blood
     ig_notices_clear();
-    IG_CHECK(feed(), "blood");
-    IG_CHECK(ig_until(600, [] { return has(0x2E1C3u) && !has(0xED09Eu); }), "the first stage again");
+    OskItemInfo bow;
+    if (osk_items_get(0x02000800, &bow)) { // (who is charmed is asked for blood with Dawnguard only)
+        IG_CHECK(feed(), "blood");
+        IG_CHECK(ig_until(600, [] { return has(0x2E1C3u) && !has(0xED09Eu); }), "the first stage again");
+    } else ig_note("no Dawnguard in this data: no blood from the charmed");
     ig_idle(60);
     ig_note("\"%s\"", ig_notices().c_str());
 

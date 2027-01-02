@@ -12,6 +12,8 @@
 #include "ingame_harness.h"
 
 #include <algorithm>
+#include <chrono>
+#include <thread>
 #include <unistd.h>
 
 extern "C" {
@@ -457,9 +459,19 @@ void ig_loops_end(const std::string &data) { // 84
         int heard = 0, had = 0, left = 0;
         for (u32 f : {FIREBOLT, ICE_SPIKE, LIGHTNING, FAMILIAR, COURAGE, HEAL_OTHER, FLAMES, FROSTBITE, SPARKS, HEALING, WARD}) {
             ig_aim(sky, 20);
-            const int h = holds(f);
+            OskAudioStats was{}, now{};
+            osk_audio_get_stats(&was);
+            int h = holds(f);
+            osk_audio_get_stats(&now);
+            /* (the mixer runs by the clock and the test about fifty times as fast: on a busy computer the voices of the spells before are
+             * not free again yet, and a sound is refused. Then once more, with a moment for it.) */
+            if (h == 0 && now.rejected_plays + now.dropped_commands + now.stolen_voices != was.rejected_plays + was.dropped_commands + was.stolen_voices) {
+                ig_note("%08x: refused, %u voices at work", f, now.active_voices);
+                ig_step(OskInput{}), ig_idle(60), std::this_thread::sleep_for(std::chrono::milliseconds(300));
+                h = holds(f);
+            }
             had += h >= 0, heard += h > 0;
-            if (h == 0) ig_note("%08x: nothing is heard of it while it is held", f);
+            if (h == 0) ig_note("%08x: nothing is heard of it while it is held (%u voices at work)", f, now.active_voices);
             e.end();
             if (!quiet(e.what)) left++, ig_note("... of %08x", f);
         }
@@ -470,6 +482,7 @@ void ig_loops_end(const std::string &data) { // 84
     for (const auto &[f, what] : {std::pair<u32, const char *>{SPECTRAL, "Spectral Arrow"}, {ICE_SPIKE, "Ice Spike"}, {PARALYZE, "Paralyze"}, {ICE_STORM, "Ice Storm"}, {FIREBALL, "Fireball"}})
         for (int up = 1; up >= 0; up--) {
             ig_aim(up ? sky : IgV3{AT.x, AT.y + 260.f, AT.z - 60.f}, 30);
+            std::this_thread::sleep_for(std::chrono::milliseconds(200)); // (the mixer, see above)
             holds(f);
             const u32 was = m->st.projectiles_fired;
             f32 far_ = 0.f;

@@ -374,8 +374,36 @@ static void test_hurry(void) {
     CHECK(outrun(16.0f, 4u, 0, &h) > 0.633f * 2350.0f); /* and without it, it does get away */
 }
 
+/* Nobody casts in full detail who has a reduced level, and no level is off by a texel (4.6 units). */
+static void skin_lod_test(void) {
+    const f32 body[2] = {0.8f, 2.5f}, head[2] = {1.2f, 3.7f}, hands[2] = {0.8f, 0.0f}, fine[2] = {0.2f, 0.8f};
+    CHECK(osk_shadow_skin_lod(body, 0, 1.0f, 100.0f, 2.8f) == 0);
+    CHECK(osk_shadow_skin_lod(hands, 1, 1.0f, 100.0f, 2.8f) == 1); /* the bound hands on the cart: 0 before */
+    CHECK(osk_shadow_skin_lod(hands, 1, 1.0f, 2000.0f, 2.8f) == 1);
+    CHECK(osk_shadow_skin_lod(fine, 2, 1.0f, 100.0f, 2.8f) == 2);
+    CHECK(osk_shadow_skin_lod(body, 2, 1.0f, 100.0f, 2.8f) == 1);
+    CHECK(osk_shadow_skin_lod(body, 2, 1.0f, 1000.0f, 2.8f) == 2);
+    CHECK(osk_shadow_skin_lod(body, 2, 1.3f, 1000.0f, 2.8f) == 1);
+    CHECK(osk_shadow_skin_lod(head, 2, 1.0f, 1000.0f, 2.8f) == 1);
+}
+
+/* Live shadows (30 fps, a picture stays 33.4 ms): in every frame as long as the frames are in time, however close. */
+static void live_test(void) {
+    OskShadowLive l = {0};
+    const s32 iv = 33366;
+    for (int i = 0; i < 1000; i++) CHECK(osk_shadow_live(&l, i % 20 ? 12000 : 30000, iv) == 1); /* one alone is no reason */
+    u32 v = 1, n = 0;
+    while (v == 1 && n < 100) v = osk_shadow_live(&l, n++ % 2 ? 30000 : 34000, iv);
+    CHECK(v == 2 && n <= 4);
+    for (u32 i = 0; i + 1 < OSK_SHADOW_LIVE_HOLD; i++) CHECK(osk_shadow_live(&l, i % 3 ? 9000 : -1, iv) == 2);
+    for (u32 i = 0; i < OSK_SHADOW_LIVE_HOLD; i++) v = osk_shadow_live(&l, 9000, iv);
+    CHECK(v == 1);
+}
+
 int main(void) {
     test_hurry();
+    skin_lod_test();
+    live_test();
     sun_step_test();
     receiver_test();
     viewproj_test();

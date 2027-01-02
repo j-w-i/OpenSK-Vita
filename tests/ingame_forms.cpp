@@ -310,6 +310,16 @@ void lord() {
         }
         if (near) ig_console("tai");
         if (!on && r.spell == 0x02016909) on = ig_until(300, [] { return pack(0x02016907) == 1; });
+        for (int side = 1; near && !on && side < 4; side++) { // (something stands in between, a rock or somebody of an encounter: from another side)
+            OskActorState a{};
+            if (!osk_actors_get(near, &a)) break;
+            const f32 h = std::atan2(ig_player().x - a.pos[0], ig_player().y - a.pos[1]) + 1.57f;
+            ig_console("tai"), ig_console("player.restoreav magicka 1000");
+            ig_stand({a.pos[0] + 200.f * std::sin(h), a.pos[1] + 200.f * std::cos(h), a.pos[2] + 10.f}, h + (f32)M_PI), face(near, 200.f);
+            for (int i = 0; i < 90 && !on; i++) in.pressed = i ? 0 : OSK_BTN_L, in.buttons = i < 45 ? OSK_BTN_L : 0, ig_step(in), on = app_magic_actor_has_effect(near, r.effect) != 0;
+            ig_console("tai");
+            ig_note("%s from side %d: %d", r.what, side, on);
+        }
         IG_CHECK(on, "%s does its work", r.what);
         if (r.cost > 0.f) IG_CHECK(std::fabs(paid - r.cost * 0.67f) < 1.f, "%s costs a third less (%.1f of %.0f)", r.what, (double)paid, (double)r.cost);
         ig_idle(480), ig_console("killall"), ig_idle(60);

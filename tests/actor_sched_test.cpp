@@ -225,6 +225,38 @@ int main() {
         CHECK(way(0.f, OSK_DOORLINK_MINIMAL_USE, nullptr) == FRONT);
     }
 
+    // ---- with the index of the doors every way is the same as without ----
+    {
+        u32 seed = 7;
+        const auto rnd = [&](u32 n) { seed = seed * 1664525u + 1013904223u; return (seed >> 8) % n; };
+        const auto place = [&](u32 k) { return k < 3u ? OskSchedLoc{WRLD + k, 0} : OskSchedLoc{0, 0x9000u + k}; }; // 3 lands, 37 rooms
+        std::vector<std::pair<u32, OskDoorLink>> rows;
+        for (u32 i = 0; i < 90; i++) {
+            const u32 a = 0x20000u + 2u * i, b = a + 1u;
+            const OskSchedLoc in_a = place(rnd(40)), in_b = place(rnd(40)); // where a and b stand: each leads to the other's
+            OskDoorLink la = door(a, b, in_b.world, in_b.cell, (f32)rnd(4000), (f32)rnd(4000)), lb = door(b, rnd(12) ? a : 0x77777u, in_a.world, in_a.cell, (f32)rnd(4000), (f32)rnd(4000));
+            if (!rnd(8)) la.flags |= OSK_DOORLINK_LOCKED;
+            if (!rnd(15)) lb.flags |= OSK_DOORLINK_DEST_UNRESOLVED;
+            rows.push_back({a, la}), rows.push_back({b, lb});
+        }
+        const auto many = table<OskDoorLink>(OSK_FOURCC('A', 'D', 'O', 'R'), rows);
+        std::vector<u32> index(osk_sched_doors_index(many.data(), nullptr));
+        CHECK(index.size() == 360u && osk_sched_doors_index(many.data(), index.data()) == 360u);
+        const OskSchedTables slow = {pk.data(), asch.data(), many.data(), nullptr}, quick = {pk.data(), asch.data(), many.data(), index.data()};
+        u32 found = 0, other = 0;
+        for (u32 f = 0; f < 40; f++)
+            for (u32 g = 0; g < 40; g++) {
+                f32 from[3] = {(f32)rnd(4000), (f32)rnd(4000), 0}, goal[3] = {(f32)rnd(4000), (f32)rnd(4000), 0}, a1[3] = {}, a2[3] = {}, e1[3] = {}, e2[3] = {}, h1 = 0, h2 = 0;
+                OskSchedLoc n1{}, n2{};
+                const u32 w1 = osk_sched_route_to(&slow, place(f), from, place(g), goal, a1, &n1, e1, &h1);
+                const u32 w2 = osk_sched_route_to(&quick, place(f), from, place(g), goal, a2, &n2, e2, &h2);
+                found += w1 != 0;
+                other += w1 != w2 || !osk_sched_loc_eq(n1, n2) || std::memcmp(a1, a2, 12) || std::memcmp(e1, e2, 12) || h1 != h2;
+            }
+        std::printf("ways through doors: %u of 1600 found, %u other with the index\n", found, other);
+        CHECK(found > 400 && other == 0);
+    }
+
     // ---- travel time ----
     CHECK(std::fabs(osk_sched_travel_hours(90.f * 180.f, 0) - 1.f) < 1e-4f);  // 180 s walking = 1 game hour
     CHECK(osk_sched_travel_hours(0.f, 1) > 0.f);

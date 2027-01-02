@@ -1130,8 +1130,19 @@ static void scol_update(const f32 pos[3]) {
     if (cur_gen && cur_gen != s_last_col_gen) {
         s_last_col_gen = cur_gen;
         osk_world_enable_catch_up(); /* (else it is the state of the frame before that is asked for, and what a script just put there comes with the sweep) */
-        /* Instant 0-frame collision sync whenever a quest enables/disables barriers (e.g. Helgen towercollision,
-         * collisionbmarker/collisioncmarker/houseblockermarker) instead of waiting 2.6 s for scol_sweep(96)! */
+    }
+    /* Instant 0-frame collision sync whenever a quest enables/disables barriers (e.g. Helgen towercollision,
+     * collisionbmarker/collisioncmarker/houseblockermarker) instead of waiting 2.6 s for scol_sweep(96)! Only what
+     * appeared or went: all of them were 1700 refs at Helgen, whichever far-off thing a script had switched. */
+    OskWorldSwitched sw[64];
+    const u32 nsw = osk_world_enable_switched(sw, OSK_ARRAY_COUNT(sw));
+    for (u32 k = 0; k < nsw && nsw != 0xFFFFFFFFu; k++)
+        for (u32 ci = 0; ci < SCOL_CELLS; ci++) {
+            SColCell *cc = &SC.cell[ci];
+            if (cc->id != sw[k].cell || !cc->in || sw[k].ref >= cc->c->ref_count || sw[k].ref >= 0x10000u) continue;
+            if (cc->added || sw[k].ref < cc->next_ref) scol_ref_sync(cc, sw[k].ref); /* (else it comes with the rest of the cell) */
+        }
+    if (nsw == 0xFFFFFFFFu) {
         for (u32 ci = 0; ci < SCOL_CELLS; ci++) {
             SColCell *cc = &SC.cell[ci];
             if (!cc->id || !cc->added || !cc->in) continue;
@@ -6218,7 +6229,7 @@ static void cb_player_sounds(void) {
     if (out != CB.snd_out && osk_quest_app_sys()) osk_quest_anim_event(osk_quest_app_sys(), 0x14u, out ? "weaponDraw" : "weaponSheathe");
     CB.snd_out = out;
     osk_body_action_events(a, begun ? 0.f : CB.snd_t, t, cb_player_event, NULL);
-    if (begun) cry_attack(a);
+    cry_attack(a, begun);
     CB.snd_action = a, CB.snd_t = t;
     if (CB.ground_wait) CB.ground_wait--;
     else CB.ground_wait = 6, CB.ground_mat = osk_strike_ground(A.col, A.player.pos), s_ground_crc = osk_strike_ground_crc(CB.ground_mat);
@@ -9652,6 +9663,16 @@ static u32 app_ref_gen(void *user) { /* T-NEON2: enable-state generation (quest 
     u32 g = (qs ? osk_quest_enable_gen(qs) : 0u) ^ (osk_witems_revision() * 2654435761u);
     return g ? g : 1u;
 }
+static u32 app_ref_changes(void *user, u32 *forms, u32 max) { /* which those were */
+    static const OskQuestSys *of;
+    static u32 quest_gen, items_rev;
+    (void)user;
+    const OskQuestSys *qs = osk_quest_app_sys();
+    u32 n = qs == of ? osk_quest_enable_changes(qs, quest_gen, forms, max) : max + 1u;
+    if (n <= max) n += osk_witems_changes(items_rev, forms + n, max - n);
+    of = qs, quest_gen = osk_quest_enable_gen(qs), items_rev = osk_witems_revision();
+    return n;
+}
 /* ---- Q3: quest <-> world (positions, actor ref state, player location + CLOC, clock, kills, compass markers) */
 static struct {
     OskQuestTarget targets[OSK_HUD_MAX_QUESTS];
@@ -12083,7 +12104,12 @@ static void qg_directives(f32 dt) {
         if (wolf && nnow < QG_DIRECTED) osk_actors_set_directive(wolf, &ad), now[nnow++] = wolf;
     }
     seated_frame(qs, dt, now, &nnow);
-    if ((A.frame_index % 30u) == 0 || s_summon.dirty) { /* quest-moved actors & player summon here may spawn */
+    /* quest-moved actors & player summon here may spawn (the two walks over all references and those of moved_props_frame in frames of their own) */
+    static u32 made[32], nm, made_at;
+    const u32 turn = A.frame_index % 30u;
+    const int come = turn == 20u || s_summon.dirty;
+    if (turn == 10u || (come && made_at + 10u != A.frame_index)) nm = osk_quest_dynamic_actors_near(qs, A.player.pos, here_world, here_cell, 8000.f, made, 24), made_at = A.frame_index;
+    if (come) {
         s_summon.dirty = 0;
         u32 vis[64], nv = 0;
         for (u32 i = 0; i < SUMMON_MAX; i++) {
@@ -12093,14 +12119,13 @@ static void qg_directives(f32 dt) {
             vis[nv++] = m->ref;
         }
         if (beast_directive(&(OskActorDirective){0})) vis[nv++] = beast_directive(&(OskActorDirective){0});
-        u32 made[32], nm = osk_quest_dynamic_actors_near(qs, A.player.pos, here_world, here_cell, 8000.f, made, 24);
         { /* and their bodies: a dead dragon is still there after a load, or when he comes back */
             u32 body[8];
             const u32 nb = osk_actors_dead_made(A.player.pos, 8000.f, body, OSK_ARRAY_COUNT(body));
             for (u32 i = 0; i < nb && nm < OSK_ARRAY_COUNT(made); i++)
                 if (osk_quest_dynamic_base(qs, body[i]) && !osk_quest_commander(qs, body[i]) && !osk_quest_ref_disabled(qs, body[i])) made[nm++] = body[i];
         }
-        for (u32 i = 0; i < nm; i++) app_add_dynamic(made[i], osk_quest_dynamic_base(qs, made[i]));
+        for (u32 i = 0; i < nm; i++) if (osk_quest_dynamic_base(qs, made[i])) app_add_dynamic(made[i], osk_quest_dynamic_base(qs, made[i])); /* (found ten frames ago) */
         for (u32 i = 0; i < nm + n + nr && nv < 64; i++) {
             u32 ref = i < nm ? made[i] : i < nm + n ? d[i - nm].ref : riders[i - nm - n];
             f32 p[3], rot[3];
@@ -13970,6 +13995,7 @@ static void quest_step(f32 dt, const OskInput *in) {
         osk_world_set_ref_state_fn(app_ref_state, NULL);
         osk_world_set_ref_parent_fn(app_ref_parent_state, NULL);
         osk_world_set_ref_gen_fn(app_ref_gen, NULL);
+        osk_world_set_ref_changes_fn(app_ref_changes, NULL);
         OskQuestWorldFns wf = {0}; /* Q3 */
         wf.ref_position = q3_ref_position;
         wf.thing_position = q3_thing_position;
@@ -15206,6 +15232,7 @@ static void items_init(void) {
     }
     osk_world_set_ref_state_fn(app_ref_state, NULL); /* also without quests: taken refs must disappear */
     osk_world_set_ref_gen_fn(app_ref_gen, NULL);
+    osk_world_set_ref_changes_fn(app_ref_changes, NULL);
     osk_world_set_ref_candidate_fn(items_candidate, NULL);
     osk_stand_in_init(osk_quest_app_table(OSK_FOURCC('X', 'L', 'I', 'B')), stand_in_level);
     osk_world_set_stand_in_fns(cell_comes, stand_in_what, stand_in_bounds, NULL);
@@ -15828,7 +15855,7 @@ static const OskInput *items_frame(OskAppFrame *F, const OskInput *in, f32 dt) {
     if (d[0] < 0.f && CB.ok) flash_pain(1);
     if (osk_witems_revision() != IT.witems_rev) {
         IT.witems_rev = osk_witems_revision();
-        osk_world_ref_state_changed(); /* taken refs vanish on the next world update */
+        if (!osk_world_enable_gen_gate()) osk_world_ref_state_changed(); /* taken refs vanish on the next world update (else the generation tells of it) */
     }
     u32 world = DR.interior ? 0 : DR.cur_world, cell = DR.interior ? DR.interior_cell : 0;
     osk_witems_set_player(A.player.pos, A.player.heading, world, cell);
@@ -20071,6 +20098,7 @@ const OskAppFrame *osk_app_frame(const OskInput *in, f32 dt) {
         static u32 s_menu; /* the pictures of a menu are not the scene's: wait until they are gone (LIGHT_EVERY and those under way) */
         s_menu = app_paused() ? 14u : s_menu ? s_menu - 1u : 0u;
         if (DR.phase == OSK_APP_TRANSITION_FADE_IN) osk_env_adapt_reset(&A.env);
+        osk_env_set_eye_swing(&A.env, osk_ui_settings()->eye_swing);
         if (adapting && dt > 0.f && fade_now < 0.9f && !s_menu) {
             f32 shown = -1.f, scene = -1.f;
 #ifdef __vita__
@@ -20173,6 +20201,7 @@ const OskAppFrame *osk_app_frame(const OskInput *in, f32 dt) {
     memcpy(A.last_cam, load_at, sizeof A.last_cam);
     A.have_last_cam = 1;
     osk_world_set_frame_dt(dt);
+    osk_world_cells_hurry(scol_hurry());
     {
         static u32 going[OSK_QUEST_FADING_MAX];
         osk_world_set_vanishing(going, osk_quest_refs_fading(osk_quest_app_sys(), going));

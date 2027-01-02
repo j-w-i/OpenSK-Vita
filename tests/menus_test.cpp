@@ -1516,7 +1516,7 @@ static void settings_page() {
     osk_ui_open(OSK_UI_PAUSE);
     EXPECT(up(OSK_UI_PAUSE));
     display();
-    for (const char *t : {"FPS Counter", "Graphics Mode", "Shadows", "Distant Mountains", "Mountain Clouds", "Field of View"}) EXPECT(count(s_rows, t) == 1);
+    for (const char *t : {"FPS Counter", "Graphics Mode", "Shadows", "Distant Mountains", "Mountain Clouds", "Eye Adaptation", "Field of View"}) EXPECT(count(s_rows, t) == 1);
     EXPECT(bright(1) == 0.5 && s->brightness == 1.f && std::fabs(osk_ui_gamma() - 0.6f) < 1e-6f); // as it is; to the right end: brighter
     EXPECT(bright(0) == 1 && s->brightness == 0.f && std::fabs(osk_ui_gamma() - 1.4f) < 1e-6f);
     EXPECT(bright(0.5) == 0 && bright(-1) == 0.5 && osk_ui_gamma() == 1.f);

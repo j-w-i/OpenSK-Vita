@@ -298,6 +298,16 @@ void osk_quest_refl_cache_stats(const OskQuestSys *qs, u32 *hits, u32 *misses) {
 }
 
 u32 osk_quest_enable_gen(const OskQuestSys *qs) { return qs ? qs->enable_gen : 0u; }
+u32 osk_quest_enable_changes(const OskQuestSys *qs, u32 since, u32 *refs, u32 max) {
+    const u32 n = qs ? qs->enable_gen - since : 0u;
+    if (n > max || n > 32u) return max + 1u;
+    for (u32 k = 0; k < n; k++) {
+        const u32 g = since + 1u + k;
+        if (qs->enable_log[g & 31u].gen != g || !qs->enable_log[g & 31u].ref) return max + 1u;
+        refs[k] = qs->enable_log[g & 31u].ref;
+    }
+    return n;
+}
 int osk_quest_ref_has_word(const OskQuestSys *qs, u32 ref) {
     const RefState *r = qs ? osk_q_ref((OskQuestSys *)qs, ref, 0) : NULL;
     return r && (r->flags & (RS_DISABLED_SET | RS_DELETED) || osk_quest_ref_elsewhere(qs, ref));

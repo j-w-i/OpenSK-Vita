@@ -116,9 +116,8 @@ void main(float4 aPos, float3 aNormal, float2 aUV, half4 aColor,
                     saturate(sw * sw * (3.0 - 2.0 * sw) - sn * sn * (3.0 - 2.0 * sn));
     }
 #endif
-#if defined(OSK_SKIN) && !defined(OSK_HAIR)
-    if (uMat[OSK_M_PARAMS].y > 0.0)
-        sun_part += osk_edge_light(n, normalize(-wp), uFrame[OSK_F_SUN_DIR].xyz) * uFrame[OSK_F_SUN_COLOR].rgb;
+#ifdef OSK_EDGE /* the twins for furs, wings and ice (CMakeLists.txt) */
+    sun_part += osk_edge_light(n, normalize(-wp), uFrame[OSK_F_SUN_DIR].xyz) * uFrame[OSK_F_SUN_COLOR].rgb;
 #endif
 #ifdef OSK_PL1
     amb_part += osk_point_light1(wp, n);
