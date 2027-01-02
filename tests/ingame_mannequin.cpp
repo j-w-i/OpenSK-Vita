@@ -163,7 +163,8 @@ void ig_mannequins(const std::string &data) {
             }
         }
         ig_stand(h.at, 0.f), watch(h, s, "run into");
-        waits(), watch(h, s, "after hours of waiting"), kept("after hours");
+        if (h.cell >> 24 != 3) waits(); // (the armoury of the manor has no floor until it is built)
+        watch(h, s, "after hours of waiting"), kept("after hours");
         const std::vector<u8> save = ig_save();
         const u32 done = ig_frame()->transitions_done;
         IG_CHECK(osk_app_load_state(save.data(), (u32)save.size()) == OSK_OK && ig_settle(done), "%s: the save loads", h.name), ig_idle(60);
