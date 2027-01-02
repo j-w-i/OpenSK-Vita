@@ -4,8 +4,8 @@
 
 #include "gfx_internal.h"
 
-#define LM_W 640
-#define LM_H 368
+#define LM_W GFX_LOCALMAP_W
+#define LM_H GFX_LOCALMAP_H
 enum { LOCAL, WORLD, PICTURES };
 
 static struct {

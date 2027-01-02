@@ -3610,6 +3610,27 @@ int osk_quest_package_target(void *user, u32 pack, u32 actor, u32 *world, u32 *c
     return 0;
 }
 
+u32 osk_quest_package_seat(OskQuestSys *qs, u32 pack, u32 actor) {
+    const OskRecPkai *p = qs && actor ? pkai_of(qs, pack) : NULL;
+    if (!p) return 0;
+    AiActor tmp;
+    memset(&tmp, 0, sizeof tmp);
+    tmp.ref = actor, tmp.quest = p->quest, tmp.pkg = pack;
+    const OskRecPkaiLeaf *l = leaves_of(qs, p);
+    for (u32 i = 0; i < p->leaves.count; i++) {
+        if (l[i].proc != OSK_AIPROC_SIT && l[i].proc != OSK_AIPROC_SLEEP && l[i].proc != OSK_AIPROC_USE_IDLE_MARKER) continue;
+        const OskRecPkaiInput *in = inputs_of(qs, p) + l[i].input_first;
+        for (u32 j = 0; j < l[i].input_count; j++) {
+            Spot sp;
+            u32 r = 0;
+            f32 rad;
+            if (in[j].role != OSK_AIIN_ROLE_NONE || (in[j].kind != OSK_AIIN_SINGLE_REF && in[j].kind != OSK_AIIN_TARGET_SELECTOR)) continue;
+            if (input_spot(qs, &tmp, &in[j], &sp, &r, &rad) && r && r != OSK_PLAYER_REF && r != actor) return r;
+        }
+    }
+    return 0;
+}
+
 /* The daily round has it too: guards at the dummies and the targets of a training yard. */
 int osk_quest_package_uses(OskQuestSys *qs, u32 pack, u32 actor, OskQuestAiDirective *out) {
     const OskRecPkai *p = qs && actor ? pkai_of(qs, pack) : NULL;
@@ -5975,6 +5996,7 @@ static const struct { u32 furn; const char *clip; } kFloorIdle[] = {
     {0x000F9AA1u, "idleblessingkneel_loop"}, {0x000C4EFDu, "idlesit_crosslegged"}, {0x00108D3Cu, "idlesit_crosslegged"},
     {0x000C482Eu, "idlelaydown"}, {0x000E605Cu, "idlelaydown"},
     {0x00103442u, "carttraveldriveridle"}, /* CartFurnitureDriver: a carriage's driver, up on his seat */
+    {0x000A19DFu, "aoboundkneesidle"}, {0x000C4820u, "idleshackled"}, /* captives: on their knees, tied; in a wall's shackles */
     {0x0010ACAAu, "idlewriteledgeridle"}, /* HadvarWriteLedger: the list at Helgen's block, book and quill in hand */
 };
 u64 osk_quest_furniture_floor_clip(const OskQuestSys *qs, u32 furn_ref) {
@@ -6567,6 +6589,7 @@ static void break_damage(OskQuestSys *qs, u32 k, const OskRecDest *d, f32 damage
     qs->breaks[k].self = self;
     if (st == was) return;
     if (getenv("OSK_QUEST_TRACE")) OSK_LOGI("TRACE %08X breaks: stage %d (health %.0f of %d)", (unsigned)ref, (int)d->stage[st].index, (double)hp, (int)d->health);
+    if (qs->cb.action) qs->cb.action(qs->cb.user, OSK_QDO_BREAKS, ref, osk_q_ref_base(qs, ref), (was == 0xFF ? 0u : was + 1u) | st << 8, NULL, 0, NULL); /* what goes off */
     if (d->stage[st].flags & OSK_DESTF_DISABLE) osk_q_set_disabled(qs, ref, 1);
     OskScriptValue a[2]; /* OnDestructionStageChanged(aiOldStage, aiCurrentStage) */
     memset(a, 0, sizeof a);
@@ -6965,7 +6988,7 @@ static void fill_dir(const OskQuestSys *qs, const AiActor *a, OskQuestAiDirectiv
     /* A dragon whose package has it attack from a place (MQ206's first one, within 500 of its landing marker) fights there
      * on the ground. It used to take off into a fight of its own, and the heroes after it, up the cliff and off the navmesh. */
     d->stays_down = d->fires_at && a->flies == 2 && (a->fly == OSK_QAI_FLY_NONE || a->fly == OSK_QAI_FLY_SITS);
-    for (u32 i = 0; i < qs->ntied && !d->tied; i++) d->tied = qs->tied[i] == a->ref && osk_quest_get_stage(qs, 0x0003372Bu) < 145;
+    for (u32 i = 0; i < qs->ntied && !d->tied; i++) d->tied = qs->tied[i] == ~a->ref || (qs->tied[i] == a->ref && osk_quest_get_stage(qs, 0x0003372Bu) < 145);
     { /* heading markers and idle markers say which way */
         f32 rot[3], mp[3];
         d->rides = a->mount || a->mounted;
@@ -9025,6 +9048,22 @@ static int ref_tied(const OskQuestSys *qs, u32 ref) {
     for (u32 i = 0; i < qs->ntied; i++) if (qs->tied[i] == ref) return 1;
     return 0;
 }
+/* The idles of bound hands, and the one that ends them: the prisoners who are led about the roads, Solitude's and the embassy's.
+ * Helgen's own are untied by what happens there. */
+static void hands_idle(OskQuestSys *qs, u32 ref, u32 idle) {
+    const s32 helgen = osk_quest_get_stage(qs, 0x0003372Bu);
+    if (!ref || ref == OSK_PLAYER_REF || (idle != 0x000B600Au && idle != 0x0008C0A0u) || (helgen > 0 && helgen < 145)) return;
+    u32 i = 0;
+    while (i < qs->ntied && qs->tied[i] != ~ref) i++;
+    if (idle == 0x0008C0A0u) {
+        if (i < qs->ntied) qs->tied[i] = qs->tied[--qs->ntied];
+        return;
+    }
+    if (i < qs->ntied) return;
+    for (i = 0; i < qs->ntied && qs->ntied == OSK_ARRAY_COUNT(qs->tied); i++) /* room: who is dead, or was Helgen's */
+        if (qs->tied[i] < 0x00800000u || osk_quest_ref_dead(qs, ~qs->tied[i])) qs->tied[i--] = qs->tied[--qs->ntied];
+    if (qs->ntied < OSK_ARRAY_COUNT(qs->tied)) qs->tied[qs->ntied++] = ~ref;
+}
 /* T-INTROVIS: Actor.PlayIdle(idle) on a vehicle rider: remembered (the game plays the cart idle clips, IDLC) */
 static int n_play_idle(OskScriptCall *c, void *u) {
     OskQuestSys *qs = QS(u);
@@ -9032,6 +9071,7 @@ static int n_play_idle(OskScriptCall *c, void *u) {
     if (getenv("OSK_QG_TRACE")) OSK_LOGI("QG idle %08x plays %08x", (unsigned)self, (unsigned)idle);
     QLive *last = self && idle ? osk_q_live_set(qs, self, OSK_QLIVE_IDLE, OSK_Q_LIVE_STAYS) : NULL; /* IsLastIdlePlayed */
     if (last) last->a = idle;
+    hands_idle(qs, self, idle);
     if (self == OSK_PLAYER_REF && idle && qs->cb.player_idle) qs->cb.player_idle(qs->cb.user, idle);
     if (self && idle && is_rider(qs, self)) {
         u32 i = 0;
@@ -9102,7 +9142,7 @@ static void anim_swing(OskQuestSys *qs, u32 ref, const char *name) {
     const u32 base = qs->t.dran && ref ? osk_q_ref_base(qs, ref) : 0;
     const OskRecDoorAnim *a = base ? (const OskRecDoorAnim *)osk_rec_find(qs->t.dran, base) : NULL;
     if (!a || !(a->flags & OSK_DOORF_SCRIPTED)) return;
-    static const char *const there[] = {"open", "down", "lower"}, *const back[] = {"close", "up", "raise", "reset"};
+    static const char *const there[] = {"open", "down", "lower", "break"}, *const back[] = {"close", "up", "raise", "reset"};
     char n[32];
     u32 k = 0;
     for (; name[k] && k < sizeof n - 1; k++) n[k] = name[k] >= 'A' && name[k] <= 'Z' ? (char)(name[k] + 32) : name[k];

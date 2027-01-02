@@ -50,5 +50,6 @@ void mock_submit_set_actor_lod(f32 px); /* T-ACTORLOD, osk_gfx_set_actor_lod */
 void mock_submit_set_quality(f32 mesh_lod_px, f32 gov_budget_ms, f32 gov_base_ms, f32 gov_max_px, f32 gov_lod_max);
 /* T-SPIKE: governor stats of the last mock_submit_frame. */
 const OskGovStats *mock_submit_governor(void);
+f32 mock_submit_gov_px(const OskDrawItem *it, const OskFrameView *view); /* what it counts for on screen, px; < 0: never left out */
 
 #endif
