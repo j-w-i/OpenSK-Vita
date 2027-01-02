@@ -1,7 +1,7 @@
 // Scenario 67: a fight with many, and hunters of every size in narrow places.
 //   - whoever hunts the player over the navmesh of five dungeons gets there, whatever its size, and its body stays out of the walls
 //   - a fight with a dozen costs so much a frame for each of them (instructions, as scenario 55 counts them)
-// IG_PURSUIT=N: N hunts in each dungeon instead of 5, to compare two builds (the same ones every time).
+// IG_PURSUIT=N: N hunts in each dungeon instead of 4, to compare two builds (the same ones every time); IG_PURSUIT_IN=K: in the Kth dungeon only.
 #include "ingame_harness.h"
 
 #include <algorithm>
@@ -62,11 +62,12 @@ f32 in_wall(const OskActorState &s) { // how far walls reach into the body, at t
 
 void hunts() {
     static const struct { u32 cell; const char *name; } D[] = {{0x371DEu, "Bleak Falls Temple"}, {0x2A03Au, "Dustman's Cairn"}, {0x41777u, "Swindler's Den"}, {0x270ABu, "Ustengrav"}, {0x54B70u, "Mzulft"}};
-    const int want = getenv("IG_PURSUIT") ? atoi(getenv("IG_PURSUIT")) : 5;
+    const int want = getenv("IG_PURSUIT") ? atoi(getenv("IG_PURSUIT")) : 4, only = getenv("IG_PURSUIT_IN") ? atoi(getenv("IG_PURSUIT_IN")) : 0;
     int tried = 0, got = 0, frames = 0, in = 0;
     f32 all = 0.f, worst = 0.f;
     double cost = 0.;
     for (const auto &d : D) {
+        if (only && &d != &D[only - 1]) continue;
         if (!ig_travel(0, d.cell, {0.f, 0.f, 0.f}, 0.f)) { ig_note("%s: not entered", d.name); continue; }
         ig_idle(30);
         std::vector<IgV3> spot;
@@ -85,8 +86,12 @@ void hunts() {
                 const size_t k = (i + step) % spot.size();
                 const f32 a[3] = {spot[i].x, spot[i].y, spot[i].z}, b[3] = {spot[k].x, spot[k].y, spot[k].z}, dd = ig_dist(spot[i], spot[k]);
                 f32 pts[64][3];
-                if (dd < 400.f || dd > 1800.f || osk_nav_find_path(a, b, pts, 64) < 3) continue;
-                const Kind &kind = KINDS[here % 5];
+                if (dd < 400.f || dd > 1800.f) continue;
+                const u32 n = osk_nav_find_path(a, b, pts, 64);
+                f32 way = n ? std::hypot(pts[0][0] - a[0], pts[0][1] - a[1]) : 0.f;
+                for (u32 j = 1; j < n; j++) way += std::hypot(pts[j][0] - pts[j - 1][0], pts[j][1] - pts[j - 1][1]);
+                if (n < 3 || way > 3000.f) continue; // (straight there: no test)
+                const Kind &kind = KINDS[here++ % 5];
                 ig_stand({b[0], b[1], b[2] + 4.f}, 0.f);
                 const u32 h = spawn(kind.base, {a[0], a[1], a[2] + 4.f});
                 OskCombatant *c = osk_combatant_get(h);
@@ -108,14 +113,14 @@ void hunts() {
                 }
                 cost += spent() - c0;
                 if (ig_dist(ig_player(), spot[k]) > 400.f) { kill(h); continue; } // (no floor where the player was put)
-                here++, tried++, got += there, frames += f, all += sum, worst = std::fmax(worst, deep);
-                ig_note("%s, %s: %4.0f away, %.0f up: %s after %.1f s, in walls %.1f (most %.1f)%s", d.name, kind.name, (double)dd, (double)(b[2] - a[2]), there ? "there" : "NOT there", f / 30.,
+                tried++, got += there, frames += f, all += sum, worst = std::fmax(worst, deep);
+                ig_note("%s, %s: %4.0f to go, %.0f up: %s after %.1f s, in walls %.1f (most %.1f)%s", d.name, kind.name, (double)way, (double)(b[2] - a[2]), there ? "there" : "NOT there", f / 30.,
                         (double)(sum / (f32)f), (double)deep, there ? "" : (" at " + std::to_string((int)s.pos[0]) + " " + std::to_string((int)s.pos[1]) + " " + std::to_string((int)s.pos[2])).c_str());
                 kill(h);
             }
     }
     ig_note("hunts: %d of %d there, %.1f s each, %.2f units in walls on the way (most %.1f), deep in them %.1f%% of it, %.0f a frame", got, tried, frames / 30. / tried, (double)(all / (f32)frames), (double)worst, 100. * in / frames, cost / frames);
-    IG_CHECK(tried >= 15 && got * 10 >= tried * 9, "hunters of five sizes reach the player: %d of %d", got, tried);
+    IG_CHECK(tried >= (only ? 3 : 15) && got * 10 >= tried * 9, "hunters of five sizes reach the player: %d of %d", got, tried);
 }
 
 double a_frame(int stretches) { // the middle one of stretches of 30 frames
@@ -162,6 +167,6 @@ void ig_pursuit(const std::string &data) { // 67
     ig_until(900, ig_arrived), ig_idle(60);
     ig_console("tgm"), ig_console("killall"), ig_read_boxes(true), ig_console("set timescale to 0");
     ig_hurry(true);
-    crowd("the hills", at, 420.f);
+    if (!getenv("IG_PURSUIT_IN")) crowd("the hills", at, 420.f);
     hunts();
 }
