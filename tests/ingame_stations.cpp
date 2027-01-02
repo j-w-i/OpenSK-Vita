@@ -46,20 +46,20 @@ void works(const Station &s) {
     IG_CHECK(osk_ui_screen() == OSK_UI_NONE && ig_until(300, [] { return !osk_app_player_works(nullptr) && !osk_quest_player_seat(ig_qs()); }), "he leaves the %s with its menu", s.name);
     ig_idle(60);
 }
-// Who attacks him does not wait for the menu to close. He goes on with his work; once he falls, menu and work are over.
+// Who attacks him does not wait for the menu to close. Struck at his work he gets up, and the menu goes when he stands (the original's: a
+// wolf's bite is enough); killed at it, menu and work are over at once.
 void attacked() {
     const Station &forge = STATIONS[0];
     ig_console("player.setav health 400"), ig_console("player.restoreav health 999");
     if (!goes_to(forge)) { IG_CHECK(false, "the forge's menu opens"); return; }
+    ig_idle(60);
     const IgV3 p = ig_player();
     const f32 at[3] = {p.x + 250.f, p.y - 250.f, p.z + 10.f}, full = osk_app_combat_info()->av[0];
     const u32 wolf = osk_quest_spawn(ig_qs(), 0x23ABEu, at, 5.5f, 0);
     const bool bitten = ig_until(900, [&] { return osk_app_combat_info()->av[0] < full - 1.f; });
     IG_CHECK(bitten, "a wolf %08X bites him behind the menu (health %.0f of %.0f)", (unsigned)wolf, (double)osk_app_combat_info()->av[0], (double)full);
-    ig_idle(60);
-    IG_CHECK(osk_ui_screen() == OSK_UI_CRAFT && osk_app_player_works(nullptr) == forge.ref, "he is still at the forge, and its menu open");
-    ig_press(OSK_BTN_CIRCLE, 2);
-    IG_CHECK(ig_until(300, [] { return osk_ui_screen() == OSK_UI_NONE && !osk_app_player_works(nullptr) && !osk_quest_player_seat(ig_qs()); }), "he can leave it and fight");
+    IG_CHECK(osk_ui_screen() == OSK_UI_CRAFT, "the menu is still up as he is bitten");
+    IG_CHECK(ig_until(240, [] { return osk_ui_screen() == OSK_UI_NONE && !osk_app_player_works(nullptr) && !osk_quest_player_seat(ig_qs()); }), "he leaves off by himself and can fight, and the menu is gone");
     char line[40];
     std::snprintf(line, sizeof line, "%08x.kill", (unsigned)wolf), ig_console(line), ig_idle(300);
     if (!goes_to(forge)) { IG_CHECK(false, "with the wolf dead the forge's menu opens again"); return; }

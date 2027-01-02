@@ -119,6 +119,21 @@ void broken_off() {
         }
     }
 }
+// Bitten while he digs he leaves off by himself, as in the original (1.5 had him dig on, and who bites him had it easy).
+void bitten() {
+    const u32 ref = 0xDEACE;
+    IG_CHECK(ig_travel(0, MINE, {-516.f, 4731.f, 8426.f}, 0.f), "bitten: in Embershard Mine"), ig_console("killall"), ig_idle(300);
+    if (!at(ref)) { IG_CHECK(false, "bitten: the vein is offered (\"%s\")", ig_prompt().c_str()); return; }
+    ig_press(OSK_BTN_CROSS, 6);
+    IG_CHECK(ig_until(600, [] { return osk_app_player_works(nullptr) != 0; }), "bitten: he digs");
+    const IgV3 p = ig_player();
+    const f32 by[3] = {p.x + 130.f, p.y - 130.f, p.z + 10.f};
+    const u32 wolf = osk_quest_spawn(ig_qs(), 0x23ABEu, by, 5.5f, 0), hits = osk_app_combat_info()->hits_taken;
+    IG_CHECK(ig_until(900, [&] { return osk_app_combat_info()->hits_taken != hits; }), "a wolf bites him");
+    IG_CHECK(ig_until(150, [] { return !osk_app_player_works(nullptr) && !osk_quest_player_seat(ig_qs()); }), "and he stands, free to fight");
+    char line[40];
+    std::snprintf(line, sizeof line, "%08x.kill", (unsigned)wolf), ig_console(line), ig_idle(60);
+}
 // Outdoors the miner's place is up to 370 units from the vein, and on a slope as far below it.
 void slopes() {
     static const struct { u32 vein, world, cell; IgV3 at; } kFar[] = {
@@ -216,6 +231,7 @@ void ig_works(const std::string &data) {
     if (wanted("slopes")) tool(PICKAXE, true), slopes();
     if (wanted("struck")) struck();
     if (wanted("broken")) tool(PICKAXE, true), broken_off();
+    if (wanted("bitten")) tool(PICKAXE, true), bitten();
     if (wanted("block")) block();
     if (wanted("plants")) plants(data);
     ig_shutdown();

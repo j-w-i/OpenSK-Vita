@@ -58,6 +58,7 @@ static struct {
     u8 own_eyes;    /* seen through his eyes before: again once seated, and after */
     u8 menu;        /* workbench: 2 its menu is to open, 1 it is asked for, SU_MENU_UP it is open, 3 it is over */
     u8 leave;       /* get up as soon as he may */
+    u32 hits;       /* blows he had taken when he came: the next one has him leave off */
     u32 ref, base;
     int clip;
     f32 t, w;       /* into the clip; its share over standing */
@@ -268,6 +269,7 @@ static int sit_use(u32 ref, u32 base) {
     }
     if (!osk_actors_furn_take(ref, SU.marker)) return 1;
     SU.ref = ref, SU.base = f->base;
+    SU.hits = CB.pc.hits_taken;
     SU.state = SU_TO;
     SU.far_v = hypotf(SU.from[0] - A.player.pos[0], SU.from[1] - A.player.pos[1]) / 2.5f; /* (no longer than that on the way) */
     SU.clip = 0, SU.t = SU.w = SU.cam = SU.wait = 0.f;
@@ -324,7 +326,6 @@ static f32 sit_len(int clip) {
 static void sit_play(const char *name) { SU.clip = sit_clip(name), SU.t = 0.f; }
 static void sit_begin_exit(void) {
     const struct SitKind *k = &kSit[SU.kind];
-    sit_menu_gone();
     SU.state = SU_EXIT, SU.leave = 0;
     memcpy(SU.end, SU.seat, 12), SU.end_h = SU.seat_h;
     sit_play(k->exit);
@@ -339,6 +340,7 @@ static void sit_begin_exit(void) {
     }
 }
 static void sit_done(void) {
+    sit_menu_gone();
     OSK_LOGI("app: the player leaves furniture %08x", (unsigned)SU.ref);
     OskQuestSys *qs = osk_quest_app_sys();
     if (qs) {
@@ -469,6 +471,7 @@ static int sit_frame(const OskInput *in, f32 dt) {
         if (SU.menu == 2 && (!k->cam || SU.cam >= 1.f)) SU.menu = 1, SU.wait = 0.f, IT.use_req = SU.base;
         if (SU.menu == 1 && osk_ui_live()) SU.menu = SU_MENU_UP; /* he works for as long as it is open, and then leaves off */
         if (SU.menu == SU_MENU_UP && !osk_ui_live()) SU.menu = 3;
+        if (SU.kind != SK_CART && CB.ok && CB.pc.hits_taken != SU.hits) SU.leave = 1; /* struck he gets up, and a menu goes when he stands (seen in the original at a forge and a vein: a wolf's bite is enough) */
         if (SU.menu == 1 && (IT.use_req ? SU.wait > 3.f : SU.wait > 0.5f)) SU.menu = 3, IT.use_req = 0; /* no menu came */
         const int go = in && (in->lx * in->lx + in->ly * in->ly > 0.16f || (in->pressed & (OSK_BTN_TRIANGLE | (sit_seat_kind(SU.kind) ? 0u : OSK_BTN_CROSS | OSK_BTN_CIRCLE))));
         if (SU.menu == 3 || SU.leave || (go && !SU.menu && SU.wait > 0.35f)) sit_begin_exit();
