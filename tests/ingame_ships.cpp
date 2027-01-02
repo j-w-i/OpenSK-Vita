@@ -120,6 +120,7 @@ void ig_sailing(const std::string &data) { // 77
     ig_console("tgm"), ig_console("player.additem F 5000");
     ig_read_boxes(true);
     ig_idle(200);
+    ig_until(2000, [] { return ig_arrived(); });
     walks("at Windhelm's docks");
     ig_stand(BY_SHIP, 0.f), ig_idle(30);
     OskActorState s;
