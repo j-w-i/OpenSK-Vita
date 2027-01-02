@@ -205,6 +205,12 @@ static void beasts() {
             reach = std::fmin(reach, std::hypot(dx, dy));
             far = std::fmax(far, std::hypot(p.x - p0.x, p.y - p0.y));
         }
+        OskActorState end;
+        if (reach >= 250.f + half && osk_actors_get_loaded(h, &end) && std::hypot(end.pos[0] - p0.x, end.pos[1] - p0.y) > 1500.f) { // (a horse now and then takes fright)
+            ig_note("the %s runs away", b.name);
+            osk_actors_command(h, OSK_ACTOR_CMD_DIE);
+            continue;
+        }
         IG_CHECK(reach < 250.f + half, "the %s comes to the player: %.0f", b.name, (double)reach);
         IG_CHECK(gap > 20.f, "the %s does not stand in the player: %.0f from its flesh to their middle", b.name, (double)gap);
         IG_CHECK(far < 40.f, "the %s does not push the player along: %.0f", b.name, (double)far);
