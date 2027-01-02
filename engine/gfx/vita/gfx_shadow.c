@@ -50,8 +50,6 @@
 #define SH_LIT_A_FRAME 1u        /* 1 lit tile blurred per frame: avoids 2-scene blur GPU bursts (0.26s total) */
 #define SH_LIVE_BLURS  6u        /* quality 4: lit tiles a frame for the movers; with 2 raw ones that is all of rt_tile's 8 scenes */
 #define SH_LIVE_NEAR   300.0f    /* quality 4: tiles of movers this much farther than the nearest (a dragon: 1300) go first with it ... */
-#define SH_LIVE_BUSY   12.0f     /* quality 4: once the governor leaves out things this small (px) the movers go in every second frame ... */
-#define SH_LIVE_FREE   4.0f      /* ... until it is down to these again */
 #define SH_LIVE_FIRST  4000.0f   /* ... as if they were this much nearer (10 passes of waiting outweigh it) */
 #define SH_ST_AT_MAX   700u      /* alpha-tested ones (they discard) among the static casters */
 #define SH_RECENTER    300.0f    /* the box's centre may be this far from where the camera wants it */
@@ -136,6 +134,7 @@ static struct {
     u32 quality;           /* 0 = off, 1 = low, 2 = med, 3 = high (movers as often as they can be),
                             * 4 = live (movers drawn and blurred every frame; for 30 fps) */
     u32 live;              /* quality 4: a pass of the movers in every frame (1) or in every second one (2) now; else 0 */
+    OskShadowLive live_pace;
     u32 res, tile;         /* map and tile width in texels */
     f32 far;               /* where the shadows end now */
     int allow_at;          /* cast alpha-tested foliage/trees into shadow map */
@@ -227,15 +226,12 @@ static struct {
 enum { SH_PUB_NEVER = 0, SH_PUB_ALWAYS = 1, SH_PUB_CADENCE = 2 };
 static atomic_ullong s_pub;
 
-/* Live ones step back while the graphics chip has more than it can do (Ustengrav's marsh: 26 of 60 frames were late), to every second
- * frame. At the pace of quality 2, two tiles every 4 to 6 frames, somebody's shadow among a few others comes to 3 or 4 pictures a
- * second at 30 fps. */
+/* Live ones step back while frames really are late (Ustengrav's marsh: 26 of 60), to every second frame. At the pace of quality 2,
+ * two tiles every 4 to 6 frames, somebody's shadow among a few others comes to 3 or 4 pictures a second at 30 fps. */
 static void live_or_not(void) {
     const u32 was = S.live;
-    const f32 px = g_gfx_extra.gov.cull_px;
-    if (S.quality < 4u) S.live = 0;
-    else if (px >= SH_LIVE_BUSY) S.live = 2;
-    else if (px < SH_LIVE_FREE || !was) S.live = 1;
+    if (S.quality < 4u) S.live = S.live_pace.live = 0;
+    else S.live = osk_shadow_live(&S.live_pace, g_gfx_extra.flip_late_us, 16683 * (s32)(g_gfx.cfg.vblank_interval ? g_gfx.cfg.vblank_interval : 1u));
     if (S.live != was) GFX_LOGI("shadow: people's in every frame: %s", !S.live ? "no" : S.live == 1u ? "yes" : "every second");
 }
 
@@ -690,6 +686,14 @@ static u32 caster_lod(const GfxMeshObj *m, f32 scale) {
     u32 lv = m->lod_ranges ? m->lod_levels : 0u;
     while (lv && !(m->lod_err[lv - 1u] * scale <= SH_LOD_ERR)) lv--;
     return lv;
+}
+
+static f32 mat_scale(const f32 *W) { return sqrtf(W[0] * W[0] + W[4] * W[4] + W[8] * W[8]); }
+
+/* What a skinned piece draws into the map: at a reduced level the first of several alike draws all of them (osk/actorlod.h). */
+static u32 skin_indices(const GfxMeshObj *m, u32 si, f32 scale, f32 dist) {
+    const u32 lv = osk_shadow_skin_lod(m->lod_err, m->lod_ranges ? m->lod_levels : 0u, scale, dist, SH_LOD_ERR);
+    return lv ? m->lod_ranges[(lv - 1u) * m->sub_count + si].index_count : m->subs[si].index_count;
 }
 
 /* Whether a thing that is not skinned casts, and in which bucket. */
@@ -1245,7 +1249,8 @@ static void mover_scene(const OskFrameView *view, u32 b, const OskDrawItem *item
             const GfxSubDraw *sd = &m->subs[it->submesh];
             const int large = r > 180.0f; /* dragon/giant/mammoth */
             if (sd->xtex == GFX_XTEX_EYE) continue;
-            if (!large && (dcam > S.far || sd->index_count < (dcam < 640.0f ? 72u : 450u))) continue;
+            const u32 need = dcam < 640.0f ? 72u : 450u;
+            if (!large && (dcam > S.far || (sd->index_count < need && skin_indices(m, it->submesh, sc, dcam) < need))) continue;
             /* small parts (head, hands, hair) rank as if 250 u farther: a nearby actor's body still wins the slot */
             s_cast[total++] = (ShCaster){i, (large ? -1000.0f : 0.0f) + dcam + (sd->index_count < 450u ? 250.0f : 0.0f), dcam, 2};
         } else {
@@ -1329,8 +1334,8 @@ static void mover_scene(const OskFrameView *view, u32 b, const OskDrawItem *item
         caster_matrix(B, it, m, dyn_lm[i], &dyn_bias[i]);
         const f32 *W = it->world ? it->world : k_id34;
         dyn_lod[i] = (u8)(s_cast[i].bucket == 2
-                              ? (m->lod_levels > 2u ? 2u : (m->lod_levels > 1u ? 1u : 0u))
-                              : caster_lod(m, sqrtf(W[0] * W[0] + W[4] * W[4] + W[8] * W[8])));
+                              ? osk_shadow_skin_lod(m->lod_err, m->lod_ranges ? m->lod_levels : 0u, mat_scale(W), s_cast[i].dist_cam, SH_LOD_ERR)
+                              : caster_lod(m, mat_scale(W)));
     }
     ShDraw d = {.prog = -1, .cull = -1};
     const u32 ss = slot_size();

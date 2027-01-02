@@ -71,7 +71,10 @@ static void on_sim_respawn(void *user, u32 ref) {
     g_last_respawn_ref = ref;
 }
 
+static u32 s_asked;
+static int count_asked(void *user, u32 ref) { (void)user, (void)ref; s_asked++; return 0; }
 static void test_process_levels_and_batch_sched(void) {
+    static u8 seen_all[500];
     /* Synthetic PACK + ASCH tables: 2 packages per actor:
      *   0x9001: sleep 22:00..06:00 at interior cell 0x2001 (100, 100, 0)
      *   0x9002: sandbox 06:00..22:00 at exterior world 0x3C (4000, 4000, 0) */
@@ -222,6 +225,22 @@ static void test_process_levels_and_batch_sched(void) {
     printf("[BENCH] 4-tier batch scheduler (500 actors, 1000 frames): %.3f us/frame (budget < 10.0 us)\n", avg_us);
     CHECK(avg_us < 10.0f);
     (void)off_cadence_moves;
+
+    /* The eight of a round come one a frame, not all in one frame (3 to 11 ms on the Vita at Helgen), and none is left out */
+    u32 most = 0, all = 0;
+    for (int f = 0; f < 15 * 125; f++) {
+        s_asked = 0;
+        osk_sched_sim_tick_batch(&tbl, sims, N_ACTORS, &batch, 9.0f, 1, 100.0f, OSK_SCHED_TRAVEL_TIME, cur, player_pos, 4096.f, 8,
+                                 NULL, count_asked, on_sim_respawn, NULL);
+        all += s_asked;
+        if (s_asked > most) most = s_asked;
+        for (u32 i = 0; i < N_ACTORS; i++) seen_all[i] |= sims[i].process_level != 0xEEu;
+        if (f == 0) for (u32 i = 0; i < N_ACTORS; i++) sims[i].process_level = 0xEEu, seen_all[i] = 0;
+    }
+    u32 missed = 0;
+    for (u32 i = 0; i < N_ACTORS; i++) missed += !seen_all[i];
+    printf("batch scheduler: %u steps in 125 rounds, at most %u a frame, %u never looked at\n", all, most, missed);
+    CHECK(most == 1 && missed == 0);
 
     /* Advance 241 game hours -> dead actor #10 respawns and night schedule switches to SLEEP */
     osk_sched_sim_tick_batch(&tbl, sims, N_ACTORS, &batch, 23.0f, 2, 341.0f,

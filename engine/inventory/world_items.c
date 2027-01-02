@@ -21,6 +21,7 @@ typedef struct IndexEnt {
     f32 sphere[4];
 } IndexEnt;           /* 36 B */
 
+enum { CHANGES = 16 };
 static struct {
     IndexEnt idx[OSK_WITEMS_INDEX_MAX];
     u32 nidx;
@@ -28,6 +29,7 @@ static struct {
     u8 stands[OSK_WITEMS_TAKEN_MAX]; /* per taken ref: a plant, still there without its crop (not saved: from the index) */
     u32 ntaken;
     u32 revision;
+    u32 change[CHANGES], change_rev[CHANGES]; /* which reference each of the last revisions was about */
     OskDroppedItem drop[OSK_WITEMS_DROPPED_MAX];
     u32 drop_serial[OSK_WITEMS_DROPPED_MAX]; /* bumped by each drop into the pile (not saved) */
     u16 drop_x[OSK_WITEMS_DROPPED_MAX];      /* extra data entry of the pile, 0 = none */
@@ -143,12 +145,27 @@ int osk_witems_is_gone(u32 ref) {
     return ref && taken_pos(ref, &p) && !W.stands[p];
 }
 
+static void changed(u32 ref) { /* ref 0: of no cell, something dropped */
+    W.revision++;
+    W.change[W.revision % CHANGES] = ref, W.change_rev[W.revision % CHANGES] = W.revision;
+}
+u32 osk_witems_changes(u32 since, u32 *refs, u32 max) {
+    const u32 n = W.revision - since;
+    if (n > max || n > CHANGES) return max + 1u;
+    for (u32 k = 0; k < n; k++) {
+        const u32 rev = since + 1u + k;
+        if (W.change_rev[rev % CHANGES] != rev) return max + 1u;
+        refs[k] = W.change[rev % CHANGES];
+    }
+    return n;
+}
+
 /* A loaded ref is a plant that stays: if it was picked, it is not gone. */
 static void plant_stands(u32 ref) {
     u32 p;
     if (!taken_pos(ref, &p) || W.stands[p]) return;
     W.stands[p] = 1;
-    W.revision++; /* the world may have hidden it already */
+    changed(ref); /* the world may have hidden it already */
 }
 void osk_witems_stands(u32 ref) { plant_stands(ref); }
 static void index_stands(u32 ref) { /* 0 = every plant of the index */
@@ -170,13 +187,13 @@ void osk_witems_set_taken(u32 ref, int taken) {
         W.taken[p] = ref;
         W.stands[p] = 0;
         W.ntaken++;
-        W.revision++;
+        changed(ref);
         index_stands(ref);
     } else if (!taken && have) {
         memmove(&W.taken[p], &W.taken[p + 1], (W.ntaken - p - 1) * 4u);
         memmove(&W.stands[p], &W.stands[p + 1], W.ntaken - p - 1);
         W.ntaken--;
-        W.revision++;
+        changed(ref);
     }
 }
 
@@ -449,7 +466,7 @@ u32 osk_witems_fallen_of(u32 from) {
     return 0;
 }
 void osk_witems_fallen_gone(u32 from) {
-    for (u32 i; (i = osk_witems_fallen_of(from)) != 0; W.revision++) free_drop(i - 1u);
+    for (u32 i; (i = osk_witems_fallen_of(from)) != 0; changed(0)) free_drop(i - 1u);
 }
 void inv_fallen_sync(u32 from, const OskInventory *inv) { /* the body was gone through */
     const u32 i = osk_witems_fallen_of(from);
@@ -477,7 +494,7 @@ u32 osk_witems_fallen(u32 from, u32 from_base, u32 form, const f32 pos[3]) {
     memcpy(d->pos, pos, sizeof d->pos);
     d->world = W.space_world, d->cell = W.space_cell;
     W.drop_serial[at - 1u]++;
-    W.revision++;
+    changed(0);
     return at;
 }
 
@@ -523,7 +540,7 @@ s32 osk_witems_take_to(const OskWorldItemTarget *t, OskInventory *inv) {
             W.drop_x[i] = 0; /* the inventory's now */
             d->count -= n;
             if (d->count <= 0) free_drop(i);
-            W.revision++;
+            changed(0);
         }
         return n;
     }
@@ -564,7 +581,7 @@ s32 osk_witems_drop(u32 idx, s32 count) {
     d->count += n;
     if (n > 0) W.drop_serial[d - W.drop]++;
     if (d->count <= 0) free_drop((u32)(d - W.drop));
-    W.revision++;
+    changed(0);
     return n;
 }
 

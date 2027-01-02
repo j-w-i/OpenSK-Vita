@@ -320,6 +320,8 @@ static inline int gfx_program_nosun_q(int idx, int lazy) {
     return gfx_twin_lookup_q(g_gfx_twin_nosun, idx, lazy, gfx_program_nosun);
 }
 /* Compact skinned palette twins (1-bone rigid / 4-bone 2-weight / 4-bone / 24-bone) */
+int gfx_program_edge(int idx);
+int gfx_program_edge_q(int idx, int lazy);
 int gfx_program_skin_compact(int idx, u32 bone_count, u32 max_weights);
 int gfx_program_skin_compact_q(int idx, u32 bone_count, u32 max_weights, int lazy);
 /* T-SNOW (osk/snow.h): projected-snow twin of a static lit / normal-mapped program, opaque or alpha-tested; -1 when none. */
@@ -475,6 +477,7 @@ typedef struct GfxSubDraw {
     u8 shine;                /* GFX_SHINE_*: mirrors its surroundings (osk_material_shines): layer[2] = its mask, layer[3] = the cube */
     u8 pal_level;            /* which level of its palette it reads (small_palette) */
     u8 sheer;                /* GFX_SHEER_*: blended by its material's alpha, which can be 0: nothing to draw then (gfx_sub_unseen) */
+    u8 edge;                 /* skinned: its material has soft, rim or back light (edge_light), which the _edge twins add */
 } GfxSubDraw;
 enum { GFX_SHEER_GONE = 1 /* always 0 */, GFX_SHEER_ANIM = 2 /* as its tracks say */ };
 int gfx_sub_unseen(const GfxSubDraw *d);
@@ -516,6 +519,7 @@ typedef struct GfxMeshObj {
     struct OskSkinView *skv;  /* asset/skin_view.h: spheres around a body's pieces (malloc), NULL = none */
     struct OskFxTrim *fx;     /* asset/fx_trim.h: haze whose transparent parts are left out (malloc), NULL = none */
     GfxMem fx_mem;            /* its cloud bank's lists (clear_seen) */
+    struct GfxCutouts *cutouts; /* gfx_cutout.c (malloc), NULL = none of its pieces has holes */
     struct OskMeshRuns *runs; /* asset/mesh_runs.h: large index lists in runs with their boxes (malloc), NULL = none */
     void *cpu_skin_vb;       /* T-NEON: cached MAIN-RAM bind-pose vertex copy for OSK_VF_SKINNED (0 B CDRAM) */
     u32 cpu_skin_vb_bytes;
@@ -541,6 +545,19 @@ void gfx_matblock_stats(u32 *unique_live, u32 *refs_live, u32 *zero_cached, u32 
 
 const void *gfx_sub_block(const GfxSubDraw *d, const f32 (**cpu)[4]); /* this frame's material block, and it in cached memory */
 int gfx_texture_alpha(OskGpuTexture h, u8 *a, u32 cap, u32 *w, u32 *hh);
+/* The blocks (16 bytes each, swizzled) of a BC2 or BC3 picture's first level and how many; NULL = it is something else. */
+const void *gfx_texture_blocks(OskGpuTexture h, u32 *bw, u32 *bh, int *bc2);
+/* A piece with holes (gfx_cutout.h): ib[0, solid) never shows one, ib[solid, count) may. */
+typedef struct GfxCutoutPart {
+    GfxMem mem;
+    const u16 *ib;
+    u32 solid, count;
+    const void *data; /* the picture it was made from */
+} GfxCutoutPart;
+/* Of level `lod` of the submesh, `d` with that level's list; NULL = not known yet, or nothing gained. The same answer until gfx_cutout_work. */
+const GfxCutoutPart *gfx_cutout_part(OskGpuMesh h, u32 sub, u32 lod, const GfxSubDraw *d);
+void gfx_cutout_work(void); /* once a frame, after the draws */
+void gfx_cutout_free(GfxMeshObj *m);
 
 int gfx_resources_init(void);
 void gfx_resources_shutdown(void);

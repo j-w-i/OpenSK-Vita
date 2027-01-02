@@ -25,12 +25,18 @@ typedef struct OskSchedTables {
     const void *pack;   /* 'PACK' payload (required) */
     const void *asch;   /* 'ASCH' payload (required) */
     const void *ador;   /* 'ADOR' payload (may be NULL: no door routing, actors teleport between locations) */
+    const u32 *doors;   /* osk_sched_doors_index() of it, NULL = every door is looked up anew for each way asked for */
 } OskSchedTables;
 
 typedef struct OskSchedLoc {
     u32 world;          /* exterior worldspace, 0 = interior */
     u32 cell;           /* interior CELL, 0 = exterior */
 } OskSchedLoc;
+
+/* Where each door of an 'ADOR' payload stands and where it leads (world or cell), two u32 per door, count = its header's: a way
+ * is asked for each time somebody far off sets out or comes to a door, and was 3 ms on the Vita with a search for the other
+ * side of every door there is. Returns the number of u32 (out NULL: only that). */
+u32 osk_sched_doors_index(const void *ador, u32 *out);
 
 static inline int osk_sched_loc_eq(OskSchedLoc a, OskSchedLoc b) { return a.world == b.world && a.cell == b.cell; }
 
@@ -164,6 +170,9 @@ typedef struct OskSchedBatchState {
     u32 cursor_ml;      /* round-robin cursor for MiddleLow */
     u32 cursor_low;     /* round-robin cursor for Low */
     u32 tier_counts[4]; /* snapshot counts per OskProcessLevel */
+    u32 scan_left;      /* of the round begun every 15 frames: whom it still looks at, */
+    u32 left[3];        /* how many MiddleHigh / MiddleLow / Low it still steps, one a frame, */
+    f32 round_hours;    /* and the game hours since the round before */
 } OskSchedBatchState;
 
 /* Classifies an actor into High / MiddleHigh / MiddleLow / Low based on loaded slot and distance to player. */

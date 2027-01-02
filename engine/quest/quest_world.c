@@ -71,7 +71,7 @@ static u32 scripted_ref(OskQuestSys *qs, u32 base) {
     RefState *r = ref ? osk_q_ref(qs, ref, 1) : NULL;
     if (!r) return 0;
     r->flags |= RS_DISABLED_SET | RS_DISABLED;
-    osk_q_bump_enable_gen(qs);
+    osk_q_bump_enable_ref(qs, ref);
     osk_q_ref_set_container(qs, ref, OSK_PLAYER_REF); /* T-QUEST4: GetInContainer(Player) */
     return ref;
 }

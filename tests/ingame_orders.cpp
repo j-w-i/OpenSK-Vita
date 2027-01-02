@@ -8,6 +8,7 @@
 #include <osk/records_ai.h>
 
 extern "C" {
+#include "actor/nav.h"
 #include "game/collision.h"
 #include "game/rec_lookup.h"
 }
@@ -136,9 +137,18 @@ void ig_orders(const std::string &data) { // 20
         IG_CHECK(!said.empty(), "what she says has a subtitle: \"%s\"", said.c_str());
     }
     const IgV3 her = whereabouts(LYDIA), him = ig_player();
-    f32 side = std::atan2(her.x - him.x, her.y - him.y) + 1.4f; // not through her
-    for (int k = 0; k < 6; k++, side += 0.15f) // (and where one can walk: a few steps to the side it is a rock, and nothing is offered)
-        if (ig_aim(from_him(side, 450.f), 60), ig_prompt().find("Wait") != std::string::npos) break;
+    const f32 beside = std::atan2(her.x - him.x, her.y - him.y);
+    f32 side = beside + 1.4f; // not through her, and where the ground he looks at can be walked on (there are rocks around)
+    for (f32 turn : {1.4f, 1.6f, 1.2f, 1.8f, 1.f, -1.4f}) {
+        const IgV3 to = from_him(beside + turn, 450.f);
+        const f32 o[3] = {him.x, him.y, him.z + 120.f}, l = std::sqrt(450.f * 450.f + 120.f * 120.f), u[3] = {(to.x - o[0]) / l, (to.y - o[1]) / l, -120.f / l};
+        OskRayHit h;
+        f32 z;
+        if (!osk_collision_raycast(osk_app_collision(), o, u, 2100.f, &h)) continue;
+        bool all = true; // (and a bit around it: he does not look from exactly there)
+        for (f32 x : {-40.f, 0.f, 40.f}) for (f32 y : {-40.f, 0.f, 40.f}) { const f32 p[3] = {h.point[0] + x, h.point[1] + y, h.point[2] + 8.f}; all &= osk_nav_locate(p, &z) != 0; }
+        if (all) { side = beside + turn; break; }
+    }
     const IgV3 spot = from_him(side, 450.f);
     const std::string go = tell(spot);
     IG_CHECK(go.find("Wait") != std::string::npos, "the ground is offered (\"%s\")", go.c_str());

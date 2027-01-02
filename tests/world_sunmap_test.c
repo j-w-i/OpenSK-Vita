@@ -11,6 +11,8 @@ static int fails;
 
 /* Frames a rebuild needs: 1 (heights) + SIZE/8 (rows). */
 #define REBUILD_FRAMES (1u + OSK_SUNMAP_SIZE / 8u)
+/* Frames after which a drift of the sun or a moved map is done and blended in, whatever was in flight before. */
+#define QUIET_FRAMES (3u * OSK_SUNMAP_SIZE + 80u)
 
 static void norm(f32 v[3]) {
     const f32 l = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
@@ -34,7 +36,7 @@ static u32 run_until(const f32 cam[3], const f32 sun[3], f32 ox, f32 oy, u32 max
 }
 
 static void settle(const f32 cam[3], const f32 sun[3]) {
-    for (u32 f = 0; f < 4u * REBUILD_FRAMES; f++) osk_sunmap_update(cam, sun, 0);
+    for (u32 f = 0; f < QUIET_FRAMES; f++) osk_sunmap_update(cam, sun, 0);
 }
 
 static void teleport_completes(void) {
@@ -132,9 +134,9 @@ static void drift_publishes_once_per_sweep(void) {
     OskSunMapView v0, v;
     osk_sunmap_get_view(&v0);
     u32 last = v0.generation, bumps = 0;
-    const u32 sweeps = 4u, frames = sweeps * (OSK_SUNMAP_SIZE / 8u);
+    const u32 sweeps = 4u, frames = sweeps * OSK_SUNMAP_SIZE;
     for (u32 f = 0; f < frames; f++) {
-        const f32 a = 0.004f * (f32)(f + 1); /* ~0.23 deg a frame: drifts past 0.6 deg each sweep, never a 5 deg jump */
+        const f32 a = 0.0005f * (f32)(f + 1); /* ~0.03 deg a frame: drifts past 0.6 deg each sweep, never a 5 deg jump */
         f32 s[3] = {0.7f * cosf(a) - 0.1f * sinf(a), 0.7f * sinf(a) + 0.1f * cosf(a), 0.45f};
         norm(s);
         osk_sunmap_update(cam, s, 0);
@@ -188,14 +190,14 @@ static void shadows_glide(void) {
 
     u32 worst = 0, changes = 0;
     f32 a = 0.0f;
-    for (u32 f = 0; f < 600u; f++) {
+    for (u32 f = 0; f < 1200u; f++) {
         memcpy(prev, v.pixels, sizeof prev);
         const f32 pox = v.origin_x, poy = v.origin_y;
         const u32 g = v.generation;
-        a += 0.0025f; /* sun climbs ~0.14 deg a frame: a sweep every few frames' worth of drift */
+        a += 0.0004f; /* sun climbs ~0.02 deg a frame: a sweep as soon as the last is done */
         f32 s[3] = {0.97f * cosf(a), 0.0f, 0.24f + 0.97f * sinf(a)};
         norm(s);
-        cam[0] += (f >= 300u && f < 340u) ? 150.0f : 0.0f; /* 6000 units: a recentre */
+        cam[0] += (f >= 600u && f < 640u) ? 150.0f : 0.0f; /* 6000 units: a recentre */
         osk_sunmap_update(cam, s, 0);
         osk_sunmap_get_view(&v);
         if (v.generation == g) continue;
@@ -210,7 +212,7 @@ static void shadows_glide(void) {
     /* Held still, the blend ends on the map itself and the generation stops. */
     f32 s[3] = {0.97f * cosf(a), 0.0f, 0.24f + 0.97f * sinf(a)};
     norm(s);
-    for (u32 f = 0; f < 4u * REBUILD_FRAMES; f++) osk_sunmap_update(cam, s, 0);
+    settle(cam, s);
     OskSunMapView q0, q1;
     osk_sunmap_get_view(&q0);
     for (u32 f = 0; f < REBUILD_FRAMES; f++) osk_sunmap_update(cam, s, 0);
@@ -230,7 +232,29 @@ static void shadows_glide(void) {
     osk_sunmap_set_fill_override(NULL);
 }
 
+/* The sun's drift is marched a little in each frame. All of it in 16 frames was 2.3 ms more in each of them on the Vita, every 17
+ * seconds: the long frames of the cart ride. */
+static void drift_is_spread(void) {
+    osk_sunmap_set_fill_override(hills);
+    osk_sunmap_init();
+    f32 sun[3] = {0.97f, 0.0f, 0.24f};
+    norm(sun);
+    const f32 cam[3] = {1000.0f, 1000.0f, 0.0f};
+    settle(cam, sun);
+    OskSunMapView v;
+    osk_sunmap_get_view(&v);
+    const u32 g = v.generation;
+    f32 s[3] = {0.96f, 0.0f, 0.26f}; /* one degree higher */
+    norm(s);
+    u32 f = 0;
+    while (v.generation == g && f < 1000u) osk_sunmap_update(cam, s, 0), osk_sunmap_get_view(&v), f++;
+    CHECK(f >= 100u && f <= 200u);
+    osk_sunmap_shutdown();
+    osk_sunmap_set_fill_override(NULL);
+}
+
 int main(void) {
+    drift_is_spread();
     shadows_glide();
     teleport_completes();
     sun_jump_completes();

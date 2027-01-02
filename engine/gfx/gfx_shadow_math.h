@@ -171,4 +171,36 @@ static inline void osk_shadow_lead(OskShadowLead *s, f32 fx, f32 fy, f32 radius,
     s->off[0] = out[0], s->off[1] = out[1];
 }
 
+/* The level of detail somebody's clothes and limbs cast with (osk/actorlod.h: err[] of its `levels` levels, in units): the
+ * coarsest within 1.3 units where the map has one texel for 4.6, and from OSK_SHADOW_SKIN_NEAR on within `far_err`. A mesh may have a single reduced level: "the one before the coarsest" drew those in full, the bound hands
+ * of the prisoners on the cart with 5,528 triangles each, in every tile they reach. */
+#define OSK_SHADOW_SKIN_NEAR 640.0f
+static inline u32 osk_shadow_skin_lod(const f32 *err, u32 levels, f32 scale, f32 dist, f32 far_err) {
+    const f32 most = dist >= OSK_SHADOW_SKIN_NEAR ? far_err : 1.3f;
+    u32 lv = levels ? 1u : 0u;
+    while (lv && lv < levels && err[lv] * scale <= most) lv++;
+    return lv;
+}
+
+/* Whether the shadows of what moves are drawn in every frame (1) or in every second one (2) where the mode wants them live.
+ * They step back only when the frames are about to miss their place on the screen, several times in a row: late_us is how long
+ * after the last picture the next one was ready (OskGfxExtraStats.flip_late_us, < 0 = nothing new), interval_us the time a
+ * picture stays. What the governor leaves out says nothing about it: in the 30 fps mode it is at its limit on the whole ride
+ * to Helgen and every frame is in time. After OSK_SHADOW_LIVE_HOLD frames in time they are drawn in every frame again. */
+#define OSK_SHADOW_LIVE_HOLD 600u
+typedef struct OskShadowLive { u32 live, late, good; } OskShadowLive;
+static inline u32 osk_shadow_live(OskShadowLive *l, s32 late_us, s32 interval_us) {
+    if (!l->live) l->live = 1u, l->late = l->good = 0u;
+    if (late_us < 0) return l->live;
+    if (late_us > interval_us * 3 / 4) {
+        l->good = 0u;
+        if (l->late < 12u) l->late += 3u;
+        if (l->late >= 9u) l->live = 2u;
+    } else {
+        if (l->late) l->late--;
+        if (l->live == 2u && ++l->good >= OSK_SHADOW_LIVE_HOLD) l->live = 1u, l->late = l->good = 0u;
+    }
+    return l->live;
+}
+
 #endif

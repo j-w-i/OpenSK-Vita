@@ -226,6 +226,22 @@ static void test_selection() {
     CHECK_EQ(level(1e6f, 0.f), 0u);    // off
 }
 
+// People: nothing that could be told from full detail close up, nothing that shows in the folds at 110 px and more.
+static void test_person() {
+    const f32 suit[2] = {0.8f, 2.5f}, hands[2] = {0.2f, 0.8f};
+    auto level = [](const f32 *e, f32 k, int face) { return osk_meshlod_person(e, 2, k, 2.f, face); };
+    CHECK_EQ(level(suit, 4.2f, 0), 0u);   // 130 units from the camera: across the cart
+    CHECK_EQ(level(hands, 4.2f, 0), 1u);  // 0.84 px off
+    CHECK_EQ(level(hands, 5.1f, 0), 0u);  // 1.02 px
+    CHECK_EQ(level(suit, 1.5f, 0), 1u);   // 192 px tall
+    CHECK_EQ(level(hands, 1.5f, 0), 2u);  // as coarse as the suit, not finer
+    CHECK_EQ(level(suit, 0.9f, 0), 1u);
+    CHECK_EQ(level(suit, 0.5f, 0), 2u);   // 64 px
+    CHECK_EQ(level(suit, 0.5f, 1), 0u);   // a face
+    CHECK_EQ(level(suit, 0.3f, 1), 2u);
+    CHECK_EQ(osk_meshlod_person(suit, 0, 0.1f, 2.f, 0), 0u);
+}
+
 static int wait_resident(std::initializer_list<OskResMesh> ms) {
     for (int i = 0; i < 4000; i++) {
         osk_stream_pump(1000);
@@ -433,11 +449,43 @@ static void test_tool(const char *tool) {
     std::remove(out.c_str());
 }
 
+// A dense piece that gets coarse at once has a level for close up before that one; an ordinary one does not.
+static void test_dense(const char *tool) {
+    const std::string in = test_tmp_path("al_dense_in.osk"), out = test_tmp_path("al_dense_out.osk");
+    const std::vector<u8> dense = make_skinned({sheet(32, -20.f, 40.f)}), plain = make_skinned({sheet(12, -20.f, 40.f)});
+    {
+        osk::PakWriter w;
+        w.open(in);
+        w.add(mkey(0), OSK_ASSET_MESH, dense.data(), dense.size());
+        w.add(mkey(1), OSK_ASSET_MESH, plain.data(), plain.size());
+        CHECK(w.finish());
+    }
+    CHECK_EQ(test_run({tool, "--out", out, in}, true), 0);
+    OskPak *pak = osk_pak_mount(out.c_str());
+    for (u32 m = 0; m < 2; m++) {
+        const OskPakEntry *e = pak ? osk_pak_find(pak, osk_actorlod_key(mkey(m))) : nullptr;
+        CHECK(e != nullptr);
+        if (!e) continue;
+        std::vector<u8> x(e->size);
+        CHECK_EQ(osk_pak_read_sync(pak, e, 0, x.data(), e->size), (s64)e->size);
+        const OskMeshLodTable *t = (const OskMeshLodTable *)(x.data() + sizeof(OskActorLodHeader));
+        const OskMeshLodRange *r = (const OskMeshLodRange *)(t + 1);
+        CHECK_EQ(t->level_count, (u16)(m ? 1 : 2));
+        if (m || t->level_count != 2) continue;
+        CHECK(t->error[0] > 0.f && t->error[0] <= 0.201f && t->error[1] > 0.3f);
+        CHECK(r[0].index_count > r[1].index_count && r[0].index_count <= 32u * 32u * 6u * 7u / 10u);
+    }
+    osk_pak_unmount_all();
+    std::remove(in.c_str());
+    std::remove(out.c_str());
+}
+
 int main(int argc, char **argv) {
     test_checks();
     test_selection();
     test_residency();
-    if (argc > 1) test_tool(argv[1]);
+    test_person();
+    if (argc > 1) test_tool(argv[1]), test_dense(argv[1]);
     if (g_failures) { std::fprintf(stderr, "%d failures\n", g_failures); return 1; }
     std::printf("asset_actorlod_test OK\n");
     return 0;

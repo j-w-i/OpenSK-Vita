@@ -365,8 +365,15 @@ def all_rows(count):
     return (1 << min(count, 64)) - 1
 
 
-def from_cg(path, cc, defines):
+def edge_twin(path):
+    """the twin with the light of furs, wings and ice that engine/shaders/CMakeLists.txt makes of a skinned program, or None"""
     name = os.path.splitext(os.path.basename(path))[0]
+    if re.match("lit(nm)?_skin_", name) and not re.search("_(hair|msn|ss|tint|eye|nosun|b1|b4|b4w2)_", name):
+        return re.sub("(_b24)?_v$", r"_edge\1_v", name)
+
+
+def from_cg(path, cc, defines, name=None):
+    name = name or os.path.splitext(os.path.basename(path))[0]
     text = subprocess.run(cc + ["-E", "-P", "-x", "c", "-w", "-I", os.path.dirname(path)] + defines + [path],
                           check=True, capture_output=True, text=True).stdout
     globals_, functions = parse_file(text)
@@ -516,6 +523,8 @@ def main():
     defines = ["-DOSK_MANY_LIGHTS=1"] if a.many_lights else []
     with concurrent.futures.ThreadPoolExecutor(8) as pool:
         cg = {p.name: p for p in pool.map(lambda f: from_cg(f, [a.cc], defines), files)}
+        edge = [f for f in files if edge_twin(f)]
+        cg.update({p.name: p for p in pool.map(lambda f: from_cg(f, [a.cc], defines + ["-DOSK_EDGE=1"], edge_twin(f)), edge)})
     source = "the Cg sources"
     programs = [cg[n] for n in sorted(cg)]
     if a.gxp:

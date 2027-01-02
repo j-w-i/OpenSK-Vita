@@ -1109,14 +1109,24 @@ static void sweep_tri(void *user, const f32 wa[3], const f32 wb[3], const f32 wc
     gm_sub(a, wa, s->feet);
     gm_sub(b, wb, s->feet);
     gm_sub(c, wc, s->feet);
+    const f32 *m = s->motion;
+    /* Most of what lies about is out of reach all the way: past the capsule's box, or its plane never comes near. (The
+     * closest points below, step by step, were nearly all that pushing people apart beside a wall cost.) */
+    const f32 reach = s->target + s->tol + 0.01f;
+    const f32 z0 = s->radius, z1 = s->radius + s->seg_len;
+    for (int k = 0; k < 3; k++) {
+        const f32 lo = (k == 2 ? z0 : 0.f) + gm_minf(0.f, m[k]) - reach, hi = (k == 2 ? z1 : 0.f) + gm_maxf(0.f, m[k]) + reach;
+        if (gm_maxf(a[k], gm_maxf(b[k], c[k])) < lo || gm_minf(a[k], gm_minf(b[k], c[k])) > hi) return;
+    }
 
     f32 face[3], e1[3], e2[3];
     gm_sub(e1, b, a);
     gm_sub(e2, c, a);
     gm_cross(face, e1, e2);
     if (gm_normalize(face, face) < 1e-6f) return;
+    const f32 off = z0 * face[2] - gm_dot(face, a), up = s->seg_len * face[2], go = gm_dot(m, face);
+    if (off + gm_minf(0.f, up) + gm_minf(0.f, go) > reach || off + gm_maxf(0.f, up) + gm_maxf(0.f, go) < -reach) return;
 
-    const f32 *m = s->motion;
     f32 t = 0, n[3], on_seg[3], on_tri[3];
     for (int it = 0;; it++) {
         f32 p[3] = { m[0] * t, m[1] * t, m[2] * t + s->radius };
@@ -1566,7 +1576,7 @@ u32 osk_bodies_separate(const OskCollisionWorld *w, OskBody *b, u32 n, OskBodyGr
                 const f32 depth = osk_bodies_overlap(a, o, d);
                 if (depth <= -OSK_BODY_TOUCH) continue;
                 a->contact = o->contact = 1;
-                if (depth <= 0.05f) continue;
+                if (depth <= (it ? OSK_BODY_REST : 0.05f)) continue;
                 if (!it) pairs++;
                 const f32 im = a->inv_mass + o->inv_mass;
                 if (!(im > 0.f)) continue;
