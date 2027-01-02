@@ -94,7 +94,7 @@ void ig_arrival(const std::string &data) {
         if (from || (std::getenv("IG_ONLY") && std::string(s.name) + ", by the road" != std::getenv("IG_ONLY"))) continue;
         if (!back(first)) { IG_CHECK(false, "loads"); return; }
         char set[64];
-        for (const int stage : {10, 35}) std::snprintf(set, sizeof set, "setstage %08X %d", (unsigned)s.quest, stage), ig_console(set), ig_idle(20);
+        for (const int stage : {10, 20, 35}) std::snprintf(set, sizeof set, "setstage %08X %d", (unsigned)s.quest, stage), ig_console(set), ig_idle(20);
         const f32 bend[3] = {5169.f, -62769.f, 3110.f};
         osk_quest_put_ref(ig_qs(), s.guide, bend, 0.f, IG_TAMRIEL, 0);
         ig_travel(IG_TAMRIEL, 0, {bend[0] + 150.f, bend[1], bend[2] + 20.f}, 0.f), ig_idle(60);
@@ -112,7 +112,7 @@ void ig_arrival(const std::string &data) {
             past = now.y > -55500.f;
             const f32 v = ig_dist(was, now); // (30 frames: a second)
             if (v > 20.f) pace.push_back(v);
-            if (std::getenv("IG_TELL")) ig_note("%d s: %.0f %.0f %.0f, %.0f a second", k, (double)now.x, (double)now.y, (double)now.z, (double)v);
+            if (std::getenv("IG_TELL")) ig_note("%d s: %.0f %.0f %.0f, %.0f a second, package %08X", k, (double)now.x, (double)now.y, (double)now.z, (double)v, (unsigned)osk_quest_ai_current_package(ig_qs(), s.guide));
         }
         std::sort(pace.begin(), pace.end());
         const f32 mid = pace.empty() ? 0.f : pace[pace.size() / 2];
