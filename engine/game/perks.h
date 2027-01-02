@@ -136,6 +136,7 @@ typedef int (*OskPerkHasFn)(void *user, u32 perk_form);
 #define OSK_PERK_DEADLY_BASH    0x0005F594u
 #define OSK_PERK_DISARM_BASH    0x00058F66u
 #define OSK_PERK_BLOCK_RUNNER   0x00106253u
+#define OSK_PERK_SILENT_ROLL    0x00105F23u
 #define OSK_PERK_SHIELD_CHARGE  0x00058F6Au
 
 /* ---- Armor: Heavy / Light ---- */

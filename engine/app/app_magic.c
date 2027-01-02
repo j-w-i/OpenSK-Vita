@@ -977,9 +977,9 @@ static int ability_holds(u32 spell, u32 effect) {
     }
     return known;
 }
-/* Abilities other code of ours has: the vampires in the sun (app_vampire), what goes by chance or by a blow, the beasts' own. */
+/* Abilities other code of ours has: the vampires in the sun (app_vampire), what goes by chance or by a blow. */
 static const u32 kAbilityElsewhere[] = {
-    0x0C1E8Bu, 0x0ED09Au, 0x0ED09Bu, 0x0ED09Cu, 0x02012D15u, 0x06C0F4u, 0x108A3Fu, 0x108A40u, 0x108A42u, 0x10CAAFu, 0x02011BB0u, 0x02012CCCu, 0x0A1A3Eu, 0x020071E2u, 0x0201462Au,
+    0x0C1E8Bu, 0x0ED09Au, 0x0ED09Bu, 0x0ED09Cu, 0x02012D15u, 0x06C0F4u, 0x108A3Fu, 0x108A40u, 0x108A42u, 0x10CAAFu, 0x02011BB0u, 0x02012CCCu,
 };
 /* What the data itself asks of an effect of an ability: 1 it holds, 0 it does not, -1 nothing is known of it. */
 static int ability_asks(u32 spell, u32 effect) {
@@ -1048,7 +1048,7 @@ static void recompute_player_abilities(void) {
                     continue;
                 }
                 M.ability_av[m.actor_value] += mag;
-                if (shared) M.shared_av[m.actor_value] += mag;
+                if (shared && !(M.abilities[i] == OSK_LYCAN_AB_WEREWOLF && s.cond_mask >> j & 1u)) M.shared_av[m.actor_value] += mag; /* (Animal Vigor is not OskBlessings') */
             }
         }
     }
@@ -3547,7 +3547,10 @@ void app_magic_post_body(const AppMagicFrame *f, OskFrameView *view, OskDrawList
             h_sound(NULL, 0x0003D0D3u, M.m.hand[h].origin, 0);
             if (said[staff] > 5.f) said[staff] = 0.f, osk_app_message(staff ? "Your item has insufficient charge" : "You don't have enough Magicka");
         }
-        if (d > hand_fz) {
+        if (M.m.voice_poor) {
+            M.m.voice_poor = 0, M.ev_magicka = 1, h_sound(NULL, 0x0003D0D3u, f->feet, 0);
+            if (said[0] > 5.f) said[0] = 0.f, osk_app_message("You don't have enough Magicka");
+        } else if (d > hand_fz) {
             M.ev_shout = 1, h_sound(NULL, 0x0010FAE5u, f->feet, 0);
             if (power_on() && M.m.shout_cooldown > 0.f && said[2] > 5.f) said[2] = 0.f, osk_app_message("Powers can only be used once a day.");
         }

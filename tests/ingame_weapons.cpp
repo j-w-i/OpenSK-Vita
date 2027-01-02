@@ -1,13 +1,13 @@
 // tests/ingame_weapons.cpp: what the hands hold and how.
-//   70  a weapon in each hand: both stay in view while he walks and runs in the first person, and the left one points the way it
+//   80  a weapon in each hand: both stay in view while he walks and runs in the first person, and the left one points the way it
 //       does at rest whatever he does (1HMLeftHand_1stP_WalkBlend, DW_ShieldAdjustment), in both views
-//   71  when the attack and block buttons count (AttackBlockHandler, 1HM_AttackBehavior): the press strikes, held on it is a power
+//   81  when the attack and block buttons count (AttackBlockHandler, 1HM_AttackBehavior): the press strikes, held on it is a power
 //       attack that cuts into the swing, and a block comes as the swing lets go
-//   72  what is worn on the arms is there in first person too: every glove, sleeve and robe, on every race and sex
-//   73  after a bow, a greatsword or a master spell the other hand gets back what it had (engine/inventory/hands.c)
-//   74  the sounds that go on until they are stopped: a spell held ready, one that streams, what flies, what burns on the ground.
+//   82  what is worn on the arms is there in first person too: every glove, sleeve and robe, on every race and sex
+//   83  after a bow, a greatsword or a master spell the other hand gets back what it had (engine/inventory/hands.c)
+//   84  the sounds that go on until they are stopped: a spell held ready, one that streams, what flies, what burns on the ground.
 //       Each is heard while it lasts, and none is left however it ends
-//   75  the charge of enchanted weapons: one without an amount of its own (bound weapons, the Ebony Blade) has none and never runs
+//   85  the charge of enchanted weapons: one without an amount of its own (bound weapons, the Ebony Blade) has none and never runs
 //       out, and a strike takes what the enchantment costs (TESV.exe 0x44ffd0, 0x406ef0, 0x6ecc90)
 #include "ingame_harness.h"
 
@@ -71,7 +71,7 @@ Seen watch(OskInput in, int frames, int skip, const f32 rest_r[3], const f32 res
 }
 } // namespace
 
-void ig_two_weapons(const std::string &data) { // 70
+void ig_two_weapons(const std::string &data) { // 80
     if (!ig_boot(data, IG_TAMRIEL, AT, 0.f, 13.f)) { IG_CHECK(false, "the game starts in the hills"); return; }
     ig_until(900, ig_arrived), ig_idle(60);
     ig_console("tgm"), ig_console("killall"), ig_console("tai"), ig_read_boxes(true);
@@ -144,7 +144,7 @@ Did play(std::initializer_list<std::pair<int, u32>> row, int frames) {
 }
 } // namespace
 
-void ig_attack_buttons(const std::string &data) { // 71
+void ig_attack_buttons(const std::string &data) { // 81
     if (!ig_boot(data, IG_TAMRIEL, AT, 0.f, 13.f)) { IG_CHECK(false, "the game starts in the hills"); return; }
     ig_until(900, ig_arrived), ig_idle(60);
     ig_console("tgm"), ig_console("killall"), ig_console("tai"), ig_read_boxes(true);
@@ -189,7 +189,7 @@ u64 worn_mesh(const char *path, bool *skinned) {
 }
 } // namespace
 
-void ig_arms(const std::string &data) { // 72
+void ig_arms(const std::string &data) { // 82
     if (!ig_boot(data, IG_TAMRIEL, AT, 0.f, 13.f)) { IG_CHECK(false, "the game starts in the hills"); return; }
     ig_until(900, ig_arrived), ig_idle(60);
     ig_console("tgm"), ig_console("killall"), ig_console("tai"), ig_read_boxes(true);
@@ -302,7 +302,7 @@ void into(u32 form, bool left, bool on = true) { // as the menus do it
 }
 } // namespace
 
-void ig_hands_back(const std::string &data) { // 73
+void ig_hands_back(const std::string &data) { // 83
     if (!ig_boot(data, IG_TAMRIEL, AT, 0.f, 13.f)) { IG_CHECK(false, "the game starts in the hills"); return; }
     ig_until(900, ig_arrived), ig_idle(60);
     ig_console("tgm"), ig_console("killall"), ig_console("tai"), ig_read_boxes(true);
@@ -388,7 +388,7 @@ void ig_hands_back(const std::string &data) { // 73
     IG_CHECK(hands_are(FLAMES, SWORD), "saved with the bow out: Flames come back after loading too");
 }
 
-// ---------------------------------------------------------------- 74: sounds that go on
+// ---------------------------------------------------------------- 84: sounds that go on
 namespace {
 std::set<u32> g_place; // the records of the loops the place itself makes
 std::vector<OskAudioLoop> loops_now() {
@@ -416,7 +416,7 @@ void drawn_with(u32 spell) {
 }
 } // namespace
 
-void ig_loops_end(const std::string &data) { // 74
+void ig_loops_end(const std::string &data) { // 84
     if (!ig_boot(data, IG_TAMRIEL, AT, 0.f, 13.f)) { IG_CHECK(false, "the game starts in the hills"); return; }
     ig_until(900, ig_arrived), ig_idle(60);
     ig_console("killall"), ig_console("tai"), ig_read_boxes(true);
@@ -530,8 +530,8 @@ void ig_loops_end(const std::string &data) { // 74
     IG_CHECK(h > 0 && quiet("dead"), "he dies with a spell held: silent");
 }
 
-// ---------------------------------------------------------------- 75: charges
-void ig_charges(const std::string &data) { // 75
+// ---------------------------------------------------------------- 85: charges
+void ig_charges(const std::string &data) { // 85
     if (!ig_boot(data, IG_TAMRIEL, AT, 0.f, 13.f)) { IG_CHECK(false, "the game starts in the hills"); return; }
     ig_until(900, ig_arrived), ig_idle(60);
     ig_console("killall"), ig_console("tai"), ig_read_boxes(true);

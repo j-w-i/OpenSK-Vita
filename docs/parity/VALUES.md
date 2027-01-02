@@ -90,7 +90,7 @@ else: perks taken, given by scripts, of the NPC_ record (PRKR) and those an acti
 | Width of the lock's sweet spot | settings by lock and skill, `0x870560`, entries | fixed: Fortify Lockpicking and Locksmith; table `lock_width` |
 | Pickpocketing chance | settings, entries, at most 90 | fixed: potions and gloves; table `pickpocket` |
 | Prices | fBarterMin / Max by Speech, entries | ok, Fortify Barter fixed; tables `buy`, `sell` |
-| Tempering | the gain is over the quality it has now; entries | fixed: improved items gained too much; table `temper` |
+| Tempering | the gain is over `fHealthDataValue1`, whatever quality it has now (`0x856490`); entries | fixed in 1.6: what was improved once with a perk could not be improved again (#297); table `temper` |
 | Enchanting | entries; Fortify Enchanting raises the skill itself (value 23) | fixed: was a percentage; table `enchant` |
 | Potions | entries | fixed: Fortify Alchemy; table `brew` |
 | Mara's blessing | Restoration 10 % cheaper | fixed: 10 % stronger |

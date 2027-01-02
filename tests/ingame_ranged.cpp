@@ -434,7 +434,7 @@ void ig_ranged(const std::string &data) {
             while (osk_app_combat_info()->action == OSK_BODY_ACT_EQUIP && n < 200) ig_idle(1), n++;
             IG_CHECK(fabsf((f32)n / 30.f - lasts) < 0.12f && drawn(), "%s is taken out in %.2f s (%.2f)", what, (double)lasts, (double)n / 30.0);
         };
-        osk_inv_hands_forget(); // (or the spell from before comes back by itself: scenario 73)
+        osk_inv_hands_forget(); // (or the spell from before comes back by itself: scenario 83)
         osk_inv_equip_hand(SWORD, 0, 1), taken("a sword", 1.43f);
         osk_inv_equip_hand(DAGGER, 0, 1), taken("a dagger", 1.03f);
         app_magic_hold(FLAMES, 0, 1), taken("a spell beside it", 0.5f);

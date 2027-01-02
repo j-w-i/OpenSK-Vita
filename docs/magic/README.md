@@ -93,7 +93,7 @@ converted.
   `osk_audio_find_desc` / `osk_audio_play_desc`, and every play is logged ("magic: sound SNDR ... -> voice").
   Many of them loop by their record, so each that goes on has an owner who ends it: what is heard of a spell held ready or
   streaming follows its hand's state, a flight its projectile, a fire its hazard (`voices_frame`, `osk_magic_place_left`).
-  Whoever has no use for the handle plays with `osk_audio_play_desc_once`. `osk_audio_loops` lists what goes on (scenario 74).
+  Whoever has no use for the handle plays with `osk_audio_play_desc_once`. `osk_audio_loops` lists what goes on (scenario 84).
 
 ## App glue (`engine/app/app_magic.c`)
 

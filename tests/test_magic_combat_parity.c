@@ -377,7 +377,7 @@ static void test_held(void) {
     run(10.3f);
     CHECK(osk_magic_guide(&M, NULL) == 0 && event(OSK_MSPEC_GUIDE, 0, NULL));
 
-    /* Vampiric Grip: drawn in to 90 units, choked, thrown when let go */
+    /* Vampiric Grip: drawn in to 90 units, unhurt, thrown when let go */
     world();
     s = spell(effect(OSK_MGEF_ARCH_GRAB_ACTOR, -1, 5.f, 0.f, OSK_MGEF_F_HOSTILE), OSK_CAST_CONCENTRATION, OSK_DELIVERY_AIMED);
     s.proj.form = 1, s.proj.type = OSK_PROJ_BEAM, s.proj.range = 750.f, s.proj.radius = 10.f;
@@ -393,11 +393,23 @@ static void test_held(void) {
     run(3.f);
     osk_magic_grip(&M, at);
     NEAR(at[1], 90.f, 1.f); /* fMagicGrabActorMinDistance */
-    CHECK(g_av[1].cur[OSK_AV_HEALTH] < 85.f);
+    CHECK(g_av[1].cur[OSK_AV_HEALTH] == g_av[1].base[OSK_AV_HEALTH]);
     F.held[OSK_MAGIC_HAND_RIGHT] = 0;
     run(0.1f);
     e = event(OSK_MSPEC_GRAB_ACTOR, 0, &id);
     CHECK(e && id == FOE && e->speed > 100.f && e->damage >= 0.f && e->dir[1] > 0.99f && !osk_magic_grip(&M, NULL));
+
+    /* as the spell is: cast on oneself, it seizes who is in front of the crosshair */
+    world();
+    s = spell(effect(OSK_MGEF_ARCH_GRAB_ACTOR, -1, 1.f, 0.f, 0), OSK_CAST_CONCENTRATION, OSK_DELIVERY_SELF);
+    s.base_cost = 1.f;
+    osk_magic_equip(&M, OSK_MAGIC_HAND_LEFT, &s);
+    F.held[OSK_MAGIC_HAND_LEFT] = 1;
+    run(0.5f);
+    CHECK(osk_magic_grip(&M, at) == FOE && osk_magic_actor_has_effect(&M, 0, s.effects[0].mgef));
+    F.held[OSK_MAGIC_HAND_LEFT] = 0;
+    run(0.1f);
+    CHECK(!osk_magic_grip(&M, NULL) && !osk_magic_actor_has_effect(&M, 0, s.effects[0].mgef));
 }
 
 /* ------------------------------------------------------------------ what each archetype does to the world */

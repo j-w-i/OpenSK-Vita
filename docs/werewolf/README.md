@@ -48,4 +48,6 @@ and so are paired kills.
 
 Perk 2BA1D (`PlayerWerewolfFeed`) filters what can be activated: doors, and dead people who have not been eaten. That is
 the record's own list of conditions, asked by `osk_pperk_activation_blocked`. A body is offered as "Feed": it gives 50
-health and 30 seconds. Inventory, magic, favourites and the character menu stay shut; waiting, the journal and saving work.
+health and 30 seconds. The perk's own spell goes onto the body as well (`app_perk_choice.inc.h`): with Dawnguard its script
+counts the meal towards the next perk point, and shows the bar. Saves from before 1.6 get the points of meals already eaten,
+once. Inventory, magic, favourites and the character menu stay shut; waiting, the journal and saving work.

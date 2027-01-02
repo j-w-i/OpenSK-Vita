@@ -771,6 +771,7 @@ void osk_inv_equip_stats(OskInvEquipStats *o) {
 /* An effect put on the player by himself, a worn enchantment's or a potion's, passes the perks once as it begins (TESV.exe
  * 0x664060, 0x654a90: duration, magnitude, then the incoming ones) and stays so. "Of which school" asks for the costliest effect
  * of the whole. Fortify Restoration (AlchemySkillBoosts) so raises what is put on or drunk while it lasts, #246. */
+#define MAG_MAX 1e9f /* (the original has no end to it but the whole numbers') */
 static int s_school = -1;
 int osk_inv_effect_school(void) { return s_school; }
 static void effects_begin(u32 form, OskItemEffect *fx, u32 n) {
@@ -790,7 +791,7 @@ static void effects_begin(u32 form, OskItemEffect *fx, u32 n) {
         }
         if (fx[i].magnitude > 0.f) {
             const f32 g = osk_perk_value2(s_perks, OSK_EP_MOD_INCOMING_SPELL_MAGNITUDE, form, osk_perk_value3(s_perks, OSK_EP_MOD_SPELL_MAGNITUDE, form, OSK_FORM_PLAYER, fx[i].magnitude));
-            fx[i].magnitude = !(g > 0.f) ? 0.f : g < 1e6f ? g : 1e6f;
+            fx[i].magnitude = !(g > 0.f) ? 0.f : g < MAG_MAX ? g : MAG_MAX;
         }
     }
     s_school = -1;
@@ -1771,8 +1772,8 @@ OskResult osk_inv_load(const void *src, u32 size) {
             memcpy(e, p, EFFECT_SAVED);
         }
         if (!(e->left >= 0.f && e->left <= 86400.f)) e->left = 0.f;
-        if (!isfinite(e->per_s) || fabsf(e->per_s) > 1e6f) e->per_s = e->left = 0.f;
-        if (!isfinite(e->instant) || fabsf(e->instant) > 1e6f) e->instant = 0.f;
+        if (!isfinite(e->per_s) || fabsf(e->per_s) > MAG_MAX) e->per_s = e->left = 0.f;
+        if (!isfinite(e->instant) || fabsf(e->instant) > MAG_MAX) e->instant = 0.f;
     }
     P.nfx = nfx;
     if (from)
@@ -1804,7 +1805,7 @@ OskResult osk_inv_load(const void *src, u32 size) {
     memset(P.worn, 0, sizeof P.worn);
     if (worn == INVT_WORN) memcpy(P.worn, (const u8 *)src + body + 4, sizeof P.worn);
     for (u32 i = 0; i < MAX_WORN; i++)
-        for (u32 k = 0; k < OSK_ITEM_EFFECTS; k++) if (!(P.worn[i].mag[k] >= 0.f && P.worn[i].mag[k] <= 1e6f)) P.worn[i].form = 0;
+        for (u32 k = 0; k < OSK_ITEM_EFFECTS; k++) if (!(P.worn[i].mag[k] >= 0.f && P.worn[i].mag[k] <= MAG_MAX)) P.worn[i].form = 0;
     u32 kept[3] = {0, 0, 0};
     if (more) memcpy(kept, (const u8 *)src + body + 4 + sizeof P.worn, 12);
     if (kept[0] != INVT_HANDS) kept[1] = kept[2] = 0;
