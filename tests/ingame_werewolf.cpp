@@ -110,11 +110,15 @@ void ig_werewolf(const std::string &data) {
     ig_hold(OSK_BTN_R, 30);
     ig_idle(45);
     IG_CHECK(av(OSK_AV_STAMINA) < before, "a blow with more behind it costs stamina (%.0f -> %.0f)", (double)before, (double)av(OSK_AV_STAMINA));
-    for (int i = 0; i < 12 && !osk_actors_is_dead(foe); i++) face(foe, 100.f), ig_press(i & 1 ? OSK_BTN_L : OSK_BTN_R, 30);
+    for (int i = 0; i < 12 && !osk_actors_is_dead(foe); i++) { // (the last blow may be a mauling: whoever is put elsewhere drops it)
+        if (osk_actors_in_killmove(foe)) { ig_until(480, [&] { return osk_actors_is_dead(foe) || !osk_actors_in_killmove(foe); }); continue; }
+        face(foe, 100.f), ig_press(i & 1 ? OSK_BTN_L : OSK_BTN_R, 30);
+    }
     IG_CHECK(osk_actors_is_dead(foe), "the bandit dies of the claws");
     ig_idle(120);
 
     // the meal
+    ig_console("player.restoreav health 1000"); // (the one he fought may have been a mage)
     ig_console("player.damageav health 80");
     ig_idle(5);
     const f32 hungry = av(OSK_AV_HEALTH);

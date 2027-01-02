@@ -231,10 +231,16 @@ const OskQuality *osk_app_quality(void) {
 }
 
 static void mount(const char *name) {
+    const char *root[] = {A.cfg.data_root, "ux0:data/opensk/"}; /* (a folder named by data_root.txt may hold a few files of its own only) */
     char path[512];
-    snprintf(path, sizeof path, "%s%s", A.cfg.data_root, name);
-    if (osk_pak_mount(path)) OSK_LOGI("app: mounted %s", path);
-    else OSK_LOGW("app: missing pak %s", path);
+    for (int i = 0; i < 2 && (!i || strcmp(root[0], root[1])); i++) {
+        snprintf(path, sizeof path, "%s%s", root[i], name);
+        if (osk_pak_mount(path)) { OSK_LOGI("app: mounted %s", path); return; }
+#ifndef __vita__
+        break;
+#endif
+    }
+    OSK_LOGW("app: missing pak %s", path);
 }
 
 void osk_app_read_ahead(const char *data_root) {
