@@ -1390,11 +1390,12 @@ static int heartbeat_fn(void *arg) {
     return 0;
 }
 
-/* Verification screenshots (front buffer, shot_NNNN.bmp) outside routes and the GPU matrix: frames 150 / 900 / 1800 by
- * default; ux0:data/opensk/shots.txt = up to 32 frame numbers replaces them (e.g. HUD checks with hud_demo.txt +
- * intro.txt). scripts/vita_auto.sh downloads the images to a folder outside the repository. */
+/* Verification screenshots (front buffer, shot_NNNN.bmp) outside routes and the GPU matrix: at the frames in
+ * ux0:data/opensk/shots.txt (up to 32 numbers, e.g. HUD checks with hud_demo.txt + intro.txt); in capture mode at 150 / 900 / 1800
+ * without that file. Never by default: each stops the game for 0.4 s, and up to 1.5.1 every player had these three after each start.
+ * scripts/vita_auto.sh downloads the images to a folder outside the repository. */
 static u32 s_shot_frames[32] = {150, 900, 1800};
-static u32 s_shot_count = 3;
+static u32 s_shot_count;
 static void shots_load(void) {
     FILE *f = fopen("ux0:data/opensk/shots.txt", "r");
     if (!f) return;
@@ -1454,7 +1455,7 @@ static int route_shot_due(int rf) {
     return 0;
 }
 static int shot_frame_due(u32 frame) {
-    for (u32 i = 0; i < s_shot_count; i++)
+    for (u32 i = 0; i < s_shot_count; i++) /* (none for players) */
         if (s_shot_frames[i] == frame) return 1;
     return 0;
 }
@@ -1898,6 +1899,7 @@ int main(void) {
         osk_app_request_race_menu(1);
         OSK_LOGI("racemenu: autoracemenu.txt -> scripted tour");
     }
+    s_shot_count = CAP.on ? 3u : 0u;
     shots_load();
     route_shots_load();
     route_seq_load();

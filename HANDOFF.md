@@ -2814,6 +2814,8 @@ are shown without the word; a few bodies (spriggan matron, Wrathman, magic anoma
   closes a menu stays out of the game.
 - **Eye adaptation** glides and swings less than the original's, as the player asked (docs/env/LIGHTING.md section 1.4): `OSK_EYE_GLIDE`, the setting
   "Eye Adaptation" (`OskUiSettings.eye_swing`, default 0.35, 1 = the original). Don't put the original's full swing back as the default.
+- **No pictures by default** (main_vita.c `s_shot_count`): every start took test screenshots after 2.5, 15 and 30 s, for players too, and each stopped
+  the game for 0.4 s. Only `shots.txt` and capture mode take them now. A test run that wants pictures must say so.
 - **Brightness** (docs/env/LIGHTING.md section 10): gamma 1.4 - 0.8 x slider over everything, by the frame's last triangle. Full-screen steps that read
   the tile memory are paid by the instruction: `c ^ gamma` itself took 1.9 ms of GPU a frame, so it is a fitted curve. Vita3K cannot read frames back.
 - **The crafting menu is live** (0x84eaf0: flags 0x6488, no pause and no saving): `osk_ui_live()`, `osk_ui_pauses()`; its item is drawn by
