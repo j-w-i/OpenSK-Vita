@@ -7,6 +7,8 @@
 //   73  after a bow, a greatsword or a master spell the other hand gets back what it had (engine/inventory/hands.c)
 //   74  the sounds that go on until they are stopped: a spell held ready, one that streams, what flies, what burns on the ground.
 //       Each is heard while it lasts, and none is left however it ends
+//   75  the charge of enchanted weapons: one without an amount of its own (bound weapons, the Ebony Blade) has none and never runs
+//       out, and a strike takes what the enchantment costs (TESV.exe 0x44ffd0, 0x406ef0, 0x6ecc90)
 #include "ingame_harness.h"
 
 #include <algorithm>
@@ -526,4 +528,77 @@ void ig_loops_end(const std::string &data) { // 74
     ig_console("player.kill");
     for (int i = 0; i < 60; i++) ig_step(in);
     IG_CHECK(h > 0 && quiet("dead"), "he dies with a spell held: silent");
+}
+
+// ---------------------------------------------------------------- 75: charges
+void ig_charges(const std::string &data) { // 75
+    if (!ig_boot(data, IG_TAMRIEL, AT, 0.f, 13.f)) { IG_CHECK(false, "the game starts in the hills"); return; }
+    ig_until(900, ig_arrived), ig_idle(60);
+    ig_console("killall"), ig_console("tai"), ig_read_boxes(true);
+    ig_console("player.setav magicka 3000"), ig_console("player.restoreav magicka 3000");
+    // Bound Sword as one casts it: struck with often, it neither shows a charge nor loses its enchantment
+    constexpr u32 BOUND_SWORD = 0x211EB, GEM = 0x2E504; // (a filled black soul gem)
+    OskInventory *inv = osk_inv_player();
+    osk_inv_empty_hands(), app_magic_learn(BOUND_SWORD);
+    for (int again = 0; again < 2; again++) {
+        app_magic_hold(0, OSK_APP_HAND_LEFT, 0), app_magic_hold(BOUND_SWORD, OSK_APP_HAND_RIGHT, 1), ig_idle(10);
+        for (int i = 0; i < 3 && !osk_app_combat_info()->weapon_drawn; i++) ig_press(OSK_BTN_SQUARE, 60);
+        ig_console("player.restoreav magicka 3000");
+        ig_hold(OSK_BTN_R, 90), ig_step(OskInput{});
+        u32 form = 0;
+        ig_until(120, [&] { OskInvEquipStats e; osk_inv_equip_stats(&e); return (form = e.weapon) != 0; });
+        IG_CHECK(form != 0, "a bound sword is in his hand (%08x)", form);
+        if (!form) return;
+        f32 cur = 0.f, mx = 0.f;
+        IG_CHECK(!osk_inv_weapon_charge(form, &cur, &mx, nullptr), "%s: no charge is shown of it (%.0f of %.0f)", again ? "cast again" : "a bound sword", (double)cur, (double)mx);
+        int works = 0, dry = 0;
+        for (int i = 0; i < 60; i++) { OskWeaponStrikeResult r; osk_inv_weapon_strike_hand(form, 0, &r), works += r.triggered_ench, dry += r.depleted; }
+        IG_CHECK(works == 60 && !dry, "60 strikes: its enchantment works at %d, %d say that it is empty", works, dry);
+        osk_inv_add(inv, GEM, 1, 0);
+        IG_CHECK(osk_inv_weapon_recharge(form, GEM) != OSK_OK, "a soul gem is not spent on it");
+        ig_lower(), ig_idle(60);
+    }
+    // all there are
+    OskRecLookup weap;
+    if (!osk_rec_lookup_open(&weap, OSK_FOURCC('W', 'E', 'A', 'P'))) { IG_CHECK(false, "the weapons are there"); return; }
+    u32 none = 0, without = 0, charged = 0, wrong = 0, free_ = 0, count = 0;
+    for (u32 i = 0; i < weap.hdr.count; i++) {
+        OskRecWeap row;
+        const u32 form = weap.keys[i];
+        OskItemInfo it;
+        if (!osk_rec_lookup_row_at(&weap, i, &row, sizeof row) || !row.enchantment || !osk_items_get(form, &it)) continue;
+        const u32 holds = osk_quest_app_enchant_amount(form);
+        const f32 takes = osk_ench_cost(row.enchantment);
+        f32 cur = 0.f, mx = 0.f, cost = -1.f;
+        const int has = osk_inv_weapon_charge(form, &cur, &mx, &cost);
+        OskWeaponStrikeResult r;
+        bool ok;
+        if (!holds) {
+            none++;
+            ok = !has;
+            int works = 0;
+            for (int k = 0; k < 40; k++) osk_inv_weapon_strike(form, &r), works += r.triggered_ench;
+            if (takes < 1.f) ok = ok && (works == 40 || !it.enchantment), free_ += works == 40;
+            else if (takes >= 2.f) ok = ok && works == 0; // (Destruction 15 takes off about an eighth)
+            without += ok;
+        } else {
+            count++;
+            ok = has && mx == (f32)holds && std::fabs(cost - takes) < 0.01f;
+            charged += ok;
+        }
+        if (!ok && wrong++ < 8) ig_note("%08x %s: holds %u, its record %u; a strike takes %.1f, its enchantment costs %.1f", form, it.name, (unsigned)mx, holds, (double)cost, (double)takes);
+    }
+    IG_CHECK(none > 15 && without == none, "%u of %u weapons without a charge have none, and %u of them work all the same", without, none, free_);
+    IG_CHECK(count > 1500 && charged == count, "%u of %u others hold what their record says, and a strike takes what their enchantment costs", charged, count);
+    osk_rec_lookup_close(&weap);
+    // one of them, struck with until it is empty: then it does nothing any more, and a gem fills it
+    constexpr u32 SHOCK_AXE = 0x896C7; // (Iron Battleaxe of ..., 1000; its record names 1 a strike, its effects come to 14)
+    if (!osk_inv_count(inv, SHOCK_AXE)) osk_inv_add(inv, SHOCK_AXE, 1, 0);
+    osk_inv_equip_hand(SHOCK_AXE, 0, 1), ig_idle(5);
+    OskWeaponStrikeResult r;
+    int strikes = 0;
+    while (strikes < 2000 && osk_inv_weapon_strike_hand(SHOCK_AXE, 0, &r) && r.triggered_ench) strikes++;
+    IG_CHECK(strikes > 60 && strikes < 110, "an iron battleaxe of shock lasts for %d strikes", strikes);
+    osk_inv_add(inv, GEM, 1, 0);
+    IG_CHECK(osk_inv_weapon_recharge(SHOCK_AXE, GEM) == OSK_OK && osk_inv_weapon_strike_hand(SHOCK_AXE, 0, &r) && r.triggered_ench, "a soul gem, and it works again");
 }

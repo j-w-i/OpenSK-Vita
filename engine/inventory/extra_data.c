@@ -50,7 +50,11 @@ f32 osk_ench_cost(u32 ench) {
     f32 sum = 0.f;
     if (!inv_read_ench(ench, &e, fx, OSK_ITEM_EFFECTS, &n)) return 0.f;
     if (e.flags & 1u) return e.cost > 0 ? (f32)e.cost : 0.f; /* set by hand */
-    for (u32 i = 0; i < n; i++) sum += osk_item_effect_cost(fx[i].mgef, fx[i].magnitude, fx[i].duration);
+    for (u32 i = 0; i < n; i++) {
+        OskRecMgef m;
+        if (inv_read_mgef(fx[i].mgef, &m) && !(m.flags & 0x01000000u)) /* (effects that are left out of every cost) */
+            sum += osk_item_effect_cost(fx[i].mgef, fx[i].magnitude, fx[i].duration);
+    }
     return sum;
 }
 s32 osk_ench_value_added(int worn, f32 max_charge, f32 cost) {

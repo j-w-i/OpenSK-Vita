@@ -299,7 +299,7 @@ void osk_inv_left(u32 form, s32 count, u32 to);
  * stays the caller's. */
 struct OskPerkOwner;
 void osk_inv_set_perks(const struct OskPerkOwner *o);
-/* Optional: the charge a weapon holds when full (WEAP EAMT), 0 unknown (then the enchantment's own amount). */
+/* Optional: the charge a weapon holds when full (WEAP EAMT), 0 none, ~0 unknown (then the enchantment's own amount). */
 void osk_inv_set_charge_fn(u32 (*fn)(u32 weapon_base));
 /* Optional skill value callback (Skyrim AV index -> effective skill) for weapon enchantment charge drain scaling. */
 void osk_inv_set_skill_fn(f32 (*fn)(int av));
@@ -432,13 +432,15 @@ typedef struct OskWeaponStrikeResult {
     u32 ench, poison, ench_effects; /* the ENCH, the ALCH; how many of `effects` are the enchantment's */
 } OskWeaponStrikeResult;
 
-/* Returns 1 when `weapon_form` has an enchantment with charge tracking. */
+/* Returns 1 when `weapon_form` is enchanted and has a charge: one that holds none (TESV.exe 0x44ffd0: no amount of its own, as bound
+ * weapons and the Ebony Blade) shows none, is not recharged, and works as long as a strike costs nothing. */
 int osk_inv_weapon_charge(u32 weapon_form, f32 *cur, f32 *max_charge, f32 *cost_per_use);
-/* Triggers weapon enchantment (draining charge) and/or active weapon poison on strike. Returns 1 if anything triggered. */
+/* Triggers weapon enchantment (draining charge) and/or active weapon poison on strike. Returns 1 if anything triggered. `depleted`: what
+ * is left does not suffice for this strike, or for none after it. */
 int osk_inv_weapon_strike(u32 weapon_form, OskWeaponStrikeResult *out);
 int osk_inv_weapon_strike_hand(u32 weapon_form, int hand, OskWeaponStrikeResult *out); /* hand 0 right, 1 left */
-/* Charge of the player's `weapon_form` in `hand` (as above; -1 any): what it has and its most, the charge a use takes (ENIT
- * cost); and takes `spend` off first (a staff's casts). Returns 0 when it has no enchantment. */
+/* Charge of the player's `weapon_form` in `hand` (as above; -1 any): what it has and its most, the charge a use takes
+ * (osk_ench_cost); and takes `spend` off first (a staff's casts). Returns 0 when it has no enchantment. */
 int osk_inv_weapon_charge_hand(u32 weapon_form, int hand, f32 spend, f32 *cur, f32 *max_charge, f32 *cost_per_use);
 /* Charge one strike uses: cost x (1 - (skill x fMagicCasterPCSkillCostBase) ^ fMagicPCSkillCostScale) x (1 - fortify). `skill` is
  * that of the enchantment's school, `school_fortify` 0..1 what Fortify <School> takes off. */

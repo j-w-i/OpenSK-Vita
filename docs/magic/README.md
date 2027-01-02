@@ -150,6 +150,11 @@ straight away from the enemy, then ±0.6 and ±1.2 radians. If every way is bloc
 **Spells reach:** the player's capsule, and other NPCs, through the same projectiles, streams and hit path as the
 player's spells. A hit (and each burning tick) carries its caster, so the victim fights the right enemy.
 
+**Charges of weapons** (`osk_inv_weapon_strike_hand`, TESV.exe 0x6ecc90): a weapon holds its WEAP EAMT, and one without an
+amount has no charge at all: no bar, no message. It works while the charge is at least the whole part of the cost, so one
+that costs nothing always works. The cost is the ENIT's only if its flag 1 says it was set by hand; else it is the sum of
+the effects' costs (`osk_ench_cost`).
+
 **Staves** (player and NPCs): a staff casts its ENCH from the staff's charge, never magicka, and never swings.
 - Charge holds the WEAP EAMT (StaffFrostbite 0004DEE1: 500). Each cast takes the ENIT cost (16) scaled by
   `osk_ench_charge_drain` (the school's skill and its Fortify).

@@ -434,7 +434,10 @@ void osk_inv_set_charge_fn(u32 (*fn)(u32 weapon_base)) {
     s_charge_fn = fn;
     inv_items_forget(); /* values have the charge in them */
 }
-u32 inv_weapon_eamt(u32 weapon_base) { return s_charge_fn ? s_charge_fn(weapon_base) : 0u; }
+u32 inv_weapon_eamt(u32 weapon_base) {
+    const u32 n = s_charge_fn ? s_charge_fn(weapon_base) : 0u;
+    return n == ~0u ? 0u : n;
+}
 static f32 player_skill(int av) { return s_skill_fn ? s_skill_fn(av) : 0.f; }
 
 static struct {
@@ -1246,7 +1249,7 @@ static u32 weapon_ench_effects(u32 weapon_form, OskItemEffect *out, u32 max_fx, 
         memcpy(out, made->fx, n * sizeof(OskItemEffect));
         OskRecEnch e;
         f32 mx = made->max_charge > 0.f ? made->max_charge : (inv_read_ench(made->ench, &e, NULL, 0, NULL) && e.charge > 0 ? (f32)e.charge : 1000.f);
-        f32 cst = made->charge_cost > 0.f ? made->charge_cost : (inv_read_ench(made->ench, &e, NULL, 0, NULL) && e.cost > 0 ? (f32)e.cost : 50.f);
+        f32 cst = made->charge_cost > 0.f ? made->charge_cost : osk_ench_cost(made->ench);
         if (default_max) *default_max = mx;
         if (default_cost) *default_cost = cst;
         return n;
@@ -1257,13 +1260,13 @@ static u32 weapon_ench_effects(u32 weapon_form, OskItemEffect *out, u32 max_fx, 
     OskRecEnch e;
     u32 nfx = 0;
     if (!inv_read_ench(it.enchantment, &e, out, max_fx, &nfx) || !nfx) return 0;
-    const u32 eamt = s_charge_fn ? s_charge_fn(osk_item_base(weapon_form)) : 0u; /* the weapon's own (EAMT): what Skyrim fills */
-    if (default_max) *default_max = eamt ? (f32)eamt : e.charge > 0 ? (f32)e.charge : 1000.f;
-    if (default_cost) *default_cost = e.cost > 0 ? (f32)e.cost : 50.f;
+    const u32 eamt = s_charge_fn ? s_charge_fn(osk_item_base(weapon_form)) : ~0u; /* the weapon's own (EAMT): what Skyrim fills */
+    if (default_max) *default_max = eamt != ~0u ? (f32)eamt : e.charge > 0 ? (f32)e.charge : 1000.f;
+    if (default_cost) *default_cost = osk_ench_cost(it.enchantment); /* (its record's only where that is set by hand) */
     return nfx;
 }
 
-/* What an enchanted weapon holds when full and spends per hit. 0 = no enchantment. Kept for the last few forms: the HUD
+/* What an enchanted weapon holds when full and spends per hit. 0 = no enchantment, or one without a charge. Kept for the last few forms: the HUD
  * asks every frame. */
 static int charge_limits(u32 form, f32 *mx, f32 *cost) {
     static struct { u32 form, rev; f32 mx, cost; } c[4];
@@ -1272,7 +1275,6 @@ static int charge_limits(u32 form, f32 *mx, f32 *cost) {
         if (c[i].form == form && c[i].rev == P.equip_rev) { *mx = c[i].mx, *cost = c[i].cost; return *mx > 0.f; }
     OskItemEffect fx[OSK_ITEM_EFFECTS];
     if (!weapon_ench_effects(form, fx, OSK_ITEM_EFFECTS, mx, cost)) *mx = 0.f;
-    if (!(*cost > 0.f)) *cost = 50.f;
     c[next].form = form, c[next].rev = P.equip_rev, c[next].mx = *mx, c[next].cost = *cost;
     next = (next + 1) & 3u;
     return *mx > 0.f;
@@ -1392,22 +1394,24 @@ int osk_inv_weapon_strike_hand(u32 weapon_form, int hand, OskWeaponStrikeResult 
         u32 nfx = weapon_ench_effects(weapon_form, fx, OSK_ITEM_EFFECTS, &mx, &cst);
         if (nfx > 0) {
             const int at = weapon_stack(weapon_form, hand); /* -1: not one the player carries */
-            if (!(cst > 0.f)) cst = 50.f;
-            f32 cur = charge_left(weapon_form, at, mx);
-            if (cur > 0.f) {
-                /* Scale weapon charge drain by enchantment school skill level (FUN_0059be10) AND Fortify <School>. */
-                int school_av = OSK_AV_DESTRUCTION;
-                OskRecMgef gm;
-                if (inv_read_mgef(fx[0].mgef, &gm) && gm.skill >= OSK_AV_ALTERATION && gm.skill <= OSK_AV_RESTORATION)
-                    school_av = gm.skill;
-                const int sidx = school_av - OSK_AV_ALTERATION;
-                f32 sk = player_skill(school_av);
-                OskInvEnchBonuses eb;
-                osk_inv_total_bonuses(&eb);
-                f32 red = (sidx >= 0 && sidx < 5) ? eb.school_cost_pct[sidx] * 0.01f : 0.f;
-                cur -= osk_ench_charge_drain(cst, sk, red);
-                if (cur <= 0.f) { cur = 0.f; out->depleted = 1; }
-                set_charge(weapon_form, at, hand, cur, mx);
+            f32 cur = mx > 0.f ? charge_left(weapon_form, at, mx) : 0.f;
+            /* Scale weapon charge drain by enchantment school skill level (FUN_0059be10) AND Fortify <School>. */
+            int school_av = OSK_AV_DESTRUCTION;
+            OskRecMgef gm;
+            if (inv_read_mgef(fx[0].mgef, &gm) && gm.skill >= OSK_AV_ALTERATION && gm.skill <= OSK_AV_RESTORATION)
+                school_av = gm.skill;
+            const int sidx = school_av - OSK_AV_ALTERATION;
+            f32 sk = player_skill(school_av);
+            OskInvEnchBonuses eb;
+            osk_inv_total_bonuses(&eb);
+            f32 red = (sidx >= 0 && sidx < 5) ? eb.school_cost_pct[sidx] * 0.01f : 0.f;
+            const f32 takes = osk_ench_charge_drain(cst, sk, red);
+            if (cur >= floorf(takes)) { /* 0x6ecc90 */
+                if (mx > 0.f && takes > 0.f) {
+                    cur -= takes;
+                    if (cur <= 0.f) { cur = 0.f; out->depleted = 1; }
+                    set_charge(weapon_form, at, hand, cur, mx);
+                }
                 out->triggered_ench = 1;
                 const OskMadeItem *made = osk_item_made(weapon_form);
                 OskItemInfo it;

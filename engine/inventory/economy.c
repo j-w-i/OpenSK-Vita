@@ -285,7 +285,7 @@ u32 osk_staff_enchant(u32 blank, u32 ench, u32 stone, s32 stones) {
     m.n = (u8)n;
     m.ench = ench;
     m.max_charge = e.charge > 0 ? (f32)e.charge : 0.f;
-    m.charge_cost = e.cost > 0 ? (f32)e.cost : 0.f;
+    m.charge_cost = osk_ench_cost(ench);
     const u32 form = osk_items_make(&m);
     if (!form || pay(blank, stone, stones) != OSK_OK) return 0;
     osk_inv_add(osk_inv_player(), form, 1, 0);

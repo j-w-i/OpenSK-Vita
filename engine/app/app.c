@@ -7552,7 +7552,11 @@ static int cb_player_strikes(u32 i, OskHit h, int power) {
     const u32 active_wform = offhand ? CB.offhand_form : CB.weapon_form;
     if (active_wform && h.kind != OSK_HIT_BASH && !r.dodged && !r.reflected && (r.damage > 0.f || r.raw > 0.f)) {
         OskWeaponStrikeResult sr;
-        if (osk_inv_weapon_strike_hand(active_wform, offhand ? 1 : 0, &sr)) {
+        static u32 told[2]; /* (once of each weapon, until it works again: TESV.exe 0x733770) */
+        const int got = osk_inv_weapon_strike_hand(active_wform, offhand ? 1 : 0, &sr);
+        if (sr.triggered_ench) told[offhand != 0] = 0;
+        else if (sr.depleted && told[offhand != 0] != active_wform) told[offhand != 0] = active_wform, osk_app_message("Your item has insufficient charge"), osk_ui_help_first(OSK_HELP_RECHARGE);
+        if (got) {
             const u32 en = sr.ench_effects;
             memset(&s_edge, 0, sizeof s_edge);
             if (sr.ench) app_magic_item_strike(osk_item_base(sr.ench), sr.effects, en, c->ref_id, edge_hit);
