@@ -14,6 +14,7 @@ extern "C" {
 static const IgV3 kAt = {4000.f, -20900.f, -5256.f};
 
 static bool strike(u32 r, IgArm with) { // from the front, and once more while it does not begin
+    int held = 0;
     for (int n = 0; n < 12 && !osk_app_finishing(); n++) {
         OskActorState s;
         if (!osk_actors_get_loaded(r, &s) || s.dead) return false;
@@ -22,6 +23,8 @@ static bool strike(u32 r, IgArm with) { // from the front, and once more while i
         for (int i = 0; i < 12; i++) {
             if (!osk_actors_get_loaded(r, &s)) return false;
             OskInput in{};
+            // (stood elsewhere the move chosen is forgotten, and who staggers chooses no other: the blow waits for that)
+            if (osk_app_combat_info()->action == OSK_BODY_ACT_STAGGER && held++ < 240) i = 0;
             if (i > 8) in.buttons = OSK_BTN_R, in.pressed = i == 9 ? (u32)OSK_BTN_R : 0u;
             ig_step_at(IgV3{s.pos[0], s.pos[1], s.pos[2] + 60.f}, in);
             if (osk_app_finishing()) return true;
