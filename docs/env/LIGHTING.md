@@ -61,7 +61,7 @@ measured with osk-view. Only formulas were reconstructed. Nothing was copied fro
      tenth of the brightness in one frame, seven times a second. Now the way to a new value takes those eight frames (OSK_EYE_GLIDE).
    - k is raised to the power of the setting "Eye Adaptation" (`osk_env_set_eye_swing`): 1 is the original, 0 keeps the brightness
      still, 0.35 is the default. Recorded on the Vita turning from ground to sky at Helgen: a mid grey moved by 55 % in all and by
-     9.3 % in one frame before, by 23 % and 1.3 % now. Script word `turn … 1` records the light of every frame for this.
+     9.3 % in one frame before, by 23 % and 2.3 % now. Script word `turn … 1` records the light of every frame for this.
 5. **Data** [D]: IMGS `white` is 0.85 to 1.08 in every shipped imagespace (71 of 271 are exactly 1.00).
    `Param.x` behaves as "receive bloom threshold" (pixels below it receive bloom), so `Param.y` is taken to be IMGS
    `white` [INF]. With white ≈ 1, `Ld ≈ L`, so Skyrim's tonemap is close to the identity at steady state: the HDR sun
