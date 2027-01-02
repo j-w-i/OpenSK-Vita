@@ -3167,6 +3167,22 @@ static struct {
     const OskMagicSpell *s_hand, *s_stream, *s_body;
     f32 hit_t;
 } s_nart[OSK_MAGIC_MAX_NPC];
+/* A beam that is not lightning (magic_bolt.h grows that) is a model laid from the caster to where it ends: along y, its node
+ * "BeamEnd" this far out. Kilkreath's light, what Labyrinthian's thralls channel, the sun Auriel's bow calls. */
+static const struct { const char *model; f32 end; } k_beam[] = {
+    {"meshes/effects/da09crystallightbeam01.nif", 548.2f}, {"meshes/effects/mg07labyrinthianlightbeam.nif", 512.f},
+    {"meshes/dlc01/magic/dlc1aurielsunbeam01.nif", 548.2f}};
+static int beam_frame(u64 model, const f32 o[3], const f32 d[3], f32 len, f32 w[12]) {
+    static u64 key[OSK_ARRAY_COUNT(k_beam)];
+    for (u32 i = 0; i < OSK_ARRAY_COUNT(k_beam); i++) {
+        if (!key[i]) key[i] = osk_path_key(k_beam[i].model);
+        if (key[i] != model) continue;
+        osk_art_frame_at(w, o, d, 1);
+        for (int j = 0; j < 3; j++) w[j * 4 + 1] *= len / k_beam[i].end;
+        return 1;
+    }
+    return 0;
+}
 static void npc_art_stream(u32 k, const OskMagicSpell *s, const OskMagicNpcCast *c, const f32 o[3], const f32 d[3], f32 dt) {
     f32 w[12], at[3];
     if (!(s->proj.type & OSK_PROJ_BEAM)) {
@@ -3174,6 +3190,8 @@ static void npc_art_stream(u32 k, const OskMagicSpell *s, const OskMagicNpcCast 
         art_hold_ex(&s_nart[k].stream, &s_nart[k].s_stream, s, s->art_proj, w, &kArtConcLinger);
     }
     const f32 range = s->delivery == OSK_DELIVERY_CONTACT ? 192.f : s->proj.range > 0.f ? s->proj.range : 1024.f;
+    if (s->proj.type & OSK_PROJ_BEAM && beam_frame(s->art_proj, o, d, c->stream_len > 1.f ? c->stream_len : range, w))
+        art_hold_ex(&s_nart[k].stream, &s_nart[k].s_stream, s, s->art_proj, w, &kArtConcLinger);
     if (dt > 0.f) s_nart[k].hit_t -= dt;
     if (c->stream_len > 1.f && c->stream_len < range - 1.f && s_nart[k].hit_t <= 0.f) {
         for (int j = 0; j < 3; j++) at[j] = o[j] + d[j] * c->stream_len;
@@ -3238,6 +3256,8 @@ static void npc_art_frame(f32 dt) {
     for (u32 i = 0; i < OSK_MAGIC_NPC_FLASH; i++) { /* a bolt let go since the last frame: where it struck */
         const OskMagicSpell *s = M.m.npc_flash[i].spell;
         if (!s) continue;
+        f32 w[12];
+        if (beam_frame(s->art_proj, M.m.npc_flash[i].origin, M.m.npc_flash[i].dir, M.m.npc_flash[i].len, w)) osk_art_start(s->art_proj, w, M.m.npc_flash[i].s, NULL);
         M.m.npc_flash[i].spell = NULL;
         if (!M.m.npc_flash[i].struck) continue;
         bolt_strikes(s, M.m.npc_flash[i].origin, M.m.npc_flash[i].dir, M.m.npc_flash[i].len, M.m.npc_flash[i].struck, M.m.npc_flash[i].who, OSK_MAGIC_NOBODY, 0);

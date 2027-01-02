@@ -775,6 +775,7 @@ enum {
     OSK_QDO_BODY /* what scripts put on it or made its model do has changed (osk_quest_script_worn, osk_quest_body_events) */,
     OSK_QDO_RESPAWN /* ref: its cell was reset, it is alive and at its place again, with its things */,
     OSK_QDO_BREAKS /* ref breaks, a = its base, b = the first of its destruction stages it passes | the one it is at now << 8 */,
+    OSK_QDO_OPENS /* an activator with the clips "Open" and "Close" is used or told to: a = 1 open, 0 shut. 1 = it goes */,
     OSK_QDO_COUNT
 };
 enum { OSK_QMOVE_DIRECTION = 0, OSK_QMOVE_SPEED, OSK_QMOVE_ROTATION_SPEED, OSK_QMOVE_TARGET_ANGLE, OSK_QMOVE_TARGET_DIRECTION, OSK_QMOVE_TARGET_SPEED };

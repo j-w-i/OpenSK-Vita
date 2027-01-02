@@ -809,6 +809,20 @@ static int prop_lid(u32 ref, u32 base, int open) {
     if (sd && osk_world_ref_matrix(ref, m)) osk_audio_play_desc_once(sd, (f32[3]){m[3], m[7], m[11]}, 1.f);
     return osk_world_prop_play(ref, open ? "Open" : "Close", NULL, 1.f, 0) == OSK_PROP_PLAY_TRACK;
 }
+static int prop_anim_play(u32 ref, f32 known, const char *s);
+/* An activator with "Open" and "Close" that is used: 1 = it goes. One that still moves does not hear of it (a "Close" that loops
+ * holds the crystals of Kilkreath up for good). */
+static int prop_opens(u32 ref, int open) {
+    const u32 base = osk_quest_ref_base(osk_quest_app_sys(), ref);
+    PropClipSrc s;
+    PropGraph g;
+    OskWorldPropState st;
+    if (!prop_clip_src(base, &s) || !s.model || s.model->behavior || prop_graph_src(base, &g)) return 0;
+    const OskRecPropClip *c = (const OskRecPropClip *)prop_clip_list(&s, s.model->clips, s.model->clip_count, sizeof *c);
+    if (!c || !prop_clip_named(c, s.model->clip_count, &s, "Open") || !prop_clip_named(c, s.model->clip_count, &s, "Close")) return 0;
+    if (osk_world_prop_state(ref, &st) && st.animating && (!strcasecmp(st.anim, "Open") || !strcasecmp(st.anim, "Close"))) return 0;
+    return prop_anim_play(ref, 0.f, open ? "Open" : "Close") > 0;
+}
 /* A lever one leans on or a chain one pulls (furniture) goes as it is used; the graph of whoever uses it would say so. */
 static void prop_used(u32 ref) {
     static const char *const push = "LeverPushStart";
@@ -1341,7 +1355,6 @@ static void prop_start_state(const OskWorldCell *c, u32 i) {
             return;
         }
 }
-static int prop_anim_play(u32 ref, f32 known, const char *s);
 /* ApplyHavokImpulse on what hangs held back: it falls, once. 0 = it is not such a thing. */
 static int app_prop_fall(u32 ref) {
     OskWorldPropState st;

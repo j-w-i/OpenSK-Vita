@@ -13672,6 +13672,7 @@ static int qcb_action(void *user, int what, u32 ref, u32 a, u32 b, const f32 *f,
         }
         return 0;
     case OSK_QDO_ANIM: case OSK_QDO_ANIM_WAIT: return prop_anim_play(ref, nf ? f[0] : 0.f, s);
+    case OSK_QDO_OPENS: return prop_opens(ref, a != 0);
     case OSK_QDO_TRANSLATE:
         if (s_glide[GLIDE_TO].fn) return 1; /* handled with full rotation timing & WSTA save state by glide_native */
         if (a == 0) return osk_world_ref_stop_translation(ref);

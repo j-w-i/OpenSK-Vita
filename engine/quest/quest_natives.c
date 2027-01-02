@@ -731,7 +731,10 @@ static int r_get_lock_level(OskScriptCall *c, void *u) {
     return ret_i(c, r ? r->lock_level : 0);
 }
 static int r_set_open(OskScriptCall *c, void *u) {
-    osk_quest_door_set_open(QS(u), sref(QS(u), c), ab(c, 0, 1));
+    OskQuestSys *qs = QS(u);
+    const u32 ref = sref(qs, c);
+    const int open = ab(c, 0, 1);
+    if (osk_quest_door_open(qs, ref) == open || !osk_q_opens(qs, ref, open)) osk_quest_door_set_open(qs, ref, open);
     return done(c);
 }
 static int r_open_state(OskScriptCall *c, void *u) { /* OSK_QDOOR_* */
