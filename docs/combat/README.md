@@ -89,7 +89,7 @@ the player is inside its aggro radius. Actors that are struck become hostile.
 | Button | Action |
 |---|---|
 | left stick / right stick | move / look |
-| R | attack: tap for a light attack (alternating right and left), hold 0.35 s for a power attack (costs stamina) |
+| R | attack: a light one as it is pressed (alternating right and left); held on for 0.3 s a power attack takes over from it (costs stamina) |
 | L | block (weapon drawn) |
 | SQUARE | draw / sheathe |
 | TRIANGLE | jump |

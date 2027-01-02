@@ -415,7 +415,7 @@ static void test_item_db() {
     CHECK(osk_items_container_info(CHEST, name, sizeof name, &flags) && std::strcmp(name, "Chest") == 0);
     CHECK(osk_items_npc_name(BANDIT, name, sizeof name) && std::strcmp(name, "Bandit") == 0);
     CHECK(osk_items_armor_model(HELMET, 0) == osk_path_key("meshes/armor/iron/helmetm_1.nif"));
-    CHECK(osk_items_armor_model(HELMET, 1) == osk_path_key("meshes/armor/iron/1stpersonhelmetm_1.nif"));
+    CHECK(osk_items_armor_model(HELMET, 1) == 0); // no helmet in front of the eyes
     CHECK(osk_items_armor_model(CUIRASS, 0) == 0);
     CHECK(osk_item_in_category(OSK_ITEM_AMMO, OSK_ICAT_WEAPONS) && osk_item_in_category(OSK_ITEM_POISON, OSK_ICAT_POTIONS));
     CHECK(!osk_item_in_category(OSK_ITEM_FOOD, OSK_ICAT_POTIONS) && osk_item_in_category(OSK_ITEM_GOLD, OSK_ICAT_MISC));
