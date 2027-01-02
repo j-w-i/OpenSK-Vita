@@ -159,10 +159,122 @@ static void play(const char *path) {
     std::fflush(stdout);
 }
 
+
+/* ---- what was measured in the original (its own functions and its fights, skills at 50 where nothing else is said) */
+static bool near_to(f32 a, f32 b) { return std::fabs(a - b) <= 0.01f * std::fabs(b) + 0.02f; }
+/* What a blow of the player's comes to before armour. */
+static f32 bare_blow(u32 at, const char *event) {
+    const OskCombatant *k = osk_combatant_get(at);
+    if (!k) return -1.f;
+    OskCombatGmst g;
+    osk_combat_gmst_defaults(&g);
+    return osk_app_test_blow(IG_PLAYER, at, event, 0) / (1.f - osk_combat_armor_reduction(k->def.armor_rating, k->def.armor_pieces, &g));
+}
+static u32 foe(u32 base, f32 off) {
+    const IgV3 me = ig_player();
+    const f32 p[3] = {me.x, me.y + off, me.z + 20.f};
+    const u32 r = osk_quest_spawn(ig_qs(), base, p, 3.14f, 0);
+    ig_idle(2);
+    return r;
+}
+static void bare_hands() {
+    OskInventory *bag = osk_inv_player();
+    for (int again = 0; again < 3; again++)
+        for (u32 i = 0; i < bag->n; i++)
+            if (osk_inv_is_equipped(bag->s[i].form)) osk_inv_equip(bag->s[i].form, 0);
+    ig_idle(3);
+}
+static void blows() {
+    enum { DAGGER = 0x1397e, SWORD = 0x12eb7, GREATSWORD = 0x1359d, BATTLEAXE = 0x13980 };
+    static const struct { const char *first; u32 weapon; f32 light, power; } k[] = {
+        {"player.setav onehanded 15", SWORD, 7.525f, 15.05f}, {"player.setav onehanded 100", SWORD, 10.5f, 21.f}, {"player.setav onehanded 50", SWORD, 8.75f, 17.5f},
+        {"", DAGGER, 5.f, 10.f}, {"player.setav twohanded 50", BATTLEAXE, 20.f, 40.f}, {"", 0, 4.f, 8.f},
+        {"sneak", DAGGER, 15.f, 30.f}, {"", SWORD, 26.25f, 52.5f}, {"", GREATSWORD, 37.5f, 75.f}, {"", 0, 8.f, 16.f},
+        {"player.addperk 00058210", DAGGER, 30.f, 60.f}, {"", SWORD, 52.5f, 105.f}, {"", GREATSWORD, 37.5f, 75.f}, /* Backstab */
+        {"player.addperk 00058211", DAGGER, 75.f, 150.f}, {"", SWORD, 52.5f, 105.f}}; /* Assassin's Blade */
+    for (const u32 w : {DAGGER, SWORD, GREATSWORD, BATTLEAXE}) osk_inv_add(osk_inv_player(), w, 1, 0);
+    ig_console("tdetect"), ig_console("tai");
+    const u32 b = foe(0x1bcd8, 120.f);
+    ig_idle(60);
+    for (const auto &c : k) {
+        if (!std::strcmp(c.first, "sneak")) ig_press(OSK_BTN_DOWN, 20);
+        else if (*c.first) ig_console(c.first);
+        bare_hands();
+        if (c.weapon) osk_inv_equip(c.weapon, 1);
+        ig_idle(3);
+        const f32 light = bare_blow(b, "attackStart"), power = bare_blow(b, "attackPowerStartForward");
+        char say[160];
+        std::snprintf(say, sizeof say, "a blow with %06x%s%s takes %.3f, a power attack %.3f (the original: %.3f, %.3f)", (unsigned)c.weapon, *c.first ? " after " : "", c.first, (double)light, (double)power, (double)c.light, (double)c.power);
+        IG_CHECK(near_to(light, c.light) && near_to(power, c.power), say);
+    }
+    ig_press(OSK_BTN_DOWN, 20), ig_console("tdetect"), ig_console("tai"), ig_console("killall"), ig_idle(5);
+}
+static void ig_console_on(u32 ref, const char *cmd) {
+    char l[120];
+    std::snprintf(l, sizeof l, "%08x.%s", (unsigned)ref, cmd), ig_console(l);
+}
+/* What they strike with, and how fast: a two-handed weapon goes at one and a half times its speed (fWeaponTwoHandedAnimationSpeedMult). */
+static void arms_of_others() {
+    static const struct { const char *name; u32 base, held; f32 pace, damage; } k[] = {{"a bandit with a mace (speed 0.8)", 0x1bcd8, OSK_HELD_1H, 0.8f, 9.f}, {"the same with an iron battleaxe (0.7)", 0x1bcd8, OSK_HELD_2H, 1.05f, 16.f},
+        {"the same with an iron greatsword (0.7)", 0x1bcd8, OSK_HELD_GREATSWORD, 1.05f, 15.f}};
+    static const u32 weapon[] = {0x13982, 0x13980, 0x1359d};
+    const u32 b = foe(0x1bcd8, 1200.f);
+    for (int i = 0; i < 3; i++) {
+        char cmd[80];
+        if (i) std::snprintf(cmd, sizeof cmd, "removeitem %08x 1", (unsigned)weapon[i - 1]), ig_console_on(b, cmd);
+        std::snprintf(cmd, sizeof cmd, "additem %08x 1", (unsigned)weapon[i]), ig_console_on(b, cmd);
+        std::snprintf(cmd, sizeof cmd, "equipitem %08x", (unsigned)weapon[i]), ig_console_on(b, cmd); /* (while it may still be changing to the one before) */
+        ig_idle(90);
+        const OskCombatant *c = osk_combatant_get(b);
+        char say[160];
+        std::snprintf(say, sizeof say, "%s: held %d, pace %.2f, damage %.0f", k[i].name, c ? c->held : -1, c ? (double)c->atk_pace : 0., c ? (double)c->attack.weapon_damage : 0.);
+        IG_CHECK(c && c->held == k[i].held && near_to(c->atk_pace, k[i].pace) && near_to(c->attack.weapon_damage, k[i].damage), say);
+    }
+    ig_console("killall"), ig_idle(5);
+}
+/* Fights of half a minute: when their blows land on him, from how far off, how far off they go. */
+struct Fight { int n; f32 least, farthest_blow, farthest; };
+static Fight fight(u32 base, f32 seconds) {
+    Fight f{0, 1e9f, 0.f, 0.f};
+    const u32 r = foe(base, 300.f);
+    f32 had = av(IG_PLAYER, 0x18), last = -1.f;
+    int there = 0;
+    for (int i = 0; i < (int)(seconds * 30.f); i++) {
+        ig_step(OskInput{});
+        const f32 h = av(IG_PLAYER, 0x18), t = (f32)i * IG_DT;
+        IgV3 at;
+        if (!ig_ref_or_actor(r, &at)) continue;
+        const IgV3 me = ig_player();
+        const f32 d = std::hypot(at.x - me.x, at.y - me.y);
+        if (had - h > 0.3f) {
+            there = 1, f.n++, f.farthest_blow = std::fmax(f.farthest_blow, d);
+            if (last >= 0.f) f.least = std::fmin(f.least, t - last);
+            last = t;
+        }
+        if (there) f.farthest = std::fmax(f.farthest, d);
+        had = h;
+    }
+    ig_console("killall"), ig_idle(5);
+    return f;
+}
+static void fights() {
+    char say[200];
+    ig_console("player.setlevel 20"), ig_console("player.setav healrate 0"), ig_console("player.setav health 1000000"), ig_idle(5);
+    const IgV3 me = ig_player();
+    const f32 away[3] = {me.x, me.y - 1000.f, me.z + 120.f}; /* (they do not fall back from who does not look) */
+    osk_app_test_aim(away);
+    const Fight b = fight(0x1bcd8, 30.f);
+    std::snprintf(say, sizeof say, "a bandit strikes %d times in 30 s, as soon as %.2f s after the last, from as far as %.0f units (the original: 22, 1.10 or later with few exceptions, 178)", b.n, (double)b.least, (double)b.farthest_blow);
+    IG_CHECK(b.n >= 11 && b.least >= 0.9f && b.least < 1.35f && b.farthest_blow > 140.f && b.farthest_blow < 190.f, say);
+    const Fight w = fight(0x23abe, 30.f);
+    std::snprintf(say, sizeof say, "a wolf strikes %d times in 30 s, from as far as %.0f units, and runs on to %.0f units off before it comes again (the original: 15, 265, 470 to 600)", w.n, (double)w.farthest_blow, (double)w.farthest);
+    IG_CHECK(w.n >= 8 && w.farthest_blow > 130.f && w.farthest > 400.f && w.farthest < 800.f, say);
+}
+
 void ig_numbers(const std::string &data) { // 86
     if (!ig_boot(data, IG_TAMRIEL, AT, 0.f, 13.f)) { IG_CHECK(false, "the game starts in the hills"); return; }
     ig_until(900, ig_arrived), ig_idle(60);
     ig_console("killall"), ig_read_boxes(true);
     if (const char *list = std::getenv("OSK_NUMBERS")) { play(list), IG_CHECK(true, "played"); return; }
-    IG_CHECK(false, "nothing measured yet");
+    blows(), arms_of_others(), fights();
 }
