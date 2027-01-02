@@ -93,9 +93,9 @@ int main(void) {
         CHECK(osk_gamma_on(g) == (step != 4)); /* in the middle nothing is drawn for it */
         for (int i = 0; i < 256; i++) {
             const f32 ramp = roundf(65535.0f * powf((f32)i / 255.0f, g)) / 257.0f, x = (f32)i / 255.0f;
-            const f32 shader = osk_gamma_near(x, k) * 255.0f, y = osk_gamma(x, g);
+            const f32 shader = osk_gamma_near((f32)i, k), y = osk_gamma(x, g);
             CHECK(fabsf(y * 255.0f - ramp) < 0.02f && y >= last);
-            CHECK(fabsf(shader - ramp) < (g < 0.65f ? 11.0f : g < 0.75f ? 6.0f : g < 0.85f ? 3.0f : 1.0f) && shader > near_last); /* never darker for a lighter colour */
+            CHECK(fabsf(shader - ramp) < (g < 0.65f ? 16.0f : g < 0.75f ? 9.0f : g < 0.85f ? 5.0f : 2.0f) && shader > near_last); /* never darker for a lighter colour */
             near_last = shader;
             CHECK(fabsf(osk_gamma(y, 1.0f / g) - x) < 1e-3f); /* taken out again: the eye's measure, the picture behind a menu */
             last = y;
@@ -106,8 +106,8 @@ int main(void) {
         f32 k[4], back[4];
         osk_gamma_k(g, k), osk_gamma_k(1.0f / g, back);
         for (int i = 0; i < 256; i++) {
-            const f32 x = (f32)i / 255.0f, shown = osk_gamma_near(x, k);
-            CHECK(fabsf(osk_gamma_near(osk_gamma_near(shown, back), k) - shown) * 255.0f < 12.0f);
+            const f32 shown = osk_gamma_near((f32)i, k);
+            CHECK(fabsf(osk_gamma_near(osk_gamma_near(shown, back), k) - shown) < 12.0f);
         }
     }
     printf("%s\n", s_bad ? "FAILED" : "ok");

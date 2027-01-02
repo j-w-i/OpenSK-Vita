@@ -220,7 +220,7 @@ screen, menus and HUD too. Ours has the same range, default and curve (`osk_ui_g
 - The Vita has no ramp a game may set, and our tone mapping is not a pass either: it is a matrix folded into every program of the world
   (section 3), so it knows no curve and nothing of the menus. The step is therefore the frame's last triangle, in the last scene there is
   already (`gfx_gamma_screen`, `gamma_f.cg`: it reads the colour from the tile memory). `c ^ gamma` itself took
-  1.9 ms a frame there, so it is the curve `c + c (a t + b t^4)`, `t = 1 - c`, fitted to it (`osk_gamma_k`). In the middle it is not drawn:
+  1.9 ms a frame there, so it is the curve `c + c (1 - c) (a + b c)` fitted to it, 8 instructions (`osk_gamma_k`). In the middle it is not drawn:
   **the default costs nothing**. Elsewhere it costs a full screen of those instructions.
 - What reads the finished picture takes the brightness out again: the eye's measure (`light_gamma_f.cg`) and the picture behind a menu
   (`osk_gfx_backdrop_draw`). A save's picture is taken before it.

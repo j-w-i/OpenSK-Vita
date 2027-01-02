@@ -10,17 +10,18 @@
 
 static inline int osk_gamma_on(f32 gamma) { return gamma > 0.05f && fabsf(gamma - 1.0f) > 0.002f; }
 static inline f32 osk_gamma(f32 x, f32 gamma) { return x <= 0.0f ? 0.0f : x >= 1.0f ? 1.0f : osk_gamma_on(gamma) ? powf(x, gamma) : x; }
-/* For gamma_f: x ^ gamma = x + x (k[0] t + k[1] t^4), t = 1 - x, about: the least squares over 0..1. Off by 1 of 255 at most from 0.9 to 1.4,
- * by 3 at 0.8, and by 10 at the brightest, 0.6, in what is almost black. */
+/* For gamma_f: x ^ gamma = x + x (1 - x) (a + b x), about: the least squares over 0..1, black and white as they are. k: of c = 255 x, in
+ * c (k[0] + c (k[1] + c k[2])). Off by 1 to 2 of 255 at most from 0.9 to 1.67, and on the bright side by 4 at 0.8 and 15 at 0.6 in what is
+ * almost black, on average by 1 and 5. */
 static inline void osk_gamma_k(f32 gamma, f32 k[4]) {
     f32 aa = 0.0f, ab = 0.0f, bb = 0.0f, ay = 0.0f, by = 0.0f;
     for (int i = 1; i < 64; i++) {
-        const f32 x = (f32)i * (1.0f / 64.0f), t = 1.0f - x, a = x * t, b = a * t * t * t, y = powf(x, gamma) - x;
+        const f32 x = (f32)i * (1.0f / 64.0f), a = x * (1.0f - x), b = a * x, y = powf(x, gamma) - x;
         aa += a * a, ab += a * b, bb += b * b, ay += a * y, by += b * y;
     }
-    const f32 det = aa * bb - ab * ab;
-    k[0] = (ay * bb - by * ab) / det, k[1] = (by * aa - ay * ab) / det, k[2] = 1.0f / 255.0f, k[3] = 0.0f;
+    const f32 det = aa * bb - ab * ab, a = (ay * bb - by * ab) / det, b = (by * aa - ay * ab) / det;
+    k[0] = 1.0f + a, k[1] = (b - a) / 255.0f, k[2] = -b / (255.0f * 255.0f), k[3] = 0.0f;
 }
-static inline f32 osk_gamma_near(f32 x, const f32 k[4]) { const f32 t = 1.0f - x; return x + x * (k[0] * t + k[1] * t * t * t * t); } /* as gamma_f */
+static inline f32 osk_gamma_near(f32 c, const f32 k[4]) { return c * (k[0] + c * (k[1] + c * k[2])); } /* as gamma_f: 0..255 */
 
 #endif
