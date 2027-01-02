@@ -5563,16 +5563,43 @@ static void cb_npc_regen(OskCombatant *c) {
  * shield and ammunition, else the race's unarmed damage; hostility comes from osk_quest_actor_hostile (below). */
 static void cb_out_of_health(OskCombatant *c);
 static void app_bleedout(OskQuestSys *qs, u32 ref);
+/* A creature with a shield nobody sees among its things: what guards a spriggan, a frost atronach and a wispmother (24). */
+static void cb_hide(OskCombatant *c, u32 npc_id, f32 light, f32 heavy) {
+    OskRecNpc n;
+    OskRecArmo s;
+    u32 e[2];
+    if (c->def.shield || !osk_rec_lookup_row(&CB.npc, npc_id, &n, sizeof n)) return;
+    for (int i = 0; i < 4 && n.template_flags & 0x100u && osk_rec_lookup_row(&CB.npc, n.template_form, &n, sizeof n);) i++;
+    for (u32 i = 0; i < n.inventory.count; i++) {
+        const OskRecList one = {n.inventory.first + i, 1u};
+        if (!osk_rec_lookup_list(&CB.npc, one, 2u, e, 1) || !osk_rec_lookup_row(&CB.armo, e[0], &s, sizeof s) || !(s.biped_flags & 1u << 9)) continue;
+        c->def.shield = 1, c->def.shield_base_ar = osk_armo_rating(&s);
+        c->def.armor_rating += osk_combat_armor_piece(osk_armo_rating(&s), s.armor_type == 1 ? heavy : light), c->def.armor_pieces++;
+        return;
+    }
+}
+/* What it has on looks like more than one thing: by the pieces themselves then. */
+static void cb_pieces(OskCombatant *c, u32 npc_id, f32 light, f32 heavy) {
+    static OskDress d;
+    OskRecArmo s;
+    if (!app_person_wears(c->ref_id, npc_id, &d) || !d.wears_n) return;
+    f32 sum = 0.f;
+    u32 n = 0;
+    for (u32 i = 0; i < d.wears_n; i++)
+        if (osk_rec_lookup_row(&CB.armo, d.wears[i], &s, sizeof s) && s.armor_rating) sum += osk_combat_armor_piece(osk_armo_rating(&s), s.armor_type == 1 ? heavy : light), n++;
+    c->def.armor_rating = sum, c->def.armor_pieces = n, c->def.shield = 0, c->def.shield_base_ar = 0.f;
+}
 static void cb_held(OskCombatant *c, u32 npc_id, const u8 *skill) {
     u32 k = 0;
     f32 shield = 0.f;
     const f32 light = osk_combat_armor_skill_factor(skill ? (f32)skill[OSK_AV_LIGHT_ARMOR - OSK_AV_FIRST_SKILL] : 0.f, 1, &CB.gmst);
     const f32 heavy = osk_combat_armor_skill_factor(skill ? (f32)skill[OSK_AV_HEAVY_ARMOR - OSK_AV_FIRST_SKILL] : 0.f, 1, &CB.gmst);
-    osk_actors_armor_skilled(c->ref_id, light, heavy, &c->def.armor_rating, &c->def.armor_pieces, &shield); /* A1: worn outfit (NPCA ARMA -> ARMO) */
+    const int got = osk_actors_armor_skilled(c->ref_id, light, heavy, &c->def.armor_rating, &c->def.armor_pieces, &shield); /* A1: worn outfit (NPCA ARMA -> ARMO) */
+    if (got == 2) cb_pieces(c, npc_id, light, heavy);
     if (c->brawls) { c->def.shield = 0, c->def.shield_base_ar = 0.f; return; }
     if (shield > 0.f) c->def.shield = 1, c->def.shield_base_ar = shield;
     const u32 *e = osk_actors_held(c->ref_id, npc_id, &k);
-    if (!e) return;
+    if (!e) { cb_hide(c, npc_id, light, heavy); return; }
     int armed = 0;
     for (u32 i = 0; i < k; i++) {
         const u32 f = e[i * 4 + 3];
@@ -5589,9 +5616,9 @@ static void cb_held(OskCombatant *c, u32 npc_id, const u8 *skill) {
             if (skill) c->attack.skill = (f32)skill[c->ranged ? 2 : w.anim_type == 5 || w.anim_type == 6 ? 1 : 0];
             c->reach = (w.reach > 0.f ? w.reach : 1.f) * CB.gmst.combat_distance;
             c->def.stagger_ar = osk_combat_stagger_weapon_ar(w.anim_type, &CB.gmst);
-        } else if (armed && osk_rec_lookup_row(&CB.armo, f, &s, sizeof s)) {
+        } else if (osk_rec_lookup_row(&CB.armo, f, &s, sizeof s) && !c->def.shield) { /* (without a weapon too: what guards a spriggan) */
             c->def.shield = 1, c->def.shield_base_ar = c->def.stagger_ar = osk_armo_rating(&s);
-            c->def.armor_rating += osk_armo_rating(&s) * (s.armor_type == 1 ? heavy : light), c->def.armor_pieces++;
+            c->def.armor_rating += osk_combat_armor_piece(osk_armo_rating(&s), s.armor_type == 1 ? heavy : light), c->def.armor_pieces++;
         } else if (armed && c->ranged && osk_rec_lookup_row(&CB.ammo, f, &am, sizeof am)) {
             c->ammo = f;
             c->attack.weapon_damage += am.damage;
@@ -6829,7 +6856,9 @@ static f32 cb_mass(u32 actor) { /* RACE base mass: what a blow has to move */
 /* One of them hits: the blow as it is dealt now, by its race's attack data. TESV.exe FUN_007987b0: a bash is not the
  * weapon's damage but a share of it (or of the shield's rating); a bigger one's blows count by its scale. */
 static const OskAttack *s_blow; /* the attack whose blow lands now, NULL an arrow */
+static int s_test_kind = -1; /* (osk_app_test_blow) */
 static int cb_attack_kind(u32 ref) {
+    if (s_test_kind >= 0) return s_test_kind;
     OskActorCombatInfo ci;
     const int tactic = osk_actors_combat_info(ref, &ci) ? ci.tactic : OSK_TACTIC_NONE;
     return tactic == OSK_TACTIC_BASH ? OSK_ATTACK_BASH : tactic == OSK_TACTIC_POWER_ATTACK ? OSK_ATTACK_POWER : OSK_ATTACK_LIGHT;
@@ -17197,6 +17226,42 @@ int osk_app_test_explode(u32 expl, f32 ahead, f32 up) {
     const f32 yaw = A.camera.yaw, at[3] = {A.player.pos[0] + sinf(yaw) * ahead, A.player.pos[1] + cosf(yaw) * ahead, A.player.pos[2] + up};
     return script_explode(expl, at, 0);
 }
+/* One blow lands as any does, without the swing: by the player (0x14) or somebody, with the attack of that behaviour event. What it
+ * takes from whom it strikes, who is given the health to stand it and gets his own back; -1: there is no such blow. */
+f32 osk_app_test_blow(u32 by, u32 at, const char *event, int left) {
+    static const struct { const char *end; OskPowerAttackDir mode; } k[] = {{"Start", OSK_PATK_NONE}, {"InPlace", OSK_PATK_STANDING}, {"Forward", OSK_PATK_FORWARD},
+        {"Backward", OSK_PATK_BACKWARD}, {"Left", OSK_PATK_SIDEWAYS}, {"Right", OSK_PATK_SIDEWAYS}, {"_Sprint", OSK_PATK_SPRINT}, {"DualWield", OSK_PATK_DUAL}};
+    const int pc = by == 0x14u, at_pc = at == 0x14u;
+    OskCombatant *c = pc ? NULL : osk_combatant_get(by), *t = at_pc ? NULL : osk_combatant_get(at);
+    OskActorValues *av = at_pc ? &CB.pc.av : t ? &t->av : NULL;
+    if (!av || (!pc && !c)) return -1.f;
+    const f32 was = av->cur[0], full = av->base[0];
+    av->cur[0] = av->base[0] = 1e4f;
+    if (pc) {
+        const int i = cb_cap(at);
+        u32 m = 0;
+        for (u32 n = 1; n < OSK_ARRAY_COUNT(k); n++) if (strlen(event) > strlen(k[n].end) && !strcasecmp(event + strlen(event) - strlen(k[n].end), k[n].end)) m = n;
+        const OskPlayerCombat now = CB.pc;
+        CB.pc.power_dir = (u8)(k[m].mode == OSK_PATK_DUAL ? OSK_PATK_NONE : k[m].mode), CB.pc.dual_power = k[m].mode == OSK_PATK_DUAL, CB.pc.offhand_swing = (u8)(left != 0);
+        CB.pc.weapon.power_mult = CB.pc.offhand_weapon.power_mult = osk_pcombat_power_damage_mult(k[m].mode);
+        if (i >= 0) cb_player_strikes((u32)i, left ? CB.pc.offhand_weapon : CB.pc.weapon, m != 0);
+        CB.pc.power_dir = now.power_dir, CB.pc.dual_power = now.dual_power, CB.pc.offhand_swing = now.offhand_swing;
+        CB.pc.weapon.power_mult = now.weapon.power_mult, CB.pc.offhand_weapon.power_mult = now.offhand_weapon.power_mult;
+    } else {
+        const f32 from[3] = {A.player.pos[0] + 50.f, A.player.pos[1], A.player.pos[2]};
+        const u32 id = osk_attack_event_id(event);
+        s_test_kind = OSK_ATTACK_LIGHT, c->atk.now = OSK_ATTACKS_MAX;
+        for (u32 i = 0; i < c->atk.n; i++) if (c->atk.a[i].event == id) c->atk.now = (u8)i, s_test_kind = c->atk.a[i].kind;
+        if (strcmp(event, "-") && c->atk.now == OSK_ATTACKS_MAX) { av->cur[0] = was, av->base[0] = full, s_test_kind = -1; return -1.f; }
+        if (at_pc) cb_npc_strikes_player(c, from);
+        else cb_npc_strikes(c, t);
+        s_test_kind = -1;
+    }
+    const f32 took = 1e4f - av->cur[0];
+    av->cur[0] = was, av->base[0] = full;
+    return took;
+}
+u32 osk_app_test_weapon(u32 ref) { return cb_weapon_of(ref); }
 #define WATCH_FRAMES 45u
 void osk_app_watch(u32 ref, f32 every) { memset(&WATCH, 0, sizeof WATCH), WATCH.ref = ref, WATCH.every = every; }
 static int mq_shot_due(void);

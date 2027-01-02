@@ -152,7 +152,7 @@ f32 osk_combat_skill_factor(f32 skill, int npc, const OskCombatGmst *g);
 f32 osk_combat_armor_skill_factor(f32 skill, int npc, const OskCombatGmst *g);
 /* A worn piece's rating with that factor: rounded up, before the perks (TESV.exe 0x475a30). */
 static inline f32 osk_combat_armor_piece(f32 rating, f32 skill_factor) {
-    const f32 ar = rating * skill_factor; /* (as a float: 20 * 1.2 is 24, not a little more) */
+    const f32 ar = rating * skill_factor - 1e-4f; /* (20 * 1.2 is 24 and 25 * 1.2 is 30, not a little more) */
     return rating > 0.f ? ceilf(ar) : 0.f;
 }
 /* Fraction of damage removed by armour (0..fMaxArmorRating/100). */

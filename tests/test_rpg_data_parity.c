@@ -1030,14 +1030,14 @@ static void test_perk_consumers(void) {
     b.weapon = OTHER_WEAPON;
     CHECK_F(osk_cperk_attack_damage(&b, 10.f), 10.f);
     b.weapon = WEAPON;
-    /* 1 x CRDT, 17; 2 */
+    /* 1, 17; 2. CRDT's multiplier (0 for an iron sword) is for his own chance, not the perk's: Bladesman with an iron sword, 35 of 180 */
     CHECK_F(osk_cperk_crit_chance(&b, 0.f), 0.f);
     WITH(me, OSK_EP_CALCULATE_MY_CRITICAL_HIT_CHANCE);
     CHECK_F(osk_cperk_crit_chance(&b, 0.f), .2f);
-    b.crit_chance_mult = 1.5f;
-    CHECK_F(osk_cperk_crit_chance(&b, 0.f), .3f);
+    b.crit_chance_mult = 0.f;
+    CHECK_F(osk_cperk_crit_chance(&b, 0.f), .2f);
     WITH(foe, OSK_EP_MODIFY_ENEMY_CRITICAL_HIT_CHANCE);
-    CHECK_F(osk_cperk_crit_chance(&b, 0.f), .15f);
+    CHECK_F(osk_cperk_crit_chance(&b, 0.f), .1f);
     CHECK_F(osk_cperk_crit_chance(&b, 500.f), 1.f);
     WITH(me, OSK_EP_CALCULATE_MY_CRITICAL_HIT_DAMAGE);
     CHECK_F(osk_cperk_crit_damage(&b, 4.f), 6.f);

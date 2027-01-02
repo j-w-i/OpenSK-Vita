@@ -13027,7 +13027,8 @@ static void armor_map_build(void) {
                 f32 ar = osk_armo_rating(r);
                 e[0] = ad[k];
                 memcpy(&e[1], &ar, 4);
-                e[1] = (e[1] & ~1u) | (r->armor_type == 1u); /* the last bit of the rating says it is heavy */
+                e[1] = (e[1] & ~3u) | (r->armor_type == 1u); /* the last bit of the rating says it is heavy, the one before it that it
+                                                                looks like another piece of another rating (a draugr's mail, 49 or 25) */
                 e[2] = r->template_form == 0 && r->enchantment == 0;
             }
         }
@@ -13046,7 +13047,9 @@ static void armor_map_build(void) {
         u32 *e = &G.armor_map[i * 3];
         if (w && G.armor_map[(w - 1) * 3] == e[0]) {
             u32 *prev = &G.armor_map[(w - 1) * 3];
+            const u32 two = (prev[1] & 2u) | (e[2] && prev[2] && (prev[1] ^ e[1]) & ~2u ? 2u : 0u);
             if (!prev[2] && e[2]) memcpy(prev, e, 12);
+            prev[1] |= two;
             continue;
         }
         memmove(&G.armor_map[w * 3], e, 12);
@@ -13114,7 +13117,7 @@ int osk_actors_armor_skilled(u32 ref, f32 light, f32 heavy, f32 *rating, u32 *pi
     const u32 *ml = own ? p->worn[0] : look_meshes(L), many = own ? p->worn_n : L->meshes.count;
     u32 seen[16], ns = 0, held_n;
     f32 sum = 0.f;
-    u32 np = 0;
+    u32 np = 0, two = 0;
     const u32 *al = osk_actors_held(ref, r->npc, &held_n);
     const int both = held_both(al, al ? held_n : 0);
     for (u32 i = 0; i < many; i++) {
@@ -13128,12 +13131,13 @@ int osk_actors_armor_skilled(u32 ref, f32 light, f32 heavy, f32 *rating, u32 *pi
         if (ns < 16) seen[ns++] = src;
         f32 ar;
         memcpy(&ar, &e[1], 4);
+        two |= e[1] & 2u;
         if (ar > 0.f) { sum += osk_combat_armor_piece(ar, e[1] & 1u ? heavy : light); np++; }
         if (shield && is_shield(ml[i * 4 + 2])) *shield = ar;
     }
     if (rating) *rating = sum;
     if (pieces) *pieces = np;
-    return 1;
+    return two ? 2 : 1;
 }
 
 /* ---- persistence ('ACTR' chunk payload, see actor.h / docs/save/SAVE_FORMAT.md) */
