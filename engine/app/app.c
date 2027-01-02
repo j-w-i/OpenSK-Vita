@@ -13349,6 +13349,7 @@ static void app_on_explosion(u32 expl, const f32 pos[3], u32 by) { /* a spell's:
         if (falls && share[i] > 0.15f) cb_throw(hit[i], pos, fminf(1200.f, e.force * 20.f) * share[i] / 69.99125f); /* (fExplosionForceKnockdownMinimum) */
     }
     app_phys_blast(pos, e.radius, e.force);
+    prop_blast(expl, by, pos, e.radius, e.damage);
     if (e.placed_object) hazard_made(0, e.placed_object, pos);
 }
 static int script_explode(u32 expl, const f32 pos[3], u32 by) {
@@ -13432,6 +13433,7 @@ static int script_do_world(int what, u32 ref, u32 a, u32 b, const f32 *f, u32 nf
         s_sun_on = 0;
         s_sun_imad = a;
         return 1;
+    case OSK_QDO_BREAKS: return prop_breaks_burst(ref, a, b & 0xFFu, b >> 8);
     case OSK_QDO_RESPAWN: { /* its cell was reset, or itself (Reset): whole again, with what it had */
         OskCombatant *c = osk_combatant_get(ref);
         app_stand_up(ref, 0);
@@ -16554,7 +16556,8 @@ OskResult osk_app_init(const OskAppConfig *cfg) {
                                             "ITDS", "PERK", "PTRE", "COBJ", "ENCH", "MGEF", "SPEL", "SHOU", "WOOP",
                                             "SCRL", "WEAP", "ARMO", "AMMO", "ALCH", "INGR", "MISC", "SLGM", "KEYM",
                                             "RACE", "CLAS", "GMST", "GLOB", "AVIF", "FLST", "INVM", "LKCL", "LSCR",
-                                            "ARTO", "PROJ", "EXPL", "HAZD", "EFCD", "IPDS", "LIGH", "PLCD", "PRKE", "CSND", "STRL"};
+                                            "ARTO", "PROJ", "EXPL", "HAZD", "EFCD", "IPDS", "LIGH", "PLCD", "PRKE", "CSND", "STRL",
+                                            "DSTR", "OBND"};
         for (u32 i = 0; i < OSK_ARRAY_COUNT(k_prewarm); i++) (void)ui_tab(k_prewarm[i]);
         prop_clips_open();
     }

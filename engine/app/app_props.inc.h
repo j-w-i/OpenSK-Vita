@@ -316,12 +316,72 @@ static int prop_broken(u32 ref) {
     for (u32 i = 0; i < s_breaks.n; i++) if (s_breaks.e[i].ref == ref) return s_breaks.e[i].shown >= 0;
     return 0;
 }
+/* An explosion strikes the things about it too (TESV.exe 0x7928d0: OnHit with the explosion as the weapon, and its damage by
+ * how near they are): so a falling lamp lights the oil beneath it, a pool of oil the next, a ball of fire either. A frame later,
+ * as what they do may be to go off themselves. */
+static struct { struct { u32 expl, by; f32 at[3], radius, damage; } e[16]; u32 n; } s_blasts;
+static f32 prop_blast_share(const f32 at[3], f32 radius, const f32 p[3]) {
+    const f32 d[3] = {p[0] - at[0], p[1] - at[1], p[2] - at[2]};
+    return 1.f - (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) / fmaxf(radius * radius, 1.f);
+}
+static void prop_blast(u32 expl, u32 by, const f32 at[3], f32 radius, f32 damage) {
+    if (s_blasts.n >= OSK_ARRAY_COUNT(s_blasts.e) || radius <= 0.f) return;
+    s_blasts.e[s_blasts.n].expl = expl, s_blasts.e[s_blasts.n].by = by, s_blasts.e[s_blasts.n].radius = radius, s_blasts.e[s_blasts.n].damage = damage;
+    memcpy(s_blasts.e[s_blasts.n++].at, at, 12);
+}
+static void prop_blasts_strike(void) {
+    OskQuestSys *qs = osk_quest_app_sys();
+    const u32 n = s_blasts.n;
+    for (u32 b = 0; qs && b < n; b++) {
+        struct { u32 ref, base; f32 share; } hit[48];
+        u32 hits = 0;
+        for (u32 k = 0; k < SCOL_CELLS; k++) {
+            const OskWorldCell *c = SC.cell[k].id ? SC.cell[k].c : NULL;
+            for (u32 i = 0; c && i < c->ref_count && hits < OSK_ARRAY_COUNT(hit); i++) {
+                const OskCellRef *r = &c->refs[i];
+                f32 m[12], p[3] = {r->pos[0], r->pos[1], r->pos[2]};
+                if (!r->form_id || !r->base_form_id || r->form_id == s_blasts.e[b].by || prop_blast_share(s_blasts.e[b].at, s_blasts.e[b].radius + 600.f, p) <= 0.f) continue;
+                if (!osk_quest_hears_hit(qs, r->form_id, r->base_form_id) || app_thing_gone(r->form_id)) continue;
+                if (app_phys_pose(r->form_id, m) || osk_world_ref_matrix(r->form_id, m)) p[0] = m[3], p[1] = m[7], p[2] = m[11];
+                const f32 share = prop_blast_share(s_blasts.e[b].at, s_blasts.e[b].radius, p);
+                if (share > 0.f) hit[hits].ref = r->form_id, hit[hits].base = r->base_form_id, hit[hits++].share = share;
+            }
+        }
+        for (u32 i = 0; i < hits; i++) {
+            osk_quest_hit_damage(qs, s_blasts.e[b].damage * hit[i].share);
+            osk_quest_object_hit(qs, hit[i].ref, hit[i].base, s_blasts.e[b].by, s_blasts.e[b].expl, 0, 0);
+        }
+        osk_quest_hit_damage(qs, 0.f);
+    }
+    s_blasts.n -= n;
+    memmove(s_blasts.e, s_blasts.e + n, s_blasts.n * sizeof s_blasts.e[0]);
+}
+/* An oil lamp that is struck comes down (its broken model is a Havok body) and bursts where it lies, as soon as its destruction
+ * stage has run out. */
+static void prop_lamp_falls(u32 ref, u32 base) {
+    OskRecDestModel d;
+    OskRayHit h;
+    f32 m[12];
+    if (!A.col || !prop_dmdl_find(base, 0, &d) || (((u64)d.mesh[1] << 32) | d.mesh[0]) != osk_path_key("meshes/traps/oiltrap/oiltrapdestroyed.nif") || !osk_world_ref_matrix(ref, m)) return;
+    f32 from[3] = {m[3], m[7], m[11]};
+    static const f32 down[3] = {0.f, 0.f, -1.f};
+    for (int i = 0; i < 4; i++) { /* (its own shape, others that hang there) */
+        if (!osk_collision_raycast(A.col, from, down, 4096.f, &h)) return;
+        if (m[11] - h.point[2] > 40.f && hit_ref(&h, NULL) != ref) break;
+        from[2] = h.point[2] - 2.f;
+    }
+    const f32 far = m[11] - h.point[2] - 14.f; /* (the pot's radius) */
+    if (far <= 1.f) return;
+    osk_world_ref_translate_to(ref, (f32[3]){m[3], m[7], m[11] - far}, NULL, sqrtf(far * 0.5f * 686.f), 0.f); /* (as long as the fall takes) */
+}
 static void prop_breaks_frame(void) {
+    if (s_blasts.n) prop_blasts_strike();
     for (u32 k = 0; k < 4u && k < s_breaks.n; k++) {
         const u32 i = s_breaks.at++ % s_breaks.n;
         const int at = prop_break_stage(s_breaks.e[i].ref, s_breaks.e[i].base);
         if (s_breaks.e[i].dmdl) { /* the stage's own model (a stage without one keeps what is shown) */
             if (at != s_breaks.e[i].shown) prop_break_set_mesh(s_breaks.e[i].ref, s_breaks.e[i].base, at);
+            if (at == 0 && s_breaks.e[i].shown < 0) prop_lamp_falls(s_breaks.e[i].ref, s_breaks.e[i].base);
             s_breaks.e[i].shown = at;
             continue;
         }
@@ -334,6 +394,60 @@ static void prop_breaks_frame(void) {
         snprintf(seq, sizeof seq, OSK_PROP_BREAK_SEQ "%c", 'a' + now);
         osk_world_prop_play(s_breaks.e[i].ref, seq, NULL, 1.f, OSK_PROP_PLAYF_INSTANT);
     }
+}
+/* A thing goes from one destruction stage to the next: the explosion of each stage it passes (DSTD: the strips that fly off a torn
+ * web and its sound, the blast of a gas or oil trap, the dust of a column). TESV.exe 0x449b40: at the model's blast nodes for that
+ * stage (0x448b00), else somewhere in the lower half of its bounds. Its debris only one thing nobody placed has. */
+static const struct { const char *model; u8 stage; f32 at[3]; } kBlastNode[] = { /* BSBlastNode of the vanilla models with explosions */
+    {"meshes/furniture/fxspiderwebkitdoorspecial.nif", 1, {0.f, 13.6f, 99.9f}},
+    {"meshes/furniture/fxspiderwebkitdoorspecial.nif", 1, {6.3f, 0.4f, 97.f}},
+    {"meshes/furniture/fxspiderwebkitdoorspecial.nif", 2, {0.f, 20.3f, 99.9f}},
+    {"meshes/effects/fxspiderwebhitstrip01.nif", 1, {-8.8f, 0.4f, 127.8f}},
+    {"meshes/clutter/dwemer/tg01/tg01dwemerurn.nif", 1, {0.f, 0.f, 38.4f}},
+    {"meshes/architecture/sovengarde/sovngardestatue01.nif", 1, {0.f, 0.f, 804.3f}},
+    {"meshes/traps/oiltrappuddle01/oiltrappuddle01.nif", 2, {0.f, 0.f, 3.7f}},
+    {"meshes/traps/oiltrappuddle01/oiltrappuddle01light.nif", 2, {0.f, 0.f, 3.7f}},
+    {"meshes/effects/fxgastrap01.nif", 2, {0.f, 0.f, 0.f}},
+};
+static int script_explode(u32 expl, const f32 pos[3], u32 by);
+static int prop_breaks_burst(u32 ref, u32 base, u32 from, u32 to) {
+    const OskRecLookup *tab = ui_tab("DSTR");
+    OskRecDstr d;
+    OskRecDstrStage st[8];
+    f32 m[12], mid[3] = {0.f, 0.f, 0.f}, r = 0.f;
+    OskRecObnd b;
+    u64 model = 0;
+    int n = 0;
+    if (!tab || !osk_rec_lookup_row(tab, base, &d, sizeof d) || !osk_world_ref_matrix(ref, m)) return 0;
+    const u32 stages = osk_rec_lookup_list(tab, d.stages, sizeof st[0] / 4u, (u32 *)st, OSK_ARRAY_COUNT(st));
+    if (ui_row("OBND", base, &b, sizeof b)) {
+        for (int k = 0; k < 3; k++) mid[k] = 0.5f * (f32)(b.min[k] + b.max[k]), r += (f32)(b.max[k] - b.min[k]) * (f32)(b.max[k] - b.min[k]);
+        r = 0.5f * sqrtf(r);
+    }
+    for (u32 k = 0; k < SCOL_CELLS && !model; k++) {
+        const OskWorldCell *c = SC.cell[k].id ? SC.cell[k].c : NULL;
+        for (u32 i = 0; c && i < c->ref_count && !model; i++)
+            if (c->refs[i].form_id == ref && c->refs[i].mesh_index < c->mesh_count) model = c->mesh_keys[c->refs[i].mesh_index];
+    }
+    for (u32 i = from; i <= to && i < stages; i++) {
+        if (!st[i].explosion) continue;
+        int nodes = 0;
+        for (u32 k = 0; k <= OSK_ARRAY_COUNT(kBlastNode); k++) {
+            f32 o[3], at[3];
+            if (k < OSK_ARRAY_COUNT(kBlastNode)) {
+                if (st[i].model_damage_stage != kBlastNode[k].stage || model != osk_path_key(kBlastNode[k].model)) continue;
+                memcpy(o, kBlastNode[k].at, 12), nodes++;
+            } else if (nodes) break;
+            else o[0] = mid[0] + r * mark_rand(-1.f, 1.f), o[1] = mid[1] + r * mark_rand(-1.f, 1.f), o[2] = mid[2] + r * mark_rand(-1.f, 0.f);
+            for (int c = 0; c < 3; c++) at[c] = m[c * 4] * o[0] + m[c * 4 + 1] * o[1] + m[c * 4 + 2] * o[2] + m[c * 4 + 3];
+            const int off = script_explode(st[i].explosion, at, ref);
+#ifdef OSK_HOST
+            if (getenv("OSK_QUEST_TRACE")) OSK_LOGI("TRACE %08X stage %u: explosion %08X at %.0f %.0f %.0f%s", (unsigned)ref, (unsigned)i, (unsigned)st[i].explosion, (double)at[0], (double)at[1], (double)at[2], off ? "" : " (none)");
+#endif
+            n += off;
+        }
+    }
+    return n;
 }
 /* How a model stands before anything was played on it, when that is not how its NIF has it. */
 static void prop_start_state(const OskWorldCell *c, u32 i);
@@ -1299,7 +1413,10 @@ static int place_native(OskScriptCall *c, void *user) {
     const u32 made = r == OSK_SCRIPT_DONE && c->ret.type == OSK_SCR_T_OBJECT ? c->ret.v.u : 0;
     f32 at[3];
     u32 world = 0, cell = 0;
-    if (made && base && !osk_quest_ref_disabled(qs, made) && script_ref_place(by, at, &world, &cell) && space_is_here(world, cell) && !script_explode(base, at, 0)) hazard_made(made, base, at);
+    if (!made || !base || osk_quest_ref_disabled(qs, made) || !script_ref_place(by, at, &world, &cell) || !space_is_here(world, cell)) return r;
+    f32 m[12];
+    if (app_phys_pose(by, m) || osk_world_ref_matrix(by, m)) at[0] = m[3], at[1] = m[7], at[2] = m[11]; /* (it has fallen or rolled) */
+    if (!script_explode(base, at, 0)) hazard_made(made, base, at);
     return r;
 }
 static void prop_scripts_bind(OskQuestSys *qs) { /* on a new quest system: what its own functions do, and what is seen of it */

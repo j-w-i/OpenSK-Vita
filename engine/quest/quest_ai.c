@@ -6560,6 +6560,7 @@ static void break_damage(OskQuestSys *qs, u32 k, const OskRecDest *d, f32 damage
     qs->breaks[k].self = self;
     if (st == was) return;
     if (getenv("OSK_QUEST_TRACE")) OSK_LOGI("TRACE %08X breaks: stage %d (health %.0f of %d)", (unsigned)ref, (int)d->stage[st].index, (double)hp, (int)d->health);
+    if (qs->cb.action) qs->cb.action(qs->cb.user, OSK_QDO_BREAKS, ref, osk_q_ref_base(qs, ref), (was == 0xFF ? 0u : was + 1u) | st << 8, NULL, 0, NULL); /* what goes off */
     if (d->stage[st].flags & OSK_DESTF_DISABLE) osk_q_set_disabled(qs, ref, 1);
     OskScriptValue a[2]; /* OnDestructionStageChanged(aiOldStage, aiCurrentStage) */
     memset(a, 0, sizeof a);

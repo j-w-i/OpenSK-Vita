@@ -164,8 +164,19 @@ int osk_strike_step(u16 feet, u32 gait, const char *event, u16 mat, const f32 *p
     return 1;
 }
 
+/* Cobweb (MATT MaterialWeb, 0xEA88E143) is missing from the table of older data: it is what an arrow rips with AMBCobwebBreak. */
+#define CRC_WEB 0xEA88E143u
+#define SND_WEB 0x0008AF3Eu
+static u16 mat_web(void) {
+    for (u32 m = 0; T.h->arrow_set < T.h->set_count && m < T.h->mat_count; m++) {
+        const u16 s = T.matrix[(size_t)T.h->arrow_set * T.h->mat_count + m];
+        if (s && s < T.h->sound_count && T.sound[s] == SND_WEB) return (u16)m;
+    }
+    return OSK_CSND_NONE;
+}
 static u16 mat_of_crc(u32 crc) {
     const OskCsndGround *g = crc && T.h ? (const OskCsndGround *)row_of(T.ground, T.h->ground_count, sizeof *T.ground, crc) : NULL;
+    if (!g && crc == CRC_WEB && T.h) return mat_web();
     return g ? (u16)g->mat : (u16)OSK_CSND_NONE;
 }
 u32 osk_strike_ground_crc(u16 mat) {
@@ -183,7 +194,10 @@ u16 osk_strike_mat_of(const OskCollisionWorld *w, const OskRayHit *h) {
             const u32 ext_end = h->shape->ext_offset + 16u + h->shape->tri_count * 4u;
             if (ext_end > bound) bound = ext_end;
         }
-        return mat_of_crc(osk_soundscape_colshape_material(h->shape, bound, h->tri));
+        const u32 crc = osk_soundscape_colshape_material(h->shape, bound, h->tri);
+        const u16 m = mat_of_crc(crc);
+        /* What no MATT is called (webs over doorways, cages, puzzle doors) takes no blow: no sound, no sparks (TESV.exe 0x4fc340, 0x6e5d57) */
+        return m == OSK_CSND_NONE && crc ? (u16)OSK_STRIKE_NOTHING : m;
     }
     const u64 key = osk_collision_terrain_texture(w, h->point[0], h->point[1]);
     u32 lo = 0, hi = key ? T.h->land_count : 0;
@@ -200,5 +214,6 @@ u16 osk_strike_ground(const OskCollisionWorld *w, const f32 pos[3]) {
     OskRayHit h;
     const f32 o[3] = {pos[0], pos[1], pos[2] + 30.f}, d[3] = {0.f, 0.f, -1.f};
     if (!w || !T.h || !osk_collision_raycast(w, o, d, 70.f, &h)) return OSK_CSND_NONE;
-    return osk_strike_mat_of(w, &h);
+    const u16 m = osk_strike_mat_of(w, &h);
+    return m == OSK_STRIKE_NOTHING ? (u16)OSK_CSND_NONE : m;
 }
