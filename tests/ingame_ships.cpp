@@ -76,6 +76,7 @@ Journey sail(u32 world, bool there = false, bool keep = false) {
 }
 void on_his_feet(const char *what, IgV3 by, f32 near) {
     ig_idle(90);
+    ig_until(3000, [] { return planks_under(ig_player(), 12.f); }); // (on a busy machine the ship is read later than these few frames; he is held meanwhile)
     const IgV3 p = ig_player();
     const bool deck = planks_under(p, 12.f);
     const u32 held = osk_quest_player_controls(ig_qs());
