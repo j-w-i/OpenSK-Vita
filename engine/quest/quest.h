@@ -1286,6 +1286,7 @@ u32 osk_quest_ref_race_set(OskQuestSys *qs, u32 ref); /* the race a script gave 
 int osk_quest_beast_form(const OskQuestSys *qs); /* Game.SetBeastForm: from the start of the change until it is all over */
 int osk_quest_werewolf_feeds(OskQuestSys *qs, u32 body);
 void osk_quest_hour_passes(OskQuestSys *qs, f32 seconds); /* the player waits, sleeps or travels: people on their way arrive */
+void osk_quest_player_busy(OskQuestSys *qs, int on);         /* the game goes on behind a menu he is in: who wants to speak with him waits */
 u32 osk_quest_player_seat(const OskQuestSys *qs);            /* the furniture the player uses now (0 none) */
 /* Teleport door route (quest_ai.osk 'DOOR'): a door in space (world, cell) nearest to pos that leads to
  * (to_world, to_cell), or, from an interior, to any exterior. Returns the door ref (0 = none), where to stand to use it

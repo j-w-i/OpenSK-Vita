@@ -621,6 +621,7 @@ struct OskQuestSys {
     u8 sleep_stop; /* updates until OnSleepStop is sent (osk_quest_sleep) */
     u8 player_plays; /* osk_quest_player_plays */
     struct { u32 ref; f32 t; } door_way[4]; /* load doors the player is on his way through (osk_q_door_way) */
+    u8 player_busy; /* osk_quest_player_busy */
     u32 player_seat; f32 player_seat_pos[3]; /* furniture the player uses, where they were then (T-QUEST8) */
     char anim_names[OSK_Q_ANIM_REGS][32];
     u32 player_controls;

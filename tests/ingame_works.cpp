@@ -90,10 +90,10 @@ void broken_off() {
     enum { LEAVES, SAVES, TAKEN };
     for (int how : {LEAVES, TAKEN, SAVES}) {
         static const char *const what[] = {"he leaves it", "he saves and loads", "he is taken elsewhere"};
-        static const struct { u32 vein; IgV3 at; } k[] = {{0xDEAD6, {1560.f, 4960.f, 8230.f}}, {0xDEAD8, {1300.f, 1120.f, 8310.f}}, {0xDEADB, {-35.f, 771.f, 8290.f}}};
+        /* (the other parts empty VEIN and VEIN2) */ static const struct { u32 vein; IgV3 at; } k[] = {{0xDEADC, {-1026.f, 957.f, 8423.f}}, {0xDEAE5, {-4267.f, 2526.f, 8454.f}}, {0xDEADB, {-35.f, 771.f, 8290.f}}};
         const u32 ref = k[how].vein;
         IG_CHECK(ig_travel(0, MINE, k[how].at, 0.f), "%s: in Embershard Mine", what[how]), ig_console("killall"), ig_idle(300);
-        if (!at(ref)) { IG_CHECK(false, "%s: the vein is offered", what[how]); continue; }
+        if (!at(ref)) { IG_CHECK(false, "%s: the vein is offered (\"%s\", at %.0f %.0f %.0f, fight %d)", what[how], ig_prompt().c_str(), (double)ig_player().x, (double)ig_player().y, (double)ig_player().z, (int)osk_app_combat_info()->in_combat); continue; }
         const int first = ig_var(ref, "ResourceCountCurrent");
         ig_press(OSK_BTN_CROSS, 6);
         IG_CHECK(ig_until(1800, [&] { return ig_var(ref, "ResourceCountCurrent") == 2; }), "%s: the first ore comes (%d before)", what[how], first);

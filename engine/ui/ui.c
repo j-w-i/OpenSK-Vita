@@ -419,6 +419,8 @@ int osk_ui_over_world(void) {
     }
 }
 int osk_ui_active(void) { return U.screen != OSK_UI_NONE || osk_ui_box_active() || U.qty.active; }
+int osk_ui_live(void) { return U.screen == OSK_UI_CRAFT; }
+int osk_ui_pauses(void) { return (U.screen != OSK_UI_NONE && !osk_ui_live()) || osk_ui_box_active() || U.qty.active; }
 
 static void (*s_notice)(const char *);
 void osk_ui_set_notice(void (*fn)(const char *)) { s_notice = fn; }

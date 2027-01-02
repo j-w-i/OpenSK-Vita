@@ -2210,6 +2210,7 @@ u32 gfx_decal_lights(const f32 at[3], f32 r, u8 *set) {
     return *set != 0;
 }
 static void draw_decals(const OskFrameView *view, const OskShFrame *frame_ub) {
+    if (g_gfx.in_over) return;
     const GfxSubDraw *d;
     const u8 *sets;
     u32 n = gfx_decal_draws(view, &d, &sets);
@@ -2459,6 +2460,7 @@ static void draw_lichen(const OskDrawList *list, const u16 *order, u32 n, const 
 
 /* Rain / snow (gfx_weather.c), after everything else of the scene. */
 static void draw_weather(const OskFrameView *view, const OskShFrame *frame_ub) {
+    if (g_gfx.in_over) return;
     const GfxSubDraw *d;
     const u32 n = gfx_weather_precip_draw(view, &d);
     if (!n) return;
@@ -4895,6 +4897,14 @@ void osk_gfx_submit(const OskFrameView *view, OskDrawList *list) {
         else if (took < 10500u || gpu_late || ++off >= 120u) s_cut_off = slow = 0;
     }
     if (lbox_pending) osk_jobs_par_end_r(1);
+}
+
+void osk_gfx_submit_over(const OskFrameView *view, OskDrawList *list) {
+    if (!list || !list->count) return;
+    osk_gfx_set_first_person(list, 0, list->count);
+    g_gfx.in_over = g_gfx.in_localmap = 1;
+    osk_gfx_submit(view, list);
+    g_gfx.in_over = g_gfx.in_localmap = 0;
 }
 
 /* The particles that are seen through everything, into the scene that is open (gfx_post.c gfx_glow_render). */

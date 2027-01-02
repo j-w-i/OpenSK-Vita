@@ -52,10 +52,11 @@ static const struct { u32 base; u8 kind; } kSitBase[] = {
 };
 static const f32 kSeatUp = 34.f; /* a seat's marker lies this high above the floor he stands on (engine/actor SEAT_UP) */
 
+#define SU_MENU_UP 4
 static struct {
     u8 state, kind, marker, loop, side;
     u8 own_eyes;    /* seen through his eyes before: again once seated, and after */
-    u8 menu;        /* workbench: 2 its menu is to open, 1 it is asked for (and open: no time passes then), 3 it is over */
+    u8 menu;        /* workbench: 2 its menu is to open, 1 it is asked for, SU_MENU_UP it is open, 3 it is over */
     u8 leave;       /* get up as soon as he may */
     u32 ref, base;
     int clip;
@@ -69,6 +70,11 @@ static struct {
     u8 looks;
     f32 wait;
 } SU;
+
+u32 osk_app_player_works(f32 *into) {
+    if (into) *into = SU.t;
+    return SU.state == SU_LOOP ? SU.ref : 0;
+}
 
 static int sit_clip(const char *name) {
     char b[80];
@@ -277,6 +283,9 @@ static void sit_place(const f32 p[3], f32 h) { /* there, on his feet (a placed p
     osk_player_place(&A.player, p, h);
     A.player.grounded = 1;
 }
+static void sit_menu_gone(void) { /* TESV.exe 0x782ab0: the crafting menu does not outlast his work at the station */
+    if (SU.menu == SU_MENU_UP && osk_ui_live()) osk_ui_open(OSK_UI_NONE);
+}
 static void sit_forget(void) { /* taken elsewhere, a load */
     km_forget();
     ps_forget();
@@ -286,6 +295,7 @@ static void sit_forget(void) { /* taken elsewhere, a load */
         osk_quest_player_plays(qs, 0), osk_quest_player_sits(qs, 0);
     }
     if (!SU.state) return;
+    sit_menu_gone();
     osk_actors_furn_take(0, 0);
     if (SU.own_eyes && A.camera.mode == OSK_CAMERA_THIRD) A.camera.mode = OSK_CAMERA_FIRST;
     osk_sit_init(&s_sit);
@@ -314,6 +324,7 @@ static f32 sit_len(int clip) {
 static void sit_play(const char *name) { SU.clip = sit_clip(name), SU.t = 0.f; }
 static void sit_begin_exit(void) {
     const struct SitKind *k = &kSit[SU.kind];
+    sit_menu_gone();
     SU.state = SU_EXIT, SU.leave = 0;
     memcpy(SU.end, SU.seat, 12), SU.end_h = SU.seat_h;
     sit_play(k->exit);
@@ -385,6 +396,7 @@ static void sit_seated(void) { /* he is in it */
 /* One frame of it; 1 = he is at it, and stands where it has him. */
 static int sit_frame(const OskInput *in, f32 dt) {
     if (!SU.state) sit_resume();
+    if (SU.state && CB.ok && (CB.pc.dead || osk_body_act_down(CB.pc.action))) sit_forget(); /* nobody works on who has fallen */
     if (!SU.state || dt <= 0.f) return SU.state != SU_NONE;
     f32 p[3], h = A.player.heading;
     const f32 was = h;
@@ -455,6 +467,8 @@ static int sit_frame(const OskInput *in, f32 dt) {
             memcpy(p, q, 12);
         }
         if (SU.menu == 2 && (!k->cam || SU.cam >= 1.f)) SU.menu = 1, SU.wait = 0.f, IT.use_req = SU.base;
+        if (SU.menu == 1 && osk_ui_live()) SU.menu = SU_MENU_UP; /* he works for as long as it is open, and then leaves off */
+        if (SU.menu == SU_MENU_UP && !osk_ui_live()) SU.menu = 3;
         if (SU.menu == 1 && (IT.use_req ? SU.wait > 3.f : SU.wait > 0.5f)) SU.menu = 3, IT.use_req = 0; /* no menu came */
         const int go = in && (in->lx * in->lx + in->ly * in->ly > 0.16f || (in->pressed & (OSK_BTN_TRIANGLE | (sit_seat_kind(SU.kind) ? 0u : OSK_BTN_CROSS | OSK_BTN_CIRCLE))));
         if (SU.menu == 3 || SU.leave || (go && !SU.menu && SU.wait > 0.35f)) sit_begin_exit();

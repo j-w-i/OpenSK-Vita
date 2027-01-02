@@ -167,7 +167,7 @@ static void use_furniture(u32 base) {
     OskRecFurn f;
     if (!ui_row("UFRN", base, &f, sizeof f)) return;
     if (!f.sleep) {
-        if (!osk_app_combat_info()->in_combat && osk_ui_open_craft(base)) osk_app_pause(1);
+        if (!osk_app_combat_info()->in_combat) osk_ui_open_craft(base);
     } else open_rest(1);
 }
 // saving, as main_vita.c does it; off until a scenario asks for it (ig_saves)
@@ -248,7 +248,7 @@ const OskAppFrame *ig_step(OskInput in) {
     osk_app_lock_ui(1);
     osk_ui_box_enable(1);
     if (osk_ui_box_active() && !osk_app_is_paused()) osk_app_pause(1);
-    if (!osk_ui_active() && osk_app_is_paused()) osk_app_pause(0);
+    if (!osk_ui_pauses() && osk_app_is_paused()) osk_app_pause(0);
     if (F && !osk_ui_loading_tick((int)F->transition, &in, &s_ctx, IG_DT)) osk_ui_swf_overlay(OSK_UI_TALK, osk_dialogue_active(), &in, &s_ctx, IG_DT);
     if (in.buttons & OSK_BTN_SELECT) in.buttons &= ~(u32)(OSK_BTN_L | OSK_BTN_SQUARE), in.pressed &= ~(u32)(OSK_BTN_L | OSK_BTN_SQUARE);
 

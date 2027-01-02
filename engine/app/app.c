@@ -9126,7 +9126,7 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) { /* dt: th
     osk_quest_player_fights(osk_quest_app_sys(), engaged);
     /* Crime: weapon-sheathe yield and periodic nearby guard arrest check. */
     if (CB.guard_cd > 0.f) CB.guard_cd = fmaxf(0.f, CB.guard_cd - dt);
-    if (!frozen && !free_cam && !CB.pc.dead && !osk_dialogue_active() && !osk_ui_active()) {
+    if (!frozen && !free_cam && !CB.pc.dead && !osk_dialogue_active() && !osk_ui_pauses()) {
         u32 owes = 0; /* the holds he owes, a bit each */
         for (u32 h = 0; h < OSK_HOLD_COUNT; h++) owes |= (u32)(s_crime.holds[h].bounty > 0) << h;
         if (owes && CB.was_drawn && !CB.pc.weapon_drawn) { /* to the guards who fight him, whoever's they are (on a border, not the place's) */
@@ -9150,7 +9150,7 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) { /* dt: th
                 const OskHold hold = app_guard_hold(CB.cap_ref[i]); /* (the law he keeps, not the place's) */
                 if (hold == OSK_HOLD_COUNT) continue;
                 const OskGuardReaction ga = osk_crime_guard_check(&s_crime, hold);
-                if (ga == OSK_GUARD_WARN || ga == OSK_GUARD_ARREST) { app_crime_show_arrest(hold, c->ref_id); break; }
+                if (ga == OSK_GUARD_WARN || ga == OSK_GUARD_ARREST) { if (!osk_ui_live()) app_crime_show_arrest(hold, c->ref_id); break; } /* (from a forge's menu he is called away afterwards) */
                 if (ga == OSK_GUARD_ATTACK) { cb_angers(c); CB.guard_cd = 10.f; break; }
             }
         }
@@ -13974,6 +13974,7 @@ static void quest_step(f32 dt, const OskInput *in) {
     if (osk_quest_app_sys())
         osk_quest_sys_set_start_slice(osk_quest_app_sys(), DR.phase != OSK_APP_TRANSITION_NONE || s_save_hurry ? 4000u : 200u);
     osk_quest_set_loading(osk_quest_app_sys(), DR.phase == OSK_APP_TRANSITION_LOADING);
+    osk_quest_player_busy(osk_quest_app_sys(), osk_ui_live());
     osk_quest_update(dt, A.player.pos, DR.phase != OSK_APP_TRANSITION_NONE ? 1500u : 800u);
     dress_step();
     if (s_door_held_t > 0.f) s_door_held_t -= dt;
@@ -13987,7 +13988,7 @@ static void quest_step(f32 dt, const OskInput *in) {
     OskActorState person;
     const u32 box = s_default_act && DR.phase == OSK_APP_TRANSITION_NONE ? osk_quest_ref_base(osk_quest_app_sys(), s_default_act) : 0;
     if (box && osk_items_is_container(box)) items_open_by_script(s_default_act, box), s_default_act = 0;
-    if (s_default_act && !osk_dialogue_active() && DR.phase == OSK_APP_TRANSITION_NONE &&
+    if (s_default_act && !osk_dialogue_active() && !osk_ui_live() && DR.phase == OSK_APP_TRANSITION_NONE &&
         (osk_actors_get(s_default_act, &person) ? !person.dead && !person.combat && may_talk(s_default_act, person.npc_id) /* (dungeons wake their draugr this way) */
                                                 : osk_quest_is_talking_activator(osk_quest_app_sys(), s_default_act)) &&
         osk_dialogue_begin(s_default_act))
@@ -13995,8 +13996,8 @@ static void quest_step(f32 dt, const OskInput *in) {
     else if (s_default_act && !osk_dialogue_active() && DR.phase == OSK_APP_TRANSITION_NONE && osk_quest_is_furniture(osk_quest_app_sys(), s_default_act) &&
              !app_jail_bed(osk_quest_ref_base(osk_quest_app_sys(), s_default_act))) /* (Cidhna Mine's ore: MineOreScript puts the prisoner to bed) */
         (void)sit_use(s_default_act, 0);
-    /* (a talk asked for while he is still arriving waits for him: Azura's last words, DA01 90) */
-    if (DR.phase == OSK_APP_TRANSITION_NONE || !(osk_actors_get(s_default_act, &person) || osk_quest_is_talking_activator(osk_quest_app_sys(), s_default_act))) s_default_act = 0;
+    /* (a talk asked for while he is still arriving, or has a forge's menu open, waits for him: Azura's last words, DA01 90) */
+    if ((DR.phase == OSK_APP_TRANSITION_NONE && !osk_ui_live()) || !(osk_actors_get(s_default_act, &person) || osk_quest_is_talking_activator(osk_quest_app_sys(), s_default_act))) s_default_act = 0;
     perk_choice_frame();
     prop_anims_frame(dt);
     touches_frame(dt);
@@ -20519,7 +20520,7 @@ static const OskInput *pause_filter(const OskInput *in, f32 *dt) {
     static const OskInput none = {0, 0, 0.f, 0.f, 0.f, 0.f};
     if (!SV.paused) {
         SV.play_us += (u64)(*dt * 1e6f);
-        return in;
+        return osk_ui_live() ? &none : in; /* at a forge the world goes on, and the buttons are the menu's */
     }
     *dt = 0.f;
     return &none;

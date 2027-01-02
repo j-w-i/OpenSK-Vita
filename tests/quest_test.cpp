@@ -2471,6 +2471,10 @@ static void test_issue10_greeters_and_world_acti() {
     osk_quest_ai_greeters(qs, &known);
     CHECK(known == 1);
     CHECK(osk_quest_ai_current_package(qs, REF_GUARD) == PK_GATE);
+    osk_quest_player_busy(qs, 1);  // in a forge's menu, behind which the game goes on: he comes, and waits with it
+    step(60 * 20);
+    CHECK(log.greets.empty());
+    osk_quest_player_busy(qs, 0);
     step(60 * 20);  // he walks over (player > 256 away) and talks
     bool greeted = false;
     for (auto &g : log.greets) greeted |= g.first == REF_GUARD && g.second == D_GATE;

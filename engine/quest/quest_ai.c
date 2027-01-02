@@ -2733,6 +2733,7 @@ static void leaf_step(OskQuestSys *qs, AiActor *a, f32 dt) {
             }
             if (a->kind == OSK_QAI_DIR_GOTO && !move_step(qs, a, dt, a->radius)) break;
             if (a->moving) { a->moving = 0; a->t = 0.f; }
+            if (!a->used && a->target == OSK_PLAYER_REF && qs->player_busy) { a->t = 0.f; break; }
             if (!a->used) {
                 a->used = 1;
                 if (a->target == OSK_PLAYER_REF && qs->cfg.hooks.force_greet)
@@ -2835,6 +2836,7 @@ static void leaf_step(OskQuestSys *qs, AiActor *a, f32 dt) {
             break;
         }
         if (a->moving) a->moving = 0;
+        if (!a->used && qs->player_busy) break;
         if (!a->used) {
             a->used = 1;
             if (qs->cfg.hooks.force_greet && !qs->cfg.hooks.force_greet(qs->cfg.hooks.user, a->ref, a->topic)) a->used = 0;
@@ -8339,6 +8341,7 @@ static void wacti_step(OskQuestSys *qs) {
 }
 
 /* T-QUEST8: the player leaves the furniture: OnGetUp */
+void osk_quest_player_busy(OskQuestSys *qs, int on) { if (qs) qs->player_busy = on != 0; }
 u32 osk_quest_player_seat(const OskQuestSys *qs) { return qs ? qs->player_seat : 0; }
 static void player_get_up(OskQuestSys *qs) {
     const u32 seat = qs->player_seat;
