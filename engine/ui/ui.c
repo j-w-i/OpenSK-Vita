@@ -461,6 +461,9 @@ void ui_enter_screen(OskUiScreen s, OskUiScreen back) {
 }
 
 void osk_ui_open(OskUiScreen s) {
+    /* Direct shortcuts have no parent compass. In the text fallback
+     * Circle must not return to a stale title or pause screen. */
+    if (U.screen == OSK_UI_NONE && (s == OSK_UI_SKILLS || s == OSK_UI_MAP)) U.root = OSK_UI_NONE;
     if (s == OSK_UI_PAUSE) U.m[s].sel = 0;
     if (s == OSK_UI_TWEEN) U.m[s].sel = 0; /* None: the original unhighlighted compass */
     if (s == OSK_UI_TITLE) U.m[s].sel = osk_save_io_latest() >= 0 ? 0 : 1;
@@ -502,6 +505,13 @@ static void journal_refresh(const OskUiContext *c) {
     }
 }
 
+static void open_section(OskUiScreen to) {
+    if (to == OSK_UI_INVENTORY) {
+        ui_inv_enter(OSK_UI_INVENTORY);
+        ui_enter_screen(OSK_UI_INVENTORY, OSK_UI_TWEEN);
+    } else enter(to);
+}
+
 OskUiEvent osk_ui_update(const OskInput *in, const OskUiContext *c, f32 dt) {
     OskUiEvent ev = {OSK_UI_ACT_NONE, 0};
     if (!in || !osk_ui_active()) return ev;
@@ -526,6 +536,16 @@ OskUiEvent osk_ui_update(const OskInput *in, const OskUiContext *c, f32 dt) {
     int ok = (pressed & OSK_BTN_CROSS) != 0, back = (pressed & OSK_BTN_CIRCLE) != 0;
     int left = (pressed & OSK_BTN_LEFT) != 0, right = (pressed & OSK_BTN_RIGHT) != 0;
     if (ui_box_update(in, pressed, c, dt) || ui_quantity_update(pressed) || U.screen == OSK_UI_NONE) return ev;
+    /* Process a stroke delivered to the character compass. Go straight to the
+     * section without a synthetic confirm reaching the next screen. */
+    if (U.screen == OSK_UI_TWEEN && !ok && !back && !(pressed & (OSK_BTN_SELECT | OSK_BTN_START | dpad))) {
+        OskUiScreen to = OSK_UI_NONE;
+        if (pressed & OSK_BTN_DO_SKILLS) to = OSK_UI_SKILLS;
+        else if (pressed & OSK_BTN_DO_MAGIC) to = OSK_UI_MAGIC;
+        else if (pressed & OSK_BTN_DO_INVENTORY) to = OSK_UI_INVENTORY;
+        else if (pressed & OSK_BTN_DO_MAP) to = OSK_UI_MAP;
+        if (to != OSK_UI_NONE) { open_section(to); return ev; }
+    }
     SwfResult sr;
     if (ui_swf_update(U.screen, in, pressed, c, dt, &sr)) { /* Skyrim's own menu */
         ev = sr.ev;
@@ -533,11 +553,7 @@ OskUiEvent osk_ui_update(const OskInput *in, const OskUiContext *c, f32 dt) {
             U.screen = OSK_UI_NONE;
             if (ev.action == OSK_UI_ACT_NONE) ev.action = OSK_UI_ACT_RESUME;
         } else if (sr.done) {
-            if (sr.to == OSK_UI_INVENTORY) {
-                ui_inv_enter(OSK_UI_INVENTORY);
-                ui_enter_screen(OSK_UI_INVENTORY, OSK_UI_TWEEN);
-            } else
-                enter(sr.to);
+            open_section(sr.to);
         }
         return ev;
     }
@@ -584,7 +600,7 @@ OskUiEvent osk_ui_update(const OskInput *in, const OskUiContext *c, f32 dt) {
         if (ok) {
             if (m->sel == 1) enter(OSK_UI_SKILLS);
             else if (m->sel == 2) enter(OSK_UI_MAGIC);
-            else if (m->sel == 3) { ui_inv_enter(OSK_UI_INVENTORY); ui_enter_screen(OSK_UI_INVENTORY, OSK_UI_TWEEN); }
+            else if (m->sel == 3) open_section(OSK_UI_INVENTORY);
             else if (m->sel == 4) enter(OSK_UI_MAP);
         }
         break;

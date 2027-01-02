@@ -665,7 +665,7 @@ OskHitResult osk_pcombat_take_hit(OskPlayerCombat *pc, const OskHit *hit, const 
     return osk_pcombat_take_blow(pc, hit, NULL, from, pl, g);
 }
 void osk_pcombat_stagger(OskPlayerCombat *pc) {
-    if (pc->dead) return;
+    if (pc->dead || pc->action == OSK_BODY_ACT_STAGGER || osk_body_act_down(pc->action)) return; /* (TESV.exe 0x6bd700: who staggers does not begin anew) */
     start(pc, OSK_BODY_ACT_STAGGER);
     pc->attack_queued = 0;
 }
@@ -693,8 +693,7 @@ OskHitResult osk_pcombat_take_blow(OskPlayerCombat *pc, const OskHit *hit, const
         osk_pcombat_kill(pc);
     } else if (osk_body_act_down(pc->action)) { /* (he lies already) */
     } else if (r.stagger) {
-        start(pc, OSK_BODY_ACT_STAGGER);
-        pc->attack_queued = 0;
+        osk_pcombat_stagger(pc);
     } else if (r.block_hit) {
         start(pc, OSK_BODY_ACT_BLOCK_HIT);
     }
