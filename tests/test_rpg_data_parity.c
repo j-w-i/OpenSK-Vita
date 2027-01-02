@@ -1868,7 +1868,7 @@ static void make_items(const char *path) {
         OskRecEnch r;
         const u32 fx[4] = {FIRE_FX, fbits(10.f), 0, 1};
         memset(&r, 0, sizeof r);
-        r.name = pk_str(&m, "Fire"), r.cost = 10, r.charge = i == 2 ? 5000 : i ? 3000 : 500, r.type = i == 1 ? 12 : 6, r.effects = t_list(&t, fx, 1, 4);
+        r.name = pk_str(&m, "Fire"), r.cost = 10, r.flags = 1, r.charge = i == 2 ? 5000 : i ? 3000 : 500, r.type = i == 1 ? 12 : 6, r.effects = t_list(&t, fx, 1, 4);
         t_row(&t, FIRE_ENCH + i, &r);
     }
     { /* (the Archmage's robes have as many) */
@@ -2010,7 +2010,8 @@ static void test_extra_data(void) {
         osk_inv_clear(inv);
         CHECK_EQ(osk_inv_extra_used(), 0);
         const u32 tail = 4u + 16u * (4u + 4u * OSK_ITEM_EFFECTS); /* what worn enchantments came to: 1.4 wrote no such thing */
-        for (u32 k = 0; k < n; k++) CHECK_EQ(osk_inv_load(blob, k), k >= n - tail && k < n - tail + 4u ? OSK_OK : OSK_ERR_FORMAT);
+        const u32 was = n - 12u; /* what the hands held before: 1.5 wrote no such thing */
+        for (u32 k = 0; k < n; k++) CHECK_EQ(osk_inv_load(blob, k), (k >= was - tail && k < was - tail + 4u) || k == was ? OSK_OK : OSK_ERR_FORMAT);
         CHECK_EQ(osk_inv_load(blob, n), OSK_OK);
     }
     OskItemInfo it, plain;

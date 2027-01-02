@@ -188,19 +188,20 @@ static void test_others(void) {
 static void test_hands(void) {
     OskBeastHands h;
     memset(&h, 0, sizeof h);
-    CHECK(osk_beast_hands(&h, 1, 0, 0.35f, DT) == OSK_BEAST_W_NONE);
-    CHECK(osk_beast_hands(&h, 0, 0, 0.35f, DT) == OSK_BEAST_W_LEFT);
-    CHECK(osk_beast_hands(&h, 0, 0, 0.35f, DT) == OSK_BEAST_W_NONE);
-    u32 n = 0, what = 0;
-    for (int i = 0; i < 60; i++) {
-        const u32 w = osk_beast_hands(&h, 0, 1, 0.35f, DT);
-        if (w) n++, what = w;
+    CHECK(osk_beast_hands(&h, 1, 0, 0.3f, DT) == OSK_BEAST_W_NONE);
+    CHECK(osk_beast_hands(&h, 0, 0, 0.3f, DT) == OSK_BEAST_W_LEFT);
+    CHECK(osk_beast_hands(&h, 0, 0, 0.3f, DT) == OSK_BEAST_W_NONE);
+    u32 n = 0, what = 0, seen[4] = {0}, at[4] = {0};
+    for (int i = 0; i < 180; i++) { /* the press strikes, the button held on is a power attack, and two seconds later one more */
+        const u32 w = osk_beast_hands(&h, 0, 1, 0.3f, DT);
+        if (w && n < 4) seen[n] = w, at[n++] = (u32)i;
     }
-    CHECK(n == 1 && what == OSK_BEAST_W_RIGHT_POWER);
-    CHECK(osk_beast_hands(&h, 0, 0, 0.35f, DT) == OSK_BEAST_W_NONE); /* let go: it was that already */
+    CHECK(n == 3 && seen[0] == OSK_BEAST_W_RIGHT && seen[1] == OSK_BEAST_W_RIGHT_POWER && seen[2] == OSK_BEAST_W_RIGHT_POWER);
+    CHECK(at[0] <= 4 && at[1] >= 17 && at[1] <= 20 && at[2] - at[1] >= 118 && at[2] - at[1] <= 122);
+    CHECK(osk_beast_hands(&h, 0, 0, 0.3f, DT) == OSK_BEAST_W_NONE); /* let go: it was that already */
     n = 0;
     for (int i = 0; i < 60; i++) {
-        const u32 w = osk_beast_hands(&h, i > 2, 1, 0.35f, DT);
+        const u32 w = osk_beast_hands(&h, i > 1, 1, 0.3f, DT);
         if (w) n++, what = w;
     }
     CHECK(n == 1 && what == OSK_BEAST_W_BOTH);

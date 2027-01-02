@@ -418,7 +418,7 @@ static void test_item_db() {
     CHECK(osk_items_container_info(CHEST, name, sizeof name, &flags) && std::strcmp(name, "Chest") == 0);
     CHECK(osk_items_npc_name(BANDIT, name, sizeof name) && std::strcmp(name, "Bandit") == 0);
     CHECK(osk_items_armor_model(HELMET, 0) == osk_path_key("meshes/armor/iron/helmetm_1.nif"));
-    CHECK(osk_items_armor_model(HELMET, 1) == osk_path_key("meshes/armor/iron/1stpersonhelmetm_1.nif"));
+    CHECK(osk_items_armor_model(HELMET, 1) == 0); // no helmet in front of the eyes
     CHECK(osk_items_armor_model(CUIRASS, 0) == 0);
     CHECK(osk_item_in_category(OSK_ITEM_AMMO, OSK_ICAT_WEAPONS) && osk_item_in_category(OSK_ITEM_POISON, OSK_ICAT_POTIONS));
     CHECK(!osk_item_in_category(OSK_ITEM_FOOD, OSK_ICAT_POTIONS) && osk_item_in_category(OSK_ITEM_GOLD, OSK_ICAT_MISC));
@@ -705,8 +705,27 @@ static void test_player() {
     CHECK_EQ(osk_inv_equip(IRON_SHIELD, 1), OSK_OK);
     CHECK(!osk_inv_is_equipped(GREATSWORD) && osk_inv_is_equipped(IRON_SHIELD));
     osk_inv_equip_stats(&es);
-    CHECK_EQ(es.weapon, 0);
+    CHECK_EQ(es.weapon, IRON_SWORD); // and the sword that was in the other hand is back in it (issue #297, hands.c)
+    // the same the other way round; over a save; put away, sold
+    u32 kept[2];
+    std::vector<u8> save(1 << 16);
+    osk_inv_equip(GREATSWORD, 1);
+    const u32 saved = osk_inv_save(save.data(), (u32)save.size());
+    osk_inv_hands_forget();
+    CHECK_EQ(osk_inv_load(save.data(), saved), OSK_OK);
+    osk_inv_hands_kept(kept);
+    CHECK(kept[0] == IRON_SHIELD && kept[1] == IRON_SWORD);
     CHECK_EQ(osk_inv_equip(IRON_SWORD, 1), OSK_OK);
+    CHECK(osk_inv_is_equipped(IRON_SHIELD) && osk_inv_is_equipped(IRON_SWORD));
+    osk_inv_equip(GREATSWORD, 1), osk_inv_equip(GREATSWORD, 0);
+    CHECK(osk_inv_is_equipped(IRON_SHIELD) && osk_inv_is_equipped(IRON_SWORD) && !osk_inv_is_equipped(GREATSWORD));
+    osk_inv_equip(GREATSWORD, 1), osk_inv_remove(p, GREATSWORD, 1);
+    CHECK(osk_inv_is_equipped(IRON_SHIELD) && osk_inv_is_equipped(IRON_SWORD));
+    osk_inv_add(p, GREATSWORD, 1, 0);
+    // a hand that was empty stays so, and nothing is kept for later
+    osk_inv_equip(IRON_SHIELD, 0), osk_inv_equip(GREATSWORD, 1), osk_inv_equip(IRON_SWORD, 1);
+    CHECK(!osk_inv_is_equipped(IRON_SHIELD) && osk_inv_is_equipped(IRON_SWORD));
+    osk_inv_equip(IRON_SHIELD, 1);
     // a bow takes both hands; non-equippables
     osk_inv_add(p, BOW, 1, 0);
     CHECK_EQ(osk_inv_equip(BOW, 1), OSK_OK);

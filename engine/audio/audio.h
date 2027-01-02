@@ -146,6 +146,11 @@ int osk_audio_voice_state(OskVoice v);
  * 0..1; 0 for other categories, silent (unheard) voices and finished handles. Game thread. */
 f32 osk_audio_voice_level(OskVoice v);
 
+/* The voices that go on until they are stopped and are not fading out: at most `cap` of them, returns how many there are. For the
+ * checks: each must belong to something. Game thread. */
+typedef struct OskAudioLoop { OskVoice voice; u32 sndr; f32 pos[3]; u8 category, positional; } OskAudioLoop;
+u32 osk_audio_loops(OskAudioLoop *out, u32 cap);
+
 /* Length in seconds of a sound in a mounted pack (num_frames / sample_rate of its OskSoundHeader; no decode, loops
  * not expanded). < 0 if the key is in no mounted pack or its header is invalid. Answered from the resident cache when
  * the sound is loaded, else by one synchronous 48-byte read of the payload header (pread; the result is cached in a
@@ -162,7 +167,9 @@ int osk_audio_clip_exists(u64 key);
 const OskSoundDesc *osk_audio_find_desc(u32 sndr_or_soun_form_id);
 const OskSoundDesc *osk_audio_find_desc_by_name(const char *editor_id);
 OskVoice osk_audio_play_desc(const OskSoundDesc *d, const f32 pos[3], f32 volume);
-/* Same with a fade-in in seconds. */
+/* Heard once, whatever the record says: for who has no use for the handle. A loop that nobody can stop would never end. */
+OskVoice osk_audio_play_desc_once(const OskSoundDesc *d, const f32 pos[3], f32 volume);
+/* Same as osk_audio_play_desc with a fade-in in seconds. */
 OskVoice osk_audio_play_desc_ex(const OskSoundDesc *d, const f32 pos[3], f32 volume, f32 fade_in);
 
 /* One music track at a time; the previous one fades out while the new one fades in (equal power).

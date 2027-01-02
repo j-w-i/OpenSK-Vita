@@ -488,24 +488,30 @@ static int arma_for(const OskRecArma *a, u32 race) {
     for (u32 i = 0; i < n; i++) if (r[i] == race) return 1;
     return 0;
 }
+/* In first person (as the game picks it): the model the addon names for it, the women's or else the men's, and where it names
+ * none the ordinary one: that is how half of the gauntlets are (dwarven, steel plate, iron, daedric). */
 static int arma_path(const OskRecArma *a, int female, int first_person, char *full, u32 cap) {
     char path[200];
     const int sx = female && a->model[1] ? 1 : 0;
+    const int old = D.t[T_ARMA].hdr.row_size < sizeof *a; /* records from before format 23 have no names for first person */
     full[0] = 0;
-    if (!a->model[sx]) return 0;
-    const OskRecStr named = a->first[female && a->first[1] ? 1 : 0];
-    str_of(T_ASTR, first_person && named ? named : a->model[sx], path, sizeof path);
+    const OskRecStr named = first_person ? a->first[female && a->first[1] ? 1 : 0] : 0;
+    if (!named && !a->model[sx]) return 0;
+    str_of(T_ASTR, named ? named : a->model[sx], path, sizeof path);
     if (!path[0]) return 0;
     for (char *p = path; *p; p++) {
         if (*p == '\\') *p = '/';
         else if (*p >= 'A' && *p <= 'Z') *p = (char)(*p + 32);
     }
     const char *rel = strncmp(path, "meshes/", 7) == 0 ? path + 7 : path;
-    if (first_person && !named) { /* (records from before format 23) the same folder, "1stperson" before the file's name */
+    snprintf(full, cap, "meshes/%s", rel);
+    if (first_person && old) { /* the same folder, "1stperson" before the file's name, when there is such a file */
+        char own[OSK_ITEM_PATH];
         const char *slash = strrchr(rel, '/');
         const size_t dir = slash ? (size_t)(slash - rel + 1) : 0;
-        snprintf(full, cap, "meshes/%.*s1stperson%s", (int)dir, rel, rel + dir);
-    } else snprintf(full, cap, "meshes/%s", rel);
+        snprintf(own, sizeof own, "meshes/%.*s1stperson%s", (int)dir, rel, rel + dir);
+        if (osk_assets_find(inv_path_key(own), NULL)) snprintf(full, cap, "%s", own);
+    }
     const size_t len = strlen(full);
     if (len > 6 && full[len - 6] == '_' && (full[len - 5] == '0' || full[len - 5] == '1') && !strcmp(full + len - 4, ".nif")) {
         const char was = full[len - 5];
@@ -515,8 +521,16 @@ static int arma_path(const OskRecArma *a, int female, int first_person, char *fu
             if (!osk_assets_find(inv_path_key(full), NULL)) full[len - 5] = a->weight_slider[sx] & 2u ? '1' : was;
         }
     }
+    if (named && !osk_assets_find(inv_path_key(full), NULL)) { /* (Linwe's armour names one that was never made) */
+        OskRecArma b = *a;
+        b.first[0] = b.first[1] = 0;
+        return arma_path(&b, female, first_person, full, cap);
+    }
     return 1;
 }
+/* What first person shows: body, hands, forearms, rings, shields and the first effect slot (the first person flags of the RACE
+ * records, the same for everyone one can play). No helmets, hoods or boots. */
+#define FIRST_SLOTS 0x8000025Cu
 u32 osk_items_armor_paths(u32 armo, u32 race, int female, int first_person, char (*full)[OSK_ITEM_PATH], u32 cap, u32 *biped) {
     OskItemInfo it;
     OskRecArma a;
@@ -529,6 +543,7 @@ u32 osk_items_armor_paths(u32 armo, u32 race, int female, int first_person, char
     if (!race) ad[0] = it.addon, n = 1;
     for (u32 i = 0; i < n; i++) {
         if (!inv_tab_has(T_ARMA, ad[i]) || !osk_rec_lookup_row(&D.t[T_ARMA], ad[i], &a, sizeof a) || (race && !arma_for(&a, race))) continue;
+        if (first_person && !(a.biped_flags & FIRST_SLOTS)) continue;
         if (biped) *biped |= a.biped_flags;
         if (out < cap && arma_path(&a, female, first_person, full[out], OSK_ITEM_PATH)) out++;
     }

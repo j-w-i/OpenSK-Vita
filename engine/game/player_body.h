@@ -188,6 +188,8 @@ typedef struct OskBodyBlow {
 void osk_body_set_blow(const OskBodyBlow *b);
 /* When the blows of the action land (HitFrame), up to `max` of them; how far its clip carries the body from t0 to t1 (right, forward). */
 u32 osk_body_action_hits(u32 action, f32 *t, u32 max);
+/* From when on in a swing a press for the next one is taken: t[0] weaponSwing, t[1] preHitFrame (the other fist's). */
+void osk_body_action_heard(u32 action, f32 t[2]);
 int osk_body_action_move(u32 action, f32 t0, f32 t1, f32 out[2]);
 /* "HitFrame" event time of an attack clip (behaviour trigger), else 40% of its duration; of taking out and putting away: when
  * the hand has the weapon, or has it no more; of BASH_INTRO: from when it may strike. */

@@ -842,7 +842,8 @@ const char *osk_quest_hud_text(void) {
 
 OskQuestSys *osk_quest_app_sys(void) { return G.ok ? G.qs : NULL; }
 u32 osk_quest_app_enchant_amount(u32 form) {
-    const u32 *v = g_small[2] && form ? osk_rec_fsub(g_small[2], form, OSK_FOURCC('E', 'A', 'M', 'T'), OSK_FSUB_NO_SCOPE, 0) : NULL;
+    if (!g_small[2]) return ~0u;
+    const u32 *v = form ? osk_rec_fsub(g_small[2], form, OSK_FOURCC('E', 'A', 'M', 'T'), OSK_FSUB_NO_SCOPE, 0) : NULL;
     return v ? *v : 0u;
 }
 OskScriptVM *osk_quest_app_vm(void) { return G.ok ? G.vm : NULL; }

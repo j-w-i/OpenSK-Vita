@@ -3,8 +3,9 @@
  * actors is done by the caller during the swing window (osk_pcombat_swing_window) so this file has no actor/asset
  * dependency and is host-testable with synthetic input.
  *
- * Controls (OskGameSettings): btn_attack tap = light attack (alternating right/left swings), hold >= power_hold_s =
- * power attack (stamina cost per fStaminaAttackWeapon*); btn_block held = block (weapon drawn, not attacking);
+ * Controls (OskGameSettings): btn_attack pressed = light attack at once (alternating right/left swings), held on for
+ * power_hold_s = a power attack takes over from it (stamina cost per fStaminaAttackWeapon*); btn_block held = block (weapon
+ * drawn; out of a swing as soon as that lets go);
  * btn_ready = draw / sheathe. Attacking with the weapon sheathed draws it first. */
 #ifndef OSK_GAME_PLAYER_COMBAT_H
 #define OSK_GAME_PLAYER_COMBAT_H
@@ -35,21 +36,26 @@ typedef enum OskCrossbowState {
 #define OSK_XBOW_ARMOR_PEN 0.50f    /* Dawnguard enhanced crossbows ignore half the armour */
 #define OSK_XBOW_STAGGER_CHANCE 0.50f
 
+/* Whose press an attack is (attack_held, attack_queued). */
+enum { OSK_PRESS_RIGHT = 1, OSK_PRESS_LEFT = 2, OSK_PRESS_BOTH = 3, OSK_PRESS_POWER = 4 };
+
 typedef struct OskPlayerCombat {
     OskActorValues av;
     OskDefense def;          /* worn armour + block state */
     OskHit weapon;           /* equipped weapon damage + skill */
     f32 weapon_weight, weapon_reach;  /* WEAP weight / reach (osk_pcombat_reach); bare hands: the race's reach, in units */
     f32 equip_weight;        /* total equipped weight (sprint drain) */
-    f32 power_hold_s;        /* attack button hold time that triggers a power attack (default 0.35 s) */
+    f32 power_hold_s;        /* attack button hold time that triggers a power attack (fInitialPowerAttackDelay, 0.3 s) */
     u32 action;              /* OskBodyAction */
     f32 action_t;
     f32 action_len;          /* duration of the current action */
     f32 hit_t;               /* hit frame of the current attack */
     f32 next_t;              /* ... and from when on the next one may follow it */
+    f32 heard_t[2];          /* ... and from when on a press for that one counts (weaponSwing); [1]: the other fist's (preHitFrame) */
     f32 speed_mult;          /* on top of the weapon's (Elemental Fury); 0 = 1 */
-    u8 weapon_drawn, dead, swing_left, attack_held;
-    u8 attack_queued /* 1: right (or both), 2: the left hand's */, hit_resolved, in_combat;
+    u8 weapon_drawn, dead, swing_left;
+    u8 attack_held;          /* whose button is held on, for the power attack: 1 right, 2 left, 3 both (OSK_PRESS_*) */
+    u8 attack_queued /* the blow that follows: as attack_held, and OSK_PRESS_POWER: a power attack of both */, hit_resolved, in_combat;
     u8 ranged;               /* a bow is in hand */
     u8 two_handed;           /* a greatsword, battleaxe or warhammer is */
     u8 has_ammo;             /* ... and arrows for it */
@@ -58,7 +64,9 @@ typedef struct OskPlayerCombat {
     f32 shot_power;          /* 0.35..1: how far the string was drawn */
     f32 speed;               /* of the weapon's attacks (1 = as the clips; 0 counts as 1) */
     f32 rate;                /* of the action under way: seconds of its clip a second */
-    f32 hold_t;
+    f32 hold_t;              /* ... and for how long */
+    u32 power_n;             /* ... and how many power attacks that has asked for */
+    u8 from_sprint;          /* the swing began out of a sprint */
     f32 combat_t;            /* seconds since the last combat event */
     f32 dead_t;
     f32 last_fall_damage;
@@ -98,12 +106,12 @@ typedef struct OskPlayerCombat {
     /* Dual-wielding state (es.offhand_weapon / es.dual_wield) */
     OskHit offhand_weapon;
     f32 offhand_weight, offhand_reach, offhand_speed;
-    f32 offhand_hold_t;
+    f32 offhand_hold_t;      /* since offhand_held went down */
     f32 power_stamina_mult;  /* per-attack stamina multiplier (0 => 1.0) */
     u8 dual_wield;           /* 1 = both right and left 1H weapons equipped */
     u8 offhand_swing;        /* 1 = active swing is from left hand (offhand_weapon) */
     u8 dual_power;           /* 1 = active power attack is a dual-wield power attack */
-    u8 offhand_held;
+    u8 offhand_held;         /* with something in each hand: the press that waits for the other button (OSK_PRESS_*) */
     /* What the blow under way is */
     u8 fists;                /* nothing in either hand: the block button strikes with the left fist */
     u8 both;                 /* both weapons strike in the same moment (both buttons tapped) */

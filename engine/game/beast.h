@@ -103,9 +103,11 @@ int osk_beast_loops(u32 clip);
 int osk_beast_rooted(const OskBeast *b, f32 *ahead);
 /* It could strike so now. */
 int osk_beast_can(const OskBeast *b, u32 wish);
-/* From the two attack buttons to what they ask for: a tap strikes, held power_s it is a power attack, both at once the
- * backhand. Call it every frame. */
-typedef struct OskBeastHands { f32 held[2]; u8 down[2], spent[2]; } OskBeastHands; /* 0 left, 1 right */
+/* From the two attack buttons to what they ask for, as the armed hands do (player_combat.c): a press strikes, held on for
+ * power_s it is a power attack besides, both at once the backhand. Call it every frame. */
+#define OSK_BEAST_CHORD_S 0.05f       /* fDualCastChordTime: so long the first button waits for the other */
+#define OSK_BEAST_POWER_AGAIN_S 2.f   /* fSubsequentPowerAttackDelay */
+typedef struct OskBeastHands { f32 held, wait_t; u32 n; u8 down, wait, hold; } OskBeastHands; /* 1 left, 2 right, 3 both */
 u32 osk_beast_hands(OskBeastHands *h, int left, int right, f32 power_s, f32 dt);
 
 #ifdef __cplusplus

@@ -119,6 +119,7 @@ int osk_vlord_can(const OskVlord *v, u32 wish) {
     if (osk_vlord_free(v) || b->state == OSK_BEAST_ST_LAND) return 1;
     if (b->state != OSK_BEAST_ST_ATTACK || b->attack > OSK_BEAST_ATK_RIGHT) return 0;
     const int left = wish == OSK_BEAST_W_LEFT || wish == OSK_BEAST_W_LEFT_POWER;
+    if (wish == OSK_BEAST_W_LEFT_POWER || wish == OSK_BEAST_W_RIGHT_POWER) return 1; /* AttackPowerStart_..: out of a swing at once */
     const f32 at = when(b->heard_n ? b->heard_n - 1u : b->clip, left ? K_NEXT_L : K_NEXT_R);
     return at > 0.f && b->t >= at;
 }

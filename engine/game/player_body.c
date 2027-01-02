@@ -70,7 +70,7 @@ static const char *const kClips3[CL_COUNT][3] = {
 };
 static const char *const kClips1[CL_COUNT][3] = {
     {H1 "mt_idle.hkx", NULL, NULL}, {H1 "1hm_idle.hkx", NULL, NULL}, {H1 "1hm_1stp_walk.hkx", NULL, NULL},
-    {H1 "1hm_walkforward.hkx", NULL, NULL}, {H1 "1hm_1stp_run.hkx", NULL, NULL}, {H1 "1hm_runforward.hkx", NULL, NULL},
+    {H1 "1hm_1stp_walk.hkx", H1 "1hm_walkforward.hkx", NULL}, {H1 "1hm_1stp_run.hkx", NULL, NULL}, {H1 "1hm_1stp_run.hkx", H1 "1hm_runforward.hkx", NULL},
     {H1 "mt_sprintforwardsword.hkx", H1 "mt_sprintforward.hkx", NULL}, {H1 "mt_jump.hkx", NULL, NULL},
     {H1 "mt_jumpfall.hkx", NULL, NULL}, {H1 "mt_jumpland.hkx", NULL, NULL}, {H1 "1hm_attackright.hkx", NULL, NULL},
     {H1 "1hm_attackleft.hkx", NULL, NULL}, {H1 "1hm_attackpower.hkx", NULL, NULL}, {H1 "1hm_blockidle.hkx", NULL, NULL},
@@ -111,7 +111,7 @@ static const char *const kStance3[CLIP_SETS][SC_COUNT] = {
      "dlc01/crossbow_reloaddwarven", "dlc01/crossbow_blockbash", "dlc01/crossbow_equip", "bow_unequip", "dlc01/crossbow_aimdwarven", "dlc01/crossbow_idledrawndwarven", "dlc01/crossbow_releasedwarven"},
 };
 static const char *const kStance1[CLIP_SETS][SC_COUNT] = {
-    {"1hm_idle", "1hm_walkforward", "1hm_runforward", "mt_sprintforwardsword", "1hm_attackright", "1hm_attackleft", "1hm_attackpower",
+    {"1hm_idle", "1hm_1stp_walk|1hm_walkforward", "1hm_1stp_run|1hm_runforward", "mt_sprintforwardsword", "1hm_attackright", "1hm_attackleft", "1hm_attackpower",
      "1hm_blockidle", "1hm_blockhit", "1hm_equip", "1hm_unequip"},
     {"h2h_idle", "h2h_1stp_walk", "h2h_1stp_run", "mt_sprintforward", "h2h_attackright", "h2h_attackleft", "h2h_attackpowerforwardrighthand",
      "1hm_blockidle", "1hm_blockhit", "h2h_equip", "h2h_unequip"},
@@ -1439,6 +1439,18 @@ u32 osk_body_action_hits(u32 a, f32 *t, u32 max) {
     if (!h.n) t[h.n++] = osk_body_action_hit_time(a);
     return h.n;
 }
+static void heard_event(void *user, const OskAnimEvent *ev, const char *text) {
+    f32 *t = (f32 *)user;
+    if (!text) return;
+    if (t[0] < 0.f && (!strcmp(text, "weaponSwing") || !strcmp(text, "weaponLeftSwing"))) t[0] = ev->time;
+    if (t[1] < 0.f && !strcmp(text, "preHitFrame")) t[1] = ev->time;
+}
+void osk_body_action_heard(u32 a, f32 t[2]) {
+    t[0] = t[1] = -1.f;
+    osk_body_action_events(a, 0.f, 60.f, heard_event, t);
+    for (int i = 0; i < 2; i++)
+        if (t[i] < 0.f) t[i] = fmaxf(0.f, osk_body_action_hit_time(a) - 0.1f * (f32)(i + 1)); /* (as most clips have it) */
+}
 int osk_body_action_move(u32 a, f32 t0, f32 t1, f32 out[2]) {
     out[0] = out[1] = 0.f;
     const f32 *hit, *end;
@@ -2131,6 +2143,44 @@ static void left_arm(BRig *r, int armed) {
     if (w > 0.f) blend_masked(B.pa, B.pb, w, r->arm_l, n);
 }
 
+/* A blade in the left hand (the graphs' iLeftHandType 1 to 4). Its clips are for that arm: while he walks in the first person the
+ * rest goes by 1HM_1stP_Walk / _Run, or the fists' when the right hand is empty (1HMLeftHand_1stP_WalkBlend,
+ * 1HMLeftHand_H2H_1stP_WalkBlend: played on the whole body they let the right weapon sink out of sight), and an empty right hand
+ * is a fist at rest too (1HMLeft_H2H_IdleBlend). */
+static void beside_blade(BRig *r, int armed) {
+    if (!armed || B.clip_set != STANCE_BLADES || BH.magic[1]) return;
+    const u32 n = r->skel.bone_count;
+    const int fp = r == &B.r1, fist = !B.weapon.ok;
+    const BStanceCache *of = &r->stances[fist ? OSK_STANCE_FISTS : OSK_STANCE_1H];
+    const f32 w = fp ? 1.f - B.sprint_w * B.walk_w : fist ? 1.f - B.walk_w : 0.f;
+    if (w <= 0.f || (!fist && B.walk_w <= 0.f) || !of->loaded || !of->have[0]) return;
+    u8 rest[BMAX_BONES];
+    for (u32 i = 0; i < n; i++) rest[i] = (u8)!r->arm_l[i];
+    if (fist) {
+        osk_anim_pose_bind(&r->skel, B.pd);
+        osk_anim_sample(&of->clip[0], osk_anim_time(&of->clip[0], B.t_idle, 1), B.pd);
+    } else sample_into(r, CL_IDLE_ARMED, B.t_idle, 1, B.pd);
+    for (int i = 1; fp && i < 3; i++) { /* (kStanceSlot: walk, run) */
+        const f32 go = B.walk_w * (i == 2 ? B.run_w : 1.f);
+        if (go <= 0.f || !of->have[i]) continue;
+        osk_anim_pose_bind(&r->skel, B.pb);
+        osk_anim_sample(&of->clip[i], osk_anim_time(&of->clip[i], loco_time(r, &of->clip[i]), 1), B.pb);
+        osk_anim_blend(B.pd, B.pd, B.pb, go, n);
+    }
+    blend_masked(B.pa, B.pd, w, rest, n);
+}
+/* DualWieldShieldBone_BoneSwitchGen: whatever he does, the bone a left blade hangs on is turned for a blade, as DW1HM1HMIdle has it
+ * (DW_ShieldAdjustment). Most clips turn it for a shield: a jump, a stagger, the right hand's blow laid it across the view. */
+static void blade_bone(const BRig *r, OskAnimPose *p) {
+    const BStanceCache *dw = &r->stances[STANCE_BLADES];
+    const int b = r->shield_bone;
+    if (b < 0 || !BH.blade_l || BH.magic[0] || !dw->loaded || !dw->have[0]) return;
+    osk_anim_pose_bind(&r->skel, B.pb);
+    osk_anim_sample(&dw->clip[0], 0.f, B.pb);
+    p->qx[b] = B.pb->qx[b], p->qy[b] = B.pb->qy[b], p->qz[b] = B.pb->qz[b], p->qw[b] = B.pb->qw[b];
+    p->tx[b] = B.pb->tx[b], p->ty[b] = B.pb->ty[b], p->tz[b] = B.pb->tz[b];
+}
+
 /* Pose of one rig into r->model. scale_t: 1st-person action clips are played over the 3rd-person clip's duration. */
 /* he is dead, and limp: 1 from the pose he is in when it is next drawn, 2 falling or lying */
 static struct {
@@ -2166,6 +2216,7 @@ static void rig_pose(BRig *r, const OskBodyFrame *f, int armed, f32 dt) {
             }
         }
     }
+    beside_blade(r, armed);
     if (B.sneak_w > 0.f && r->have[CL_SNEAK_IDLE]) { /* crouched: the same gait weights on the sneak clips */
         OskAnimPose *s = B.pc;
         const int bow = armed && B.stance == OSK_STANCE_BOW; /* SneakMTIdle, the arms as they hold a bow */
@@ -2385,6 +2436,7 @@ static void rig_pose(BRig *r, const OskBodyFrame *f, int armed, f32 dt) {
         clip_pose(r, B.mix.l[i].clip, B.mix.l[i].t, B.pb);
         osk_anim_blend(B.pa, B.pa, B.pb, B.mix.l[i].w < 1.f ? B.mix.l[i].w : 1.f, n);
     }
+    blade_bone(r, B.pa);
     tail_pose(r, B.pa);
     if (r == &B.r3) ride_pose(r, f, dt);
     osk_anim_model_matrices(&r->skel, B.pa, r->model);
