@@ -218,6 +218,7 @@ typedef struct AiActor {
     /* the game walks the loaded actor itself (OskQuestWorldFns.walker): its logical position is the actor's */
     f32 walk[3], walk_at[2], stall_t, place_t;
     u32 walk_world, walk_cell;
+    f32 ghost_to[2];           /* where its package had it go when it got stuck */
     u8 walking, ghost, place;  /* walking: to `walk`; ghost: it got stuck, the logical walk goes on alone; place: RefState placement seen */
     u8 here, here_place;       /* here: the package is "where it is" (no location): a ride or a MoveTo takes that place along */
     u8 act, act_n;             /* OSK_QAI_ACT_*, how many */

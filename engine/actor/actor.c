@@ -6821,7 +6821,7 @@ static void behave(Actor *a, const f32 player[3], const OskCollisionWorld *col, 
         want_w = 1.f - (fabsf(dh) - 0.5f); /* round a tight corner slowly */
         want_w = want_w > 1.f ? 1.f : want_w < 0.f ? 0.f : want_w;
         if (travel && S->have[CLIP_RUN]) { /* package speed: 0 walk, 1 jog, 2 run, 3 fast walk; however long the way is (they used to jog on every long one, back to work from a talk) */
-            static const f32 kRun[4] = {0.f, 0.45f, 1.f, 0.2f};
+            static const f32 kRun[4] = {0.f, 0.65f, 1.f, 0.15f}; /* fJog-, fFastWalkInterpolationBetweenWalkAndRun */
             if (a->q_dir) a->speed_class = a->q_speed;
             want_run = kRun[a->speed_class & 3];
         }

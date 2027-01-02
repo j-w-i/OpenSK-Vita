@@ -88,6 +88,37 @@ void ig_arrival(const std::string &data) {
         if (!back(first)) { IG_CHECK(false, "%s loads", from); return; }
         ig_note("%s: MQ101 %d, MQ102 %d, MQ102A %d, MQ102B %d, controls %X", from, osk_quest_get_stage(ig_qs(), 0x3372B), osk_quest_get_stage(ig_qs(), MAIN), osk_quest_get_stage(ig_qs(), 0x2BF9C), osk_quest_get_stage(ig_qs(), 0x2610A), (unsigned)osk_quest_player_controls(ig_qs()));
     }
+    // The guide keeps to the road, which goes round by the lake at the Guardian Stones, and jogs (the original: x 3126 there at the most westerly,
+    // 254 to 273 a second). They set out from the bend above the stones: at the cave's end whoever is left of Helgen fights them in a game begun like this
+    for (const Side &s : SIDES) {
+        if (from || (std::getenv("IG_ONLY") && std::string(s.name) + ", by the road" != std::getenv("IG_ONLY"))) continue;
+        if (!back(first)) { IG_CHECK(false, "loads"); return; }
+        char set[64];
+        for (const int stage : {10, 35}) std::snprintf(set, sizeof set, "setstage %08X %d", (unsigned)s.quest, stage), ig_console(set), ig_idle(20);
+        const f32 bend[3] = {5169.f, -62769.f, 3110.f};
+        osk_quest_put_ref(ig_qs(), s.guide, bend, 0.f, IG_TAMRIEL, 0);
+        ig_travel(IG_TAMRIEL, 0, {bend[0] + 150.f, bend[1], bend[2] + 20.f}, 0.f), ig_idle(60);
+        f32 west = 1e9f;
+        std::vector<f32> pace;
+        IgV3 was{}, now{};
+        u32 cell = 1;
+        bool past = false;
+        for (int k = 0; k < 180 && !past; k++) {
+            beside(s.guide);
+            const bool had = where(s.guide, &was, &cell) && !cell;
+            ig_idle(30);
+            if (!had || !where(s.guide, &now, &cell) || cell) continue;
+            if (now.y > -59500.f) west = std::min(west, now.x);
+            past = now.y > -55500.f;
+            const f32 v = ig_dist(was, now); // (30 frames: a second)
+            if (v > 20.f) pace.push_back(v);
+            if (std::getenv("IG_TELL")) ig_note("%d s: %.0f %.0f %.0f, %.0f a second", k, (double)now.x, (double)now.y, (double)now.z, (double)v);
+        }
+        std::sort(pace.begin(), pace.end());
+        const f32 mid = pace.empty() ? 0.f : pace[pace.size() / 2];
+        IG_CHECK(past && west < 3800.f, "%s keeps to the road at the Guardian Stones (as far west as %.0f, at %.0f %.0f in the end)", s.name, (double)west, (double)now.x, (double)now.y);
+        IG_CHECK(mid > 230.f && mid < 300.f, "%s jogs ahead (%.0f a second)", s.name, (double)mid);
+    }
     for (const Side &s : SIDES) {
         const auto st = [&] { return osk_quest_get_stage(ig_qs(), s.quest); };
         const auto tell = [&](const char *what) {
