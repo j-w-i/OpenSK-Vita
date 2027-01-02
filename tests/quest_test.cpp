@@ -12,6 +12,8 @@
 
 #include <osk/records_dialogue.h>
 #include <osk/records_quest.h>
+#include <osk/records_dobj.h>
+#include "quest/fight_post.h"
 #include <osk/records_ai.h>
 #include <osk/actor_values.h>
 
@@ -4215,7 +4217,7 @@ static void test_issue18_dragon_flight() {
         Q_AIR = 0x0008A001u, KW_DRAGON = 0x00035D59u, SHOUT = 0x0008A002u, MARKER = 0x00000034u, WCELL_D = 0x0008A00Fu,
         NPC_O = 0x0008A010u, NPC_S, NPC_L, NPC_P, REF_O = 0x0008A020u, REF_S, REF_L, REF_P, M_O = 0x0008A030u, M_1, M_2, M_L, M_T, M_A, M_B, M_B2, M_C, M_W1, M_W2,
         PK_O = 0x0008A040u, PK_S, PK_L, PK_P, PK_R, PK_W, NPC_R = 0x0008A050u, NPC_W, REF_R, REF_W,
-        PK_H = 0x0008A060u, PK_F, FL_H, FL_F, NPC_H, REF_H, REF_F, M_H, M_F,
+        PK_H = 0x0008A060u, PK_F, FL_H, FL_F, NPC_H, REF_H, REF_F, M_H, M_F, PK_CLOSE, FL_CLOSE, REF_CHIEF, REF_OTHER,
     };
     auto pkdt = [](u32 flags) { Bytes b = pod(flags); b.resize(12, 0); b[4] = 18; return b; };
     auto near = [](u32 form) { return cat({sub("ANAM", zs("Location")), sub("PLDT", cat({pod((s32)0), pod(form), pod((s32)50)}))}); };
@@ -4248,8 +4250,12 @@ static void test_issue18_dragon_flight() {
              cat({sub("ANAM", zs("Simultaneous")), sub("CITC", pod((u32)0)), sub("PRCB", cat({pod((u32)2), pod((u32)0)})), proc("Guard", {0}), seq(2),
                   proc("Travel", {0}), proc("Travel", {1})})),
         /* what two do while they fight (ECOR): one stays about his place, the other runs to the lever */
+        pack(PK_CLOSE, "StayNearStart", 0x800000u, 1,
+             cat({sub("ANAM", zs("Location")), sub("PLDT", cat({pod((s32)OSK_PLOC_NEAR_CURRENT), pod((u32)0), pod((s32)128)}))}),
+             proc("HoldPosition", {0})),
         pack(PK_H, "HoldTheTower", 0, 1, near(M_H), proc("HoldPosition", {0})), pack(PK_F, "RunToTheLever", 0, 1, near(M_F), proc("Travel", {0}))}));
     Bytes lists = group(label_tag("FLST"), 0, cat({record("FLST", 0, FL_H, cat({sub("EDID", zs("HoldList")), sub("LNAM", pod((u32)PK_H))})),
+                                                    record("FLST", 0, FL_CLOSE, cat({sub("EDID", zs("CloseList")), sub("LNAM", pod((u32)PK_CLOSE))})),
                                                     record("FLST", 0, FL_F, cat({sub("EDID", zs("RunList")), sub("LNAM", pod((u32)PK_F))}))}));
     auto npc = [](u32 id, const char *edid, u32 pk) {
         return record("NPC_", 0, id, cat({sub("EDID", zs(edid)), sub("FULL", zs(edid)), sub("KSIZ", pod((u32)1)), sub("KWDA", pod((u32)KW_DRAGON)), sub("PKID", pod(pk))}));
@@ -4261,9 +4267,15 @@ static void test_issue18_dragon_flight() {
     auto alias = [](u32 id, const char *name, u32 ref, u32 pk) {
         return cat({sub("ALST", pod(id)), sub("ALID", zs(name)), sub("FNAM", pod((u32)0)), sub("ALFR", pod(ref)), sub("ALPC", pod(pk)), sub("ALED", {})});
     };
+    auto close_role = [](u32 slot, u32 type) {
+        return cat({sub("ALST", pod(slot)), sub("ALID", zs("Post")), sub("FNAM", pod((u32)OSK_QALIAS_F_OPTIONAL)),
+                    sub("ALFA", pod((u32)9)), sub("ALRT", pod(type)), sub("ECOR", pod((u32)FL_CLOSE)), sub("ALED", {})});
+    };
     Bytes qust = group(label_tag("QUST"), 0, record("QUST", 0, Q_AIR, cat({
         sub("EDID", zs("AirQuest")), sub("DNAM", cat({pod((u16)OSK_QUST_F_START_GAME_ENABLED), pod((u8)50), pod((u8)0), pod((u32)0), pod((u32)0)})),
-        sub("INDX", cat({pod((u16)0), pod((u8)0), pod((u8)0)})), sub("QSDT", pod((u8)0)), sub("ANAM", pod((u32)7)),
+        sub("INDX", cat({pod((u16)0), pod((u8)0), pod((u8)0)})), sub("QSDT", pod((u8)0)), sub("ANAM", pod((u32)10)),
+        cat({sub("ALLS", pod((u32)9)), sub("ALID", zs("Encounter")), sub("FNAM", pod((u32)OSK_QALIAS_F_OPTIONAL)), sub("ALED", {})}),
+        close_role(7, osk_rec_dobj(OSK_DOBJ_LOCREFTYPE_BOSS)), close_role(8, 0x12345u),
         cat({sub("ALST", pod((u32)6)), sub("ALID", zs("F")), sub("FNAM", pod((u32)0)), sub("ALFR", pod((u32)REF_F)), sub("ECOR", pod((u32)FL_F)), sub("ALED", {})}),
         alias(0, "O", REF_O, PK_O), alias(1, "S", REF_S, PK_S), alias(2, "L", REF_L, PK_L), alias(3, "P", REF_P, PK_P), alias(4, "R", REF_R, PK_R), alias(5, "W", REF_W, PK_W)})));
     auto at = [](const char *type, u32 id, u32 b, f32 x, f32 y, f32 z) {
@@ -4277,6 +4289,7 @@ static void test_issue18_dragon_flight() {
                                                                     sub("DATA", floats({4000.f, 8500.f, 1000.f, 0, 0, 0}))})),
                       at("REFR", M_B2, MARKER, 4000.f, 1500.f, 1000.f), at("REFR", M_C, MARKER, 4000.f, -4000.f, 1200.f), at("ACHR", REF_R, NPC_R, 6000.f, -4000.f, 2000.f),
                       at("ACHR", REF_W, NPC_W, 300.f, 300.f, 0.f), at("REFR", M_W1, MARKER, 0.f, 0.f, 0.f), at("REFR", M_W2, MARKER, 800.f, 0.f, 0.f),
+                      at("ACHR", REF_CHIEF, NPC_H, 240.f, 900.f, 0.f), at("ACHR", REF_OTHER, NPC_H, 280.f, 900.f, 0.f),
                       at("ACHR", REF_H, NPC_H, -300.f, 900.f, 0.f), at("ACHR", REF_F, NPC_H, -600.f, 900.f, 0.f), at("REFR", M_H, MARKER, -300.f, 1000.f, 0.f), at("REFR", M_F, MARKER, -600.f, 2000.f, 0.f)});
     Bytes pcell = record("CELL", esm::REC_PERSISTENT, WCELL_D, sub("DATA", pod((u16)0)));
     Bytes wgroup = group(label_tag("WRLD"), 0, cat({record("WRLD", 0, 0x3C, sub("EDID", zs("Tamriel"))),
@@ -4414,8 +4427,16 @@ static void test_issue18_dragon_flight() {
     CHECK(shouts[2] == 1 && on_ground > 60 && hung < 2.f && std::fabs(landed_z) < 1.f);
     /* Combat Override Package Lists: his own record's, and the one of his quest's role, which comes first */
     CHECK(osk_quest_fight_order(qs, REF_W, OSK_PLAYER_REF) == nullptr);
+    // The same override is used by two roles. Only the location boss can leave it for melee.
+    osk_quest_alias_force(qs, Q_AIR, 7, REF_CHIEF);
+    osk_quest_alias_force(qs, Q_AIR, 8, REF_OTHER);
+    const auto *chief = osk_quest_fight_order(qs, REF_CHIEF, OSK_PLAYER_REF);
+    const auto *other = osk_quest_fight_order(qs, REF_OTHER, OSK_PLAYER_REF);
+    CHECK(chief && chief->kind == OSK_QFO_HOLDS && chief->package == PK_CLOSE && chief->local_post == OSK_POST_BOSS_MELEE);
+    CHECK(other && other->kind == OSK_QFO_HOLDS && other->package == PK_CLOSE && other->local_post == OSK_POST_FIXED);
+    if (chief && other) std::printf("Combat alias roles: boss %u, other %u\n", chief->local_post, other->local_post);
     const OskQuestFightOrder *h = osk_quest_fight_order(qs, REF_H, OSK_PLAYER_REF);
-    CHECK(h && h->kind == OSK_QFO_HOLDS && h->package == PK_H && h->radius == 256.f && std::fabs(h->pos[0] + 300.f) < 1.f && std::fabs(h->pos[1] - 1000.f) < 1.f);
+    CHECK(h && h->local_post && !h->pursues && h->kind == OSK_QFO_HOLDS && h->package == PK_H && h->radius == 256.f && std::fabs(h->pos[0] + 300.f) < 1.f && std::fabs(h->pos[1] - 1000.f) < 1.f);
     const OskQuestFightOrder *g = nullptr;
     f32 at_lever = 1e9f;
     for (int f = 0; f < 60 * 20; f++) {
@@ -4426,7 +4447,7 @@ static void test_issue18_dragon_flight() {
         if (osk_quest_ref_moved(qs, REF_F, p, rot, &w, &c)) at_lever = std::hypot(p[0] + 600.f, p[1] - 2000.f);
     }
     std::printf("fight orders: at the lever within %.0f\n", at_lever);
-    CHECK(g && g->kind == OSK_QFO_INSTEAD && g->package == PK_F && at_lever < 120.f);
+    CHECK(g && !g->local_post && g->kind == OSK_QFO_INSTEAD && g->package == PK_F && at_lever < 120.f);
     /* Somebody uses a dragon that lets itself be ridden (the keyword of its quest's role): only one on the ground takes them up;
      * then they are where it is, and no package moves them (Miraak on Apocrypha's summit). */
     osk_quest_activate(qs, REF_L, REF_W);

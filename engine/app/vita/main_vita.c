@@ -79,6 +79,8 @@
 #include "ui/racemenu.h"
 #include "ui/menu_art.h"
 #include "ui/menu_input.h"
+#include "ui/ui_swf_int.h"
+#include "swipe_route.h"
 #include "ui/ui.h"
 #include "ui/ui_data.h"
 #include "ui/ui_loading.h"
@@ -2230,10 +2232,18 @@ int main(void) {
         const int playing = !route_owns_input && !osk_ui_active() && !osk_app_magic_menu_open() && !osk_app_race_menu_open() && !osk_dialogue_active();
         if (playing) osk_ui_controls_apply(&in);
         osk_input_touch(osk_ui_controls_touch(playing));
-        OskMenuShortcut shortcut = osk_menu_input(&S.menu_input, &in, dt > .1f ? .1f : dt,
+        const int legacy_magic = osk_app_magic_menu_open();
+        const int swipe_blocked = !S.played || !F || F->transition != OSK_APP_TRANSITION_NONE ||
+            S.pending_slot >= 0 || osk_dialogue_active() || osk_console_is_open() ||
+            osk_app_race_menu_open() || RM.open || route_owns_input || quiet || CAP.on || intro_test ||
+            free_cam || osk_app_player_dead() || osk_app_beast_form() || osk_app_combat_info()->autoplay ||
+            osk_ui_quantity_active() || ui_box_wanted(&ctx) != OSK_UI_NONE;
+        const int swipe_mode = swipe_context(osk_ui_screen(), swipe_blocked, osk_app_is_paused(), legacy_magic);
+        const u32 stroke = osk_vita_tween_swipe(swipe_mode, &in);
+        OskMenuShortcut shortcut = swipe_shortcut(&S.menu_input, &in, dt > .1f ? .1f : dt,
             !osk_ui_active() && !osk_app_magic_menu_open() && !osk_app_race_menu_open() && !osk_dialogue_active() && /* (Skyrim's
              * "Menu Mode" controls know neither the character menu nor the journal: a conversation is left with CIRCLE) */
-            F && F->transition == OSK_APP_TRANSITION_NONE && !route_owns_input);
+            F && F->transition == OSK_APP_TRANSITION_NONE && !route_owns_input, swipe_mode, stroke);
         if (osk_app_player_dead()) { /* the dead open nothing but the system menu */
             shortcut = OSK_MENU_SHORTCUT_NONE;
             if (!osk_ui_active()) in.pressed &= ~(u32)OSK_BTN_UP;
@@ -2253,7 +2263,12 @@ int main(void) {
             if (menu) shortcut = OSK_MENU_SHORTCUT_NONE;
             if (!favs) in.pressed &= ~(u32)OSK_BTN_UP;
         }
-        if (rm_frame(&in, dt)) {
+        if (swipe_closes(swipe_mode, stroke)) {
+            /* Leave via the normal screen teardown and end-of-frame pause check. */
+            if (legacy_magic && osk_ui_screen() == OSK_UI_NONE) osk_app_magic_menu();
+            else osk_ui_open(OSK_UI_NONE);
+            memset(&in, 0, sizeof in);
+        } else if (rm_frame(&in, dt)) {
             memset(&in, 0, sizeof in); /* T-CHARGEN: the race menu owns the pad; the world keeps running */
         } else if (!osk_ui_active() && osk_app_magic_menu_open()) {
             /* M1 magic menu: it owns the pad (app_magic.c closes it on CIRCLE / START); SELECT also closes it, and no
@@ -2283,6 +2298,7 @@ int main(void) {
                 osk_ui_open_inventory(); osk_app_pause(1);
             } else if (shortcut == OSK_MENU_SHORTCUT_TWEEN) {
                 osk_ui_open(OSK_UI_TWEEN); osk_app_pause(1);
+                if (!swipe_blocked) (void)osk_vita_tween_swipe(OSK_SWIPE_COMPASS, &(OskInput){0});
             } else if (shortcut == OSK_MENU_SHORTCUT_MAP || shortcut == OSK_MENU_SHORTCUT_SKILLS) {
                 osk_ui_open(shortcut == OSK_MENU_SHORTCUT_MAP ? OSK_UI_MAP : OSK_UI_SKILLS);
                 osk_app_pause(1);
@@ -2313,6 +2329,8 @@ int main(void) {
             /* (one out of a conversation too: Alvor's barter stood open with the conversation under it) */
             s_mq_menu_t = osk_app_mq_state() == 1 && osk_ui_over_world() ? s_mq_menu_t + dt : 0.f;
             if (s_mq_menu_t > 5.f) OSK_LOGW("mq: closing a menu left open (screen %d)", (int)osk_ui_screen()), osk_ui_open(OSK_UI_NONE), s_mq_menu_t = 0.f;
+            if (swipe_mode == OSK_SWIPE_COMPASS && osk_ui_screen() == OSK_UI_TWEEN)
+                in.pressed |= stroke;
             OskUiEvent ev = osk_ui_update(&in, &ctx, dt > 0.1f ? 0.1f : dt);
             handle_event(ev, &ctx);
             in.pressed = 0; /* menu input never reaches the game */

@@ -995,7 +995,7 @@ f32 osk_combat_attack_off(const OskAttack *a, f32 angle) {
     return fabsf(d > 180.f ? d - 360.f : d < -180.f ? d + 360.f : d);
 }
 int osk_combat_attack_pick(OskAttackList *l, const OskAttackMood *m, f32 now, u32 *rng) {
-    f32 w[OSK_ATTACKS_MAX], sum = 0.f;
+    f32 w[OSK_ATTACKS_MAX], draw[OSK_ATTACKS_MAX], normal = 0.f, heavy = 0.f, sum = 0.f;
     l->now = OSK_ATTACKS_MAX;
     for (u32 i = 0; i < l->n; i++) {
         const OskAttack *a = &l->a[i];
@@ -1004,24 +1004,54 @@ int osk_combat_attack_pick(OskAttackList *l, const OskAttackMood *m, f32 now, u3
         if (m->out >> i & 1u) continue;
         if (a->kind == OSK_ATTACK_BASH || a->ready_at > now || (power && m->tired && a->stamina > 0.f)) continue;
         w[i] = a->chance * (m->target_staggered ? (power ? m->power_staggered : m->staggered) : power && m->target_blocking ? m->power_blocking : 1.f);
-        if (w[i] > 0.f) sum += w[i];
-        else w[i] = 0.f;
+        if (!(w[i] > 0.f)) w[i] = 0.f;
+        /* Balance the number of available animations BEFORE applying
+         * style multipliers. A blocking target should not make all NPCs
+         * with multiple power directions equally likely to use them. */
+        if (w[i] > 0.f) {
+            if (power) heavy += a->chance;
+            else normal += a->chance;
+        }
+    }
+    /* Power directions share a draw budget. Do not turn four animation choices into
+     * four votes against one normal swing. Keep each record's acceptance probability
+     * and relative weight. If no light can reach, keep the actor's legal attacks. */
+    f32 scale = 1.f;
+    if (normal > 0.f && heavy > 0.f) {
+        const f32 budget = normal * (m->target_blocking || m->target_staggered ? 1.f : 0.5f);
+        scale = fminf(1.f, budget / heavy);
+    }
+    for (u32 i = 0; i < l->n; i++) {
+        draw[i] = w[i] * (l->a[i].kind == OSK_ATTACK_POWER ? scale : 1.f);
+        sum += draw[i];
     }
     while (sum > 1e-4f) {
         f32 r = rnd01(rng) * sum;
         int k = -1;
         for (u32 i = 0; i < l->n; i++) {
-            if (!(w[i] > 0.f)) continue;
+            if (!(draw[i] > 0.f)) continue;
             k = (int)i;
-            if ((r -= w[i]) < 0.f) break;
+            if ((r -= draw[i]) < 0.f) break;
         }
         if (k < 0) break;
         if (rnd01(rng) <= w[k]) {
             l->a[k].ready_at = now + l->a[k].rest;
+            /* Share recovery across directions in mixed movesets. Use existing
+             * ATKD timers so that longer rests and legacy actor layouts survive. */
+            if (l->a[k].kind == OSK_ATTACK_POWER) {
+                int mixed = 0;
+                for (u32 j = 0; j < l->n; j++)
+                    if (l->a[j].kind == OSK_ATTACK_LIGHT) { mixed = 1; break; }
+                if (mixed) {
+                    for (u32 j = 0; j < l->n; j++)
+                        if (l->a[j].kind == OSK_ATTACK_POWER)
+                            l->a[j].ready_at = fmaxf(l->a[j].ready_at, now + 2.5f);
+                }
+            }
             l->now = (u8)k;
             return k;
         }
-        sum -= w[k], w[k] = 0.f;
+        sum -= draw[k], draw[k] = 0.f;
     }
     return -1;
 }

@@ -58,6 +58,9 @@
 #include "env/roof_map.h"
 #include "combat/combat.h"
 #include "game/camera.h"
+#ifdef OSK_VITA
+#include "game/third_person_facing.h"
+#endif
 #include "game/collision.h"
 #include "game/perks.h"
 #include "game/perk_engine.h"
@@ -94,6 +97,8 @@
 #include "platform/platform.h"
 #include "platform/thread.h"
 #include "quest/quest.h"
+#include "quest/ambush_morale.h"
+#include "app/combat_post.h"
 #include "save/save.h"
 #include "ui/ui.h" /* T-QUEST6: book hook */
 #include "ui/ui_data.h"
@@ -5762,10 +5767,24 @@ static void cb_brawls(OskCombatant *c, u32 npc_id) {
     cb_attack_data(c, have_s ? st.npc : npc_id, have_n ? n.race : 0u);
     OSK_LOGI("combat: %08x %s", (unsigned)c->ref_id, on ? "fights with its fists" : "has its weapon back");
 }
+/* CMBT v2+ stores damage, vitals and equipment state, but no attack table.
+ * Registration used to return a restored actor with no ATKD choices. Rebuild
+ * once when the NPC and its held weapon are available. Even a race without
+ * ATKD gets pace 1 from cb_attack_data, so it is never polled every frame. */
+static void cb_restore_attacks(OskCombatant *c, u32 npc_id) {
+    if (c->atk_pace > 0.f || c->atk.n || !npc_id || (c->flags & OSK_CBT_F_DEAD)) return;
+    OskQuestActorStats st;
+    OskRecNpc n;
+    OskQuestSys *qs = osk_quest_app_sys();
+    const u32 base = qs && osk_quest_actor_stats(qs, c->ref_id, npc_id, &st) && st.npc ? st.npc : npc_id;
+    const u32 race = osk_rec_lookup_row(&CB.npc, base, &n, sizeof n) ? n.race : 0u;
+    cb_attack_data(c, base, race);
+}
 static OskCombatant *cb_register(u32 ref, u32 npc_id) {
     OskCombatant *c = osk_combatant_get(ref);
     if (c) {
         osk_combatant_touch(c);
+        cb_restore_attacks(c, npc_id);
         return c;
     }
     c = osk_combatant_add(ref);
@@ -6294,6 +6313,15 @@ static void cb_actor_arrows(u32 ammo, u64 *quiver, u64 *arrow) {
 static u32 cb_weapon_of(u32 actor);
 static void cb_npc_looses(OskCombatant *c, u32 i, const f32 to[3], f32 up) {
     const f32 *p = CB.caps[i].feet;
+    /* Cover may have changed since the draw began. */
+    if (c->target == 1 && !(c->mood & OSK_MOOD_FRENZY)) {
+        const OskQuestFightOrder *o = osk_quest_fight_order(osk_quest_app_sys(),c->ref_id,0x14u);
+        if (o && o->pursues >= POST_BOW_AIM &&
+            (o->pursues != POST_BOW_AIM || c->lost_t>0.f || !cb_sees(p,to))) {
+            c->sees=0;
+            return;
+        }
+    }
     const f32 at[3] = {to[0], to[1], to[2] + up};
     f32 from[3] = {p[0], p[1], p[2] + CB.caps[i].height * 0.78f}, d[3];
     f32 speed = OSK_ARROW_SPEED, gravity = OSK_ARROW_FALL;
@@ -6645,7 +6673,7 @@ static void cb_near(OskCombatant *c, const f32 *to, const f32 *at, f32 radius) {
 }
 /* Who has a blade and a bow takes the one that suits how far away its target is (osk_combat_arm_pick): the blade for who comes
  * near, the bow for a dragon overhead. */
-static void cb_picks_arm(OskCombatant *c, u32 i, const f32 to[3], f32 to_radius, f32 dt) {
+static void cb_picks_arm(OskCombatant *c, u32 i, const f32 to[3], f32 to_radius, f32 dt, int pursuing) {
     if (c->arms == 1 || c->brawls || c->close) return;
     const u32 npc = CB.caps[i].id;
     u32 held[OSK_ACTOR_HELD][4], n = 0, weapon, ammo;
@@ -6680,6 +6708,9 @@ static void cb_picks_arm(OskCombatant *c, u32 i, const f32 to[3], f32 to_radius,
     c->arm_think = 0.5f; /* [ASSUMED] so often it looks how far away its target is; a weapon taken up stays OSK_ARM_THINK_S */
     const f32 *p = CB.caps[i].feet, dx = to[0] - p[0], dy = to[1] - p[1], dz = to[2] - p[2];
     const int bow = osk_combat_arm_pick(c->arm_score, c->arm_reach, CB.caps[i].radius + to_radius, sqrtf(dx * dx + dy * dy + dz * dz), c->ranged);
+    /* Keep the blade during a short pursuit around cover. The normal
+     * weapon decision runs again in half a second. */
+    if (bow && !c->ranged && pursuing && !cb_sees(p, to)) return;
     if (bow == c->ranged || !app_person_arm(c->ref_id, npc, bow, held, &n, &weapon, &ammo)) return;
     if (osk_actors_rearm(c->ref_id, held, n) <= 0) return;
     OSK_LOGI("combat: %08x takes its %s (%.0f away)", (unsigned)c->ref_id, bow ? "bow" : "blade", (double)sqrtf(dx * dx + dy * dy + dz * dz));
@@ -6734,6 +6765,8 @@ static void cb_npc_hit_npc(OskCombatant *c, u32 i) {
     if (c->ranged && osk_actors_has_bow(c->ref_id)) { cb_npc_looses(c, i, q, CB.caps[j].height * 0.6f); return; }
     const f32 rr = c->reach + CB.caps[i].radius + (CB.cap_dragon[j] ? fmaxf(CB.caps[j].radius, cb_dragon_side((u32)j, p)) : CB.caps[j].radius);
     if (d2 > rr * rr || fabsf(q[2] - p[2]) > 160.f || !cb_in_strike(c, q)) return;
+    /* A door can close between choosing a melee strike and its hit frame. */
+    if (cb_walled(p, CB.caps[i].height, q, CB.caps[j].height)) return;
     cb_npc_strikes(c, t);
 }
 /* issue #4: actors the quest has in bleedout go down (osk_actors_set_bleedout) and get up when it ends. Work only while
@@ -6828,7 +6861,10 @@ static OskHit cb_npc_blow(const OskCombatant *c, f32 mass, int at_player) {
     }
     const u32 form = cb_weapon_of(c->ref_id);
     const f32 ws = form && osk_rec_lookup_row(&CB.weap, form, &w, sizeof w) ? w.stagger : 1.f; /* (FUN_00599fd0: 1 without a weapon) */
-    h.stagger = osk_combat_stagger(ws, a->stagger, mass, at_player, 0.f, &CB.gmst);
+    /* Missing power impact data uses the same half-strength multiplier as a
+     * missing power record. Still respect weapon force, mass, perks and guard. */
+    const f32 impact = at_player && kind == OSK_ATTACK_POWER && !(a->stagger > 0.f) ? 0.5f : a->stagger;
+    h.stagger = osk_combat_stagger(ws, impact, mass, at_player, 0.f, &CB.gmst);
     h.weapon_damage *= a->damage; /* (the attack's own multiplier is in it: power_mult 1) */
     h.power = kind == OSK_ATTACK_POWER, h.power_mult = 1.f;
     return h;
@@ -7114,7 +7150,7 @@ static int cb_flees(OskCombatant *c, u32 i) {
         g.confidence[4] = osk_quest_game_setting_f(qs, "fConfidenceFoolhardy", 0.f);
         g.mod_min = osk_quest_game_setting_f(qs, "fCombatConfidenceModifierMin", -0.25f), g.mod_max = osk_quest_game_setting_f(qs, "fCombatConfidenceModifierMax", 1.f);
     }
-    const int brave = qs ? osk_quest_confidence(qs, c->ref_id, CB.caps[i].id) : 2;
+    const int brave = osk_quest_combat_confidence(qs, c->ref_id, CB.caps[i].id);
     if (!c->target) c->nerve = g.mod_min + (g.mod_max - g.mod_min) * cb_rand(); /* (a fight begins) */
     const int at_him = c->target == 1 || (c->flags & (OSK_CBT_F_HOSTILE | OSK_CBT_F_IN_COMBAT)) == (OSK_CBT_F_HOSTILE | OSK_CBT_F_IN_COMBAT);
     f32 own = cb_strength(c), theirs = 0.f;
@@ -7189,6 +7225,7 @@ static void cb_npc_hit_player(void *user, u32 ref) {
         f32 rr = c->reach + CB.caps[i].radius + (CB.cap_dragon[i] ? 60.f : 24.f); /* T-CHARS4: from the body surface (a dragon's root is mid-body); 24: the player's own */
         if (c->ranged && osk_actors_has_bow(ref)) { cb_npc_looses(c, i, A.player.pos, 80.f); return; }
         if (dx * dx + dy * dy > rr * rr || fabsf(A.player.pos[2] - p[2]) > 160.f || !cb_in_strike(c, A.player.pos)) return;
+        if (cb_walled(p, CB.caps[i].height, A.player.pos, 128.f)) return;
         cb_npc_strikes_player(c, p);
         return;
     }
@@ -9054,20 +9091,40 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) { /* dt: th
         f32 use_at[3], use_wide = 24.f;
         if (!tg && !told && alive && c->uses && !CB.cap_dragon[i] && !(c->mood & OSK_MOOD_CALM) && cb_uses_at(c, use_at, &use_wide)) to = use_at, tg = 5;
         if (c->uses_due > 0.f && !frozen && (c->uses_due -= dt) <= 0.f) cb_uses_due(c);
-        if ((tg == 1 || tg == 2) && !dragon) cb_picks_arm(c, i, to, tg == 2 ? fminf(CB.caps[fk].radius, CB_DRAGON_WIDE) : 24.f, frozen ? 0.f : dt);
+        if (fo && fo->pursues && (tg != 1 || !engage || sent)) {
+            fo->pursues = 0;
+        }
+        if ((tg == 1 || tg == 2) && !dragon)
+            cb_picks_arm(c, i, to, tg == 2 ? fminf(CB.caps[fk].radius, CB_DRAGON_WIDE) : 24.f, frozen ? 0.f : dt,
+                         fo && fo->pursues && post_can_pursue(fo, c, tg == 1 && engage, sent, CB.caps[i].feet, to));
         /* a dragon in the air is out of a blade's reach, or a bow's: it waits for it to come back (Gormlaith ran down the mountain after
          * Alduin, over the edge) */
         const int up = tg == 2 && CB.cap_flies[fk] && !dragon;
         if (up && (!(c->ranged && osk_actors_has_bow(c->ref_id)) || hypotf(to[0] - CB.caps[i].feet[0], to[1] - CB.caps[i].feet[1]) > CB_BOW_RANGE_UP)) tg = 3;
         if (tg) {
             f32 reach = c->reach * 0.8f + CB.caps[i].radius;
+            int archer = POST_NORMAL;
             if (tg == 2 && CB.cap_dragon[fk]) reach = fminf(reach + cb_dragon_side((u32)fk, CB.caps[i].feet), OSK_ACTOR_REACH_FAR); /* (from where its body stops them) */
             if (c->ranged) cb_near(c, to, CB.caps[i].feet, CB.caps[i].radius);
             if (tg == 5) reach = c->ranged && osk_actors_has_bow(c->ref_id) ? 1e5f : c->reach * 0.6f + CB.caps[i].radius + use_wide;
             else if (tg >= 3) reach = 1e5f;
             else if (c->ranged && osk_actors_has_bow(c->ref_id)) {
-                if (((CB.frame + i) % 20u) == 0) c->sees = (u8)cb_sees(CB.caps[i].feet, to);
-                if (c->sees || up) reach = up ? CB_BOW_RANGE_UP : CB_BOW_RANGE;
+                if (post_bow_eligible(fo,c,tg==1 && engage,sent) &&
+                    !osk_quest_is_guard(osk_quest_app_sys(),c->ref_id) &&
+                    !osk_quest_is_teammate(osk_quest_app_sys(),c->ref_id) && !osk_actors_follower_state(c->ref_id)) {
+                    if (!notices) {
+                        c->sees = 0;
+                        to = c->last_seen;
+                    } else if (fo->pursues < POST_BOW_AIM ||
+                               (CB.frame+i) % (fo->pursues == POST_BOW_AIM ? 12u : 4u) == 0) {
+                        c->sees = (u8)cb_sees(CB.caps[i].feet,to);
+                    }
+                    archer = post_bow_plan(fo,CB.caps[i].feet,to,c->sees,CB_BOW_RANGE);
+                    reach = archer == POST_BOW_AIM ? CB_BOW_RANGE : archer == POST_BOW_MOVE ? 24.f : 1e5f;
+                } else {
+                    if (((CB.frame + i) % 20u) == 0) c->sees = (u8)cb_sees(CB.caps[i].feet, to);
+                    if (c->sees || up) reach = up ? CB_BOW_RANGE_UP : CB_BOW_RANGE;
+                }
             } else if (!CB.cap_dragon[i]) { /* (a guard struck him through a fort's wall and never came round it) */
                 if (((CB.frame + i) % 20u) == 0)
                     c->walled = hypotf(to[0] - CB.caps[i].feet[0], to[1] - CB.caps[i].feet[1]) < reach + 80.f && cb_walled(CB.caps[i].feet, CB.caps[i].height, to, tg == 2 ? CB.caps[fk].height : 128.f);
@@ -9075,7 +9132,13 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) { /* dt: th
             }
             int back = 0;
             if ((tg == 1 || tg == 2) && fo && !up) {
-                const int area = osk_combat_hold(fo->pos, fo->radius, CB.caps[i].feet, to, &fo->back);
+                const int pursue = archer ? archer : post_can_pursue(fo, c, tg == 1 && engage, sent, CB.caps[i].feet, to) &&
+                    osk_actors_arm(c->ref_id) == OSK_ACTOR_ARM_BLADE &&
+                    !osk_quest_is_guard(osk_quest_app_sys(), c->ref_id) &&
+                    !osk_quest_is_teammate(osk_quest_app_sys(), c->ref_id) && !osk_actors_follower_state(c->ref_id);
+                fo->pursues = (u8)pursue;
+                if (pursue) fo->back = 0;
+                const int area = pursue ? OSK_AREA_FREE : osk_combat_hold(fo->pos, fo->radius, CB.caps[i].feet, to, &fo->back);
                 if (area == OSK_AREA_BACK) to = fo->pos, reach = 64.f, back = 1;
                 else if (area == OSK_AREA_HOLDS && hypotf(to[0] - CB.caps[i].feet[0], to[1] - CB.caps[i].feet[1]) > reach) reach = 1e5f, tg = 3;
             } else if (tg == 1 && engage && !dragon) {
@@ -9092,7 +9155,8 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) { /* dt: th
             if (tg < 3) cb_foe_seen(c, i, tg == 2 ? fk : -1);
             if (((CB.frame + i) % 30u) == 0 || !c->target) c->flees = (u8)cb_flees(c, i);
             osk_actors_set_combat_flee(c->ref_id, c->flees && !by_door);
-            if (tg == 4) osk_actors_threatens(c->ref_id, threat == OSK_THREAT_NOW);
+            if (archer == POST_BOW_WAIT) osk_actors_threatens(c->ref_id, 0);
+            else if (tg == 4) osk_actors_threatens(c->ref_id, threat == OSK_THREAT_NOW);
             else if (tg == 3) osk_actors_combat_soft(c->ref_id);
             else if (tg == 5) {
                 if (!frozen && c->uses_t > 0.f) c->uses_t -= dt;
@@ -19864,6 +19928,13 @@ const OskAppFrame *osk_app_frame(const OskInput *in, f32 dt) {
                     A.player.view_yaw = QG.walk_yaw;
                     mv = &auto_in;
                 }
+#ifdef OSK_VITA
+                /* The normal on-foot path owns the camera here. Leave scripted
+                 * movement and other camera modes to their existing controllers. */
+                if (!QG.walk && !QG.ai_driven && !QG.on_block && !QG.controls && !s_bot && !CB.autoplay &&
+                    !s_no_clip && !CB.pc.dead && !osk_dialogue_active() && !s_rm_cam)
+                    osk_third_person_facing(&A.player, &A.camera, mv, CB.pc.in_combat || CB.pc.weapon_drawn, pdt);
+#endif
                 if (mv && side_on()) held_in = *mv; /* (the test player's stick) */
                 static OskBlocker blk[96]; /* issue #4 (a dragon is 20 of them) */
                 osk_player_set_blockers(&A.player, blk, QG.walk ? 0u : player_blockers(blk, OSK_ARRAY_COUNT(blk)));
