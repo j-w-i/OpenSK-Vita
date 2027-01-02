@@ -1,4 +1,4 @@
-// Scenario 67: books have their text. Each is opened, looked at and turned to its end, and the letters that are drawn on its pages are
+// Scenario 69: books have their text. Each is opened, looked at and turned to its end, and the letters that are drawn on its pages are
 // counted; also when memory or the card is away for a moment as it opens. IG_BOOKS=FILE: these forms, one a line, instead of the few.
 #include "ingame_harness.h"
 #include <fstream>
