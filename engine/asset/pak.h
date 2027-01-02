@@ -2,8 +2,8 @@
  *
  * Mount reads the header + TOC once (synchronous; call at load time, never in the frame loop).
  * Lookups are binary searches on the sorted TOC. Several paks can be mounted; osk_assets_find()
- * searches the most recently mounted pak first, so later mounts override earlier ones
- * (patch/mod paks mounted after the base pak win).
+ * searches .osmod packages before base archives. Each group is searched in reverse
+ * mount order. Physical enumeration stays in the order of the mount calls.
  * Main thread only for mount/unmount; osk_pak_find/osk_assets_find are read-only and may be called
  * from any thread while no mount/unmount is in progress.
  */

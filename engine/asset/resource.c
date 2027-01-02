@@ -1,5 +1,8 @@
 #include <osk/mesh_cells.h>
 #include "asset/resource.h"
+#ifdef __vita__
+#include "app/vita/osmod.h"
+#endif
 
 #include <math.h>
 #include <stdio.h>
@@ -2817,7 +2820,12 @@ u32 osk_res_load_tails(void) {
         OSK_LOGW("res: texture tail sidecar entry invalid");
         return 0;
     }
-    void *mem = oskshim_alloc(e->size);
+    u32 cap=e->size;
+#ifdef __vita__
+    if(cap<96u*1024*1024)cap+=om_tail_reserve();
+#endif
+    void *mem=oskshim_alloc(cap);
+    if(!mem && cap>e->size){cap=e->size;mem=oskshim_alloc(cap);}
     if (!mem) {
         OSK_LOGW("res: no memory for the texture tail sidecar (%u bytes)", e->size);
         return 0;
@@ -2838,12 +2846,15 @@ u32 osk_res_load_tails(void) {
             oskshim_free(mem);
             return 0;
         }
+#ifdef __vita__
+    if(cap>e->size)om_tail_merge(mem,e->size,cap);
+#endif
     R.tail_mem = mem;
     R.tail_ents = ents;
     R.tail_data = (const u8 *)mem + h->data_offset;
     R.tail_count = h->entry_count;
     R.stats.tail_entries = h->entry_count;
-    R.stats.tail_bytes = e->size;
+    R.stats.tail_bytes = cap;
     OSK_LOGI("res: texture tail sidecar: %u tails (max %u px), %u KB", h->entry_count, h->max_dim, e->size >> 10);
     /* A sidecar of another texture pak layout (same size, other offsets: one of the two was copied without the other)
      * silently disables the instant low mip levels and the downgrades that free texture memory: things pop in late and,

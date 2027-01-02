@@ -37,6 +37,9 @@
 #include <string.h>
 
 #include "asset/pak.h"
+#ifdef __vita__
+#include "app/vita/osmod.h"
+#endif
 #include "asset/resource.h"
 #include "asset/stream.h"
 #include "asset/tripwire.h"
@@ -16481,6 +16484,15 @@ OskResult osk_app_init(const OskAppConfig *cfg) {
         if (osk_pak_mount(path)) OSK_LOGI("app: mounted %s", path);
     }
 
+#ifdef __vita__
+    /* A failed mount must not leave a partial set in the streamer's view. */
+    for (int i=0;i<om_count();i++) {
+        if (om_ready(i) && !osk_pak_mount(om_path(i))) {
+            OSK_LOGE("Cannot mount reviewed asset package %s",om_id(i));
+            return OSK_ERR_IO;
+        }
+    }
+#endif
     OskStreamConfig sc;
     osk_stream_default_config(&sc);
     OskResult r;

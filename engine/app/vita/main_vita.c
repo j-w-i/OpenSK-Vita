@@ -1650,6 +1650,7 @@ static void autoui_frame(OskInput *in, f32 dt) {
 
 static int s_rt_want = 1; /* T-RT */
 
+#include "package_menu.inc.h"
 int main(void) {
     if (osk_platform_init() != OSK_OK) return 1;
     osk_log_set_file("ux0:data/opensk/log.txt");
@@ -1674,7 +1675,7 @@ int main(void) {
     }
     if (!file_present("ux0:data/opensk/data_root.txt")) osk_app_read_ahead(osk_data_root());
 
-    const u32 film = boot_film(); /* plays from here on, while the game loads */
+    u32 film = boot_film(); /* plays from here on, while the game loads */
 
     /* T-M3 quality profile: ux0:data/opensk/quality.txt ("m1" | "m2" | "m3" [key=value ...]); absent = m3:
      * 60 fps is the shipped setting (m1, 30 fps, only when asked for) */
@@ -1740,6 +1741,14 @@ int main(void) {
         return 1;
     }
 
+    if (!boot_skip_title() && om_catalogue(NULL) && om_menu_present()) {
+        if (film) {
+            osk_boot_film_wait(0);
+            osk_gfx_boot_over(osk_boot_film_free);
+            film=0;
+        }
+        om_choose();
+    }
     if (s_rt_want) OSK_LOGI("T-RT: render thread %s", osk_gfx_rt_start(OSK_CORE_1, -8) ? "started on core 1" : "FAILED");
 
     OskAppConfig ac;
