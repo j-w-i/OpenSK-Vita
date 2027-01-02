@@ -134,6 +134,7 @@ typedef struct OskUiSettings {
     s32 mountain_clouds;         /* the cloud banks around the mountains (0 = off, a known cut): g_osk_world_clouds */
     u32 more_binds[8];           /* OSK_ACT_FAVORITES and on; 0 = no button. The spare ones are 0 */
     s32 swap_sticks;             /* the right stick walks and the left one looks */
+    f32 brightness;              /* the original's slider, 0..1; 0.5 = as it is (osk_ui_gamma) */
 } OskUiSettings;
 
 enum { OSK_UI_SPELL = 0, OSK_UI_POWER, OSK_UI_SHOUT, OSK_UI_ACTIVE };
@@ -252,6 +253,8 @@ int osk_ui_active(void);                /* any menu open (the game should be pau
 OskUiEvent osk_ui_update(const OskInput *in, const OskUiContext *ctx, f32 dt);
 void osk_ui_draw(const OskUiDraw *d, const OskUiContext *ctx);
 OskUiSettings *osk_ui_settings(void);
+/* fGamma:Display as the slider sets it: 1.4 (fGammaMin) at its left end, 0.6 (fGammaMax) at its right. The screen shows colour ^ gamma. */
+f32 osk_ui_gamma(void);
 /* Size of the conversation menu's text (the choices, the spoken line, the name): 1 = the original's. Kept with the settings;
  * used from the next line or list on. The text wraps in wider rows and never leaves the screen, so a very long choice or
  * line is shown smaller than asked. */
@@ -284,6 +287,7 @@ int osk_ui_settings_from_image(const void *data, u32 size);
 /* Controls remapping with conflict swap & persistence in settings.oss. */
 void osk_ui_controls_defaults(u32 out_binds[OSK_ACT_ALL]);
 int osk_ui_controls_remap(int action, u32 vita_btn);
+int osk_ui_controls_clear(int action); /* no button any more; 0 = it cannot do without (the journal: this list is in it) */
 void osk_ui_controls_reset(void);
 const char *osk_ui_controls_button_name(u32 vita_btn);
 const char *osk_ui_controls_action_name(int action);

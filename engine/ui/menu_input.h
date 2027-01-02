@@ -11,6 +11,9 @@ typedef enum OskMenuShortcut {
     OSK_MENU_SHORTCUT_WAIT, OSK_MENU_SHORTCUT_MAGIC, OSK_MENU_SHORTCUT_CAMERA, OSK_MENU_SHORTCUT_KEY1, OSK_MENU_SHORTCUT_KEY2,
     OSK_MENU_SHORTCUT_MAP, OSK_MENU_SHORTCUT_SKILLS
 } OskMenuShortcut;
+/* A button that goes down in a menu, a conversation or a loading screen is none of the game's until it is let go (the one that closes
+ * the journal may be the player's shout). On the pad as it is, every frame, before osk_ui_controls_apply; `held` starts at 0. */
+void osk_menu_let_go(u32 *held, OskInput *in, int playing);
 OskMenuShortcut osk_menu_input(OskMenuInput *state, const OskInput *in, f32 dt, int enabled);
 #ifdef __cplusplus
 }

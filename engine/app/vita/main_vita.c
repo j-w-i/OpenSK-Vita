@@ -631,6 +631,7 @@ static struct {
     int pending_slot;     /* slot of an in-flight READ (-1 none) */
     OskSaveReload death;  /* the player died: which saves were tried */
     OskMenuInput menu_input;
+    u32 menu_held;       /* buttons that went down in a menu (osk_menu_let_go) */
 } S;
 
 static void map_extra(void *user, OskSaveWriter *w) {
@@ -2228,6 +2229,7 @@ int main(void) {
         }
         /* the player's own buttons (settings, Controls), where the game listens and not a menu */
         const int playing = !route_owns_input && !osk_ui_active() && !osk_app_magic_menu_open() && !osk_app_race_menu_open() && !osk_dialogue_active();
+        osk_menu_let_go(&S.menu_held, &in, playing && !(F && F->transition == OSK_APP_TRANSITION_LOADING));
         if (playing) osk_ui_controls_apply(&in);
         osk_input_touch(osk_ui_controls_touch(playing));
         OskMenuShortcut shortcut = osk_menu_input(&S.menu_input, &in, dt > .1f ? .1f : dt,
@@ -2322,6 +2324,7 @@ int main(void) {
         if (osk_ui_box_active() && !osk_app_is_paused()) osk_app_pause(1);
         if (!osk_ui_active() && osk_app_is_paused() && S.pending_slot < 0) osk_app_pause(0);
         if (F && !osk_ui_loading_tick(gm || CAP.on || route_owns_input ? OSK_UI_LOAD_NONE : (int)F->transition, &in, &ctx, dt > 0.1f ? 0.1f : dt)) osk_ui_swf_overlay(OSK_UI_TALK, osk_dialogue_active(), &in, &ctx, dt > 0.1f ? 0.1f : dt);
+        if (!playing && !route_owns_input) in.buttons &= in.pressed; /* ... nor in the frame that closes it */
         if (in.buttons & OSK_BTN_SELECT) { /* a held shortcut cannot also block/descend or start a shout */
             in.buttons &= ~(u32)(OSK_BTN_L | OSK_BTN_SQUARE | OSK_BTN_LEFT | OSK_BTN_EXT_R2);
             in.pressed &= ~(u32)(OSK_BTN_L | OSK_BTN_SQUARE | OSK_BTN_LEFT | OSK_BTN_EXT_R2);

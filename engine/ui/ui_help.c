@@ -73,18 +73,27 @@ static void names(char *out, u32 cap, const char *t, int menu) {
 void osk_ui_control_names(char *out, u32 cap, const char *text) { names(out, cap, text, 0); }
 
 /* What the player set in the settings' control list: his buttons become the ones the game listens to. L2, R2, L3 and R3 of a
- * controller do what they always did (sprint, shout, sneak, the view) beside the pad's own, until they are given something. */
+ * controller do what they always did (sprint, shout, sneak, the view) beside the pad's own, until they are given something.
+ * Left and right on the direction pad are the favorites' quick keys wherever no action has them, as on the original's controllers
+ * (controlmap.txt: Hotkey1, Hotkey2). */
 void osk_ui_controls_apply(OskInput *in) {
     static const u32 more[OSK_ACT_MORE] = {OSK_BTN_UP, OSK_BTN_DO_WAIT, OSK_BTN_DO_INVENTORY, OSK_BTN_DO_MAGIC, OSK_BTN_DO_MAP, OSK_BTN_DO_SKILLS};
-    u32 plain[OSK_ACT_ALL], all = OSK_BTN_TOUCH;
+    u32 plain[OSK_ACT_ALL], all = OSK_BTN_TOUCH, used = 0;
     const u32 b = in->buttons, p = in->pressed;
     osk_ui_controls_defaults(plain);
-    for (int i = 0; i < OSK_ACT_ALL; i++) all |= plain[i] | osk_ui_controls_button(i);
+    for (int i = 0; i < OSK_ACT_ALL; i++) all |= plain[i] | osk_ui_controls_button(i), used |= osk_ui_controls_button(i);
+    all |= OSK_BTN_LEFT | OSK_BTN_RIGHT;
     in->buttons &= ~all, in->pressed &= ~all;
     for (int i = 0; i < OSK_ACT_ALL; i++) {
         const u32 to = i >= OSK_ACT_COUNT ? more[i - OSK_ACT_COUNT] : i == OSK_ACT_SHOUT ? OSK_BTN_EXT_R2 : plain[i], mine = osk_ui_controls_button(i);
         if (b & mine) in->buttons |= to;
         if (p & mine) in->pressed |= to;
+    }
+    for (int k = 0; k < 2; k++) {
+        const u32 pad = k ? OSK_BTN_RIGHT : OSK_BTN_LEFT, to = k ? OSK_BTN_DO_KEY2 : OSK_BTN_DO_KEY1;
+        if (used & pad) continue;
+        if (b & pad) in->buttons |= to;
+        if (p & pad) in->pressed |= to;
     }
     if (osk_ui_settings()->swap_sticks) {
         const f32 x = in->lx, y = in->ly;

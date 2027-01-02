@@ -208,6 +208,10 @@ const OskAppFrame *ig_step(OskInput in) {
     const bool still = !F || F->transition == OSK_APP_TRANSITION_NONE;
     if (s_saves) saves_step();
     osk_ui_tick_status(IG_DT);
+    static u32 held;
+    const bool playing = !osk_ui_active() && !osk_dialogue_active(); // (as main_vita.c)
+    osk_menu_let_go(&held, &in, playing && !(F && F->transition == OSK_APP_TRANSITION_LOADING));
+    if (playing) osk_ui_controls_apply(&in);
     const OskMenuShortcut k = osk_menu_input(&s_menu_in, &in, IG_DT, !osk_ui_active() && still && !osk_dialogue_active());
     if (!osk_ui_active()) {
         if (k == OSK_MENU_SHORTCUT_MAGIC) osk_ui_open(OSK_UI_MAGIC), osk_app_pause(1);
@@ -217,6 +221,7 @@ const OskAppFrame *ig_step(OskInput in) {
         else if (k == OSK_MENU_SHORTCUT_TWEEN) osk_ui_open(OSK_UI_TWEEN), osk_app_pause(1);
         else if (k == OSK_MENU_SHORTCUT_MAP) osk_ui_open(OSK_UI_MAP), osk_app_pause(1);
         else if (k == OSK_MENU_SHORTCUT_SKILLS) osk_ui_open(OSK_UI_SKILLS), osk_app_pause(1);
+        else if (k == OSK_MENU_SHORTCUT_KEY1 || k == OSK_MENU_SHORTCUT_KEY2) osk_ui_quick_key(&s_ctx, k == OSK_MENU_SHORTCUT_KEY2);
         if (k != OSK_MENU_SHORTCUT_NONE) in.pressed = 0, in.buttons = 0;
         if ((in.pressed & OSK_BTN_UP) && !osk_dialogue_active() && still) osk_ui_open(OSK_UI_FAVORITES), osk_app_pause(1);
         if ((in.pressed & OSK_BTN_START) && !osk_dialogue_active()) {
@@ -242,6 +247,7 @@ const OskAppFrame *ig_step(OskInput in) {
     if (osk_ui_box_active() && !osk_app_is_paused()) osk_app_pause(1);
     if (!osk_ui_active() && osk_app_is_paused()) osk_app_pause(0);
     if (F && !osk_ui_loading_tick((int)F->transition, &in, &s_ctx, IG_DT)) osk_ui_swf_overlay(OSK_UI_TALK, osk_dialogue_active(), &in, &s_ctx, IG_DT);
+    if (!playing) in.buttons &= in.pressed;
     if (in.buttons & OSK_BTN_SELECT) in.buttons &= ~(u32)(OSK_BTN_L | OSK_BTN_SQUARE), in.pressed &= ~(u32)(OSK_BTN_L | OSK_BTN_SQUARE);
 
     const u64 t0 = osk_time_us();

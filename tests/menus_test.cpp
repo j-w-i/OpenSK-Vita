@@ -1522,6 +1522,32 @@ static void controls_list() {
     EXPECT(osk_ui_controls_button(OSK_ACT_TWEEN) == OSK_BTN_EXT_L2 && shown((row + ".ButtonArt._visible").c_str()) == "true");
     for (int i = 0; i < 12; i++) press(OSK_BTN_DOWN);
     EXPECT(shown(KEYS ".Entry7.ButtonArt._visible") == "false"); // Quick Stats has none
+    // SQUARE takes a button away and the bar at the bottom says so; TRIANGLE, after the movie's question, sets all of them back
+    const bool three = shown(SYS ".BottomBar_mc.GamePadButton3_mc._visible") != "undefined"; // (the Special Edition)
+    const std::string clear = three ? SYS ".BottomBar_mc.GamePadButton3_mc" : SYS ".BottomBar_mc.Button2_mc";
+    EXPECT(shown((clear + "._visible").c_str()) == "true" && shown((clear + ".label").c_str()) == "Clear");
+    EXPECT(shown((three ? SYS ".BottomBar_mc.GamePadButton1_mc._visible" : SYS ".BottomBar_mc.Button1_mc._visible")) == "true");
+    osk_ui_controls_remap(OSK_ACT_INVENTORY, OSK_BTN_LEFT), osk_ui_controls_remap(OSK_ACT_MAGIC, OSK_BTN_RIGHT);
+    for (int i = 0; i < 3; i++) press(OSK_BTN_UP); // Quick Magic .. Quick Stats: up to Quick Inventory
+    EXPECT(shown(KEYS ".selectedEntry.text") == "Quick Inventory");
+    press(OSK_BTN_SQUARE, 40);
+    EXPECT(!osk_ui_controls_button(OSK_ACT_INVENTORY) && osk_ui_controls_button(OSK_ACT_MAGIC) == OSK_BTN_RIGHT && !ui_journal_remapping());
+    EXPECT(shown(KEYS ".selectedEntry.buttonName") == "UnknownKey");
+    press(OSK_BTN_DOWN), press(OSK_BTN_CROSS, 40), press(OSK_BTN_LEFT, 40); // Quick Magic gets the button that is free now
+    EXPECT(osk_ui_controls_button(OSK_ACT_MAGIC) == OSK_BTN_LEFT && !osk_ui_controls_button(OSK_ACT_INVENTORY));
+    for (int i = 0; i < 20 && shown(KEYS ".selectedEntry.text") != "Journal"; i++) press(OSK_BTN_UP);
+    press(OSK_BTN_SQUARE, 60);
+    EXPECT(osk_ui_controls_button(OSK_ACT_JOURNAL) == OSK_BTN_START); // the way to this list stays
+    press(OSK_BTN_TRIANGLE, 40);
+    EXPECT(shown(SYS ".iCurrentState") == "5" && shown((clear + "._visible").c_str()) != "true");
+    press(OSK_BTN_CROSS, 40);
+    u32 plain[OSK_ACT_ALL];
+    osk_ui_controls_defaults(plain);
+    for (int i = 0; i < OSK_ACT_ALL; i++) EXPECT(osk_ui_controls_button(i) == plain[i]);
+    EXPECT(shown(SYS ".iCurrentState") == "6" && shown(KEYS ".entryList.length") == std::to_string(OSK_ACT_ALL + 2));
+    EXPECT(shown((clear + "._visible").c_str()) == "true");
+    press(OSK_BTN_CIRCLE, 40);
+    EXPECT(shown((clear + "._visible").c_str()) == "false");
     osk_ui_controls_reset();
     osk_ui_open(OSK_UI_NONE);
     step();
@@ -1857,6 +1883,15 @@ int main(int argc, char **argv) {
     CHECK(pad(OSK_BTN_SELECT | OSK_BTN_START) == OSK_MENU_SHORTCUT_NONE);
     CHECK(pad(0) == OSK_MENU_SHORTCUT_NONE);
     CHECK(pad(OSK_BTN_DO_WAIT) == OSK_MENU_SHORTCUT_WAIT); CHECK(pad(OSK_BTN_DO_WAIT) == OSK_MENU_SHORTCUT_NONE); // a button of its own
+    pad(0); CHECK(pad(OSK_BTN_DO_KEY1) == OSK_MENU_SHORTCUT_KEY1); CHECK(pad(OSK_BTN_DO_KEY1) == OSK_MENU_SHORTCUT_NONE); pad(0);
+    pad(OSK_BTN_SELECT); CHECK(pad(OSK_BTN_SELECT | OSK_BTN_DO_KEY2) == OSK_MENU_SHORTCUT_KEY2); CHECK(pad(0) == OSK_MENU_SHORTCUT_NONE); // (no character menu after it)
+    { // the button that closes a menu is the game's again once it was let go (issue #297)
+        u32 held = 0;
+        auto game = [&](u32 buttons, u32 pressed, int playing) { OskInput p{}; p.buttons = buttons, p.pressed = pressed; osk_menu_let_go(&held, &p, playing); return p; };
+        CHECK(game(OSK_BTN_CIRCLE, OSK_BTN_CIRCLE, 0).buttons == OSK_BTN_CIRCLE); // the menu's
+        CHECK(!game(OSK_BTN_CIRCLE, 0, 1).buttons && game(OSK_BTN_CIRCLE | OSK_BTN_R, OSK_BTN_R, 1).buttons == OSK_BTN_R);
+        CHECK(!game(0, 0, 1).buttons && game(OSK_BTN_CIRCLE, OSK_BTN_CIRCLE, 1).buttons == OSK_BTN_CIRCLE);
+    }
     CHECK(pad(OSK_BTN_DO_MAP) == OSK_MENU_SHORTCUT_MAP); CHECK(pad(OSK_BTN_DO_SKILLS) == OSK_MENU_SHORTCUT_SKILLS); pad(0);
     CHECK(pad(OSK_BTN_DO_INVENTORY) == OSK_MENU_SHORTCUT_INVENTORY); CHECK(pad(0, .05f) == OSK_MENU_SHORTCUT_NONE);
     CHECK(pad(OSK_BTN_DO_MAGIC, .05f, 0) == OSK_MENU_SHORTCUT_NONE); CHECK(pad(0) == OSK_MENU_SHORTCUT_NONE); // not in a menu
