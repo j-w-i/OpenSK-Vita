@@ -6059,18 +6059,24 @@ static int cb_sees_fn(void *user) { const CbSees *s = (const CbSees *)user; retu
 /* A wall between two bodies: neither from middle to middle nor from head to head does one get to the other. */
 static int cb_walled(const f32 a[3], f32 ah, const f32 b[3], f32 bh) {
     if (!A.col) return 0;
+    const f32 far = fmaxf(hypotf(b[0] - a[0], b[1] - a[1]), 1.f);
     for (int i = 0; i < 2; i++) {
-        const f32 up = i ? 0.9f : 0.55f, far = fmaxf(hypotf(b[0] - a[0], b[1] - a[1]), 1.f), k = (i ? 12.f : -12.f) / far; /* (side by side: the slit beside a door's leaf is no way through) */
-        const f32 sx = k * (b[1] - a[1]), sy = -k * (b[0] - a[0]), o[3] = {a[0] + sx, a[1] + sy, a[2] + ah * up};
-        f32 d[3] = {b[0] - a[0], b[1] - a[1], b[2] + bh * up - o[2]};
-        const f32 l = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-        OskRayHit hit;
-        if (l < 1.f) return 0;
-        for (int k = 0; k < 3; k++) d[k] /= l;
-        if (!osk_collision_raycast(A.col, o, d, l, &hit)) return 0;
+        const f32 up = i ? 0.9f : 0.55f;
+        int open = 1;
+        for (int side = 0; side < 2 && open; side++) { /* (on both sides: one line alone finds the slits beside a door's leaf and in it) */
+            const f32 k = (side ? 12.f : -12.f) / far, sx = k * (b[1] - a[1]), sy = -k * (b[0] - a[0]), o[3] = {a[0] + sx, a[1] + sy, a[2] + ah * up};
+            f32 d[3] = {b[0] - a[0], b[1] - a[1], b[2] + bh * up - o[2]};
+            const f32 l = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            OskRayHit hit;
+            if (l < 1.f) return 0;
+            for (int j = 0; j < 3; j++) d[j] /= l;
+            open = !osk_collision_raycast(A.col, o, d, l, &hit);
+        }
+        if (open) return 0;
     }
     return 1;
 }
+int osk_app_walled(const f32 a[3], f32 ah, const f32 b[3], f32 bh) { return cb_walled(a, ah, b, bh); }
 #define CB_DRAGON_WIDE 200.f /* a dragon's body, without its wings */
 #define CB_BOW_RANGE 1600.f
 #define CB_BOW_RANGE_UP 3000.f /* ... at a dragon in the air: nobody runs after one */

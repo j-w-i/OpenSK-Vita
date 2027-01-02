@@ -306,6 +306,13 @@ static void doors() {
             for (const OskActorState &a : ig_actors()) if (!a.dead) put_away(a.ref_id);
             if (osk_quest_door_open(ig_qs(), d.door)) osk_quest_door_use(ig_qs(), d.door, 0, 0x14u), ig_idle(60);
             const bool shut = !osk_quest_door_open(ig_qs(), d.door);
+            int slits = 0;
+            for (int a = -20; a <= 120 && shut; a += 4) // (a line between the bodies slipped through beside the leaf, and the wolf's teeth with it)
+                for (int b = 10; b <= 90; b += 8) {
+                    const f32 from[3] = {d.x + d.into * a, d.y - d.into * 28.f, z}, to[3] = {d.x + d.into * b, d.y + d.into * 70.f, z};
+                    slits += !osk_app_walled(from, 60.f, to, 128.f);
+                }
+            IG_CHECK(!slits, "no blow finds a way past the shut door (from %d of 396 places)", slits);
             const u32 h = spawn(wolf ? 0x23ABEu : BANDIT, {hall[0], hall[1], zh + 4.f}, d.into > 0.f ? 0.f : (f32)M_PI);
             OskCombatant *c = osk_combatant_get(h);
             IG_CHECK(shut && c, "the door is shut, a %s before it", who);

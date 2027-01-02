@@ -126,6 +126,29 @@ int main(void) {
         CHECK(body_z(&r, 1) < 30.f); /* the chest came down */
         CHECK(r.npair > 10);
     }
+    { /* 1a. five who fall over each other come to rest as one does: lying against each other is no push */
+        static OskRagdoll h[5];
+        int lies[5] = {0}, left = 5;
+        f32 t = 0.f, last[5] = {0.f}, sunk = 1e9f;
+        u32 touched = 0;
+        for (int i = 0; i < 5; i++) {
+            place(world, (f32)(i % 3) * 22.f, (f32)(i / 3) * 24.f, (f32)i * 12.f);
+            CHECK(osk_ragdoll_start(&h[i], g_def, 11, &g_skel, (const OskAnimMat34 *)g_model, world, NULL));
+        }
+        for (; left && t < 20.f; t += 1.f / 60.f) {
+            for (int i = 0; i < 5; i++)
+                if (!lies[i] && osk_ragdoll_step(&h[i], w, 1.f / 60.f)) lies[i] = 1, last[i] = t, left--;
+            for (int i = 0; i < 5; i++)
+                for (int k = i + 1; k < 5; k++)
+                    if (!lies[i] && !lies[k]) touched += osk_ragdoll_collide_ragdoll(&h[i], &h[k]);
+        }
+        for (int i = 0; i < 5; i++) sunk = fminf(sunk, lowest(&h[i]));
+        printf("ragdoll: five in a heap: rest after %.2f %.2f %.2f %.2f %.2f s, %u touches, lowest %.2f\n", (double)last[0], (double)last[1], (double)last[2],
+               (double)last[3], (double)last[4], touched, (double)sunk);
+        CHECK(!left && t < 7.f);
+        CHECK(touched > 50);
+        CHECK(sunk > -1.f);
+    }
     { /* 1b. a bad dt (negative, NaN, huge) neither explodes nor spins forever: bodies stay finite */
         place(world, 0, 0, 0);
         CHECK(osk_ragdoll_start(&r, g_def, 11, &g_skel, (const OskAnimMat34 *)g_model, world, NULL));

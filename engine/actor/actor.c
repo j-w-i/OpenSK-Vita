@@ -2966,21 +2966,28 @@ static void off_perch(Actor *a, const OskCollisionWorld *col) {
  * navmesh runs there, none runs about him (who has stepped off it under a bridge is all right), and it is solid. */
 #define SUNK_FAR 280.f
 static int level_with(void *at, const f32 c[3]) { return fabsf(c[2] - ((const f32 *)at)[2]) < GROUND_STEP; }
-static void dig_out(Actor *a, const OskCollisionWorld *col) {
+#define SUNK_BESIDE 130.f /* (a beast that ran in under the sawmill's deck came up in the player who stood on it) */
+typedef struct Beside { const OskCollisionWorld *col; const f32 *player; } Beside;
+static int beside(void *user, const f32 c[3]) {
+    const Beside *b = (const Beside *)user;
+    return hypotf(c[0] - b->player[0], c[1] - b->player[1]) > SUNK_BESIDE && bears((void *)(uintptr_t)b->col, c);
+}
+static void dig_out(Actor *a, const OskCollisionWorld *col, const f32 player[3]) {
     f32 z;
     if (a->fall_v > 0.f || a->hover > 0.f || a->swimming || a->km_on || a->kb_t > 0.f || !G.nav_ok || !solid_here(a->pos[0], a->pos[1]) ||
         G.sets[a->set].set_flags & (OSK_ASET_FLOAT | OSK_ASET_SWIM | OSK_ASET_DRAGON)) return;
     if (osk_nav_over(a->pos, &z) && fabsf(z - a->pos[2]) < GROUND_STEP) return;
     const f32 up[3] = {a->pos[0], a->pos[1], a->pos[2] + 0.5f * SUNK_FAR};
     if (!osk_nav_over(up, &z) || z < a->pos[2] + GROUND_STEP || z > a->pos[2] + SUNK_FAR) return;
-    const f32 at[3] = {a->pos[0], a->pos[1], z};
-    f32 near[3];
+    f32 at[3] = {a->pos[0], a->pos[1], z}, near[3];
     if (!bears((void *)(uintptr_t)col, at) || osk_nav_footing(a->pos, 300.f, level_with, a->pos, near)) return;
+    Beside b = {col, player};
+    if (fabsf(z - player[2]) < 130.f && hypotf(at[0] - player[0], at[1] - player[1]) <= SUNK_BESIDE && osk_nav_footing(at, 500.f, beside, &b, near)) memcpy(at, near, sizeof at);
     int ok = 0;
     z = ground_z(col, at[0], at[1], at[2], &ok);
     OSK_LOGI("actor: %08x was sunk in the ground at %.0f %.0f %.0f, comes up %.0f", (unsigned)a->ref_id, (double)a->pos[0], (double)a->pos[1], (double)a->pos[2],
              (double)(z - a->pos[2]));
-    a->pos[2] = z;
+    a->pos[0] = at[0], a->pos[1] = at[1], a->pos[2] = z;
     a->on_terrain = 1;
 }
 static void fall_step(Actor *a, const OskCollisionWorld *col, f32 dt) {
@@ -8673,7 +8680,7 @@ void osk_actors_update(const OskFrameView *v, const f32 player_in[3], const OskC
             settle(a, col);
         }
         if (col && a->combat && !a->combat_dead && !a->rag && !a->furn_state && a->q_dir < 2 && (G.frame + a->ref_id) % 15u == 0) out_of_wall(a, col), settle(a, col), off_perch(a, col); /* (a fight took him over an edge) */
-        if (col && !a->combat_dead && !a->rag && !a->furn_state && a->q_dir < 2 && (G.frame + a->ref_id) % 45u == 0) dig_out(a, col);
+        if (col && !a->combat_dead && !a->rag && !a->furn_state && a->q_dir < 2 && (G.frame + a->ref_id) % 45u == 0) dig_out(a, col, player);
         if (col && a->fall_v > 0.f && !a->rag) fall_step(a, col, dt);
         if (a->lip_t > 0.f) a->lip_t -= dt;
         if (a->emo_t > 0.f) {

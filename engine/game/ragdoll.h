@@ -47,6 +47,7 @@ typedef struct OskRagdoll {
     const OskRagdollBody *def;
     u32 n, bones, frame, npair;
     f32 t, still, carry, avg_v, avg_w; /* seconds limp; still for; substep time left over; recent top speeds */
+    u8 touch;                   /* another limp body touched it since the last step */
     f32 grip;                   /* added to the friction against the world (0: Skyrim's) */
     f32 pull_at[3], pull_to[3], pull_most; /* osk_ragdoll_hold: the held point in the body, where it is wanted, the force */
     u8 pull_body;               /* 1 + the held body, 0 none */

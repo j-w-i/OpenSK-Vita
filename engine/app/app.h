@@ -321,6 +321,8 @@ u32 osk_app_static_collision(u32 *table_used, u32 *pending, u32 *reclaimed, u32 
 /* What the player bumps into and stands on (tests: tests/world_sweep.cpp looks for holes and blocked ways). */
 struct OskCollisionWorld;
 const struct OskCollisionWorld *osk_app_collision(void);
+/* Is there a wall or a shut door between two bodies (feet, height), so that no blow gets from one to the other? */
+int osk_app_walled(const f32 a[3], f32 ah, const f32 b[3], f32 bh);
 int osk_app_overencumbered(void);
 void osk_app_survival_says(int set, char *out, u32 cap); /* set: 1 on, 0 off, -1 as it is; then what Survival Mode has done to him */
 u32 osk_app_player_race(void);
