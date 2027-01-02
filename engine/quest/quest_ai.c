@@ -1715,6 +1715,7 @@ static int move_step(OskQuestSys *qs, AiActor *a, f32 dt, f32 radius) {
         const int far = cur.world && dist2d(cur.pos, a->goal) > ROUTE_FAR;
         memcpy(tgt, a->goal, sizeof tgt);
         if (far) path_target(qs, a, &cur, a->goal, a->goal_world, a->goal_cell, ROUTE_REACH, tgt);
+        a->leg = far && dist2d(tgt, a->goal) > 1.f;
         const int w = walker_step(qs, a, &cur, tgt, far ? ROUTE_REACH : walk_r, dt);
         if (w > 0 && far) return 0;
         if (w > 0) {
@@ -1736,6 +1737,7 @@ static int move_step(OskQuestSys *qs, AiActor *a, f32 dt, f32 radius) {
         memcpy(tgt, door->pos, 12);
         const int far = cur.world && dist2d(cur.pos, tgt) > ROUTE_FAR; /* (Barbas made for Haemar's Shame in a straight line, over the mountains) */
         if (far) path_target(qs, a, &cur, door->pos, cur.world, 0, ROUTE_REACH, tgt);
+        a->leg = far && dist2d(tgt, door->pos) > 1.f;
         const int w = walker_step(qs, a, &cur, tgt, far ? ROUTE_REACH : 110.f, dt);
         if (w > 0 && far) return 0;
         if (far) door = NULL; /* (not there yet) */
@@ -7002,7 +7004,7 @@ static void fill_dir(const OskQuestSys *qs, const AiActor *a, OskQuestAiDirectiv
         memcpy(d->goal, a->walk, 12);
         d->world = a->walk_cell ? 0 : a->walk_world;
         d->cell = a->walk_cell;
-        if (!there) d->exact = d->faces = 0, d->radius = 48.f;
+        if (!there) d->exact = d->faces = 0, d->radius = 48.f, d->leg = a->leg;
     }
     /* Actor.SetRestrained(true) / Actor.EnableAI(false): halt movement/package walking/combat in place. */
     if (qs->nrestrained && a->ref != OSK_PLAYER_REF && osk_quest_actor_restrained(qs, a->ref)) {

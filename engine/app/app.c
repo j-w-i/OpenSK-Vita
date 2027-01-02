@@ -9700,7 +9700,8 @@ static u32 q3_path(void *user, u32 ref, const f32 from[3], const f32 to[3], u32 
     (void)user, (void)ref, (void)cell;
     const f32 dx = to[0] - from[0], dy = to[1] - from[1];
     if (!world || dx * dx + dy * dy < 5000.f * 5000.f) return 0;
-    if (DR.interior || world != DR.cur_world || DR.phase != OSK_APP_TRANSITION_NONE) return OSK_QUEST_PATH_LATER;
+    if (DR.phase != OSK_APP_TRANSITION_NONE) return OSK_QUEST_PATH_LATER;
+    if (DR.interior || world != DR.cur_world) return osk_nav_route_held(world) ? osk_nav_route(from, to, pts, max) : OSK_QUEST_PATH_LATER;
     if (osk_nav_cut_count() && osk_nav_locate(from, NULL) && osk_nav_locate(to, NULL)) return 0; /* (that one knows nothing of rubble in the street) */
     return osk_nav_route(from, to, pts, max);
 }
@@ -11838,6 +11839,7 @@ static void qg_directives(f32 dt) {
         ad.kind = 1;
         ad.still = d[i].proc != 6 && d[i].proc != 7 && d[i].proc != 9 && d[i].proc != 10; /* wander, sandbox, sleep, eat */
         ad.speed = d[i].speed;
+        ad.leg = d[i].leg != 0;
         ad.may = (u8)d[i].may;
         ad.unarmed = d[i].unarmed != 0 || d[i].tied;
         ad.drawn = d[i].drawn && !ad.unarmed;

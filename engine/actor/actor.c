@@ -607,7 +607,7 @@ typedef struct Actor {
     u32 q_seat; f32 q_seat_t; /* the furniture his package names, and until he tries it again */
     u8 q_may;     /* the directive has him about a place */
     u8 may;       /* OSK_AMAY_*: what his package lets him do about the place */
-    u8 q_still, q_unarmed, q_faces, q_exact, q_tied, q_halt, q_sat, q_rests; /* q_halt: told to stop on the way: where he came to a stand will do */
+    u8 q_still, q_unarmed, q_faces, q_exact, q_tied, q_halt, q_sat, q_rests, q_leg; /* q_halt: told to stop on the way: where he came to a stand will do */
     s8 tied_slot;          /* the bound hands' clip, -1 */
     f32 turn_v;            /* how fast he is turning (rad/s, + = to his right) */
     u8 q_once, q_loop, q_afoot; /* directive idle clip: one time; goes round; on his feet, not in a vehicle */
@@ -3960,6 +3960,7 @@ static void move_to(Actor *a, f32 x, f32 y, f32 z) {
     f32 to[3] = {x, y, z};
     a->nav_ticket = osk_nav_request_marker(a->pos, to);
     if (a->nav_ticket) { a->path_wait = 1; G.stats.nav_requests++; osk_nav_ticket_who(a->nav_ticket, a->ref_id, a->mode == MODE_WALK); }
+    if (a->q_dir == 1 && a->q_leg && a->mode == MODE_TRAVEL) osk_nav_ticket_leg(a->nav_ticket);
 }
 /* A stroll, a chair: not behind a locked door that is not for him. */
 static void move_to_free(Actor *a, f32 x, f32 y, f32 z) {
@@ -12667,6 +12668,7 @@ void osk_actors_set_directive(u32 ref, const OskActorDirective *d) {
     a->q_tied = d->tied;
     a->q_faces = d->faces;
     a->q_exact = d->exact;
+    a->q_leg = d->leg;
     a->q_dir = d->kind;
     a->q_speed = d->speed;
     memcpy(a->q_goal, d->goal, sizeof a->q_goal);

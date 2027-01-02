@@ -1023,6 +1023,7 @@ typedef struct OskActorDirective {
     f32 radius;
     f32 heading;            /* kind 2; kind 1 with `faces`: which way he turns once there */
     u8 faces, exact;        /* exact: all the way to the goal, not somewhere round it */
+    u8 leg;                 /* kind 1: the goal is only a place on a longer way (osk_nav_ticket_leg) */
     u32 seat;               /* kind 1: the chair or bed the package names; once there he uses that one (0: none of his own) */
     u8 may;                 /* kind 1, about a place: OSK_AMAY_* (0: nothing said) */
     u8 rests;               /* kind 1, no `seat`: the package has him sleep, sit or eat (OSK_ACTOR_REST_*) in whatever bed or seat is free */

@@ -207,7 +207,7 @@ typedef struct AiActor {
     f32 radius;
     u32 done_pkg;       /* last completed package (kept done while it stays selected) */
     u32 mount;          /* horse ridden for a "Ride Horse if Possible?" package (moves with the rider) */
-    u8 used, strikes, on_dragon, pad_u[1]; /* on_dragon: `mount` is one, which leads him (Miraak in Apocrypha) */ /* used: furniture / idle marker: OnActivate already sent to the target; force greet: greeted; strikes: blows, shots of a UseWeapon */
+    u8 used, strikes, on_dragon, leg; /* leg: `walk` is only a place on a longer way */ /* on_dragon: `mount` is one, which leads him (Miraak in Apocrypha) */ /* used: furniture / idle marker: OnActivate already sent to the target; force greet: greeted; strikes: blows, shots of a UseWeapon */
     u32 topic;          /* force greet: DIAL to open with */
     u32 qapk_gen;       /* alias_gen the list below was built for (0 = never) */
     u16 qapk_n, qapk_idx[15]; /* qs->qapk entries whose alias this actor fills, ascending; n > 15 = scan them all */

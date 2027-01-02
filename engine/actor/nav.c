@@ -33,7 +33,7 @@ enum { SLOT_FREE = 0, SLOT_LOADING, SLOT_READY, SLOT_FAILED };
 typedef struct Slot {
     u64 key;
     u32 world, cell;
-    u8 state;
+    u8 state, road; /* road: some of it is */
     u8 *data;
     u32 size;
     const OskNavHeader *h;
@@ -63,6 +63,7 @@ typedef struct Ticket {
     u8 state;
     u8 snapped, hunt, uncut; /* uncut: no way was found round the cuts */
     u8 firm;                 /* (osk_nav_ticket_who) */
+    u8 road, leg;            /* (osk_nav_request_marker, osk_nav_ticket_leg) */
     u32 who;                 /* 0: every door lets him through */
     u16 gen;
     f32 from[3], to[3];
@@ -71,7 +72,7 @@ typedef struct Ticket {
 } Ticket;
 
 typedef struct CacheEntry {
-    u32 start, goal, len, stamp;
+    u32 start, goal, len, stamp, road;
     u32 tris[CACHE_CORRIDOR_MAX];
 } CacheEntry;
 
@@ -91,6 +92,8 @@ static struct {
     u32 goal_id;
     f32 goal_pos[3];
     u32 search_expansions;
+    int search_road, search_full; /* _road: keeps to the roads; _full: it ended at the limit, not for want of a way */
+    f32 search_h;               /* what a unit of the way costs at least */
     u32 *corridor;
     u32 corridor_len;
     Ticket tickets[MAX_TICKETS];
@@ -99,7 +102,7 @@ static struct {
     OskNavStats stats;
     size_t tracked;
     u8 *route;                  /* OskNavRoute* of the world (NULL: none) */
-    u32 route_size;
+    u32 route_size, route_world;
     /* dynamic obstacles (closed / locked doors, Havok bodies, osk_nav_add_obstacle): A* does not cross an edge inside one */
     struct { f32 c[3], r, hh; u32 gen; u32 body_handle; u8 used; } obst[OSK_NAV_MAX_OBSTACLES];
     u32 obst_n, obst_gen;
@@ -144,12 +147,15 @@ static void slot_bind(Slot *s) {
     }
     {
         const OskNavTri *t = (const OskNavTri *)(s->data + h->tris_offset);
-        for (u32 i = 0; i < h->tri_count; i++)
+        s->road = 0;
+        for (u32 i = 0; i < h->tri_count; i++) {
+            s->road |= (t[i].flags & OSK_NAVT_PREFERRED) != 0;
             if (t[i].v[0] >= h->vert_count || t[i].v[1] >= h->vert_count || t[i].v[2] >= h->vert_count ||
                 t[i].n[0] >= (s32)h->tri_count || t[i].n[1] >= (s32)h->tri_count || t[i].n[2] >= (s32)h->tri_count) {
                 s->state = SLOT_FAILED;
                 return;
             }
+        }
         if (h->grid_w) {
             const u32 *g = (const u32 *)(s->data + h->grid_offset), *gt = (const u32 *)(s->data + h->grid_tris_offset);
             const u32 nb = (u32)h->grid_w * h->grid_h;
@@ -472,8 +478,18 @@ void osk_nav_set_cuts(const OskNavCut *cuts, u32 n) {
     cache_clear();
 }
 
+/* What people's ways cost (TESV.exe 0xb61640 and after): on the road next to nothing (fPreferredTriangleMultiplier), through water four times as
+ * much as on land, into it and out of it five times. (Ralof and Hadvar cut off the road to Riverwood at the Guardian Stones.) */
+#define ROAD_COST 0.01f
+/* How much the goal draws the search where there are roads. The original's goes by the road's own cost and looks at the whole town that way;
+ * at this the share of the way that is road is the same (Whiterun 80 %, Riverwood 66 %), for an eighth of the places looked at. */
+#define ROAD_DRAW 0.5f
+#define WATER_COST 4.f
+#define SHORE_COST 5.f
+static u16 tri_flags(u32 id) { return N.slots[id >> SLOT_SHIFT].tris[id & TRI_MASK].flags; }
 static f32 cost_factor(u32 id) {
     u16 f = N.slots[id >> SLOT_SHIFT].tris[id & TRI_MASK].flags;
+    if (N.search_road) return (f & OSK_NAVT_WATER) ? WATER_COST : (f & OSK_NAVT_PREFERRED) ? ROAD_COST : 1.f;
     return (f & OSK_NAVT_WATER) ? 3.f : (f & OSK_NAVT_PREFERRED) ? 0.8f : 1.f;
 }
 
@@ -584,7 +600,13 @@ static int search_begin(u32 start, const f32 from[3], u32 goal, const f32 to[3])
     Node *n = &N.nodes[ni];
     n->g = 0.f;
     memcpy(n->pos, from, 12);
-    n->f = dist3(from, to);
+    N.search_full = 0;
+    N.search_h = 0.8f;
+    if (N.search_road) { /* (no road about: straight for it) */
+        N.search_h = 1.f;
+        for (u32 i = 0; i < MAX_SLOTS; i++) if (N.slots[i].state == SLOT_READY && N.slots[i].road) N.search_h = ROAD_DRAW;
+    }
+    n->f = dist3(from, to) * N.search_h;
     heap_push((u32)ni);
     N.search_active = 1;
     return 1;
@@ -594,7 +616,7 @@ static int search_begin(u32 start, const f32 from[3], u32 goal, const f32 to[3])
 static int search_step(u32 budget, u32 *used) {
     u32 done = 0;
     while (done < budget) {
-        if (!N.heap_n || N.search_expansions >= N.cfg.max_expansions) { N.search_active = 0; *used += done; return -1; }
+        if (!N.heap_n || N.search_expansions >= N.cfg.max_expansions) { N.search_full = N.heap_n != 0; N.search_active = 0; *used += done; return -1; }
         u32 ci = heap_pop();
         Node *c = &N.nodes[ci];
         if (c->closed) continue;
@@ -627,15 +649,16 @@ static int search_step(u32 budget, u32 *used) {
                                   (nb == N.goal_id && cut_crossed(mid, N.goal_pos) && !cut_corner(mid, N.goal_pos, by)))) continue;
             if (N.search_bars && (bar_crossed(cpos, mid) || (nb == N.goal_id && bar_crossed(mid, N.goal_pos)))) continue;
             if (N.search_hunt && (shut_crossed(cpos, mid) || (nb == N.goal_id && shut_crossed(mid, N.goal_pos)))) continue;
-            f32 g = cg + dist3(cpos, mid) * cost_factor(cid);
+            const int shore = N.search_road && ((tri_flags(cid) ^ tri_flags(nb)) & OSK_NAVT_WATER);
+            f32 g = cg + dist3(cpos, mid) * (shore ? SHORE_COST : cost_factor(cid));
             s32 ni = node_find(nb, 1);
-            if (ni < 0) { N.search_active = 0; *used += done; return -1; } /* node pool exhausted */
+            if (ni < 0) { N.search_full = 1; N.search_active = 0; *used += done; return -1; } /* node pool exhausted */
             Node *n = &N.nodes[ni];
             if (n->closed || g >= n->g) continue;
             n->g = g;
             n->parent = (s32)ci;
             memcpy(n->pos, mid, 12);
-            n->f = g + (nb == N.goal_id ? dist3(mid, N.goal_pos) : dist3(mid, N.goal_pos) * 0.8f);
+            n->f = g + dist3(mid, N.goal_pos) * (nb != N.goal_id ? N.search_h : N.search_road ? cost_factor(nb) : 1.f);
             heap_push((u32)ni);
         }
     }
@@ -753,11 +776,12 @@ static int corridor_has_water(const u32 *cor, u32 len) {
 
 /* 2D walk along a -> b through triangle neighbours starting in `start`: 1 when the segment stays on the navmesh,
  * obeys Skyrim's fSmoothingStepHeight (25 u) / slope rule at every edge crossing, and does not enter water unless
- * `allow_water` is set (source A* corridor already used water). */
-static int seg_on_mesh(u32 start, const f32 a[3], const f32 b[3], int allow_water) {
+ * `allow_water` is set (source A* corridor already used water). cost (may be NULL): of walking it. */
+static int seg_cost(u32 start, const f32 a[3], const f32 b[3], int allow_water, f32 *cost) {
     u32 t = start;
     f32 last = -1.f;
-    f32 prev[3] = {a[0], a[1], a[2]};
+    f32 prev[3] = {a[0], a[1], a[2]}, sum = 0.f;
+    const f32 whole = cost ? dist3(a, b) : 0.f;
     {
         const Slot *s0 = &N.slots[t >> SLOT_SHIFT];
         if (!allow_water && (s0->tris[t & TRI_MASK].flags & OSK_NAVT_WATER)) return 0;
@@ -771,6 +795,7 @@ static int seg_on_mesh(u32 start, const f32 a[3], const f32 b[3], int allow_wate
         f32 z;
         if (tri_contains(s, t & TRI_MASK, b, &z)) {
             const f32 end_p[3] = {b[0], b[1], z};
+            if (cost) *cost = sum + whole * (1.f - (last > 0.f ? last : 0.f)) * cost_factor(t);
             return step_slope_ok(prev, end_p) && fabsf(z - b[2]) <= NAV_SMOOTHING_STEP_HEIGHT;
         }
         int exit_k = -1;
@@ -802,11 +827,14 @@ static int seg_on_mesh(u32 start, const f32 a[3], const f32 b[3], int allow_wate
         prev[0] = cross[0];
         prev[1] = cross[1];
         prev[2] = nb_z;
+        if (cost && best > 0.f) sum += whole * (best - (last > 0.f ? last : 0.f)) * cost_factor(t);
         last = best;
         t = nb;
     }
     return 0;
 }
+
+static int seg_on_mesh(u32 start, const f32 a[3], const f32 b[3], int allow_water) { return seg_cost(start, a, b, allow_water, NULL); }
 
 /* A straight segment passing through a dynamic obstacle (2D closest point inside the circle, height overlap). */
 static int seg_obst(const f32 a[3], const f32 b[3]) {
@@ -822,6 +850,21 @@ static int seg_obst(const f32 a[3], const f32 b[3]) {
     return 0;
 }
 
+/* Nothing that the running search keeps out of lies across it. */
+static int seg_free(const f32 a[3], const f32 b[3]) {
+    return !(N.obst_n && seg_obst(a, b)) && !(N.search_hunt && shut_crossed(a, b)) && !(N.search_bars && bar_crossed(a, b)) && !(N.search_cuts && cut_crossed(a, b));
+}
+/* The points a way goes by, ROAD_PTS of them at most: what it costs from one to the next. */
+#define ROAD_PTS 64
+static void leg_costs(u32 tri, const f32 from[3], f32 pts[][3], u32 n, int allow_water, f32 *cost) {
+    const f32 *a = from;
+    for (u32 i = 0; i < n; a = pts[i++]) {
+        u32 next = tri;
+        const int on = locate(pts[i], &next, NULL);
+        if (!seg_cost(tri, a, pts[i], allow_water, &cost[i])) cost[i] = dist3(a, pts[i]) * fminf(cost_factor(tri), cost_factor(next));
+        if (on) tri = next;
+    }
+}
 /* Drops waypoints that a straight walk on the navmesh can skip (corridors from A* over edge midpoints are not always
  * the one that contains the straight line). */
 static u32 shortcut(u32 start_tri, const f32 from[3], f32 pts[][3], u32 n, int allow_water) {
@@ -830,10 +873,15 @@ static u32 shortcut(u32 start_tri, const f32 from[3], f32 pts[][3], u32 n, int a
     u32 cur_tri = start_tri, out = 0;
     memcpy(cur, from, 12);
     u32 i = 0;
+    f32 leg[ROAD_PTS];
+    const int road = N.search_road && n <= ROAD_PTS; /* only what is no dearer than the way itself: not across the bend of a road */
+    if (road) leg_costs(start_tri, from, pts, n, allow_water, leg);
     while (i < n) {
         u32 far = i;
-        for (u32 j = n - 1; j > i; j--)
-            if (seg_on_mesh(cur_tri, cur, pts[j], allow_water) && !(N.obst_n && seg_obst(cur, pts[j])) && !(N.search_hunt && shut_crossed(cur, pts[j])) && !(N.search_bars && bar_crossed(cur, pts[j])) && !(N.search_cuts && cut_crossed(cur, pts[j]))) { far = j; break; }
+        f32 c = 0.f, way = 0.f;
+        for (u32 j = i; road && j < n; j++) way += leg[j];
+        for (u32 j = n - 1; j > i; way -= road ? leg[j] : 0.f, j--)
+            if (seg_cost(cur_tri, cur, pts[j], allow_water, road ? &c : NULL) && (!road || c <= way * 1.01f + 1.f) && seg_free(cur, pts[j])) { far = j; break; }
         memcpy(pts[out], pts[far], 12);
         memcpy(cur, pts[far], 12);
         out++;
@@ -863,9 +911,9 @@ static u32 round_cuts(const f32 from[3], f32 pts[][3], u32 n, u32 max) {
 }
 
 /* ------------------------------------------------------------------ cache */
-static CacheEntry *cache_get(u32 s, u32 g) {
+static CacheEntry *cache_get(u32 s, u32 g) { /* (of the ways of the running search's kind) */
     for (u32 i = 0; i < CACHE_ENTRIES; i++)
-        if (N.cache[i].len && N.cache[i].start == s && N.cache[i].goal == g) { N.cache[i].stamp = ++N.cache_stamp; return &N.cache[i]; }
+        if (N.cache[i].len && N.cache[i].start == s && N.cache[i].goal == g && N.cache[i].road == (u32)N.search_road) { N.cache[i].stamp = ++N.cache_stamp; return &N.cache[i]; }
     return NULL;
 }
 
@@ -877,6 +925,7 @@ static void cache_put(u32 s, u32 g, const u32 *cor, u32 len) {
     e->start = s;
     e->goal = g;
     e->len = len;
+    e->road = (u32)N.search_road;
     e->stamp = ++N.cache_stamp;
     memcpy(e->tris, cor, len * 4);
 }
@@ -952,6 +1001,7 @@ static void route_load(u32 world) {
     OskPak *pak = NULL;
     const OskPakEntry *e = world ? osk_assets_find(osk_nav_route_key(world), &pak) : NULL;
     route_drop();
+    N.route_world = world;
     if (!e || e->size < sizeof(OskNavRouteHeader) || !(N.route = (u8 *)malloc(e->size))) return;
     N.route_size = e->size;
     osk_mem_track(OSK_MEM_ACTORS, (ptrdiff_t)e->size);
@@ -982,6 +1032,7 @@ static f32 route_dist(const f32 *a, const f32 *b) { /* a climb costs twice */
     const f32 x = a[0] - b[0], y = a[1] - b[1], z = 2.f * (a[2] - b[2]);
     return sqrtf(x * x + y * y + z * z);
 }
+int osk_nav_route_held(u32 world) { return N.ok && N.route && N.route_world == world; }
 u32 osk_nav_route(const f32 from[3], const f32 to[3], f32 pts[][3], u32 max) {
     if (!N.ok || !N.route || !max) return 0;
     const OskNavRouteHeader *h = (const OskNavRouteHeader *)N.route;
@@ -1059,7 +1110,7 @@ void osk_nav_set_location(u32 world, u32 cell) {
     N.search_active = 0;
     N.cut_n = N.search_cuts = 0;
     N.bar_n = 0, N.search_bars = 0;
-    if (N.world != world) route_load(world);
+    if (world && N.route_world != world) route_load(world); /* (indoors the one outside is kept: for who walks there meanwhile) */
     N.world = world;
     N.cell = world ? 0u : cell;
     if (!world && cell) slot_load(0, cell, 0); /* T-P4: streamed (was a sync read on the game thread) */
@@ -1164,6 +1215,9 @@ void osk_nav_update(const f32 focus[3]) {
             N.search_hunt = t->hunt;
             N.search_bars = bars_for(t->who);
             N.search_cuts = t->uncut ? 0u : cuts_between(t->from, t->to);
+            N.search_road = t->road;
+            /* as in the original (bUseStraightLineCheckFirst, 0xb66780): straight there if one can walk so, be there a road or not */
+            if (t->road && !t->leg && s != g && seg_on_mesh(s, t->from, t->to, 0) && seg_free(t->from, t->to)) { u32 c1[1] = {g}; ticket_finish(t, c1, 1); continue; }
             const CacheEntry *ce = t->hunt || N.search_bars ? NULL : cache_get(s, g);
             if (ce) { N.stats.cache_hits++; ticket_finish(t, ce->tris, ce->len); continue; }
             if (s == g && t->firm && N.search_bars && bar_crossed(t->from, t->to)) { t->state = TK_BARRED; continue; }
@@ -1182,6 +1236,8 @@ void osk_nav_update(const f32 focus[3]) {
             u32 s = N.corridor[0], g = N.corridor[N.corridor_len - 1];
             if (!t->hunt && !N.search_bars) cache_put(s, g, N.corridor, N.corridor_len);
             ticket_finish(t, N.corridor, N.corridor_len);
+        } else if (t->road && N.search_full) { /* too far for that: as the crow flies, more or less */
+            t->road = 0, t->state = TK_QUEUED;
         } else if (N.search_cuts) {
             t->uncut = 1, t->state = TK_QUEUED;
             if (trace) {
@@ -1268,7 +1324,7 @@ u32 osk_nav_request(const f32 from[3], const f32 to[3]) {
         Ticket *t = &N.tickets[i];
         if (t->state != TK_FREE) continue;
         t->state = TK_QUEUED;
-        t->snapped = t->hunt = t->uncut = t->firm = 0;
+        t->snapped = t->hunt = t->uncut = t->firm = t->road = t->leg = 0;
         t->who = 0;
         t->gen++;
         if (!t->gen) t->gen = 1;
@@ -1279,12 +1335,21 @@ u32 osk_nav_request(const f32 from[3], const f32 to[3]) {
     }
     return 0;
 }
+static u32 keep_to_road(u32 tk) {
+    if (tk) N.tickets[(tk & 0xFFu) - 1u].road = 1;
+    return tk;
+}
 u32 osk_nav_request_marker(const f32 from[3], const f32 to[3]) {
     const u32 tk = osk_nav_request(from, to);
     u32 id;
     f32 on[3];
-    if (tk || !N.ok || locate(to, &id, NULL) || locate_within(to, 256.f, 160.f, &id, NULL, NULL) || !locate_within(to, 256.f, 512.f, &id, NULL, on)) return tk;
-    return osk_nav_request(from, on);
+    if (tk) return keep_to_road(tk);
+    if (!N.ok || locate(to, &id, NULL) || locate_within(to, 256.f, 160.f, &id, NULL, NULL) || !locate_within(to, 256.f, 512.f, &id, NULL, on)) return 0;
+    return keep_to_road(osk_nav_request(from, on));
+}
+void osk_nav_ticket_leg(u32 tk) {
+    const u32 i = (tk & 0xFFu) - 1u;
+    if (tk && i < MAX_TICKETS) N.tickets[i].leg = 1;
 }
 u32 osk_nav_request_hunt(const f32 from[3], const f32 to[3], int opens) {
     const u32 tk = osk_nav_request(from, to);
@@ -1399,6 +1464,7 @@ u32 osk_nav_find_path(const f32 from[3], const f32 to[3], f32 pts[][3], u32 max)
     }
     if (!has_s || !has_g) { N.stats.queries_failed++; return 0; }
     u32 n = 0;
+    N.search_road = 0;
     if (s == g) {
         N.search_cuts = 0;
         u32 c1[1] = {s};
