@@ -42,7 +42,9 @@ static const struct SitKind { const char *enter, *loop[SU_LOOPS], *exit; u8 cam;
 static const struct { u32 base; u8 kind; } kSitBase[] = {
     {0x0010F636u, SK_JARL}, {0x001075FEu, SK_JARL}, {0x00107355u, SK_JARL}, {0x00107354u, SK_JARL}, {0x00107353u, SK_JARL}, {0x00107352u, SK_JARL},
     {0x00107351u, SK_JARL}, {0x000B244Bu, SK_JARL}, {0x000985C2u, SK_JARL}, {0x00103445u, SK_CART}, {0x0005E511u, SK_JARL}, {0x000613A6u, SK_ORE_FLOOR},
-    {0x000613A7u, SK_ORE_TABLE}, {0x000E2BC7u, SK_ORE_WALL}, {0x00074A4Eu, SK_LEVER}, {0x00073128u, SK_LEVER}, {0x0009C6DFu, SK_MILL},
+    {0x000613A7u, SK_ORE_TABLE}, {0x000E2BC7u, SK_ORE_WALL},
+    {0x000F9AF8u, SK_ORE_TABLE}, {0x000F9ACCu, SK_ORE_TABLE}, {0x000BD15Cu, SK_ORE_WALL}, {0x000BD15Du, SK_ORE_FLOOR}, /* seven veins' */
+    {0x00074A4Eu, SK_LEVER}, {0x00073128u, SK_LEVER}, {0x0009C6DFu, SK_MILL},
     {0x0403A491u, SK_ORE_FLOOR}, {0x0403A492u, SK_ORE_TABLE}, {0x0403C71Au, SK_ORE_TABLE}, {0x0403A493u, SK_ORE_WALL}, /* Dragonborn's Stalhrim */
     {0x04039CB9u, SK_FLOAT_UP}, {0x0403A641u, SK_FLOAT_DOWN},
     {0x00102010u, SK_FOUNTAIN}, {0x0001A2ADu, SK_ANVIL}, /* the converter takes both for a forge, by their names */
@@ -149,6 +151,17 @@ static const OskNavFurn *sit_furn(u32 ref, OskNavFurnView *v) {
         if (fv[i].furn->ref == ref && sit_carries(sit_kind_of_base(fv[i].furn->base))) { *v = fv[i]; return fv[i].furn; }
     return NULL;
 }
+/* Is somebody at it (OskQuestWorldFns.furniture_used)? Who is still on his way is not: the player takes it from him. */
+static int sit_used(void *user, u32 ref) {
+    OskNavFurnView v;
+    const OskNavFurn *f = sit_furn(ref, &v);
+    (void)user;
+    if (!f) return -1;
+    for (u32 m = 0; m < f->marker_count; m++)
+        if (!osk_actors_furn_free(ref, m)) return 1;
+    return 0;
+}
+
 /* A seat, not the place for an idle of its own at the floor (SoldierWallIdle ...); those have nothing to look at either. */
 static int sit_is_seat(const OskNavFurn *f, const OskNavMarker *mk) {
     return (f->kind == OSK_FURN_CHAIR || f->kind == OSK_FURN_BENCH) && f->marker_count && (!(f->flags & OSK_FURNF_NIF_MARKERS) || fabsf(mk->pos[2] - f->pos[2]) > 12.f);
@@ -267,9 +280,13 @@ static void sit_place(const f32 p[3], f32 h) { /* there, on his feet (a placed p
 static void sit_forget(void) { /* taken elsewhere, a load */
     km_forget();
     ps_forget();
+    OskQuestSys *qs = osk_quest_app_sys();
+    if (qs && (SU.state || osk_quest_player_seat(qs))) { /* (a save made while he dug says that he is at it: nobody sits when it is loaded) */
+        osk_quest_anim_event(qs, 0x14u, "IdleFurnitureExit");
+        osk_quest_player_plays(qs, 0), osk_quest_player_sits(qs, 0);
+    }
     if (!SU.state) return;
     osk_actors_furn_take(0, 0);
-    if (osk_quest_app_sys()) osk_quest_player_plays(osk_quest_app_sys(), 0), osk_quest_player_sits(osk_quest_app_sys(), 0);
     if (SU.own_eyes && A.camera.mode == OSK_CAMERA_THIRD) A.camera.mode = OSK_CAMERA_FIRST;
     osk_sit_init(&s_sit);
     memset(A.player.seat_eye, 0, sizeof A.player.seat_eye);

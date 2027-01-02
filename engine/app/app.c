@@ -1944,6 +1944,7 @@ static void env_enter(void) {
 }
 
 static void sit_forget(void);
+static int sit_used(void *user, u32 ref);
 /* Performs the switch (screen is black). Returns 0 if the destination is not converted. */
 static void load_check_switch(void); /* the load check's arrival half (osk_app_load_check) */
 static int travel_switch(const Travel *d) {
@@ -13904,6 +13905,7 @@ static void quest_step(f32 dt, const OskInput *in) {
         wf.sound_stop = q3_sound_stop;
         wf.push_actor_away = q3_push_actor_away;
         wf.through_armor = q3_through_armor;
+        wf.furniture_used = sit_used;
         wf.form_name = q3_form_name;
         wf.edid_form = q3_edid_form;
         wf.names_aliases = q3_names_aliases;
