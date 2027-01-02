@@ -12,7 +12,7 @@
 
 typedef struct OskPropWord {
     const char *folder, *word;
-    u8 back, at_once; /* back: as "close"; at_once: there already */
+    u8 back, at_once; /* back: as "close", 2 = there and back at once; at_once: there already */
     struct { f32 at; const char *name; } ev[3]; /* at < 0 (-0 too): from the end */
 } OskPropWord;
 #define PW_S(x) "SoundPlay." x
@@ -43,6 +43,9 @@ static const OskPropWord kOskPropWord[] = {
     {"levers/pullchain/", "Pull", 0, 0, {{0.f, PW_S("OBJPullChainDown")}, {.332f, PW_S("OBJPullChainUp")}}},
     {"levers/pullchainanim/", "Pull", 0, 0, {{0.f, PW_S("OBJPullChainDown")}, {.321f, "ObjectActivated"}, {.332f, PW_S("OBJPullChainUp")}}},
     {"levers/pullchainanim/", "PlayerPull", 0, 0, {{0.f, PW_S("OBJPullChainDown")}, {.332f, PW_S("OBJPullChainUp")}}},
+    /* (the caps of the pipes Dwarven spiders come out of) */
+    {"dwemer/pipes/spiderexit", "Exit", 2, 0, {{0.f, NULL}}},
+    {"traps/riggedrockfall/", "Break", 0, 0, {{0.f, NULL}}},
     {"traps/beartrap/", "StartOpen", 0, 1, {{0.f, NULL}}},
     {"traps/beartrap/", "Reset01", 0, 0, {{0.f, PW_S("TRPBearTrapReset")}}},
     {"traps/beartrap/", "Trigger01", 1, 0, {{0.f, PW_S("TRPBearTrapFire")}}},
@@ -87,10 +90,15 @@ static inline u32 osk_prop_words_build(const void *old, const char *project, voi
     OskPropAnimHeader h = *o;
     for (u32 i = 0; i < OSK_PROP_WORDS && n < 8; i++) {
         const OskPropWord *r = &kOskPropWord[i];
-        if (!strstr(project, r->folder) || !way[r->back]) continue;
+        if (!strstr(project, r->folder) || !way[r->back & 1u]) continue;
         w[n++] = r;
         h.names_size += (u32)strlen(r->word) + 1u;
         if (r->at_once) h.track_count += way[r->back]->track_count, h.key_count += way[r->back]->track_count;
+        if (r->back == 2) {
+            const OskPropTrack *t = (const OskPropTrack *)(const void *)(a + o->track_offset) + way[0]->track_first;
+            h.track_count += way[0]->track_count;
+            for (u32 k = 0; k < way[0]->track_count; k++) h.key_count += 2u * t[k].key_count;
+        }
         for (u32 k = 0; k < 3 && r->ev[k].name; k++) h.text_count++, h.names_size += (u32)strlen(r->ev[k].name) + 1u;
     }
     if (!n) return 0;
@@ -119,7 +127,7 @@ static inline u32 osk_prop_words_build(const void *old, const char *project, voi
     memcpy(nm, a + o->names_offset, o->names_size);
     u32 nt = o->track_count, nk = o->key_count, nx = o->text_count, nn = o->names_size;
     for (u32 i = 0; i < n; i++) {
-        const OskPropSeq *from = way[w[i]->back];
+        const OskPropSeq *from = way[w[i]->back & 1u];
         const u32 wl = (u32)strlen(w[i]->word) + 1u;
         sq[i] = *from;
         sq[i].name = nn, sq[i].text_first = nx, sq[i].text_count = 0;
@@ -130,6 +138,18 @@ static inline u32 osk_prop_words_build(const void *old, const char *project, voi
                 tr[nt] = tr[from->track_first + k];
                 if (tr[nt].key_count) kk[nk] = kk[tr[nt].key_first + tr[nt].key_count - 1u], kk[nk].t = 0.f, tr[nt].key_first = nk++, tr[nt].key_count = 1;
                 nt++;
+            }
+        }
+        if (w[i]->back == 2) {
+            sq[i].duration = 2.f * from->duration, sq[i].track_first = nt;
+            for (u32 k = 0; k < from->track_count; k++, nt++) {
+                const OskPropTrack t = tr[from->track_first + k];
+                tr[nt] = t, tr[nt].key_first = nk, tr[nt].key_count = 2u * t.key_count;
+                for (u32 j = 0; j < t.key_count; j++) {
+                    kk[nk + j] = kk[nk + 2u * t.key_count - 1u - j] = kk[t.key_first + j];
+                    kk[nk + 2u * t.key_count - 1u - j].t = sq[i].duration - kk[t.key_first + j].t;
+                }
+                nk += 2u * t.key_count;
             }
         }
         for (u32 k = 0; k < 3 && w[i]->ev[k].name; k++) {

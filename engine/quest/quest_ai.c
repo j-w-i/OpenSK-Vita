@@ -9089,7 +9089,7 @@ static void anim_swing(OskQuestSys *qs, u32 ref, const char *name) {
     const u32 base = qs->t.dran && ref ? osk_q_ref_base(qs, ref) : 0;
     const OskRecDoorAnim *a = base ? (const OskRecDoorAnim *)osk_rec_find(qs->t.dran, base) : NULL;
     if (!a || !(a->flags & OSK_DOORF_SCRIPTED)) return;
-    static const char *const there[] = {"open", "down", "lower"}, *const back[] = {"close", "up", "raise", "reset"};
+    static const char *const there[] = {"open", "down", "lower", "break"}, *const back[] = {"close", "up", "raise", "reset"};
     char n[32];
     u32 k = 0;
     for (; name[k] && k < sizeof n - 1; k++) n[k] = name[k] >= 'A' && name[k] <= 'Z' ? (char)(name[k] + 32) : name[k];

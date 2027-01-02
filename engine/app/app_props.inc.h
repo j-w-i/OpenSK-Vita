@@ -191,6 +191,7 @@ static const void *app_prop_clip(void *user, u64 mesh, u32 base, u32 *size) {
         /* what only a Havok graph moves: its own motion (the NIF of one of them has clips too, of the dust it raises) */
         const char *project = row ? prop_clip_str(&s, s.model->behavior) : NULL;
         if (!row && !has_door) project = osk_prop_hang_project(mesh);
+        if (project && strstr(project, "@hang/bones")) s.passable = 1;
         u32 n = !has_door || osk_prop_havok_over(project) ? osk_prop_havok_build(project, s.passable, NULL, 0) : 0;
         const int havok = n != 0;
         if (row && !n) n = prop_clip_build(&s, NULL, 0);
@@ -482,6 +483,68 @@ static void prop_rests(const OskWorldCell *c) {
             osk_world_prop_play(c->refs[i].form_id, OSK_PROP_HAVOK_REST, NULL, 1.f, OSK_PROP_PLAYF_INSTANT);
     }
 }
+/* Tripwires (asset/tripwire.h): whose script has gone off ("Active", then "DoNothing") is torn. It falls when that happens before
+ * one's eyes, and lies there at once when the cell comes with it. The poses wait in memory while a wire is near. */
+static struct { struct { u32 ref, cell; u8 pose, seen, floor; f32 t; } e[16]; u32 n, had; OskResMesh mesh[OSK_WIRE_FLOORS][OSK_WIRE_POSES]; } s_wires;
+static void prop_wires_evict(u32 cell) {
+    for (u32 i = s_wires.n; i-- > 0;)
+        if (s_wires.e[i].cell == cell) s_wires.e[i] = s_wires.e[--s_wires.n];
+}
+static void prop_wires_scan_cell(u32 cell, const OskWorldCell *c) {
+    for (u32 i = 0; c && i < c->ref_count && s_wires.n < OSK_ARRAY_COUNT(s_wires.e); i++) {
+        const OskCellRef *r = &c->refs[i];
+        if (!r->form_id || r->mesh_index >= c->mesh_count || c->mesh_keys[r->mesh_index] != osk_wire_mesh()) continue;
+        memset(&s_wires.e[s_wires.n], 0, sizeof s_wires.e[0]);
+        s_wires.e[s_wires.n].ref = r->form_id, s_wires.e[s_wires.n++].cell = cell;
+    }
+}
+static u8 prop_wire_floor(u32 ref) { /* 1 + which of the floors is next to the one under its two halves, 0 = there is none (yet) */
+    f32 m[12], deep = 0.f;
+    u32 n = 0;
+    if (!A.col || !osk_world_ref_matrix(ref, m)) return 0;
+    for (int i = -1; i <= 1; i += 2) {
+        static const f32 down[3] = {0.f, 0.f, -1.f};
+        f32 at[3];
+        OskRayHit h;
+        osk_m34_point(m, (f32[3]){(f32)i * 45.f, 0.f, 12.f}, at);
+        if (osk_collision_raycast(A.col, at, down, 60.f, &h)) deep += h.point[2] - m[11], n++;
+    }
+    if (!n) return 0;
+    const f32 f = (osk_wire_floor(0) - deep / (f32)n) / (osk_wire_floor(0) - osk_wire_floor(1)) + .5f;
+    return (u8)(1.f + (f < 0.f ? 0.f : f >= (f32)OSK_WIRE_FLOORS ? (f32)(OSK_WIRE_FLOORS - 1u) : f));
+}
+static void prop_wires_frame(f32 dt) {
+    u32 use = 0;
+    if (!s_wires.n && !s_wires.had) return;
+    for (u32 i = 0; i < s_wires.n; i++) {
+        if (!s_wires.e[i].floor) s_wires.e[i].floor = s_wires.e[i].t > 1.f ? 1 : prop_wire_floor(s_wires.e[i].ref);
+        if (s_wires.e[i].floor) use |= 1u << (s_wires.e[i].floor - 1u);
+    }
+    for (u32 k = 0; use != s_wires.had && k < OSK_WIRE_FLOORS * OSK_WIRE_POSES; k++) {
+        const u32 f = k / OSK_WIRE_POSES, p = k % OSK_WIRE_POSES;
+        if (use >> f & 1u && !s_wires.mesh[f][p]) s_wires.mesh[f][p] = osk_res_mesh_acquire(osk_wire_key(f, p + 1u), 0.5f);
+        else if (!(use >> f & 1u) && s_wires.mesh[f][p]) osk_res_release(s_wires.mesh[f][p]), s_wires.mesh[f][p] = 0;
+    }
+    s_wires.had = use;
+    OskScriptVM *vm = s_wires.n ? osk_quest_app_vm() : NULL;
+    if (!vm) return;
+    const u32 active = osk_script_name(vm, "active"), done = osk_script_name(vm, "donothing");
+    for (u32 i = 0; i < s_wires.n; i++) {
+        const u32 ref = s_wires.e[i].ref;
+        const int torn = osk_script_form_in_state(vm, ref, 0, done) || osk_script_form_in_state(vm, ref, 0, active);
+        if (!torn) {
+            if (s_wires.e[i].pose) osk_world_ref_restore_mesh(ref);
+            s_wires.e[i].pose = 0, s_wires.e[i].t = 0.f, s_wires.e[i].seen = 1;
+            continue;
+        }
+        if (s_wires.e[i].pose == OSK_WIRE_POSES) continue;
+        s_wires.e[i].t += dt;
+        u32 pose = s_wires.e[i].seen ? 1u + (u32)(s_wires.e[i].t / OSK_WIRE_STEP) : OSK_WIRE_POSES;
+        if (pose > OSK_WIRE_POSES) pose = OSK_WIRE_POSES;
+        if (pose == s_wires.e[i].pose || !s_wires.e[i].floor || !osk_res_mesh_gpu(s_wires.mesh[s_wires.e[i].floor - 1u][pose - 1u])) continue; /* (what is shown stays until it is there) */
+        if (osk_world_ref_set_mesh(ref, osk_wire_key(s_wires.e[i].floor - 1u, pose), 0)) s_wires.e[i].pose = (u8)pose;
+    }
+}
 static struct { u32 id[SCOL_CELLS]; const OskWorldCell *c[SCOL_CELLS]; } s_prop_scan;
 static void prop_pads_evict(u32 cell);
 static void prop_pads_scan_cell(u32 cell, const OskWorldCell *c);
@@ -492,6 +555,7 @@ static void prop_rests_frame(void) {
     for (u32 k = 0; k < SCOL_CELLS; k++) {
         if (s_prop_scan.id[k] && (SC.cell[k].id != s_prop_scan.id[k] || SC.cell[k].c != s_prop_scan.c[k])) {
             prop_breaks_evict(s_prop_scan.id[k]);
+            prop_wires_evict(s_prop_scan.id[k]);
             prop_pads_evict(s_prop_scan.id[k]);
             s_prop_scan.id[k] = 0;
             s_prop_scan.c[k] = NULL;
@@ -507,6 +571,7 @@ static void prop_rests_frame(void) {
         s_prop_scan.id[k] = id;
         s_prop_scan.c[k] = c;
         prop_breaks_scan_cell(id, c);
+        prop_wires_scan_cell(id, c);
         prop_pads_scan_cell(id, c);
         prop_rests(c);
         more = 1;
@@ -1033,6 +1098,7 @@ static void wprops_reset(void) {
     osk_world_prop_clear_all();
     memset(&s_prop_scan, 0, sizeof s_prop_scan);
     s_breaks.n = s_breaks.at = 0;
+    s_wires.n = 0;
     s_pads.n = s_pads.nin = 0;
     s_prop_came = 1; /* (how the things rest, and what is broken, is looked at again) */
     memset(&s_wp, 0, sizeof s_wp);
@@ -1146,7 +1212,7 @@ static const char *prop_swing_anim(u32 ref, u32 base, const OskRecDoorAnim *a, c
         const OskPropWord *last = osk_world_prop_state(ref, &st) && st.anim[0] ? osk_prop_word(prop_clip_str(&src, src.model->behavior), st.anim) : NULL;
         const Swing *sw = NULL;
         for (u32 i = 0; i < SW.n && !sw; i++) if (SW.d[i].form == ref) sw = &SW.d[i];
-        const int reversed = (a->flags & OSK_DOORF_REVERSED) != 0, back = last ? last->back : (sw && sw->open) == reversed;
+        const int reversed = (a->flags & OSK_DOORF_REVERSED) != 0, back = last ? last->back != 0 : (sw && sw->open) == reversed;
         if (back == w->back) return NULL; /* it is there: the graph does not hear it */
     }
     if (q && !strcasecmp(osk_prop_anim_name(h, q->name), anim)) return anim;
@@ -1767,6 +1833,7 @@ static void app_props_frame(f32 dt) { /* after osk_world_update */
     wprops_restore();
     clip_sounds_frame(), cb_dragon_streams_end(0);
     prop_breaks_frame();
+    prop_wires_frame(dt);
     prop_pads_frame();
     prop_wake_frame();
     wprops_forget();
@@ -1776,6 +1843,9 @@ static void app_props_frame(f32 dt) { /* after osk_world_update */
 static void app_props_shutdown(void) { /* after the world's */
     osk_world_prop_set_collider(NULL);
     for (u32 i = 0; i < OSK_WORLD_PROPS; i++) if (s_solid[i]) prop_solid_drop(i);
+    for (u32 k = 0; k < OSK_WIRE_FLOORS * OSK_WIRE_POSES; k++)
+        if (s_wires.mesh[k / OSK_WIRE_POSES][k % OSK_WIRE_POSES]) osk_res_release(s_wires.mesh[k / OSK_WIRE_POSES][k % OSK_WIRE_POSES]);
+    memset(&s_wires, 0, sizeof s_wires);
     memset(&s_wp, 0, sizeof s_wp);
     prop_clips_free();
 }

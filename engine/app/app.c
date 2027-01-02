@@ -39,6 +39,7 @@
 #include "asset/pak.h"
 #include "asset/resource.h"
 #include "asset/stream.h"
+#include "asset/tripwire.h"
 #include "core/frame.h"
 #include "core/heap.h"
 #include "core/log.h"

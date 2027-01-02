@@ -176,6 +176,52 @@ static void breaking() {
     ig_lower();
 }
 
+// What sets a trap off shows it (#297): a tripwire tears and drops from its pegs, the boards that hold a rockfall break, strings of
+// bones swing, the trigger on a chest's lid and on a door springs; and the cap of its pipe lets a Dwarven spider out.
+static void wires() {
+    const u32 wire = 0xD5486;
+    const auto pose = [&] { u64 k = 0; return osk_world_ref_mesh(wire, &k, nullptr) ? k : 0; };
+    if (!ig_travel(0, 0x15208, {4763, 3330, -1015}, 0.f)) { IG_CHECK(false, "Snow Veil Sanctum loads"); return; }
+    ig_idle(60);
+    IG_CHECK(!pose(), "a tripwire is whole until somebody walks into it");
+    std::vector<u64> seen;
+    hush(), begun();
+    bool heard_it = false;
+    for (int f = 0; f < 180; f++) {
+        ig_walk_to({4763, 3600, -1015}, 20.f, 1);
+        heard_it |= heard(begun(), 0x3CC33);
+        if (const u64 k = pose(); k && (seen.empty() || seen.back() != k)) seen.push_back(k);
+    }
+    IG_CHECK(heard_it, "... then it snaps");
+    IG_CHECK(seen.size() >= 4, "... and its two halves fall to the floor (%d pictures of it)", (int)seen.size());
+    const u64 lies = pose();
+    std::vector<u8> img = ig_save();
+    IG_CHECK(load_image(img) && lies && pose() == lies, "... and lie there in a save (%016llx, %016llx)", (unsigned long long)lies, (unsigned long long)pose());
+
+    const auto plays = [](u32 ref, const char *anim) { OskWorldPropState st{}; return osk_world_prop_state(ref, &st) && st.anim && !strcasecmp(st.anim, anim); };
+    struct Thing { const char *name; u32 ref, cell; IgV3 at; u32 by; const char *anim; };
+    static const Thing k[] = {
+        {"the boards of a rockfall break", 0x72644, 0x15294, {-930, 4271, 969}, 0x72644, "Break"},
+        {"the trigger on a chest springs as it is opened", 0xA7BF2, 0x15286, {4040, 3480, -545}, 0x9108D, "Trigger01"},
+        {"... and that on a door", 0x1054B3, 0x4624F, {1700, 1184, 1670}, 0x9C009, "Trigger01"},
+        {"the cap of a pipe lets its spider out", 0xA2199, 0x152C3, {2378, 6436, -490}, 0xA219A, "Exit"},
+    };
+    for (const Thing &t : k) {
+        if (!ig_travel(0, t.cell, t.at, 0.f)) { IG_CHECK(false, "%s: its place loads", t.name); continue; }
+        ig_idle(60);
+        osk_quest_activate(ig_qs(), t.by, 0x14);
+        bool is = false;
+        for (int f = 0; f < 120 && !is; f++) ig_idle(1), is = plays(t.ref, t.anim);
+        IG_CHECK(is, "%s", t.name);
+        osk_ui_open(OSK_UI_NONE);
+    }
+    if (!ig_travel(0, 0x15251, {757, 2288, -1840}, 0.f)) { IG_CHECK(false, "Lost Knife Hideout loads"); return; }
+    ig_idle(60);
+    ig_stand({794, 2283, -1800}, 0.f);
+    ig_idle(30);
+    IG_CHECK(plays(0x5931A, "Fall"), "a string of bones swings as one brushes it");
+}
+
 void ig_dungeon_things(const std::string &data) {
     if (!ig_boot(data, IG_TAMRIEL, {23260.f, -44476.f, -8.f}, 2.3f, 12.f)) { IG_CHECK(false, "the engine starts"); return; }
     const char *only = std::getenv("OSK_INGAME_ONLY");
@@ -185,5 +231,6 @@ void ig_dungeon_things(const std::string &data) {
     if (!only || !std::strcmp(only, "turned")) turned();
     if (!only || !std::strcmp(only, "shutting")) shutting();
     if (!only || !std::strcmp(only, "breaking")) breaking();
+    if (!only || !std::strcmp(only, "wires")) wires();
     ig_shutdown();
 }
