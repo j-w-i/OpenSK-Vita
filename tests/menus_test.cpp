@@ -1446,11 +1446,23 @@ static void settings_page() {
     };
     OskUiSettings *s = osk_ui_settings();
     const OskUiSettings before = *s;
+    auto bright = [&](double v) { // the movie's own first row of the page: what it shows, and (v >= 0) the slider moved to v
+        put("Shown", swf_array(ui_swf.p));
+        SwfVal a = swf_path(ui_swf.p, "Shown"), e = swf_object(ui_swf.p);
+        swf_set(ui_swf.p, e, "text", swf_string(ui_swf.p, "$Brightness"));
+        swf_push(ui_swf.p, a, e);
+        ui_swf.menu->request("RequestDisplayOptions", swf_num(1), 1, &a);
+        if (v >= 0) ask("OptionChange", {swf_tonum(ui_swf.p, swf_path(ui_swf.p, "Shown.0.ID")), v});
+        return swf_tonum(ui_swf.p, swf_path(ui_swf.p, "Shown.0.value"));
+    };
     write_movie(s_dir, "quest_journal"); // one without such a page: all rows are with Display
     osk_ui_open(OSK_UI_PAUSE);
     EXPECT(up(OSK_UI_PAUSE));
     display();
     for (const char *t : {"FPS Counter", "Graphics Mode", "Shadows", "Distant Mountains", "Mountain Clouds", "Field of View"}) EXPECT(count(s_rows, t) == 1);
+    EXPECT(bright(1) == 0.5 && s->brightness == 1.f && std::fabs(osk_ui_gamma() - 0.6f) < 1e-6f); // as it is; to the right end: brighter
+    EXPECT(bright(0) == 1 && s->brightness == 0.f && std::fabs(osk_ui_gamma() - 1.4f) < 1e-6f);
+    EXPECT(bright(0.5) == 0 && bright(-1) == 0.5 && osk_ui_gamma() == 1.f);
     leave();
     write_journal_movie(s_dir);
     osk_ui_open(OSK_UI_PAUSE);

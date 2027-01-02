@@ -1,0 +1,8 @@
+/* gamma_f.cg - the settings' brightness over the finished picture, its menus and all (gfx_submit.c gfx_gamma_screen, gfx/gfx_gamma.h):
+ * colour ^ gamma, as the original's gamma ramp. The colour comes from the tile memory as it is, 0..255: k = gamma, (1 - gamma) log2 255. */
+__nativecolor __regformat unsigned char4 main(__regformat unsigned char4 uDst : FRAGCOLOR, uniform half4 uClearColor) : COLOR
+{
+    half4 c = (half4)uDst;
+    c.rgb = exp2(log2(c.rgb) * uClearColor.x + uClearColor.y);
+    return (unsigned char4)c;
+}

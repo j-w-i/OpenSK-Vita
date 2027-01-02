@@ -210,3 +210,17 @@ capsule shadows built with the ShadowForge core (`third_party/shadowforge`, the 
 - **Switch:** `ux0:data/opensk/body_shadows.txt` = 0 (host: `OSK_BODY_SHADOWS=0`).
 - **Cost:** 24 to 96 capsules, 576 to 2,300 triangles, about 60 to 170 us of CPU (EMULATOR clock). Not measured on the
   Vita yet; the trial's decision waits for that.
+
+## 10. The settings' brightness (Settings > Display > Brightness, 1.6)
+
+The original keeps `fGamma:Display` (SkyrimPrefs.ini, 1.0) and its slider, the first row of the page Display, runs from 1.4 at the
+left to 0.6 at the right; the middle is 1. It hands the graphics card a gamma ramp, out = in ^ gamma for each channel of the whole
+screen, menus and HUD too. Ours has the same range, default and curve (`osk_ui_gamma`, `gfx/gfx_gamma.h`).
+
+- The Vita has no ramp a game may set, and our tone mapping is not a pass either: it is a matrix folded into every program of the world
+  (section 3), so it knows no curve and nothing of the menus. The step is therefore the frame's last triangle, in the last scene there is
+  already (`gfx_gamma_screen`, `gamma_f.cg`: it reads the colour from the tile memory, 11 instructions). In the middle it is not drawn:
+  **the default costs nothing**. Elsewhere it costs a full screen of those instructions.
+- What reads the finished picture takes the brightness out again: the eye's measure (`light_gamma_f.cg`) and the picture behind a menu
+  (`osk_gfx_backdrop_draw`). A save's picture is taken before it.
+- Script step on the Vita: `brightness V` (0..1). `osk-view --brightness V` is the same on the computer.

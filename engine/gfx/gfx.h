@@ -317,6 +317,9 @@ void osk_gfx_set_shadow_quality(u32 quality);
  * ux0:data/opensk/shadow_quality.txt (0..4) wins over it. */
 void osk_gfx_set_shadows(int on, int live);
 
+/* The settings' brightness: everything shown ^ gamma (gfx/gfx_gamma.h); 1 = as it is, and free. Else the frame's last triangle does it. */
+void osk_gfx_set_gamma(f32 gamma);
+
 /* Full-screen black overlay (0 = off .. 1 = fully black), drawn at osk_gfx_end_frame over the scene and
  * under the debug text. Persistent until changed (door / loading transitions: pass OskAppFrame.fade). */
 void osk_gfx_fade(f32 alpha);

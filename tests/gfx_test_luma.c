@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "gfx/gfx_gamma.h"
 #include "gfx/gfx_luma.h"
 
 static int s_bad;
@@ -84,6 +85,19 @@ int main(void) {
         CHECK(fabsf(osk_light_mean(px, 4.0f, &shown) - 4.0f * 64.0f / 255.0f) < 1e-4f && fabsf(shown - 0.2f) < 1e-4f);
         memset(px, 0, sizeof px);
         CHECK(osk_light_mean(px, 4.0f, &shown) < 0.0f && shown < 0.0f);
+    }
+    for (int step = 0; step <= 8; step++) { /* the settings' brightness: the original's gamma ramp, by way of gamma_f.cg's two numbers */
+        const f32 g = 1.4f + (f32)step / 8.0f * (0.6f - 1.4f);
+        f32 k[4], last = -1.0f;
+        osk_gamma_k(g, k);
+        CHECK(osk_gamma_on(g) == (step != 4)); /* in the middle nothing is drawn for it */
+        for (int i = 0; i < 256; i++) {
+            const f32 ramp = roundf(65535.0f * powf((f32)i / 255.0f, g)) / 257.0f, x = (f32)i / 255.0f;
+            const f32 shader = exp2f(log2f((f32)i) * k[0] + k[1]), y = osk_gamma(x, g);
+            CHECK(fabsf(shader - ramp) < 0.02f && fabsf(y * 255.0f - ramp) < 0.02f && y >= last);
+            CHECK(fabsf(osk_gamma(y, 1.0f / g) - x) < 1e-3f); /* taken out again: the eye's measure, the picture behind a menu */
+            last = y;
+        }
     }
     printf("%s\n", s_bad ? "FAILED" : "ok");
     return s_bad != 0;

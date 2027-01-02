@@ -410,6 +410,7 @@ static struct {
     u32 *work;            /* three pictures of BD_W x BD_H while it is being softened */
     int ready, stage, row;
     f32 in;               /* how far the soft image is faded in */
+    f32 gamma;            /* the settings' brightness is in the copy: taken out again, as the frame's end puts it over everything */
 } BD;
 
 /* one row of a pass over eleven pixels: [1 4 6 4 1] two apart, and [1 2 1] so that nothing as fine as a pixel comes through (it left combs) */
@@ -535,7 +536,7 @@ int osk_gfx_backdrop_grab(f32 z_near, f32 z_far) {
             memcpy(half + (y >> 1) * BD_W, row, BD_W * 4u);
         }
     } else sceGxmTransferFinish();
-    BD.ready = 1, BD.stage = BD.row = 0, BD.in = 0.f;
+    BD.ready = 1, BD.stage = BD.row = 0, BD.in = 0.f, BD.gamma = g_gfx.gamma_shown;
     GFX_LOGI("backdrop: copied in %u us", (unsigned)(gfx_time_us() - t0));
     return 0;
 }
@@ -589,6 +590,7 @@ void osk_gfx_backdrop_draw(int soft) {
             text_draw(p, 1, 1);
         }
     }
+    if (BD.gamma > 0.f) gfx_gamma_screen(1.f / BD.gamma);
     gfx_state_reset();
 }
 

@@ -726,6 +726,7 @@ static void apply_settings(void) {
         osk_quality_log(&Q, "settings");
     }
     osk_gfx_set_shadows(!st->no_shadows, Q.shadows_live != 0);
+    osk_gfx_set_gamma(osk_ui_gamma());
     g_osk_world_clouds = st->mountain_clouds != 0;
 }
 
@@ -1033,6 +1034,11 @@ static int script_other(const char *cmd, const char *arg, const OskAppFrame *F, 
     if (!strcmp(cmd, "load")) return load_test_save(arg), 1;
     if (!strcmp(cmd, "mode")) { /* 0 Performance, 1 Visuals, 2 Battery: as from the settings menu */
         ((OskUiSettings *)(uintptr_t)osk_ui_settings())->mode = atoi(arg);
+        apply_settings();
+        return 1;
+    }
+    if (!strcmp(cmd, "brightness")) { /* 0..1, 0.5 = as it is: as from the settings menu */
+        ((OskUiSettings *)(uintptr_t)osk_ui_settings())->brightness = strtof(arg, NULL);
         apply_settings();
         return 1;
     }

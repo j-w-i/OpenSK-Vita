@@ -11,6 +11,7 @@
 #include "core/jobs.h"
 #include "gfx/gfx_drawblock.h"
 #include "gfx/gfx_luma.h"
+#include "gfx/gfx_gamma.h"
 #include "gfx/gfx_actorshade.h"
 #include "gfx/gfx_cpuskin.h"
 #include "gfx/gfx_merge.h"
@@ -883,9 +884,9 @@ void osk_gfx_overlay(const f32 rgba[4]) {
     for (int i = 0; i < 4; i++) g_gfx.overlay[i] = rgba ? (rgba[i] < 0.0f ? 0.0f : rgba[i] > 1.0f ? 1.0f : rgba[i]) : 0.0f;
 }
 
-static void overlay_quad(const float col[4]) {
-    GfxProgram *p = gfx_program(g_gfx.prog_fade);
-    gfx_set_program(g_gfx.prog_fade);
+static void full_screen(int prog, const float col[4]) {
+    GfxProgram *p = gfx_program(prog);
+    gfx_set_program(prog);
     set_state(GFX_ST_TWO_SIDED | GFX_ST_NO_ZWRITE | GFX_ST_NO_ZTEST);
     void *fb;
     sceGxmReserveFragmentDefaultUniformBuffer(g_gfx.ctx, &fb);
@@ -899,11 +900,22 @@ static void overlay_quad(const float col[4]) {
  * debug text). Alpha blended full-screen triangles: one each, only when on. */
 void gfx_fade_screen(void) {
     if (g_gfx.prog_fade < 0) return;
-    if (g_gfx.overlay[3] > 0.0f) overlay_quad(g_gfx.overlay);
+    if (g_gfx.overlay[3] > 0.0f) full_screen(g_gfx.prog_fade, g_gfx.overlay);
     if (g_gfx.fade > 0.0f) {
         const float col[4] = {0.0f, 0.0f, 0.0f, g_gfx.fade};
-        overlay_quad(col);
+        full_screen(g_gfx.prog_fade, col);
     }
+}
+
+void osk_gfx_set_gamma(f32 gamma) { g_gfx.gamma = gamma; }
+
+/* All that is on the screen so far ^ gamma (gfx/gfx_gamma.h). */
+void gfx_gamma_screen(f32 gamma) {
+    if (g_gfx.prog_gamma < 0 || !osk_gamma_on(gamma)) return;
+    float k[4];
+    osk_gamma_k(gamma, k);
+    gfx_state_reset(); /* (the text before it sets its state by itself) */
+    full_screen(g_gfx.prog_gamma, k);
 }
 
 /* ---- sort ------------------------------------------------------------------------------------- */
