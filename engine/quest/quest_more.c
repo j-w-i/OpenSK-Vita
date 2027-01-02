@@ -1425,6 +1425,10 @@ f32 osk_q_graph_variable(OskQuestSys *qs, u32 ref, const char *name, int kind) {
     f32 f = 0.f;
     return qs->cb.query && qs->cb.query(qs->cb.user, OSK_QASK_GRAPH_VARIABLE, ref, (u32)kind, 0, name, &f) ? f : 0.f;
 }
+f32 osk_quest_graph_variable(OskQuestSys *qs, u32 ref, const char *name) {
+    const u32 *k = qs ? osk_q_kv(qs, KV_ANIMVAR, ref, osk_rec_edid_hash(name), 0) : NULL;
+    return k ? bits_f(*k) : 0.f;
+}
 
 /* ---- natives ---- */
 static const char *str_of(OskScriptCall *c, u32 i) { return i < c->argc && c->args[i].type == OSK_SCR_T_STRING ? osk_script_string_get(c->vm, c->args[i]) : ""; }

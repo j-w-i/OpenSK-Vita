@@ -1,5 +1,9 @@
 // Places that looked wrong to players: what is drawn there, and what is not there yet.
 #include "ingame_harness.h"
+#include "inventory/inventory.h"
+extern "C" {
+#include "quest/quest_internal.h"
+}
 
 namespace {
 constexpr u32 SOLITUDE = 0x37EDFu;
@@ -42,4 +46,164 @@ void ig_far_ground(const std::string &data) {
     ig_travel(SOLITUDE, 0, {-66000.f, 105000.f, -8000.f}, 90.f * (f32)M_PI / 180.f);
     ig_idle(200);
     IG_CHECK(!drawn_at(half_a_city), "from before the gate it is distant as ever (the 3x3 cells stay what they are)");
+}
+
+extern "C" {
+#include "asset/pak.h"
+#include "world/world_landscape.h"
+#include <osk/world.h>
+}
+
+// 63: every placed thing of the game: does the engine show it? Written to $OSK_SHOWN_OUT, a section each for the start of a
+// game and for $OSK_SHOWN_AFTER ("quest.stage quest.stage,quest.stage": one section more per word), one line a thing:
+// form id, 1 = shown, 0 = not, - = nothing to see; and "on" or "off" when the quests know better than its records.
+// scripts/shown_check.py holds that against the plugins.
+static void shown_all(FILE *out, const char *title, u32 slot) {
+    std::fprintf(out, "@ %s\n", title);
+    std::vector<u8> mem;
+    const char *only = std::getenv("OSK_SHOWN_ONLY"); // form ids in eight digits: just these
+    u32 cells = 0, shown = 0, things = 0, masks = 0;
+    for (u32 p = 0; p < osk_pak_mount_count(); p++) {
+        OskPak *pak = osk_pak_mounted(p);
+        const OskPakEntry *e = osk_pak_entries(pak);
+        for (u32 i = 0, n = osk_pak_entry_count(pak); i < n; i++) {
+            OskPak *from = nullptr;
+            if (e[i].type != OSK_ASSET_CELL || osk_assets_find(e[i].key, &from) != &e[i] || from != pak) continue; // (a later pak has its own)
+            mem.resize((e[i].size + 15u) & ~15u);
+            if (osk_pak_read_sync(pak, &e[i], 0, mem.data(), e[i].size) != (s64)e[i].size) continue;
+            OskWorldCell c = {};
+            c.hdr = (const OskCellHeader *)mem.data();
+            if (c.hdr->magic != OSK_CELL_MAGIC) continue;
+            c.id = slot, c.form_id = c.hdr->form_id, c.grid_x = c.hdr->grid_x, c.grid_y = c.hdr->grid_y;
+            c.refs = (const OskCellRef *)(mem.data() + c.hdr->ref_offset), c.ref_count = c.hdr->ref_count;
+            we_cell_event(slot, &c, 1, e[i].size);
+            osk_world_enable_catch_up();
+            osk_world_ref_state_changed();
+            we_update(0x40000000u + i);
+            const u8 *hid = we_mask(slot);
+            masks += hid != nullptr;
+            for (u32 k = 0; k < c.ref_count; k++) {
+                const OskCellRef &r = c.refs[k];
+                const bool kept = !(r.flags & OSK_REFF_DISABLED) || (r.flags & (OSK_REFF_ENABLE_PARENT | OSK_REFF_PERSISTENT)); // (world.c ref_renderable)
+                const bool solid = r.mesh_index < c.hdr->mesh_count && r.sphere[3] > 0.f && !(r.flags & OSK_REFF_MARKER);
+                const bool on = solid && kept && !(hid && hid[k]);
+                const int said = osk_quest_ref_enable_state(ig_qs(), r.form_id);
+                char id[12];
+                std::snprintf(id, sizeof id, "%08x", r.form_id);
+                const RefState *own = osk_q_ref(ig_qs(), r.form_id, 0);
+                const char *how = own && own->flags & RS_DELETED ? " GONE" : osk_witems_is_gone(r.form_id) ? " TAKEN" : osk_quest_ref_elsewhere(ig_qs(), r.form_id) ? " AWAY"
+                                  : own && own->flags & RS_DISABLED_SET ? (own->flags & RS_DISABLED ? " OFF" : " ON") : said < 0 ? "" : said == OSK_QREF_DISABLED ? " off" : " on";
+                if (!only || std::strstr(only, id)) std::fprintf(out, "%s %c%s\n", id, solid ? '0' + on : '-', how); // (in capitals: said of itself)
+                shown += on, things++;
+            }
+            we_cell_event(slot, &c, 0, 0);
+            cells++;
+        }
+    }
+    ig_note("%s: %u cells, %u things, %u of them shown", title, cells, things, shown);
+    IG_CHECK(cells > 1000 && masks > 100, "the cells are read (%u), and the engine has an answer for %u of them", cells, masks);
+}
+
+void ig_shown(const std::string &data) {
+    ig_quality("m3");
+    if (!ig_boot(data, IG_TAMRIEL, {19000.f, -8000.f, -3500.f}, 0.f, 12.f) || !ig_travel(0, 0x165A8, {0.f, 0.f, 100.f}, 0.f)) { IG_CHECK(false, "the game starts"); return; } // (in a house: one cell is loaded)
+    ig_read_boxes(true);
+    ig_console("tgm");
+    ig_idle(300); // the quests that start with a game have run their scripts
+    const char *path = std::getenv("OSK_SHOWN_OUT"), *after = std::getenv("OSK_SHOWN_AFTER");
+    FILE *out = std::fopen(path ? path : "/dev/null", "w");
+    if (!out) { IG_CHECK(false, "%s can be written", path); return; }
+    const u32 slot = 40; // (an interior has one cell)
+    shown_all(out, "start", slot);
+    if (const char *list = std::getenv("OSK_SHOWN_SAVES")) { // files of saves, one a line: a section each
+        char name[1024];
+        for (FILE *l = std::fopen(list, "r"); l && std::fgets(name, sizeof name, l);) {
+            name[std::strcspn(name, "\n")] = 0;
+            std::vector<u8> b;
+            if (FILE *f = std::fopen(name, "rb")) {
+                for (int c; (c = std::fgetc(f)) != EOF;) b.push_back((u8)c);
+                std::fclose(f);
+            }
+            const u32 done = ig_frame()->transitions_done;
+            if (b.empty() || osk_app_load_state(b.data(), (u32)b.size()) != OSK_OK || !ig_settle(done) || !ig_travel(0, 0x165A8, {0.f, 0.f, 100.f}, 0.f)) { ig_note("%s does not load", name); continue; }
+            ig_idle(60);
+            shown_all(out, std::strrchr(name, '/') ? std::strrchr(name, '/') + 1 : name, slot);
+        }
+    }
+    std::string words = after ? after : "";
+    for (size_t at = 0; at < words.size();) {
+        size_t end = words.find(' ', at);
+        if (end == std::string::npos) end = words.size();
+        const std::string word = words.substr(at, end - at);
+        for (size_t a = 0; a < word.size();) {
+            size_t b = word.find(',', a);
+            if (b == std::string::npos) b = word.size();
+            u32 quest = 0;
+            int stage = 0;
+            if (std::sscanf(word.substr(a, b - a).c_str(), "%x.%d", &quest, &stage) == 2) {
+                osk_quest_start(ig_qs(), quest);
+                osk_quest_set_stage(ig_qs(), quest, stage);
+                ig_idle(120);
+            }
+            a = b + 1;
+        }
+        shown_all(out, word.c_str(), slot);
+        at = end + 1;
+    }
+    std::fclose(out);
+}
+
+// 64: effects that wait for a word from their quest stood there from the start: Hermaeus Mora's arms at the exit of Septimus'
+// outpost and at his box (Dragonborn has faces for them), the light in Nightingale Hall, the blood seal before Sky Haven Temple.
+// (engine/world/world_prop_seen.h)
+namespace {
+bool call_bool(u32 form, const char *script, const char *fn, bool on) {
+    OskScriptVM *vm = osk_quest_app_vm();
+    OskScriptValue v = osk_script_bool(on);
+    const OskScriptInst at = osk_script_instance_find(vm, form, 0, osk_script_name(vm, script));
+    return at && osk_script_call(vm, at, osk_script_name(vm, fn), &v, 1);
+}
+bool comes_to(u32 ref, f32 seen) { return ig_until(900, [&] { return std::fabs(osk_world_prop_seen(ref) - seen) < 0.02f; }); }
+}
+void ig_waits(const std::string &data) {
+    constexpr u32 OUTPOST = 0x2D4E4u, DA04 = 0x2D512u, ARMS = 0xF5AFEu, ARMS_BOX = 0xF5B05u, FACE = 0x0403D22Eu, FACES_BOX = 0x0403D22Cu;
+    if (!ig_boot(data, IG_TAMRIEL, {19000.f, -8000.f, -3500.f}, 0.f, 12.f) || !ig_travel(0, OUTPOST, {-768.f, -877.f, 124.f}, 0.f)) { IG_CHECK(false, "the game starts"); return; }
+    ig_read_boxes(true);
+    ig_console("tgm");
+    ig_idle(120);
+    IG_CHECK(osk_world_prop_seen(ARMS) == 0.f && osk_world_prop_seen(ARMS_BOX) == 0.f, "nothing is seen of Hermaeus Mora in the outpost (%.2f at the exit, %.2f at the box)", (double)osk_world_prop_seen(ARMS), (double)osk_world_prop_seen(ARMS_BOX));
+    osk_quest_start(ig_qs(), DA04);
+    ig_idle(60);
+    const bool faces = ig_ref(FACE, nullptr);
+    if (faces) {
+        int seen = 0;
+        for (u32 f = 0x0403D22Du; f <= 0x0403D233u; f++) seen += osk_world_prop_seen(f) > 0.f;
+        IG_CHECK(!seen, "nor of his faces at the box (%d are)", seen);
+        IG_CHECK(call_bool(FACES_BOX, "DLC2HermaeusMoraFaceFXSCRIPT", "ChangeState", true) && comes_to(FACE, 1.f), "the faces come up when the quest shows them (%.2f)", (double)osk_world_prop_seen(FACE));
+        IG_CHECK(call_bool(FACES_BOX, "DLC2HermaeusMoraFaceFXSCRIPT", "ChangeState", false) && comes_to(FACE, 0.f), "and go again (%.2f)", (double)osk_world_prop_seen(FACE));
+    }
+    const auto play = [](u32 ref, const char *say) { u32 hidden; osk_app_test_prop(ref, say, &hidden, nullptr); }; // as a script's PlayAnimation
+    if (!faces) IG_CHECK(call_bool(DA04, "DA04QuestScript", "EnableHM", true) && comes_to(ARMS, 1.f), "the arms come up when the quest shows them (%.2f)", (double)osk_world_prop_seen(ARMS));
+    else play(ARMS, "PlayAnim02"), IG_CHECK(comes_to(ARMS, 1.f), "the arms come up when their word is said (%.2f)", (double)osk_world_prop_seen(ARMS));
+    ig_idle(240);
+    IG_CHECK(osk_world_prop_seen(ARMS) == 1.f, "they stay");
+    const std::vector<u8> there = ig_save();
+    if (!faces) call_bool(DA04, "DA04QuestScript", "EnableHM", false);
+    else play(ARMS, "PlayAnim01");
+    IG_CHECK(comes_to(ARMS, 0.f), "they go again (%.2f)", (double)osk_world_prop_seen(ARMS));
+    const u32 done = ig_frame()->transitions_done;
+    IG_CHECK(osk_app_load_state(there.data(), (u32)there.size()) == OSK_OK && ig_settle(done), "the game saved while they were there is read");
+    ig_idle(60);
+    IG_CHECK(osk_world_prop_seen(ARMS) == 1.f && osk_world_prop_seen(ARMS_BOX) == 0.f, "there they are, and only they (%.2f, %.2f)", (double)osk_world_prop_seen(ARMS), (double)osk_world_prop_seen(ARMS_BOX));
+    static const struct { u32 cell, ref; IgV3 at; const char *what; } k_else[] = {
+        {0x39850u, 0x1065E4u, {4933.f, 11715.f, -336.f}, "the beams of Nightingale Hall"},
+        {0x2E521u, 0x101BD3u, {1217.f, -643.f, -1787.f}, "the birds in the Twilight Sepulcher"},
+        {0x54B6Fu, 0x105D2Bu, {-3383.f, 6720.f, 2176.f}, "the beam of Mzulft's oculory"},
+        {0x161EBu, 0x0632D8u, {4560.f, 2352.f, 8214.f}, "a brazier's flames in Sky Haven Temple"},
+    };
+    for (const auto &e : k_else) {
+        const bool there_now = ig_travel(0, e.cell, e.at, 0.f);
+        ig_idle(30);
+        IG_CHECK(there_now && ig_ref(e.ref, nullptr) && osk_world_prop_seen(e.ref) == 0.f, "%s cannot be seen yet (%.2f)", e.what, (double)osk_world_prop_seen(e.ref));
+    }
 }

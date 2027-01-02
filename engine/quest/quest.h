@@ -1566,6 +1566,8 @@ void osk_quest_people_seed(OskQuestSys *qs);
  * of PlayAnimationAndWait waits for, and what scripts listen for on it as real OnAnimationEvents. Returns the receivers. */
 u32 osk_quest_prop_anim_end(OskQuestSys *qs, u32 ref, const char *event);
 u32 osk_quest_anim_event(OskQuestSys *qs, u32 sender, const char *name);
+/* What a script set a variable of its behaviour graph to (SetAnimationVariableFloat), 0 = nothing yet. */
+f32 osk_quest_graph_variable(OskQuestSys *qs, u32 ref, const char *name);
 /* An event that comes of fighting: it is sent as the animation gets there (osk_quest_anim_event), and never made up. */
 int osk_quest_anim_of_fight(const char *name);
 int osk_quest_hushed(const OskQuestSys *qs); /* a script gives or takes something right now, and does it silently (abSilent) */
