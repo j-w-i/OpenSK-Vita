@@ -3521,7 +3521,10 @@ void app_magic_post_body(const AppMagicFrame *f, OskFrameView *view, OskDrawList
             h_sound(NULL, 0x0003D0D3u, M.m.hand[h].origin, 0);
             if (said[staff] > 5.f) said[staff] = 0.f, osk_app_message(staff ? "Your item has insufficient charge" : "You don't have enough Magicka");
         }
-        if (d > hand_fz) {
+        if (M.m.voice_poor) {
+            M.m.voice_poor = 0, M.ev_magicka = 1, h_sound(NULL, 0x0003D0D3u, f->feet, 0);
+            if (said[0] > 5.f) said[0] = 0.f, osk_app_message("You don't have enough Magicka");
+        } else if (d > hand_fz) {
             M.ev_shout = 1, h_sound(NULL, 0x0010FAE5u, f->feet, 0);
             if (power_on() && M.m.shout_cooldown > 0.f && said[2] > 5.f) said[2] = 0.f, osk_app_message("Powers can only be used once a day.");
         }

@@ -3445,6 +3445,7 @@ static void hud_demo_apply(OskHudInput *hi, f32 dt);                /* T-HUD2 hu
 static void cb_magic_hit(u32 ref, u32 npc_id, const OskMagicHitEvent *e); /* M1 */
 static void quest_hit(u32 victim, u32 by, u32 source, u32 projectile, u32 flags); /* OnHit on an actor, or the player */
 static void quest_knocked(u32 actor, int state, f32 seconds);
+static void grip_end(u32 ref, f32 speed); /* app_grip.inc.h */
 static u32 s_script_caster;
 static void script_spell_hit(u32 ref, u32 npc, const OskMagicHitEvent *e);
 static void quest_on_cast(u32 spell);                                /* T-QUEST5: OnSpellCast on the player */
@@ -4569,18 +4570,8 @@ static void app_magic_special(u32 target_ref, const OskMagicSpecialEvent *e) {
             grab_telekinesis(target_ref, 0, 0.f, e->dir, e->speed);
         }
     } else if (e->kind == OSK_MSPEC_GRAB_ACTOR && target_ref) {
-        f32 gpos[3] = {0, 0, 0};
-        if (e->active) {
-            if (app_magic_state() && osk_magic_grip(app_magic_state(), gpos) == target_ref)
-                osk_actors_command(target_ref, OSK_ACTOR_CMD_STAGGER);
-        } else {
-            const f32 imp[3] = {e->dir[0] * e->speed, e->dir[1] * e->speed, e->dir[2] * e->speed + 80.f};
-            if (osk_actors_knockdown(target_ref, imp, 2.0f)) quest_knocked(target_ref, OSK_QKNOCK_EXPLODE, 2.f);
-            OskCombatant *tc = osk_combatant_get(target_ref);
-            if (tc && !(tc->flags & OSK_CBT_F_DEAD) && e->damage > 0.f) {
-                tc->av.cur[0] = fmaxf((tc->flags & OSK_CBT_F_ESSENTIAL) ? 1.f : 0.f, tc->av.cur[0] - e->damage);
-            }
-        }
+        if (e->active) osk_actors_command(target_ref, OSK_ACTOR_CMD_STAGGER); /* (held: grip_frame) */
+        else grip_end(target_ref, e->speed);
     } else if (e->kind == OSK_MSPEC_WEREWOLF_FEED && e->active) {
         world_sys_ensure();
         f32 heal = 0.f;
@@ -15675,6 +15666,7 @@ static void use_frame(const OskFrameView *v) {
 }
 
 #include "app/app_grab.inc.h"
+#include "app/app_grip.inc.h"
 #include "app/app_sit.inc.h"
 #include "app/app_killmove.inc.h"
 #include "app/app_pair.inc.h"
@@ -15744,6 +15736,7 @@ static const OskInput *items_frame(OskAppFrame *F, const OskInput *in, f32 dt) {
     s_use_ray.set = 0;
     osk_quest_aimed_at(osk_quest_app_sys(), DR.target ? DR.target->ref_form_id : s_use.ref ? s_use.ref : IT.target.ref ? IT.target.ref : s_seat.ref);
     if (!orders && !orders_press(&F->view, &IT.in, dt)) grab_frame(&F->view, &IT.in, dt);
+    grip_frame();
     if (orders) {} /* (its prompt is there) */
     else if (t->type != OSK_WTARGET_NONE) {
         char name[OSK_NAME_LEN];

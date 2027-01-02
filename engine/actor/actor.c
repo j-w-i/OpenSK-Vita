@@ -11167,11 +11167,12 @@ u32 osk_actors_limp(u32 *refs, u32 cap) {
 }
 f32 osk_actors_hold(u32 ref, const f32 at[3], const f32 to[3], f32 now[3]) {
     Actor *a = find_actor(ref);
-    if (!a || !a->combat_dead) return 0.f;
-    if (at && to && (a->rag == RAG_LIES || a->rag == RAG_LANDED)) {
+    if (!a || !(a->combat_dead || a->knocked_down)) return 0.f; /* (or somebody limp: Vampiric Grip) */
+    if (at && to && a->combat_dead && (a->rag == RAG_LIES || a->rag == RAG_LANDED)) {
         const OskRagdollDef *df = G.rag_data ? rag_def_of(&G.sets[a->set]) : NULL;
         if (!df || rag_bodies(df)[0].mass > OSK_PULL_MOST || !rag_again(a)) return 0.f; /* (a mammoth stays where it fell) */
     }
+    if (to && a->rag == RAG_LANDED && a->knocked_down) a->rag = RAG_FALLS;
     if (a->rag != RAG_FALLS || !a->rag_slot) return 0.f;
     OskRagdoll *r = &G.rags[a->rag_slot - 1];
     osk_ragdoll_hold(r, at, to);
