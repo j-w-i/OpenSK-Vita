@@ -278,6 +278,15 @@ static void item_event(OskQuestSys *qs, u32 who, const char *event, u32 base, s3
         if (inv_filter_pass(qs, to, base)) osk_script_send_event(qs->vm, to, name, a, 4);
     }
 }
+/* The last one of something a script had dressed him in has left him: it is off (the armour taken from a mannequin stayed on it,
+ * and its script, which had not heard of that, gave it another each time the player came home). */
+static void worn_gone(OskQuestSys *qs, u32 who, u32 base, u32 ref) {
+    const u32 *k = who && who != OSK_PLAYER_REF && base ? osk_q_kv(qs, KV_EQUIP, who, base, 0) : NULL;
+    if (!k || !*k || osk_q_item_count(qs, who, base) > 0) return;
+    osk_q_kv_remove(qs, KV_EQUIP, who, base);
+    osk_quest_object_unequipped(qs, who, base, ref);
+    if (qs->cb.action) qs->cb.action(qs->cb.user, OSK_QDO_BODY, who, 0, 0, NULL, 0, NULL);
+}
 /* T-QUEST8: an item went from one container to another (0 = none): the events of the move. `ref`: the item's reference
  * (0: a plain item). Its OnContainerChanged, OnItemRemoved on the one, OnItemAdded on the other. */
 static void item_moved_events(OskQuestSys *qs, u32 ref, u32 base, s32 count, u32 from, u32 to) {
@@ -311,6 +320,7 @@ void osk_q_item_move(OskQuestSys *qs, u32 item, s32 count, u32 from, u32 to) {
         if (ref) osk_q_ref_set_container(qs, ref, to);
     }
     if (from && from != to) osk_q_item_add(qs, from, base, -count);
+    if (from && from != to) worn_gone(qs, from, base, ref);
     if (to) osk_q_item_add(qs, to, ref == item && ref ? ref : base, count);
     if (!ref && to == OSK_PLAYER_REF && from != to && count > 0 && !osk_q_carried_ref(qs, to, base)) ref = scripted_ref(qs, base); /* (hears that it has a new owner) */
     if (base) item_moved_events(qs, ref, base, count, from, to);
@@ -358,6 +368,7 @@ u32 osk_quest_item_taken(OskQuestSys *qs, u32 ref, u32 base, s32 count, u32 cont
         u32 *k = container ? osk_q_kv(qs, KV_ITEM, container, base, 0) : NULL;
         if (k && (s32)*k > 0) *k = (s32)*k > count ? *k - (u32)count : 0u;
     }
+    worn_gone(qs, container, base, ref);
     item_event(qs, container, "onitemremoved", base, count, ref, OSK_PLAYER_REF);
     item_event(qs, OSK_PLAYER_REF, "onitemadded", base, count, ref, container);
     qs->q3.items_taken++;

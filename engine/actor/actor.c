@@ -609,6 +609,7 @@ typedef struct Actor {
     u8 q_may;     /* the directive has him about a place */
     u8 may;       /* OSK_AMAY_*: what his package lets him do about the place */
     u8 q_still, q_unarmed, q_faces, q_exact, q_tied, q_halt, q_sat, q_rests; /* q_halt: told to stop on the way: where he came to a stand will do */
+    u8 q_frozen;           /* not a hair of him stirs (Actor.EnableAI(false)) */
     s8 tied_slot;          /* the bound hands' clip, -1 */
     f32 turn_v;            /* how fast he is turning (rad/s, + = to his right) */
     u8 q_once, q_loop, q_afoot; /* directive idle clip: one time; goes round; on his feet, not in a vehicle */
@@ -3524,7 +3525,8 @@ static int actor_spawn(Actor *a, u32 ref_id, const OskRecActorRef *r, const OskR
     memcpy(a->pos, r->pos, sizeof a->pos);
     memcpy(a->home, r->pos, sizeof a->home);
     a->heading = r->rot[2];
-    a->home_radius = G.cfg.wander_radius;
+    /* (the mannequins of his homes: data of before 1.5 has no package that says they stand, and they strolled about as soon as their AI was on) */
+    a->home_radius = r->npc == 0x89A85u || r->npc == 0x3015D5Du || r->base == 0x89A85u || r->base == 0x3015D5Du ? 0.f : G.cfg.wander_radius;
     OskSimActor *sm = sim_of(a);
     int stood = -1; /* where he stood in the loaded save: after this placement by a quest */
     int came = 0;   /* out of a door, just now */
@@ -6352,6 +6354,7 @@ static void behave(Actor *a, const f32 player[3], const OskCollisionWorld *col, 
         }
     }
     if (a->q_dir >= 4 && !a->combat_dead) { ridden_step(a, dt); return; }
+    if (a->q_frozen && a->q_dir == 1 && !a->combat_dead && a->model_valid) { a->speed = 0.f; return; } /* as he was: a mannequin, somebody stopped in time */
     sneak_step(a, &G.sets[a->set], dt);
     mcast_step(a, &G.sets[a->set], dt);
     torch_step(a, &G.sets[a->set], dt);
@@ -8169,6 +8172,7 @@ static int look_pick(Actor *a, const f32 player[3], f32 player_dz, const Actor *
 static void head_track(Actor *a, const f32 player[3], f32 player_dz, const Actor *const *spk, int nspk, f32 dt) {
     const AnimSet *S = &G.sets[a->set];
     if (a->speak_t > 0.f) a->speak_t -= dt;
+    if (a->q_frozen && !a->combat_dead) return;
     int lying = a->furn_state >= FS_ENTER && (a->furn_use == FU_BED_LEFT || a->furn_use == FU_BED_RIGHT ||
                                                a->furn_use == FU_BEDROLL);
     f32 t[3];
@@ -8644,7 +8648,7 @@ void osk_actors_update(const OskFrameView *v, const f32 player_in[3], const OskC
         }
         /* Zero cost for distant / non-talking actors: only step 16-phoneme visemes, TRDT emotions, blink & gestures
          * when visible & within 1500 u, or actively speaking/emoting! */
-        if ((a->visible && a->dist < 1500.f) || a->talking || a->lip_t > 0.f || a->emo_t > 0.f) {
+        if (!(a->q_frozen && !a->combat_dead) && ((a->visible && a->dist < 1500.f) || a->talking || a->lip_t > 0.f || a->emo_t > 0.f)) {
             const int sleeping = a->combat_dead || (a->furn_state >= FS_ENTER &&
                                  (a->furn_use == FU_BED_LEFT || a->furn_use == FU_BED_RIGHT || a->furn_use == FU_BEDROLL));
             osk_actors_facial_step(&a->facial, a->lip_t > 0.f ? a->lip_target : NULL, OSK_LIP_PHONEMES,
@@ -12642,7 +12646,7 @@ void osk_actors_set_directive(u32 ref, const OskActorDirective *d) {
             a->q_drawn = 0;
         a->q_sneak = 0;
         a->q_dir = a->q_down = 0; /* back to the schedule (re-picked at once) */
-        a->q_once = a->q_afoot = 0;
+        a->q_once = a->q_afoot = a->q_frozen = 0;
         a->qi_slot = -1; /* T-INTROVIS */
         a->sched_t = 0.f;
         a->entry = -1;
@@ -12666,6 +12670,7 @@ void osk_actors_set_directive(u32 ref, const OskActorDirective *d) {
     a->q_drawn = d->drawn;
     a->q_sneak = d->sneaks;
     a->q_tied = d->tied;
+    a->q_frozen = d->frozen;
     a->q_faces = d->faces;
     a->q_exact = d->exact;
     a->q_dir = d->kind;

@@ -223,7 +223,12 @@ static int a_to_package(OskScriptCall *c, void *u) {
     return done(c);
 }
 static int a_enable_ai(OskScriptCall *c, void *u) {
-    osk_q_set_restrained(QS(u), self_of(QS(u), c), !ab(c, 0, 1));
+    OskQuestSys *qs = QS(u);
+    const u32 a = self_of(qs, c);
+    const int off = !ab(c, 0, 1);
+    osk_q_set_restrained(qs, a, off);
+    RefState *r = osk_q_ref(qs, a, 0);
+    if (r) r->flags = off ? r->flags | RS_AI_OFF : r->flags & ~(u32)RS_AI_OFF;
     return done(c);
 }
 static int a_heal(OskScriptCall *c, void *u) {

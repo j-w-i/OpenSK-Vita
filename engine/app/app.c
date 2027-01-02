@@ -11844,6 +11844,7 @@ static void qg_directives(f32 dt) {
         ad.drawn = d[i].drawn && !ad.unarmed;
         ad.sneaks = d[i].sneaks != 0;
         ad.tied = d[i].tied != 0;
+        ad.frozen = d[i].frozen != 0;
         if (d[i].proc >= 8 && d[i].proc <= 10 && !ad.tied) { /* sit, sleep, eat: there, or where there is room */
             ad.seat = d[i].target;
             if (!ad.seat) ad.rests = d[i].proc == 9 ? OSK_ACTOR_REST_SLEEP : d[i].proc == 8 ? OSK_ACTOR_REST_SIT : OSK_ACTOR_REST_EAT;
@@ -15639,7 +15640,7 @@ static void use_frame(const OskFrameView *v) {
         memset(&IT.target, 0, sizeof IT.target);
     }
     OskActorPick pk;
-    if (osk_actors_pick(r.eye, r.fwd, 200.f, OSK_ACTOR_PICK_CONE, &pk) && pk.dist < u.dist + 16.f) return; /* somebody in front */
+    if (osk_actors_pick(r.eye, r.fwd, 200.f, OSK_ACTOR_PICK_CONE, &pk) && pk.dist < u.dist + 16.f && !osk_quest_activates(qs, u.ref, pk.ref_id)) return; /* somebody in front (a mannequin stands in what it is used by) */
     s_use = u;
     if (use_kind(u.base) == OSK_WUSE_BED) { /* a bed with a script of its own (Hearthfire's coffin) */
         char name[96];

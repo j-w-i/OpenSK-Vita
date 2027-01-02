@@ -1121,6 +1121,7 @@ typedef struct OskQuestAiDirective {
     u32 act_form;                 /* issue #4: the shout / spell of that act (a Shout package's), 0 none */
     u32 act_at;                   /* issue #4: the ref it was aimed at (a Shout package's ShoutTarget), at `act_pos`; 0 none */
     f32 act_pos[3];
+    u32 frozen;                   /* its AI is off (Actor.EnableAI): mannequins, those a spell has stopped in time */
     u32 walking;                  /* the game walks it: to `goal` (a door on the way when the place is elsewhere) */
 } OskQuestAiDirective;
 /* Directives of every tracked actor (the player included when AI-driven), up to cap. */
@@ -1214,6 +1215,7 @@ void osk_quest_puzzle_why(OskQuestSys *qs, char *buf, u32 n);
  * out_pos: where it is. 0 = none. Not `skip`. */
 u32 osk_quest_opener_of(OskQuestSys *qs, u32 ref, u32 skip, const f32 pos[3], f32 range, f32 out_pos[3]);
 u32 osk_quest_opener_by_script(OskQuestSys *qs, u32 ref, u32 skip, const f32 pos[3], f32 range, f32 out_pos[3]); /* (its script names it) */
+int osk_quest_activates(const OskQuestSys *qs, u32 parent, u32 child); /* using PARENT uses CHILD too (REFR.XAPR) */
 /* 1 = REF is among the things in reach of the player's use now (osk_quest_use_pick could offer it). */
 int osk_quest_usable(const OskQuestSys *qs, u32 ref);
 /* 1 = the player cannot use it, only its activate parent can (doors and containers too). */

@@ -1004,6 +1004,7 @@ u32 osk_actors_talking(void); /* ref currently talking, 0 none */
 enum { OSK_ACTOR_REST_SLEEP = 1, OSK_ACTOR_REST_SIT, OSK_ACTOR_REST_EAT };
 typedef struct OskActorDirective {
     u8 tied;    /* hands bound */
+    u8 frozen;  /* kind 1: not a hair of him stirs */
     u8 drawn; /* weapon in hand */
     u8 unarmed; /* no weapon or shield shown */
     u8 sneaks;  /* kind 1: goes crouched, at the sneak clips' pace, while nothing makes him fight */
