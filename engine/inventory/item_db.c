@@ -248,7 +248,7 @@ static int load_info(u32 form, OskItemInfo *o) {
     const int misc = inv_tab_has(T_MISC, form) && osk_rec_lookup_row(&D.t[T_MISC], form, &u.ms, sizeof u.ms);
     if (misc || form == OSK_FORM_GOLD) {
         if (misc) fill_common(o, &u.ms.item); /* issue #29: gold's row was filled in without being read */
-        if (misc) o->playable = !(u.ms.flags & OSK_RMISC_NOT_PLAYABLE);
+        if (misc) o->flags = u.ms.flags, o->playable = !(u.ms.flags & OSK_RMISC_NOT_PLAYABLE);
         if (form == OSK_FORM_GOLD && !o->name[0]) snprintf(o->name, sizeof o->name, "Gold"), o->value = 1;
         o->fourcc = fcc("MISC"), o->kind = form == OSK_FORM_GOLD ? OSK_ITEM_GOLD : OSK_ITEM_MISC;
         if (form == OSK_FORM_GOLD) o->weight = 0.f;

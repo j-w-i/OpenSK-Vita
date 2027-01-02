@@ -292,7 +292,11 @@ int main(void) {
     OskInput in = {S.btn_sprint | S.btn_jump, S.btn_jump, 0.f, 1.f, 0.f, 0.f};
     osk_pcombat_filter_input(&pc, &S, &in);
     CHECK(in.ly == 0.f && !(in.pressed & S.btn_jump) && !(in.buttons & S.btn_sprint));
-    idle(&pc, &pl, 1.2f);
+    idle(&pc, &pl, 0.5f);
+    const f32 into = pc.action_t;
+    r = osk_pcombat_take_hit(&pc, &wolf, front, &pl, &G);
+    CHECK(r.stagger && into > 0.4f && pc.action_t == into); /* a second one does not begin it anew (#289) */
+    idle(&pc, &pl, 0.7f);
     CHECK(pc.action == OSK_BODY_ACT_NONE);
 
     /* regen back to full out of combat */

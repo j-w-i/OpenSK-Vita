@@ -377,7 +377,10 @@ static void test_not_playable() {
     OskInventory *c = osk_loot_open(0x777, CHEST, OSK_CONT_KIND_CONTAINER);
     osk_inv_add(c, CLUB, 1, 0);
     // a part of a Hearthfire house is no gear: it stays in the bag unseen, where its recipes count it
-    osk_inv_add(p, HOUSE_PART, 1, 0);
+    {
+        u32 seed = 1;
+        CHECK_EQ(osk_loot_add_entry(HOUSE_PART, 1, &seed, 1, p), 1u); // (a planter's harvest: unseen, but it comes)
+    }
     CHECK_EQ(osk_loot_drop_hidden(), 3u);
     CHECK_EQ(osk_inv_count(p, HOUSE_PART), 1);
     osk_inv_remove(p, HOUSE_PART, 1);
@@ -1395,7 +1398,7 @@ static void test_real_data() {
                 osk_inv_add(&g, lv.keys[i], 1, 0);
                 for (u32 j = 0; j < g.n; j++, given++) {
                     const int known = osk_items_get(gs[j].form, &it);
-                    if (known && it.playable && !osk_items_is_list(gs[j].form) && it.value >= 0 && it.weight >= 0.f) continue;
+                    if (known && (it.playable || it.flags & OSK_RMISC_NOT_PLAYABLE) && !osk_items_is_list(gs[j].form) && it.value >= 0 && it.weight >= 0.f) continue;
                     if (bad++ < 12) std::printf("real data: list %08x gives %08x \"%s\" (value %d)\n", lv.keys[i], gs[j].form, it.name, (int)it.value);
                 }
             }

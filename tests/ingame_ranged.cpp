@@ -56,6 +56,10 @@ static void out_of_the_way(u32 ref) {
     osk_actors_command(ref, OSK_ACTOR_CMD_DIE);
     ig_idle(5);
 }
+static void alone(IgV3 at) { // nobody else near
+    for (const OskActorState &o : ig_actors())
+        if (o.ref_id != 0x14u && !o.dead && ig_dist({o.pos[0], o.pos[1], o.pos[2]}, at) < 8000.f) out_of_the_way(o.ref_id);
+}
 // Holds `button` for `frames` with the crosshair kept on `ref`, then lets go.
 static void hold_at(u32 ref, u32 button, int frames) {
     heal();
@@ -130,6 +134,7 @@ static void paces(IgV3 at, f32 hd) {
     app_magic_learn(SPIKE);
     ig_console("player.setav magicka 1000");
     ig_arm(IG_SPELL, SPIKE);
+    alone(at); // (else it fights whoever passes by)
     const u32 b = target(hd, 1500.f);
     IG_CHECK(b != 0, "a bandit to slow");
     if (!b) return;
@@ -188,8 +193,7 @@ static int breath(IgV3 at, f32 hd, bool last) {
     ig_console("player.setav health 3000");
     ig_console("player.setav stamina 3000");
     heal();
-    for (const OskActorState &o : ig_actors()) // (it would go after them, whoever happens to be on the road there)
-        if (o.ref_id != 0x14u && !o.dead && ig_dist({o.pos[0], o.pos[1], o.pos[2]}, at) < 8000.f) out_of_the_way(o.ref_id);
+    alone(at); // (it would go after them, whoever happens to be on the road there)
     const f32 p[3] = {at.x + 1200.f * std::sin(hd), at.y + 1200.f * std::cos(hd), at.z + 60.f};
     const u32 d = osk_quest_spawn(ig_qs(), 0x000F811Eu, p, hd + 3.14159f, 0); // EncDragon05Frost
     IG_CHECK(ig_until(900, [&] { OskActorState s; return osk_actors_get_loaded(d, &s) && osk_combatant_get(d); }), "a dragon comes");

@@ -88,7 +88,7 @@ typedef struct OskItemInfo {
                           * SCRL: 1 = for both hands (ETYP) */
     u8 effect_count;
     u8 playable;         /* 0 for what the game marks as not playable (a giant's club, a draugr's helmet) and skins: never shown */
-    u32 flags;           /* ALCH ENIT flags, BOOK DATA flags, AMMO flags */
+    u32 flags;           /* ALCH ENIT flags, BOOK DATA flags, AMMO flags, MISC OSK_RMISC_* */
     char name[OSK_NAME_LEN];
     f32 weight;
     s32 value;
