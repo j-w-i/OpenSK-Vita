@@ -380,7 +380,7 @@ static void sanctum() {
     ig_note("boss %08X loaded %d dead %d rests %d at %.0f %.0f %.0f; enable %d; box %08X placed %d; parent-only %d", BOSS, there, bs.dead, bs.rests, (double)bs.pos[0], (double)bs.pos[1],
             (double)bs.pos[2], osk_quest_ref_enable_state(ig_qs(), BOSS), BOX, ig_ref(BOX, nullptr), osk_quest_parent_only(ig_qs(), BOSS));
     const IgV3 bed = {bs.pos[0], bs.pos[1], bs.pos[2]};
-    ig_walk_to({-7488.f, -107.f, 560.f}, 40.f, 300); // walk away from the Word Wall into trigger box 000493B7
+    ig_walk_to({-7488.f, -107.f, 560.f}, 15.f, 300); // walk away from the Word Wall into trigger box 000493B7
     ig_note("in the box: %.0f %.0f %.0f", (double)ig_player().x, (double)ig_player().y, (double)ig_player().z);
     const bool fights_ = ig_until(900, [&] { return osk_actors_get_loaded(BOSS, &bs) && bs.combat; });
     const bool up = fights_ || ig_dist(bed, {bs.pos[0], bs.pos[1], bs.pos[2]}) > 80.f;

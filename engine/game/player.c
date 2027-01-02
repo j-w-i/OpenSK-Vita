@@ -210,7 +210,7 @@ static int ground_hit(const OskCollisionWorld *w, const OskSweepHit *h, f32 walk
 }
 
 /* What bears him, as in the original (TESV.exe 0xd632e0): a face too steep to walk up, as far as 78 degrees, is ground he
- * stands on all the same: he doesn't fall down it, he can go down it or along it, and jump from it. Only going up it is a wall. */
+ * stands on all the same: he doesn't fall down it, he can go down it or along it. Going up it is a wall, and there is no jump from it. */
 #define BEAR_COS 0.2f
 
 /* What the probe met bears him: 1 = ground to walk on, 2 = a steep face, 0 = nothing. Its slope is what he goes along next. */
