@@ -305,6 +305,7 @@ static void every_menu() {
 // Survival Mode's own row in the gameplay settings (the movie has it, and drops it when nobody answers for it).
 static void survival_row() {
     char says[900];
+    osk_quest_set_global(ig_qs(), 0x050008DFu, 0.f); // (the harness keeps its question back)
     osk_app_survival_says(-1, says, sizeof says);
     const bool there = ig_until(900, [&] { if (osk_ui_box_active()) ig_box_answer(0); osk_app_survival_says(-1, says, sizeof says); return std::strstr(says, "allowed 1") != nullptr; }); // (its question at the start is answered)
     osk_app_survival_says(1, says, sizeof says);
