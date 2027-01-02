@@ -82,7 +82,7 @@ void own() {
         if (said("ATCK")) cried = -100;
     }
     IG_CHECK(cried >= 3, "power attacks: %d of 6 with their own cry", cried);
-    ig_console("player.damageav stamina 1000"), quiet();
+    quiet(), ig_console("player.damageav stamina 1000"); // (in this order: it comes back while he is still panting)
     press(OSK_BTN_R, 1, 30);
     IG_CHECK(said("OUTB") && !said("ATCK"), "a blow without stamina: %s", all().c_str());
 
@@ -119,6 +119,7 @@ void struck() {
         }
     };
     at_him(OskInput{}, 30 * 40);
+    for (int i = 0; i < 8 && !said("POAT", 1); i++) at_him(OskInput{}, 30 * 20); // (power attacks are its style's chance)
     IG_CHECK(said("HIT_"), "struck: %s", all().c_str());
     IG_CHECK(said("ATCK", 1) && said("POAT", 1), "the bandit, as it strikes: %s", all(1).c_str());
     quiet();
