@@ -282,7 +282,41 @@ static void test_head(void) {
     }
 }
 
+/* On a hillside the eyes stay where they are above the feet, up and down (the original: 118 to 124 units at 200 units a second);
+ * a stair's edge does not throw them up in one frame. */
+static void test_hillside(void) {
+    static OskGameSettings s;
+    osk_game_settings_defaults(&s);
+    const f32 dt = 1.f / 60, t = tanf(44.f * 3.14159265f / 180.f);
+    for (int k = 0; k < 3; k++) { /* up, down, a stair */
+        OskCollisionWorld *w = test_world();
+        const f32 a[3] = {-3000, -1000, -1000 * t}, b[3] = {3000, -1000, -1000 * t}, c[3] = {3000, 1000, 1000 * t}, d[3] = {-3000, 1000, 1000 * t};
+        if (k < 2) test_quad(w, a, b, c, d, 1);
+        else test_floor(w, -1000, -1000, 1000, 100, 0), test_floor(w, -1000, 100, 1000, 1000, 20), test_wall_y(w, 100, -1000, 1000, 0, 20);
+        OskPlayer p;
+        const f32 at[3] = {0, 0, k < 2 ? 12.f : 0.f};
+        osk_player_init(&p, &s, at, k == 1 ? 3.14159265f : 0.f);
+        OskCamera cam;
+        osk_camera_init(&cam, &s, p.view_yaw);
+        cam.mode = OSK_CAMERA_FIRST;
+        const OskInput in = test_forward(1);
+        f32 was = 0, most = 0, leap = 0;
+        for (int i = 0; i < 80; i++) {
+            osk_player_update(&p, &in, dt, w);
+            osk_camera_update(&cam, &p, w, dt);
+            f32 feet[3];
+            osk_player_render_pos(&p, feet);
+            if (i > 20) most = fmaxf(most, fabsf(cam.pos[2] - feet[2] - osk_player_eye_height(&p))), leap = fmaxf(leap, fabsf(cam.pos[2] - was));
+            was = cam.pos[2];
+        }
+        CHECK(p.grounded && fabsf(p.pos[1]) > 200.f);
+        if (k < 2) CHECK(most < 4.f);
+        else CHECK(p.pos[2] > 19.f && leap > 1.f && leap < 8.f);
+    }
+}
+
 int main(void) {
+    test_hillside();
     test_view_button();
     test_third_person();
     test_head();

@@ -121,6 +121,23 @@ static void test_ground(void) {
     run(&m, &in, 1.f, w);
     CHECK(m.pos[1] > 80.f && m.pos[2] > 30.f);
 
+    /* up and down a hillside of 44 degrees it gallops as on the level, as fast along the slope */
+    w = test_world();
+    {
+        const f32 a[3] = {-3000.f, -3000.f, -2897.f}, b[3] = {3000.f, -3000.f, -2897.f}, c[3] = {3000.f, 3000.f, 2897.f}, d[3] = {-3000.f, 3000.f, 2897.f};
+        test_quad(w, a, b, c, d, 1);
+    }
+    for (int down = 0; down < 2; down++) {
+        const OskMountInput to = stick(0.f, 1.f, down ? 3.14159265f : 0.f);
+        on(&m, 0.f, 0.f, 20.f, to.aim_yaw);
+        run(&m, &to, 1.5f, w);
+        const f32 y = m.pos[1], z = m.pos[2];
+        run(&m, &to, 1.f, w);
+        CHECK_NEAR(hypotf(m.pos[1] - y, m.pos[2] - z), 450.f, 8.);
+        CHECK_NEAR(over(&m), 450.f, 5.);
+        CHECK(m.gait == OSK_HORSE_GAIT_GALLOP && m.grounded);
+    }
+
     /* a wall ahead: the whole horse stays before it and does not gallop on the spot */
     w = test_world();
     test_floor(w, -2000.f, -400.f, 2000.f, 2000.f, 0.f);

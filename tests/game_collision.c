@@ -102,6 +102,15 @@ static void test_terrain(void) {
         f32 x = o[0] + d[0] * inv * t, y = o[1] + d[1] * inv * t, z = o[2] + d[2] * inv * t;
         CHECK(z > ref_height(2, -3, x, y) - 0.5f);
     }
+    /* the drawn land, split as the index buffer says */
+    for (u32 n = 0; n < 4000; n++) {
+        const f32 lx = (f32)((n * 1237) % 40950) / 10.0f, ly = (f32)((n * 7919) % 40950) / 10.0f, fx = fmodf(lx, 128) / 128, fy = fmodf(ly, 128) / 128;
+        const u32 i = (u32)(lx / 128), j = (u32)(ly / 128);
+        const f32 sw = q_height(i, j) * .5f, se = q_height(i + 1, j) * .5f, nw = q_height(i, j + 1) * .5f, ne = q_height(i + 1, j + 1) * .5f;
+        const f32 other = fx + fy <= 1 ? sw * (1 - fx - fy) + se * fx + nw * fy : ne * (fx + fy - 1) + se * (1 - fy) + nw * (1 - fx);
+        const f32 x = 2 * 4096.0f + lx, y = -3 * 4096.0f + ly, walked = ref_height(2, -3, x, y);
+        CHECK_NEAR(walked + osk_collision_terrain_drawn(w, x, y), flip(i % 16, j % 16) ? other - 100 : walked, 0.05);
+    }
     f32 outside;
     CHECK(!osk_collision_terrain_height(w, 0, 0, &outside, NULL));
     osk_collision_remove_cell(w, 2, -3);

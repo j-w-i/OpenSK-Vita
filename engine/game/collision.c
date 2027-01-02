@@ -401,32 +401,46 @@ static void quad_triangles(const Quad *q, f32 tri[2][3][3]) {
         for (int k = 0; k < 3; k++) gm_copy(tri[t][k], q->flip ? b[t][k] : a[t][k]);
 }
 
+/* The height at (fx, fy) of it, 0 to 1 from its south-west corner, and the rise along x and y there. */
+static f32 quad_height(const Quad *q, int flip, f32 fx, f32 fy, f32 *dx, f32 *dy) {
+    if (!flip) {
+        if (fx >= fy) { *dx = q->se - q->sw; *dy = q->ne - q->se; }
+        else { *dx = q->ne - q->nw; *dy = q->nw - q->sw; }
+        return q->sw + *dx * fx + *dy * fy;
+    }
+    if (fx + fy <= 1.0f) {
+        *dx = q->se - q->sw;
+        *dy = q->nw - q->sw;
+        return q->sw + *dx * fx + *dy * fy;
+    }
+    *dx = q->ne - q->nw;
+    *dy = q->ne - q->se;
+    return q->ne - *dx * (1.0f - fx) - *dy * (1.0f - fy);
+}
+
 int osk_collision_terrain_height(const OskCollisionWorld *w, f32 x, f32 y, f32 *z, f32 normal[3]) {
     s32 qx = floor_div(x, OSK_TERRAIN_SPACING), qy = floor_div(y, OSK_TERRAIN_SPACING);
     const Cell *cache = NULL;
     Quad q;
     if (!get_quad(w, qx, qy, &cache, &q)) return 0;
-    f32 fx = (x - q.x0) / OSK_TERRAIN_SPACING, fy = (y - q.y0) / OSK_TERRAIN_SPACING;
-    f32 h, dx, dy;
-    if (!q.flip) {
-        if (fx >= fy) { dx = q.se - q.sw; dy = q.ne - q.se; }
-        else { dx = q.ne - q.nw; dy = q.nw - q.sw; }
-        h = q.sw + dx * fx + dy * fy;
-    } else if (fx + fy <= 1.0f) {
-        dx = q.se - q.sw;
-        dy = q.nw - q.sw;
-        h = q.sw + dx * fx + dy * fy;
-    } else {
-        dx = q.ne - q.nw;
-        dy = q.ne - q.se;
-        h = q.ne - dx * (1.0f - fx) - dy * (1.0f - fy);
-    }
+    f32 dx, dy;
+    const f32 h = quad_height(&q, q.flip, (x - q.x0) / OSK_TERRAIN_SPACING, (y - q.y0) / OSK_TERRAIN_SPACING, &dx, &dy);
     if (z) *z = h;
     if (normal) {
         f32 n[3] = { -dx / OSK_TERRAIN_SPACING, -dy / OSK_TERRAIN_SPACING, 1.0f };
         gm_normalize(normal, n);
     }
     return 1;
+}
+
+f32 osk_collision_terrain_drawn(const OskCollisionWorld *w, f32 x, f32 y) {
+    const s32 qx = floor_div(x, OSK_TERRAIN_SPACING), qy = floor_div(y, OSK_TERRAIN_SPACING);
+    const Cell *cache = NULL;
+    Quad q;
+    if (!((qx ^ qy) & 1) || !get_quad(w, qx, qy, &cache, &q)) return 0.f;
+    const f32 fx = (x - q.x0) / OSK_TERRAIN_SPACING, fy = (y - q.y0) / OSK_TERRAIN_SPACING;
+    f32 dx, dy;
+    return quad_height(&q, 1, fx, fy, &dx, &dy) - quad_height(&q, q.flip, fx, fy, &dx, &dy);
 }
 
 void osk_collision_set_hole_fn(OskCollisionWorld *w, OskCollisionHoleFn fn, void *user) {

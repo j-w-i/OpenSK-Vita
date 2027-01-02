@@ -4051,7 +4051,9 @@ static void app_mark_on(const OskMagicMark *k, const f32 at[3], const f32 n[3], 
         OskRayHit h;
         f32 o[3];
         for (int a = 0; a < 3; a++) o[a] = at[a] + u[a] * d.size[0] * (f32)(c % 3 - 1) + v[a] * d.size[1] * (f32)(c / 3 - 1) + n[a] * 24.f;
-        if (c != 4 && osk_collision_raycast(A.col, o, back, 48.f, &h)) d.lift[c] = 24.f - h.distance;
+        if (!osk_collision_raycast(A.col, o, back, 48.f, &h)) continue;
+        if (c != 4) d.lift[c] = 24.f - h.distance;
+        if (h.terrain) d.lift[c] += osk_collision_terrain_drawn(A.col, h.point[0], h.point[1]) * n[2];
     }
     u64 keys[3];
     OskAppDecal *now = mark_look(k, &d, keys) ? app_decal_new() : NULL;
