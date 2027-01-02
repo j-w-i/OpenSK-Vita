@@ -32,6 +32,7 @@ u16 osk_strike_feet(const OskCsndRace *r, int shod);
 u16 osk_strike_feet_ex(const OskCsndRace *r, int armor_weight); /* 0 bare, 1 light, 2 heavy */
 
 /* The material of what is struck or stood on (OSK_CSND_NONE: not known), and of the ground under a point. */
+#define OSK_STRIKE_NOTHING 0xfffeu /* osk_strike_mat_of: a material that is none, no blow on it is heard or seen */
 u16 osk_strike_mat_of(const OskCollisionWorld *w, const OskRayHit *h);
 u16 osk_strike_plain(int terrain); /* where the material is not known: earth, or stone */
 u16 osk_strike_ground(const OskCollisionWorld *w, const f32 pos[3]);

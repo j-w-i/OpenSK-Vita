@@ -617,7 +617,9 @@ u32 gfx_decal_draws(const OskFrameView *view, const GfxSubDraw **out, const u8 *
 u32 gfx_decal_lights(const f32 at[3], f32 r, u8 *set); /* gfx_submit.c: 1 = lamps reach it: their set (0 the frame's own) */
 u32 gfx_decal_prewarm(void); /* its programs, so that none is made at the first mark */
 void gfx_decal_init(void); /* osk_gfx_init: the decal quads' static index buffer in GPU memory */
-/* gfx_gxm.c: main-scene viewport with depth range [0, zscale] (1 = normal, 0.1 = 1st-person isolation). */
+#define GFX_LOCALMAP_W 640 /* the local map's picture */
+#define GFX_LOCALMAP_H 368
+/* gfx_gxm.c: the viewport (the screen's; in gfx_localmap_render the picture's) with depth range [0, zscale] (1 = normal, 0.1 = 1st-person isolation). */
 void gfx_viewport_depth(f32 zscale);
 void gfx_viewport_far(void); /* C6: depth pinned to the far plane (sky models); gfx_viewport_depth(1) restores */
 
@@ -652,6 +654,7 @@ typedef struct GfxState {
     u32 completed;       /* last frame the GPU finished */
     int in_scene;
     int frame_open;      /* osk_gfx_begin_frame .. osk_gfx_end_frame of g_gfx.frame (its pre-scenes included) */
+    int in_over;         /* osk_gfx_submit_over: in_localmap as well, and nothing of the world (decals, weather) is drawn a second time */
     int in_localmap;     /* gfx_localmap_render's osk_gfx_submit calls: no main-scene governor / decal / flip state */
     int shadow_wait;     /* this frame's shadow blur set a fragment dependency: the main scene's vertex work waits on it */
     /* frame ring */
@@ -676,12 +679,13 @@ typedef struct GfxState {
     const void *cur_fmat_ub;
 
     /* built-in programs */
-    int prog_clear, prog_text, prog_fade, prog_localmap;
+    int prog_clear, prog_text, prog_fade, prog_localmap, prog_gamma;
     void *clear_tri;     /* static clear triangle vertices */
     const u16 *zero_idx; /* T-D1: 3 zero indices (degenerate triangle of OSK_GFX_DBG_DRAW_DUP) */
     u32 split_measure_frame;            /* T-D1: frame whose DRAW_SPLIT draws count shared vertices (0 = none) */
     u32 split_unique_verts, split_extra_verts; /* T-D1: result of that frame (persistent) */
     f32 fade;            /* osk_gfx_fade: black overlay alpha, 0 = off */
+    f32 gamma, gamma_shown; /* osk_gfx_set_gamma; that of the last frame drawn (0 = none yet) */
     OskPostFx post;      /* osk_gfx_post */
     OskScreenBlood blood; /* osk_gfx_blood */
     f32 overlay[4];      /* osk_gfx_overlay: colour overlay (rgba) under the black one, 0 alpha = off */
@@ -782,6 +786,7 @@ void gfx_state_reset(void);
 void gfx_clear_screen(void);
 void gfx_unseen_begin(void);
 void gfx_fade_screen(void);
+void gfx_gamma_screen(f32 gamma, int back);
 int gfx_text_init(void);
 u32 gfx_ui_image_kb(void); /* T-VMEM: GPU memory of the UI images (osk_gfx_ui_image), KB */
 int gfx_ui_image_of(const GfxMem *m, u32 w, u32 h); /* RGBA8, w a multiple of 8; osk_gfx_ui_image_free frees m */

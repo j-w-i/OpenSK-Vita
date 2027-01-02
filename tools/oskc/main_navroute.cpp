@@ -36,7 +36,9 @@ struct Piece {
 f32 dist(const f32 *a, const f32 *b) {
     return std::sqrt((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2]));
 }
-f32 factor(u16 f) { return f & OSK_NAVT_WATER ? 3.f : f & OSK_NAVT_PREFERRED ? 0.8f : 1.f; }
+// A way by road counts a third of one across country, as in the original's search from navmesh to navmesh (0xb35960: times 1 where they
+// join by their roads, else 3), and water four times the land. In the engine's measure, in which a unit of road costs 0.8 (osk_nav_route).
+f32 factor(u16 f) { return f & OSK_NAVT_WATER ? 9.6f : f & OSK_NAVT_PREFERRED ? 0.8f : 2.4f; }
 }  // namespace
 
 int main(int argc, char **argv) {

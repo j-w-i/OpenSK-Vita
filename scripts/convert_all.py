@@ -194,9 +194,10 @@ OPTIONAL_STAGES = ["film", "pvs"]
 #   collision v6, navmesh v4 (else nothing new: what 1.2 to 1.4 changed in them without a new number, so whoever updated kept the older
 #   files: the Oculory's domes, traps that hit, anvils beside a forge).
 #   records v37 (the parts of Hearthfire's houses are not for the player, MISC by the record's own flag: they lay in the bag to be dropped and sold).
+#   navmesh v5 (navroute.osk: long ways by the roads, as in the original).
 STAGE_FORMAT = {"env": 4, "records": 37, "scripts": 3, "doors": 16, "questai": 16, "actors": 15, "player": 11, "chargen": 2, "meshes": 8, "world": 3,
                 "world2": 4, "lodblk": 4, "anims": 15, "collision": 6, "effects": 23, "ui": 12, "audio": 5, "voices": 4,
-                "occmesh": 3, "physics": 7, "navmesh": 4, "tails": 2, "waters": 2, "killmoves": 7, "wardrobe": 2}
+                "occmesh": 3, "physics": 7, "navmesh": 5, "tails": 2, "waters": 2, "killmoves": 7, "wardrobe": 2}
 
 
 def merge_paks(out, paks):

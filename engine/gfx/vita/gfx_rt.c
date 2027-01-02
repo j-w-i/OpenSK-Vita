@@ -23,6 +23,9 @@ static struct {
     OskEvent idle;
     OskFrameView view;
     OskDrawList list;
+    int over;                  /* osk_gfx_rt_over, for the next kick */
+    OskFrameView over_view;
+    OskDrawList over_list;
     u32 busy_us, wait_us;      /* last frame's */
     u32 wait_acc;
 } RT;
@@ -36,6 +39,8 @@ static int rt_main(void *arg) {
         gfx_shadow_set_inputs(&RT.view, &RT.list);
         osk_gfx_begin_frame();
         osk_gfx_submit(&RT.view, &RT.list);
+        if (RT.over) osk_gfx_submit_over(&RT.over_view, &RT.over_list);
+        RT.over = 0;
         osk_gfx_end_frame();
         RT.busy_us = (u32)(gfx_time_us() - t0);
         atomic_store_explicit(&RT.busy, 0, memory_order_release);
@@ -97,6 +102,12 @@ int osk_gfx_rt_record(void) {
     return gfx_text_record_begin();
 }
 
+void osk_gfx_rt_over(const OskFrameView *view, const OskDrawList *list) {
+    osk_gfx_rt_sync();
+    RT.over_view = *view;
+    RT.over_list = *list;
+    RT.over = 1;
+}
 void osk_gfx_rt_kick(const OskFrameView *view, const OskDrawList *list) {
     osk_gfx_rt_sync();
     gfx_text_record_end();

@@ -555,8 +555,10 @@ static f32 load_effects(OskMagicData *d, OskRecLookup *tbl, const LoadHead *h, O
     out->skill = -1;
     u32 e[OSK_MAGIC_MAX_EFFECTS * 4];
     u32 n = osk_rec_lookup_list(tbl, s.effects, 4, e, OSK_MAGIC_MAX_EFFECTS);
-    f32 formula = 0.f;
+    f32 formula = 0.f, dearest = -1.f;
     int first = -1;
+    s32 school = -1;
+    u32 learner = 0;
     for (u32 i = 0; i < n; i++) {
         OskMagicEffect *fx = &out->effects[out->effect_count++];
         OskRecMgef m;
@@ -607,7 +609,9 @@ static f32 load_effects(OskMagicData *d, OskRecLookup *tbl, const LoadHead *h, O
         if (d->efcd.ok) fx->asks = (u8)((own ? 1 : 0) | (by_spell ? 2 : 0)); /* asked when it is about to reach somebody */
         const int unsure = cond && fx->asks;
         fx->skipped = (u8)(cond && !unsure);
-        if (!(m.flags & NO_COST)) formula += effect_cost(&m, fx);
+        const f32 cost = effect_cost(&m, fx);
+        if (!(m.flags & NO_COST)) formula += cost;
+        if (cost > dearest) dearest = cost, school = m.skill, learner = m.min_skill; /* its school, whoever it reaches (TESV.exe 0x409980) */
         if (fx->skipped) continue;
         if (m.archetype == OSK_MGEF_ARCH_ACCUMULATE_MAGNITUDE) out->is_ward = 1;
         if (!out->hazard) extras_of(d, fx, &m, out);
@@ -642,6 +646,7 @@ static f32 load_effects(OskMagicData *d, OskRecLookup *tbl, const LoadHead *h, O
             extras_of(d, &out->effects[0], &m, out);
         }
     }
+    if (dearest >= 0.f) out->skill = (s16)school, out->min_skill = learner;
     return formula;
 }
 

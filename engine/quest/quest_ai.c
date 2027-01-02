@@ -39,7 +39,9 @@ static void pose_enter(OskQuestSys *qs, u32 ref);
 #define ANIM_FALLBACK 6.0f     /* registered event with no animation call seen: delivered after this (emulated) */
 #define USE_TIME 4.0f          /* a use of a weapon or a spell */
 
-static const f32 kSpeed[4] = {95.f, 220.f, 380.f, 140.f}; /* walk, jog, run, fast walk (units/s) */
+/* walk, jog, run, fast walk (units/s): NPC_Default_MT's walk and run, and 0.65 and 0.15 of the way from one to the other
+ * (fJog- and fFastWalkInterpolationBetweenWalkAndRun). Measured in the original: Hadvar on the road to Riverwood 265, Camilla 123. */
+static const f32 kSpeed[4] = {80.f, 268.f, 370.f, 124.f};
 
 /* ---------------------------------------------------------------- tables */
 static const OskRecTableHeader *th(const void *t) { return (const OskRecTableHeader *)t; }
@@ -1187,6 +1189,9 @@ static int walker_step(OskQuestSys *qs, AiActor *a, Spot *cur, const f32 to[3], 
     }
     if (a->ghost) {
         if (fabsf(a->walk[0] - to[0]) < 64.f && fabsf(a->walk[1] - to[1]) < 64.f) return -1;
+        /* only the next place on the same way, and his body still in the hole he got into: on past it (one of the heroes of Sovngarde, 5000 from
+         * where they shout, was taken back down among the rocks every time, and MQ305 never went on) */
+        if (fabsf(a->ghost_to[0] - a->goal[0]) < 64.f && fabsf(a->ghost_to[1] - a->goal[1]) < 64.f && dist2d(at, cur->pos) > 64.f) { memcpy(a->walk, to, 12); return -1; }
         a->ghost = 0;
     }
     if (fabsf(a->walk[0] - to[0]) > 64.f || fabsf(a->walk[1] - to[1]) > 64.f ||
@@ -1224,6 +1229,7 @@ static int walker_step(OskQuestSys *qs, AiActor *a, Spot *cur, const f32 to[3], 
             return 0;
         }
         a->ghost = 1;
+        memcpy(a->ghost_to, a->goal, sizeof a->ghost_to);
         if (ax) ax->pace_t = 0.f;
         a->walking = 0;
         OSK_LOGI("quest ai: %08x stuck at (%.0f %.0f %.0f) on the way to (%.0f %.0f %.0f), pkg %08x", (unsigned)a->ref, (double)at[0],
@@ -1715,6 +1721,7 @@ static int move_step(OskQuestSys *qs, AiActor *a, f32 dt, f32 radius) {
         const int far = cur.world && dist2d(cur.pos, a->goal) > ROUTE_FAR;
         memcpy(tgt, a->goal, sizeof tgt);
         if (far) path_target(qs, a, &cur, a->goal, a->goal_world, a->goal_cell, ROUTE_REACH, tgt);
+        a->leg = far && dist2d(tgt, a->goal) > 1.f;
         const int w = walker_step(qs, a, &cur, tgt, far ? ROUTE_REACH : walk_r, dt);
         if (w > 0 && far) return 0;
         if (w > 0) {
@@ -1736,6 +1743,7 @@ static int move_step(OskQuestSys *qs, AiActor *a, f32 dt, f32 radius) {
         memcpy(tgt, door->pos, 12);
         const int far = cur.world && dist2d(cur.pos, tgt) > ROUTE_FAR; /* (Barbas made for Haemar's Shame in a straight line, over the mountains) */
         if (far) path_target(qs, a, &cur, door->pos, cur.world, 0, ROUTE_REACH, tgt);
+        a->leg = far && dist2d(tgt, door->pos) > 1.f;
         const int w = walker_step(qs, a, &cur, tgt, far ? ROUTE_REACH : 110.f, dt);
         if (w > 0 && far) return 0;
         if (far) door = NULL; /* (not there yet) */
@@ -2598,7 +2606,7 @@ static void leaf_step(OskQuestSys *qs, AiActor *a, f32 dt) {
         AiProcAux *ax = ai_aux(qs, a);
         const int waits = ax && ax->esc_waits;
         const OskRecPkai *p = pkai_of(qs, a->pkg);
-        f32 wait = 512.f, behind = 500.f;
+        f32 wait = 512.f, behind = 250.f;
         if (p && a->leaf < p->leaves.count) {
             const OskRecPkaiLeaf *lf = &leaves_of(qs, p)[a->leaf];
             const OskRecPkaiInput *in = inputs_of(qs, p) + lf->input_first;
@@ -2624,28 +2632,25 @@ static void leaf_step(OskQuestSys *qs, AiActor *a, f32 dt) {
                 near = 1;
                 a->speed = 2;
             } else if (same && dest_same && (!me.world || d < 4000.f)) {
-                /* Escorted target is NOT behind when:
-                 *  1. closer to the escort destination than the escort (classic check), OR
-                 *  2. outside the rear cone relative to (me -> goal) (handles the player running PAST the escort
-                 *     destination into Helgen Keep courtyard or rounding a building corner like the Helgen wall bend
-                 *     at MQ101DragonAttack stages 164/170/190!), OR
-                 *  3. ahead along the escort's current path waypoint. */
-                const f32 gx = a->goal[0] - me.pos[0], gy = a->goal[1] - me.pos[1];
-                const f32 glen = sqrtf(gx * gx + gy * gy);
+                /* Who is nearer the end of the way, as in the original (0x71b7a0, which measures both ways): not behind, and not waited
+                 * for, is who is nearer to it than the leader, or not at his back (round the corner of a building, past the place
+                 * itself), or ahead on his path. On a long way outside that end is the next place on it: the road to Riverwood goes
+                 * off to the west first. The leader runs, whatever pace his package has, once he is farther from it than they are by
+                 * more than "Run if Behind Distance" (0x5bf8a0), and walks when they fall back beyond two thirds of the distance he
+                 * waits at. */
+                const int leg = a->walking && a->leg && same_space(me.world, me.cell, a->walk_world, a->walk_cell);
+                const f32 *const end = leg ? a->walk : a->goal;
+                const f32 gx = end[0] - me.pos[0], gy = end[1] - me.pos[1];
+                const f32 glen = sqrtf(gx * gx + gy * gy), theirs = dist2d(them.pos, end);
                 const f32 vx = them.pos[0] - me.pos[0], vy = them.pos[1] - me.pos[1];
-                int ahead = dist2d(them.pos, a->goal) < glen + 256.f;
+                int ahead = theirs < glen + (leg ? 0.f : 256.f);
                 if (!ahead && glen > 1.f && d > 1.f && (vx * gx + vy * gy) > -0.25f * d * glen) ahead = 1;
                 if (!ahead && !a->walking && a->iwp < a->nwp) { /* (on his feet he has no such points: those of an earlier walk are left) */
                     const f32 wx = a->wp[a->iwp][0] - me.pos[0], wy = a->wp[a->iwp][1] - me.pos[1];
                     if (vx * wx + vy * wy > 0.f) ahead = 1;
                 }
-                if (ahead) {
-                    near = 1;
-                    a->speed = d > behind ? 2 : goes_at(p);
-                } else {
-                    near = d < wait;
-                    a->speed = goes_at(p);
-                }
+                near = ahead || d < wait;
+                a->speed = glen > theirs + behind ? 2 : !ahead && d > wait * (2.f / 3.f) ? 0 : goes_at(p);
             } else {
                 near = same && d < wait;
                 a->speed = goes_at(p);
@@ -2733,6 +2738,7 @@ static void leaf_step(OskQuestSys *qs, AiActor *a, f32 dt) {
             }
             if (a->kind == OSK_QAI_DIR_GOTO && !move_step(qs, a, dt, a->radius)) break;
             if (a->moving) { a->moving = 0; a->t = 0.f; }
+            if (!a->used && a->target == OSK_PLAYER_REF && qs->player_busy) { a->t = 0.f; break; }
             if (!a->used) {
                 a->used = 1;
                 if (a->target == OSK_PLAYER_REF && qs->cfg.hooks.force_greet)
@@ -2835,6 +2841,7 @@ static void leaf_step(OskQuestSys *qs, AiActor *a, f32 dt) {
             break;
         }
         if (a->moving) a->moving = 0;
+        if (!a->used && qs->player_busy) break;
         if (!a->used) {
             a->used = 1;
             if (qs->cfg.hooks.force_greet && !qs->cfg.hooks.force_greet(qs->cfg.hooks.user, a->ref, a->topic)) a->used = 0;
@@ -3599,6 +3606,27 @@ int osk_quest_package_target(void *user, u32 pack, u32 actor, u32 *world, u32 *c
                 if (pos) memcpy(pos, sp.pos, 12);
                 return 1;
             }
+    }
+    return 0;
+}
+
+u32 osk_quest_package_seat(OskQuestSys *qs, u32 pack, u32 actor) {
+    const OskRecPkai *p = qs && actor ? pkai_of(qs, pack) : NULL;
+    if (!p) return 0;
+    AiActor tmp;
+    memset(&tmp, 0, sizeof tmp);
+    tmp.ref = actor, tmp.quest = p->quest, tmp.pkg = pack;
+    const OskRecPkaiLeaf *l = leaves_of(qs, p);
+    for (u32 i = 0; i < p->leaves.count; i++) {
+        if (l[i].proc != OSK_AIPROC_SIT && l[i].proc != OSK_AIPROC_SLEEP && l[i].proc != OSK_AIPROC_USE_IDLE_MARKER) continue;
+        const OskRecPkaiInput *in = inputs_of(qs, p) + l[i].input_first;
+        for (u32 j = 0; j < l[i].input_count; j++) {
+            Spot sp;
+            u32 r = 0;
+            f32 rad;
+            if (in[j].role != OSK_AIIN_ROLE_NONE || (in[j].kind != OSK_AIIN_SINGLE_REF && in[j].kind != OSK_AIIN_TARGET_SELECTOR)) continue;
+            if (input_spot(qs, &tmp, &in[j], &sp, &r, &rad) && r && r != OSK_PLAYER_REF && r != actor) return r;
+        }
     }
     return 0;
 }
@@ -5968,6 +5996,7 @@ static const struct { u32 furn; const char *clip; } kFloorIdle[] = {
     {0x000F9AA1u, "idleblessingkneel_loop"}, {0x000C4EFDu, "idlesit_crosslegged"}, {0x00108D3Cu, "idlesit_crosslegged"},
     {0x000C482Eu, "idlelaydown"}, {0x000E605Cu, "idlelaydown"},
     {0x00103442u, "carttraveldriveridle"}, /* CartFurnitureDriver: a carriage's driver, up on his seat */
+    {0x000A19DFu, "aoboundkneesidle"}, {0x000C4820u, "idleshackled"}, /* captives: on their knees, tied; in a wall's shackles */
     {0x0010ACAAu, "idlewriteledgeridle"}, /* HadvarWriteLedger: the list at Helgen's block, book and quill in hand */
 };
 u64 osk_quest_furniture_floor_clip(const OskQuestSys *qs, u32 furn_ref) {
@@ -6560,6 +6589,7 @@ static void break_damage(OskQuestSys *qs, u32 k, const OskRecDest *d, f32 damage
     qs->breaks[k].self = self;
     if (st == was) return;
     if (getenv("OSK_QUEST_TRACE")) OSK_LOGI("TRACE %08X breaks: stage %d (health %.0f of %d)", (unsigned)ref, (int)d->stage[st].index, (double)hp, (int)d->health);
+    if (qs->cb.action) qs->cb.action(qs->cb.user, OSK_QDO_BREAKS, ref, osk_q_ref_base(qs, ref), (was == 0xFF ? 0u : was + 1u) | st << 8, NULL, 0, NULL); /* what goes off */
     if (d->stage[st].flags & OSK_DESTF_DISABLE) osk_q_set_disabled(qs, ref, 1);
     OskScriptValue a[2]; /* OnDestructionStageChanged(aiOldStage, aiCurrentStage) */
     memset(a, 0, sizeof a);
@@ -6871,6 +6901,10 @@ static int is_tethered_horse(const OskQuestSys *qs, u32 ref) {
         if (qs->tethers[i].horse == ref) return 1;
     return 0;
 }
+static int ai_off(const OskQuestSys *qs, u32 ref) {
+    const RefState *r = osk_q_ref((OskQuestSys *)qs, ref, 0);
+    return r && (r->flags & RS_AI_OFF) != 0;
+}
 int osk_quest_actor_restrained(const OskQuestSys *qs, u32 actor) {
     if (!qs || !actor) return 0;
     const RefState *r = osk_q_ref((OskQuestSys *)qs, actor, 0);
@@ -6954,7 +6988,7 @@ static void fill_dir(const OskQuestSys *qs, const AiActor *a, OskQuestAiDirectiv
     /* A dragon whose package has it attack from a place (MQ206's first one, within 500 of its landing marker) fights there
      * on the ground. It used to take off into a fight of its own, and the heroes after it, up the cliff and off the navmesh. */
     d->stays_down = d->fires_at && a->flies == 2 && (a->fly == OSK_QAI_FLY_NONE || a->fly == OSK_QAI_FLY_SITS);
-    for (u32 i = 0; i < qs->ntied && !d->tied; i++) d->tied = qs->tied[i] == a->ref && osk_quest_get_stage(qs, 0x0003372Bu) < 145;
+    for (u32 i = 0; i < qs->ntied && !d->tied; i++) d->tied = qs->tied[i] == ~a->ref || (qs->tied[i] == a->ref && osk_quest_get_stage(qs, 0x0003372Bu) < 145);
     { /* heading markers and idle markers say which way */
         f32 rot[3], mp[3];
         d->rides = a->mount || a->mounted;
@@ -7002,7 +7036,7 @@ static void fill_dir(const OskQuestSys *qs, const AiActor *a, OskQuestAiDirectiv
         memcpy(d->goal, a->walk, 12);
         d->world = a->walk_cell ? 0 : a->walk_world;
         d->cell = a->walk_cell;
-        if (!there) d->exact = d->faces = 0, d->radius = 48.f;
+        if (!there) d->exact = d->faces = 0, d->radius = 48.f, d->leg = a->leg;
     }
     /* Actor.SetRestrained(true) / Actor.EnableAI(false): halt movement/package walking/combat in place. */
     if (qs->nrestrained && a->ref != OSK_PLAYER_REF && osk_quest_actor_restrained(qs, a->ref)) {
@@ -7017,6 +7051,7 @@ static void fill_dir(const OskQuestSys *qs, const AiActor *a, OskQuestAiDirectiv
         d->walking = 0;
         d->ignores = 1;
         d->fires_at = 0;
+        d->frozen = (u32)ai_off(qs, a->ref);
         d->radius = 16.f;
     }
 }
@@ -7031,6 +7066,7 @@ static int fill_restrained_dir(const OskQuestSys *qs, u32 ref, OskQuestAiDirecti
     d->kind = OSK_QAI_DIR_HOLD;
     d->proc = OSK_AIPROC_HOLD_POSITION;
     d->ignores = 1;
+    d->frozen = (u32)ai_off(qs, ref);
     memcpy(d->goal, cur.pos, 12);
     d->world = cur.world;
     d->cell = cur.cell;
@@ -8333,6 +8369,7 @@ static void wacti_step(OskQuestSys *qs) {
 }
 
 /* T-QUEST8: the player leaves the furniture: OnGetUp */
+void osk_quest_player_busy(OskQuestSys *qs, int on) { if (qs) qs->player_busy = on != 0; }
 u32 osk_quest_player_seat(const OskQuestSys *qs) { return qs ? qs->player_seat : 0; }
 static void player_get_up(OskQuestSys *qs) {
     const u32 seat = qs->player_seat;
@@ -9011,6 +9048,22 @@ static int ref_tied(const OskQuestSys *qs, u32 ref) {
     for (u32 i = 0; i < qs->ntied; i++) if (qs->tied[i] == ref) return 1;
     return 0;
 }
+/* The idles of bound hands, and the one that ends them: the prisoners who are led about the roads, Solitude's and the embassy's.
+ * Helgen's own are untied by what happens there. */
+static void hands_idle(OskQuestSys *qs, u32 ref, u32 idle) {
+    const s32 helgen = osk_quest_get_stage(qs, 0x0003372Bu);
+    if (!ref || ref == OSK_PLAYER_REF || (idle != 0x000B600Au && idle != 0x0008C0A0u) || (helgen > 0 && helgen < 145)) return;
+    u32 i = 0;
+    while (i < qs->ntied && qs->tied[i] != ~ref) i++;
+    if (idle == 0x0008C0A0u) {
+        if (i < qs->ntied) qs->tied[i] = qs->tied[--qs->ntied];
+        return;
+    }
+    if (i < qs->ntied) return;
+    for (i = 0; i < qs->ntied && qs->ntied == OSK_ARRAY_COUNT(qs->tied); i++) /* room: who is dead, or was Helgen's */
+        if (qs->tied[i] < 0x00800000u || osk_quest_ref_dead(qs, ~qs->tied[i])) qs->tied[i--] = qs->tied[--qs->ntied];
+    if (qs->ntied < OSK_ARRAY_COUNT(qs->tied)) qs->tied[qs->ntied++] = ~ref;
+}
 /* T-INTROVIS: Actor.PlayIdle(idle) on a vehicle rider: remembered (the game plays the cart idle clips, IDLC) */
 static int n_play_idle(OskScriptCall *c, void *u) {
     OskQuestSys *qs = QS(u);
@@ -9018,6 +9071,7 @@ static int n_play_idle(OskScriptCall *c, void *u) {
     if (getenv("OSK_QG_TRACE")) OSK_LOGI("QG idle %08x plays %08x", (unsigned)self, (unsigned)idle);
     QLive *last = self && idle ? osk_q_live_set(qs, self, OSK_QLIVE_IDLE, OSK_Q_LIVE_STAYS) : NULL; /* IsLastIdlePlayed */
     if (last) last->a = idle;
+    hands_idle(qs, self, idle);
     if (self == OSK_PLAYER_REF && idle && qs->cb.player_idle) qs->cb.player_idle(qs->cb.user, idle);
     if (self && idle && is_rider(qs, self)) {
         u32 i = 0;
@@ -9088,7 +9142,7 @@ static void anim_swing(OskQuestSys *qs, u32 ref, const char *name) {
     const u32 base = qs->t.dran && ref ? osk_q_ref_base(qs, ref) : 0;
     const OskRecDoorAnim *a = base ? (const OskRecDoorAnim *)osk_rec_find(qs->t.dran, base) : NULL;
     if (!a || !(a->flags & OSK_DOORF_SCRIPTED)) return;
-    static const char *const there[] = {"open", "down", "lower"}, *const back[] = {"close", "up", "raise", "reset"};
+    static const char *const there[] = {"open", "down", "lower", "break"}, *const back[] = {"close", "up", "raise", "reset"};
     char n[32];
     u32 k = 0;
     for (; name[k] && k < sizeof n - 1; k++) n[k] = name[k] >= 'A' && name[k] <= 'Z' ? (char)(name[k] + 32) : name[k];

@@ -120,6 +120,8 @@ void ig_sailing(const std::string &data) { // 77
     ig_console("tgm"), ig_console("player.additem F 5000");
     ig_read_boxes(true);
     ig_idle(200);
+    walks("at Windhelm's docks");
+    ig_stand(BY_SHIP, 0.f), ig_idle(30);
     OskActorState s;
     if (!osk_actors_get(WH_GJALUND, &s)) { ig_note("no Dragonborn in this data"); return; }
     const std::vector<u8> before = saved();

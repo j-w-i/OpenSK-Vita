@@ -42,7 +42,9 @@ static const struct SitKind { const char *enter, *loop[SU_LOOPS], *exit; u8 cam;
 static const struct { u32 base; u8 kind; } kSitBase[] = {
     {0x0010F636u, SK_JARL}, {0x001075FEu, SK_JARL}, {0x00107355u, SK_JARL}, {0x00107354u, SK_JARL}, {0x00107353u, SK_JARL}, {0x00107352u, SK_JARL},
     {0x00107351u, SK_JARL}, {0x000B244Bu, SK_JARL}, {0x000985C2u, SK_JARL}, {0x00103445u, SK_CART}, {0x0005E511u, SK_JARL}, {0x000613A6u, SK_ORE_FLOOR},
-    {0x000613A7u, SK_ORE_TABLE}, {0x000E2BC7u, SK_ORE_WALL}, {0x00074A4Eu, SK_LEVER}, {0x00073128u, SK_LEVER}, {0x0009C6DFu, SK_MILL},
+    {0x000613A7u, SK_ORE_TABLE}, {0x000E2BC7u, SK_ORE_WALL},
+    {0x000F9AF8u, SK_ORE_TABLE}, {0x000F9ACCu, SK_ORE_TABLE}, {0x000BD15Cu, SK_ORE_WALL}, {0x000BD15Du, SK_ORE_FLOOR}, /* seven veins' */
+    {0x00074A4Eu, SK_LEVER}, {0x00073128u, SK_LEVER}, {0x0009C6DFu, SK_MILL},
     {0x0403A491u, SK_ORE_FLOOR}, {0x0403A492u, SK_ORE_TABLE}, {0x0403C71Au, SK_ORE_TABLE}, {0x0403A493u, SK_ORE_WALL}, /* Dragonborn's Stalhrim */
     {0x04039CB9u, SK_FLOAT_UP}, {0x0403A641u, SK_FLOAT_DOWN},
     {0x00102010u, SK_FOUNTAIN}, {0x0001A2ADu, SK_ANVIL}, /* the converter takes both for a forge, by their names */
@@ -50,11 +52,13 @@ static const struct { u32 base; u8 kind; } kSitBase[] = {
 };
 static const f32 kSeatUp = 34.f; /* a seat's marker lies this high above the floor he stands on (engine/actor SEAT_UP) */
 
+#define SU_MENU_UP 4
 static struct {
     u8 state, kind, marker, loop, side;
     u8 own_eyes;    /* seen through his eyes before: again once seated, and after */
-    u8 menu;        /* workbench: 2 its menu is to open, 1 it is asked for (and open: no time passes then), 3 it is over */
+    u8 menu;        /* workbench: 2 its menu is to open, 1 it is asked for, SU_MENU_UP it is open, 3 it is over */
     u8 leave;       /* get up as soon as he may */
+    u32 hits;       /* blows he had taken when he came: the next one has him leave off */
     u32 ref, base;
     int clip;
     f32 t, w;       /* into the clip; its share over standing */
@@ -67,6 +71,11 @@ static struct {
     u8 looks;
     f32 wait;
 } SU;
+
+u32 osk_app_player_works(f32 *into) {
+    if (into) *into = SU.t;
+    return SU.state == SU_LOOP ? SU.ref : 0;
+}
 
 static int sit_clip(const char *name) {
     char b[80];
@@ -149,6 +158,17 @@ static const OskNavFurn *sit_furn(u32 ref, OskNavFurnView *v) {
         if (fv[i].furn->ref == ref && sit_carries(sit_kind_of_base(fv[i].furn->base))) { *v = fv[i]; return fv[i].furn; }
     return NULL;
 }
+/* Is somebody at it (OskQuestWorldFns.furniture_used)? Who is still on his way is not: the player takes it from him. */
+static int sit_used(void *user, u32 ref) {
+    OskNavFurnView v;
+    const OskNavFurn *f = sit_furn(ref, &v);
+    (void)user;
+    if (!f) return -1;
+    for (u32 m = 0; m < f->marker_count; m++)
+        if (!osk_actors_furn_free(ref, m)) return 1;
+    return 0;
+}
+
 /* A seat, not the place for an idle of its own at the floor (SoldierWallIdle ...); those have nothing to look at either. */
 static int sit_is_seat(const OskNavFurn *f, const OskNavMarker *mk) {
     return (f->kind == OSK_FURN_CHAIR || f->kind == OSK_FURN_BENCH) && f->marker_count && (!(f->flags & OSK_FURNF_NIF_MARKERS) || fabsf(mk->pos[2] - f->pos[2]) > 12.f);
@@ -249,6 +269,7 @@ static int sit_use(u32 ref, u32 base) {
     }
     if (!osk_actors_furn_take(ref, SU.marker)) return 1;
     SU.ref = ref, SU.base = f->base;
+    SU.hits = CB.pc.hits_taken;
     SU.state = SU_TO;
     SU.far_v = hypotf(SU.from[0] - A.player.pos[0], SU.from[1] - A.player.pos[1]) / 2.5f; /* (no longer than that on the way) */
     SU.clip = 0, SU.t = SU.w = SU.cam = SU.wait = 0.f;
@@ -264,13 +285,21 @@ static void sit_place(const f32 p[3], f32 h) { /* there, on his feet (a placed p
     osk_player_place(&A.player, p, h);
     A.player.grounded = 1;
 }
+static void sit_menu_gone(void) { /* TESV.exe 0x782ab0: the crafting menu does not outlast his work at the station */
+    if (SU.menu == SU_MENU_UP && osk_ui_live()) osk_ui_open(OSK_UI_NONE);
+}
 static void sit_forget(void) { /* taken elsewhere, a load */
     km_forget();
     ps_forget();
+    OskQuestSys *qs = osk_quest_app_sys();
+    if (qs && (SU.state || osk_quest_player_seat(qs))) { /* (a save made while he dug says that he is at it: nobody sits when it is loaded) */
+        osk_quest_anim_event(qs, 0x14u, "IdleFurnitureExit");
+        osk_quest_player_plays(qs, 0), osk_quest_player_sits(qs, 0);
+    }
     ship_forget();
     if (!SU.state) return;
+    sit_menu_gone();
     osk_actors_furn_take(0, 0);
-    if (osk_quest_app_sys()) osk_quest_player_plays(osk_quest_app_sys(), 0), osk_quest_player_sits(osk_quest_app_sys(), 0);
     if (SU.own_eyes && A.camera.mode == OSK_CAMERA_THIRD) A.camera.mode = OSK_CAMERA_FIRST;
     osk_sit_init(&s_sit);
     memset(A.player.seat_eye, 0, sizeof A.player.seat_eye);
@@ -312,6 +341,7 @@ static void sit_begin_exit(void) {
     }
 }
 static void sit_done(void) {
+    sit_menu_gone();
     OSK_LOGI("app: the player leaves furniture %08x", (unsigned)SU.ref);
     OskQuestSys *qs = osk_quest_app_sys();
     if (qs) {
@@ -369,6 +399,7 @@ static void sit_seated(void) { /* he is in it */
 /* One frame of it; 1 = he is at it, and stands where it has him. */
 static int sit_frame(const OskInput *in, f32 dt) {
     if (!SU.state) sit_resume();
+    if (SU.state && CB.ok && (CB.pc.dead || osk_body_act_down(CB.pc.action))) sit_forget(); /* nobody works on who has fallen */
     if (!SU.state || dt <= 0.f) return SU.state != SU_NONE;
     f32 p[3], h = A.player.heading;
     const f32 was = h;
@@ -439,6 +470,9 @@ static int sit_frame(const OskInput *in, f32 dt) {
             memcpy(p, q, 12);
         }
         if (SU.menu == 2 && (!k->cam || SU.cam >= 1.f)) SU.menu = 1, SU.wait = 0.f, IT.use_req = SU.base;
+        if (SU.menu == 1 && osk_ui_live()) SU.menu = SU_MENU_UP; /* he works for as long as it is open, and then leaves off */
+        if (SU.menu == SU_MENU_UP && !osk_ui_live()) SU.menu = 3;
+        if (SU.kind != SK_CART && CB.ok && CB.pc.hits_taken != SU.hits) SU.leave = 1; /* struck he gets up, and a menu goes when he stands (seen in the original at a forge and a vein: a wolf's bite is enough) */
         if (SU.menu == 1 && (IT.use_req ? SU.wait > 3.f : SU.wait > 0.5f)) SU.menu = 3, IT.use_req = 0; /* no menu came */
         const int go = in && (in->lx * in->lx + in->ly * in->ly > 0.16f || (in->pressed & (OSK_BTN_TRIANGLE | (sit_seat_kind(SU.kind) ? 0u : OSK_BTN_CROSS | OSK_BTN_CIRCLE))));
         if (SU.menu == 3 || SU.leave || (go && !SU.menu && SU.wait > 0.35f)) sit_begin_exit();

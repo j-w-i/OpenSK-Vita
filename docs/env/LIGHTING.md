@@ -210,3 +210,31 @@ capsule shadows built with the ShadowForge core (`third_party/shadowforge`, the 
 - **Switch:** `ux0:data/opensk/body_shadows.txt` = 0 (host: `OSK_BODY_SHADOWS=0`).
 - **Cost:** 24 to 96 capsules, 576 to 2,300 triangles, about 60 to 170 us of CPU (EMULATOR clock). Not measured on the
   Vita yet; the trial's decision waits for that.
+
+## 10. The settings' brightness (Settings > Display > Brightness, 1.6)
+
+The original keeps `fGamma:Display` (SkyrimPrefs.ini, 1.0) and its slider, the first row of the page Display, runs from 1.4 at the
+left to 0.6 at the right; the middle is 1. It hands the graphics card a gamma ramp, out = in ^ gamma for each channel of the whole
+screen, menus and HUD too. Ours has the same range, default and curve (`osk_ui_gamma`, `gfx/gfx_gamma.h`).
+
+- The Vita has no ramp a game may set, and our tone mapping is not a pass either: it is a matrix folded into every program of the world
+  (section 3), so it knows no curve and nothing of the menus. The step is therefore the frame's last triangle, in the last scene there is
+  already (`gfx_gamma_screen`, `gamma_f.cg`: it reads the colour from the tile memory). `c ^ gamma` itself took
+  1.9 ms a frame there, so it is the curve `c + c (1 - c) (a + b c)` fitted to it, 8 instructions (`osk_gamma_k`). In the middle it is not drawn:
+  **the default costs nothing**. Elsewhere it costs a full screen of those instructions.
+- What reads the finished picture takes the brightness out again: the eye's measure (`light_gamma_f.cg`) and the picture behind a menu
+  (`osk_gfx_backdrop_draw`). A save's picture is taken before it.
+- Script step on the Vita: `brightness V` (0..1). `osk-view --brightness V` is the same on the computer.
+
+**How bright the default is.** Pictures of the original at gamma 1 (hidden on the computer, 2027-01-02) against ours from the same spots, both
+settled. Ours are from Vita3K, which shows the shaders' colours unchanged (the slider's two ends came out on the curve to a level or two) but cannot
+read the picture back: the light the eye measures was given by hand. Mean luma of 255, ours / original:
+
+| place | ours | original | | place | ours | original |
+|---|---|---|---|---|---|---|
+| Riverwood 12 h, north / south | 100 / 91 | 93 / 78 | | Dragonsreach, to the door / to the throne | 73 / 68 | 64 / 72 |
+| Riverwood 23 h | 31 / 29 | 23 / 23 | | Bleak Falls Barrow, before / behind the puzzle door | 23 / 11 | 21 / 10 |
+| Riverwood 6 h | 41 / 41 | 43 / 36 | | Helgen Keep, the chain | 39 | 28 |
+
+Ours is nowhere darker beyond 6 %; its shade is lighter (the median up to 1.4 times at night), so the default stays as it is. With the CPU's estimate
+in place of the measured light the dark side of the Barrow's door came out at 4 instead of 11: dark places look too dark in Vita3K, not on the Vita.

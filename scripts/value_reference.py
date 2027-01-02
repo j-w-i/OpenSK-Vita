@@ -395,16 +395,15 @@ for skill, perks, av in ((15, (), {}), (50, (), {}), (100, (), {}), (50, HAGGLIN
     with_perks("buy", perks, av, [skill], max(entry_point(8, buy, owner, av, 0), g("fMinBuyMult"), 1.0))
     with_perks("sell", perks, av, [skill], min(entry_point(60, sell, owner, av, 0), g("fMaxSellMult"), 1.0))
 
-# Tempering: 0x59b840 / 0x856555, in steps of a tenth (1 Fine .. 6 Legendary); the entry changes what is gained over what it has
+# Tempering: 0x59b840 / 0x856490, in steps of a tenth (1 Fine .. 6 Legendary); the entry changes what is over fHealthDataValue1, whatever the thing has
 for item, skill, now, perks, av in (("IronSword", 15, 0, (), {}), ("IronSword", 30, 0, (), {}), ("IronSword", 31, 0, (), {}), ("IronSword", 100, 0, (), {}),
                                     ("SteelWarAxe", 50, 0, ("SteelSmithing",), {}), ("SteelWarAxe", 100, 0, ("SteelSmithing",), {}), ("DaedricMace", 100, 0, ("DaedricSmithing",), {}),
-                                    ("DaedricMace", 100, 3, ("DaedricSmithing",), {}), ("DaedricMace", 100, 0, ("DaedricSmithing",), {100: 60}),
+                                    ("DaedricMace", 100, 3, ("DaedricSmithing",), {}), ("SteelWarAxe", 60, 3, ("SteelSmithing",), {}), ("DaedricMace", 100, 0, ("DaedricSmithing",), {100: 60}),
                                     ("DaedricMace", 100, 0, ("DaedricSmithing",), {100: 60, 139: 50}), ("IronSword", 40, 1, (), {139: 50})):
     form = WEAPONS[item][0]
-    has = max(now - 1, 0)
-    gain = ((skill - 15) * g("fSmithingConditionFactor") + 1) * 0.05 - has
+    gain = ((skill - 15) * g("fSmithingConditionFactor") + 1) * 0.05
     if gain > 0:
-        steps = entry_point(76, gain, {PERK[p] for p in perks + INNATE}, av, form) + has
+        steps = entry_point(76, gain, {PERK[p] for p in perks + INNATE}, av, form)
         want = max(1 + math.floor(steps + 0.5), now)
     else:
         want = now

@@ -2792,6 +2792,7 @@ static int idle_motion_on(void) {
     return on;
 }
 
+static const u8 k_shuts[4] = {1, 0, 0, 0}; /* osk_draw_shuts: doors, and what a script moves or opens */
 static int emit_mesh_ready(OskDrawList *out, OskResMesh m, OskGpuMesh g, const OskResSubmeshInfo *subs, u32 n, u32 ds,
                            const f32 *world, f32 dist, const OskFrameView *v, u8 lod, const u8 *tint, u32 look,
                            u32 sun_verts, u8 dither_fade) {
@@ -2845,7 +2846,7 @@ static int emit_mesh_ready(OskDrawList *out, OskResMesh m, OskGpuMesh g, const O
         di->sun_verts = sun_verts;
         if (tint) {
             memcpy(di->tint, tint, 4);
-            W.stats.draws_emit++;
+            W.stats.draws_emit += tint[3] != 0;
         }
         if (lod) W.stats.draws_lod++;
     }
@@ -4235,6 +4236,7 @@ u32 osk_world_build_draws(const OskFrameView *v, OskDrawList *out) {
                             ? osk_world_emit_curve_color(s->ref_emit[i])
                             : (s->has_emit && !s->ref_emit ? osk_world_emit_lookup(ref->form_id) : NULL);
                         if (tint && !tint[3]) continue; /* a cloud bank: this weather has none of it, or clouds_emit draws it */
+                        if (!tint && ref->flags & (OSK_REFF_DOOR | OSK_REFF_ACTIVATOR)) tint = k_shuts;
                         const u32 look = s->ref_look ? s->ref_look[i] : 0;
                         const u32 sv = sv_mkeys && dist < OSK_CELL_SIZE * 2.f
                             ? w_sunverts_find_in(sv_cell, ref->form_id, sv_mkeys[mi]) : 0;
@@ -5625,7 +5627,7 @@ static void dw_emit(const OskFrameView *v, OskDrawList *out) {
             const f32 *c = DW.e[i].sphere[p];
             const f32 dx = c[0] - v->cam_pos[0], dy = c[1] - v->cam_pos[1], dz = c[2] - v->cam_pos[2], dist = sqrtf(dx * dx + dy * dy + dz * dz);
             osk_res_touch(DW.e[i].mesh[p], osk_res_priority(dist, c[3] < 0.f ? 64.f : c[3], W.proj_scale, 1.0f));
-            if (DW.e[i].show && c[3] >= 0.f && osk_frustum_sphere(&W.frustum, c, c[3]) != OSK_CULL_OUT) emit_mesh(out, DW.e[i].mesh[p], DW.e[i].world[W.mtx_flip][p], dist, v, 0, NULL, DW.e[i].look, 0, 0);
+            if (DW.e[i].show && c[3] >= 0.f && osk_frustum_sphere(&W.frustum, c, c[3]) != OSK_CULL_OUT) emit_mesh(out, DW.e[i].mesh[p], DW.e[i].world[W.mtx_flip][p], dist, v, 0, k_shuts, DW.e[i].look, 0, 0);
         }
         DW.e[i].ready = ready; /* the placement goes in the next build, as these come */
     }
@@ -5650,7 +5652,7 @@ static void pr_emit(const OskFrameView *v, OskDrawList *out) {
         }
         const u8 *glow = osk_world_emit_lookup(d[i].form);
         const u32 first = out->count;
-        emit_mesh(out, d[i].mesh, d[i].world, dist, v, 0, glow, d[i].look, 0, d[i].fade);
+        emit_mesh(out, d[i].mesh, d[i].world, dist, v, 0, glow ? glow : k_shuts, d[i].look, 0, d[i].fade);
         if (!d[i].fade) continue;
         for (u32 k = first; k < out->count; k++) { /* what is blended has no dither: its own alpha goes */
             OskDrawItem *it = &out->items[k];

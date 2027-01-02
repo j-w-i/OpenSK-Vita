@@ -230,14 +230,16 @@ void gxs_frame(const OskAppFrame *F, u32 frame) {
     osk_gfx_set_snow_glow(osk_app_snow_glow());
     check_list(&F->view, F->draws.items, F->draws.count);
     if (F->draws.shadow_casters) check_list(&F->view, F->draws.shadow_casters, F->draws.shadow_caster_count);
-    /* now and then the renderer's other ways: the local map's picture, a menu's blurred backdrop */
+    /* now and then the renderer's other ways: the local map's picture, a menu's blurred backdrop, a menu's item over the running game */
     const u32 turn = s_every > 0 ? frame % (u32)s_every : 0;
     static u8 fog[OSK_LOCAL_MAP_FOG_W * OSK_LOCAL_MAP_FOG_H];
-    int local = 0, backdrop = 0;
+    int local = 0, backdrop = 0, over = 0;
     if (s_every > 0 && F->transition == OSK_APP_TRANSITION_NONE) {
         if (turn >= (u32)s_every - 4u) local = osk_gfx_local_map(&F->view, (OskDrawList *)(uintptr_t)&F->draws, fog);
         backdrop = turn == (u32)s_every / 2u && osk_gfx_backdrop_grab(10.f, 131072.f) == 0;
+        over = turn >= (u32)s_every / 4u && turn < (u32)s_every / 4u + 4u;
     }
+    osk_gfx_set_gamma(s_every > 0 && turn + 8u >= (u32)s_every / 2u ? 0.8f : 1.f); /* the settings' brightness, before the backdrop and after */
     if (!local) osk_gfx_local_map_close();
     OskSunMapView sm;
     osk_sunmap_get_view(&sm);
@@ -264,6 +266,12 @@ void gxs_frame(const OskAppFrame *F, u32 frame) {
     osk_art_flush_anim_times();
     if (backdrop) osk_gfx_backdrop_draw(1);
     else if (!rt) osk_gfx_submit(&F->view, (OskDrawList *)(uintptr_t)&F->draws);
+    static OskDrawList few;
+    few = F->draws;
+    few.count = few.count < 6u ? few.count : 6u;
+    few.shadow_caster_count = 0;
+    if (over && rt) osk_gfx_rt_over(&F->view, &few);
+    else if (over && !backdrop) osk_gfx_submit_over(&F->view, &few);
     osk_gfx_fade(F->fade);
     osk_gfx_overlay(F->overlay);
     osk_gfx_post(&F->post);

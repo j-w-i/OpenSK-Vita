@@ -1017,6 +1017,13 @@ OskResult osk_script_form_get_var(const OskScriptVM *vm, u32 form_id, u16 alias,
     return OSK_ERR_NOT_FOUND;
 }
 
+int osk_script_form_in_state(const OskScriptVM *vm, u32 form_id, u16 alias, u32 state) {
+    const u32 *head = state != OSK_SCR_NONE ? objmap_slot((OskScriptVM *)vm, form_id, alias, 0) : NULL;
+    for (u32 h = head ? *head : 0; h; h = vm->inst[h - 1].next)
+        if (vm->inst[h - 1].cls && vm->inst[h - 1].state == state) return 1;
+    return 0;
+}
+
 /* Every variable of the scripts on (form, alias), base classes first: for the console's ShowQuestVars and the test scripts. */
 void osk_script_form_each_var(const OskScriptVM *vm, u32 form_id, u16 alias, void (*fn)(void *user, const char *cls, const char *name, const OskScriptValue *v), void *user) {
     u32 *head = objmap_slot((OskScriptVM *)vm, form_id, alias, 0);

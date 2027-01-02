@@ -1,7 +1,7 @@
-/* light_v.cg - one triangle over the small picture light_f fills (gfx_post.c gfx_light_pass). uModel[0] = osk_light_undo's. */
-void main(float2 aPos, uniform float4 uModel[3], out float4 vPosition : POSITION, out float2 vUV : TEXCOORD0, out half3 vUndo : TEXCOORD1)
+/* light_v.cg - one triangle over the small picture light_f fills (gfx_post.c gfx_light_pass). uModel[0] = osk_light_undo's, and 1 / the settings' gamma. */
+void main(float2 aPos, uniform float4 uModel[3], out float4 vPosition : POSITION, out float2 vUV : TEXCOORD0, out half4 vUndo : TEXCOORD1)
 {
     vPosition = float4(aPos, 0.5, 1.0);
     vUV = aPos * float2(0.5, -0.5) + 0.5;
-    vUndo = (half3)uModel[0].xyz;
+    vUndo = (half4)uModel[0];
 }

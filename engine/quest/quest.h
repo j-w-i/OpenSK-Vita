@@ -618,6 +618,7 @@ typedef struct OskQuestWorldFns {
     void (*push_actor_away)(void *user, u32 source_ref, u32 actor_ref, f32 force); /* off its feet; force 0: only staggers */
     /* What share of a blow gets through the armour somebody wears, 0..1 (a trap's: ProcessTrapHit). Optional. */
     f32 (*through_armor)(void *user, u32 actor_ref);
+    int (*furniture_used)(void *user, u32 ref); /* 1 somebody is at it, 0 nobody, -1 it is not near enough to tell */
     /* (appended, optional) Actor.SetOutfit(akOutfit, abSleepOutfit) */
     void (*set_outfit)(void *user, u32 actor_ref, u32 outfit_form, int sleep_outfit);
     /* issue #22: the base form (NPC_ / LVLN) a placed actor has, for the many that are in no quest table. 0 = unknown.
@@ -770,6 +771,7 @@ enum {
     OSK_QDO_TRANSLATE,
     OSK_QDO_BODY /* what scripts put on it or made its model do has changed (osk_quest_script_worn, osk_quest_body_events) */,
     OSK_QDO_RESPAWN /* ref: its cell was reset, it is alive and at its place again, with its things */,
+    OSK_QDO_BREAKS /* ref breaks, a = its base, b = the first of its destruction stages it passes | the one it is at now << 8 */,
     OSK_QDO_COUNT
 };
 enum { OSK_QMOVE_DIRECTION = 0, OSK_QMOVE_SPEED, OSK_QMOVE_ROTATION_SPEED, OSK_QMOVE_TARGET_ANGLE, OSK_QMOVE_TARGET_DIRECTION, OSK_QMOVE_TARGET_SPEED };
@@ -1115,6 +1117,7 @@ typedef struct OskQuestAiDirective {
     u32 faces;                    /* there, he faces `heading` (a heading marker, an idle marker) */
     f32 heading;
     u32 exact, rides;             /* exact: the place itself, not round it; rides: on a horse, or is the horse */
+    u32 leg;                      /* `goal` is only a place on a longer way: he keeps to the road there */
     u32 dragon;                   /* he sits on this dragon */
     u32 perch;                    /* a dragon's perch: OSK_QAI_PERCH_*, at `perch_pos` facing `heading` */
     f32 perch_pos[3];
@@ -1124,6 +1127,7 @@ typedef struct OskQuestAiDirective {
     u32 act_form;                 /* issue #4: the shout / spell of that act (a Shout package's), 0 none */
     u32 act_at;                   /* issue #4: the ref it was aimed at (a Shout package's ShoutTarget), at `act_pos`; 0 none */
     f32 act_pos[3];
+    u32 frozen;                   /* its AI is off (Actor.EnableAI): mannequins, those a spell has stopped in time */
     u32 walking;                  /* the game walks it: to `goal` (a door on the way when the place is elsewhere) */
 } OskQuestAiDirective;
 /* Directives of every tracked actor (the player included when AI-driven), up to cap. */
@@ -1217,6 +1221,7 @@ void osk_quest_puzzle_why(OskQuestSys *qs, char *buf, u32 n);
  * out_pos: where it is. 0 = none. Not `skip`. */
 u32 osk_quest_opener_of(OskQuestSys *qs, u32 ref, u32 skip, const f32 pos[3], f32 range, f32 out_pos[3]);
 u32 osk_quest_opener_by_script(OskQuestSys *qs, u32 ref, u32 skip, const f32 pos[3], f32 range, f32 out_pos[3]); /* (its script names it) */
+int osk_quest_activates(const OskQuestSys *qs, u32 parent, u32 child); /* using PARENT uses CHILD too (REFR.XAPR) */
 /* 1 = REF is among the things in reach of the player's use now (osk_quest_use_pick could offer it). */
 int osk_quest_usable(const OskQuestSys *qs, u32 ref);
 /* 1 = the player cannot use it, only its activate parent can (doors and containers too). */
@@ -1263,6 +1268,7 @@ int osk_quest_package_uses(OskQuestSys *qs, u32 pack, u32 actor, OskQuestAiDirec
 int osk_quest_actor_has_task(void *qs, u32 ref); /* a running quest (an alias he fills, a scene) has a package for him now: that goes before his own day */
 int osk_quest_ref_gone_to(void *qs, u32 ref, u32 *world, u32 *cell, f32 pos[3]); /* where it is, if that is not where it was put down */
 int osk_quest_package_target(void *qs, u32 pack, u32 actor, u32 *world, u32 *cell, f32 pos[3]);
+u32 osk_quest_package_seat(OskQuestSys *qs, u32 pack, u32 actor); /* the very seat, bed or marker it names, 0 = none */
 /* What a package that has its people about a place lets them do there: OSK_QMAY_* (OSK_QMAY_ALL when it says nothing of it). */
 enum { OSK_QMAY_EAT = 1, OSK_QMAY_SLEEP = 2, OSK_QMAY_TALK = 4, OSK_QMAY_MARKERS = 8, OSK_QMAY_SIT = 16, OSK_QMAY_WANDER = 32, OSK_QMAY_SPECIAL = 64, OSK_QMAY_ALL = 127 };
 u32 osk_quest_package_may(void *qs, u32 pack_form);
@@ -1287,6 +1293,7 @@ u32 osk_quest_ref_race_set(OskQuestSys *qs, u32 ref); /* the race a script gave 
 int osk_quest_beast_form(const OskQuestSys *qs); /* Game.SetBeastForm: from the start of the change until it is all over */
 int osk_quest_werewolf_feeds(OskQuestSys *qs, u32 body);
 void osk_quest_hour_passes(OskQuestSys *qs, f32 seconds); /* the player waits, sleeps or travels: people on their way arrive */
+void osk_quest_player_busy(OskQuestSys *qs, int on);         /* the game goes on behind a menu he is in: who wants to speak with him waits */
 u32 osk_quest_player_seat(const OskQuestSys *qs);            /* the furniture the player uses now (0 none) */
 /* Teleport door route (quest_ai.osk 'DOOR'): a door in space (world, cell) nearest to pos that leads to
  * (to_world, to_cell), or, from an interior, to any exterior. Returns the door ref (0 = none), where to stand to use it

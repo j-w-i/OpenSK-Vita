@@ -271,26 +271,41 @@ static OskMadeItem improved(const CraftRow *r) {
     if (r->stack < inv->n && inv->s[r->stack].form == form) m.quality = (u8)reachable(&inv->s[r->stack]);
     return m;
 }
+/* What a found enchanted thing was made after: 4916 of them have no recipe of their own. */
+static u32 template_of(u32 base) {
+    OskRecWeap w;
+    OskRecArmo a;
+    if (ui_row("WEAP", base, &w, sizeof w)) return w.template_form;
+    return ui_row("ARMO", base, &a, sizeof a) ? a.template_form : 0;
+}
+/* Everything that has a recipe here, its own or its template's (0x857350), also what cannot be improved now: the menu says why (0x856d90). */
 static void improve_rows(void) {
+    static struct { u32 made, rec; } here[640]; /* (516 in the game) */
     const OskInventory *inv = osk_inv_player();
     const OskRecLookup *t = ui_tab("COBJ");
-    for (u32 k = 0; t && k < t->hdr.count; k++) {
-        OskRecCobj c;
-        if (!osk_rec_lookup_row_at(t, k, &c, sizeof c) || !made_here(c.bench)) continue;
-        for (u32 i = 0; i < inv->n; i++) {
-            const u32 form = inv->s[i].form;
-            if (osk_item_base(form) != c.created || !osk_item_shown(form) || reachable(&inv->s[i]) <= quality_of(&inv->s[i])) continue;
-            CraftRow *r = craft_add(form, (u32)inv->s[i].count, osk_items_kind(form) == OSK_ITEM_WEAPON ? FLAG_WEAPON : FLAG_ARMOR);
-            if (!r) break;
-            r->rec = k;
-            r->stack = i;
-            OskItemInfo it;
-            if (osk_inv_stack_extra(&inv->s[i], NULL) & (OSK_XD_NAME | OSK_XD_HEALTH)) osk_inv_stack_info(&inv->s[i], &it), snprintf(r->name, sizeof r->name, "%s", it.name);
-            r->what = (u8)(!allowed(&c, enchanted(form), form) ? enchanted(form) && !craft_perk(ARCANE_BLACKSMITH) ? NO_ARCANE : NO_PERK
-                           : !have_parts(k)                                                                        ? NO_PARTS
-                                                                                                                   : CAN);
-            r->ok = r->what == CAN;
-        }
+    OskRecCobj c;
+    u32 n = 0;
+    for (u32 k = 0; t && k < t->hdr.count && n < OSK_ARRAY_COUNT(here); k++)
+        if (osk_rec_lookup_row_at(t, k, &c, sizeof c) && made_here(c.bench)) here[n].made = c.created, here[n++].rec = k;
+    for (u32 i = 0; i < inv->n; i++) {
+        const u32 form = inv->s[i].form;
+        const OskItemKind kind = osk_items_kind(form);
+        if ((kind != OSK_ITEM_WEAPON && kind != OSK_ITEM_ARMOR) || !osk_item_shown(form)) continue;
+        u32 k = n;
+        for (u32 f = osk_item_base(form), pass = 0; f && k == n && pass < 2; f = template_of(f), pass++)
+            for (k = 0; k < n && here[k].made != f;) k++;
+        if (k == n || !osk_rec_lookup_row_at(t, here[k].rec, &c, sizeof c)) continue;
+        CraftRow *r = craft_add(form, (u32)inv->s[i].count, kind == OSK_ITEM_WEAPON ? FLAG_WEAPON : FLAG_ARMOR);
+        if (!r) break;
+        r->rec = here[k].rec;
+        r->stack = i;
+        OskItemInfo it;
+        if (osk_inv_stack_extra(&inv->s[i], NULL) & (OSK_XD_NAME | OSK_XD_HEALTH)) osk_inv_stack_info(&inv->s[i], &it), snprintf(r->name, sizeof r->name, "%s", it.name);
+        r->what = (u8)(!allowed(&c, enchanted(form), form)                ? enchanted(form) && !craft_perk(ARCANE_BLACKSMITH) ? NO_ARCANE : NO_PERK
+                       : reachable(&inv->s[i]) <= quality_of(&inv->s[i]) ? NO_SKILL
+                       : !have_parts(r->rec)                             ? NO_PARTS
+                                                                         : CAN);
+        r->ok = r->what == CAN;
     }
     craft_sort();
 }
