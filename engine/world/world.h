@@ -489,6 +489,8 @@ typedef int (*OskWorldRefCandidateFn)(void *user, const OskCellRef *ref);
 void osk_world_set_ref_candidate_fn(OskWorldRefCandidateFn fn, void *user);
 /* I1: re-evaluate the ref masks on the next osk_world_update (instead of waiting up to 30 updates). */
 void osk_world_ref_state_changed(void);
+/* Somebody has a word about these refs now (forms NULL: about any): loaded ones that were no candidates are asked about again. */
+void osk_world_refs_turned(const u32 *forms, u32 n);
 /* T-NEON2 (cpu_opt.txt / OSK_CPU_OPT): optional generation counter callback (e.g. osk_quest_enable_gen) + gate
  * (default OFF). When gated ON and a callback is installed, we_update skips the 30-frame periodic rescan while
  * the generation is unchanged and rescans immediately whenever it changes. */

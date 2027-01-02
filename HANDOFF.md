@@ -2852,3 +2852,7 @@ are shown without the word; a few bodies (spriggan matron, Wrathman, magic anoma
 - Downhill, move level and then set the body down: moving along the ground uses up the slide's few turns beside rocks.
 - In the original, `setpos` alone does not load a place's objects: `cow tamriel X Y` first. Logs of its runs: ~/.opensk/original/out/col*.
 - A Vita run's pictures at frames 150, 900 and 1800 stop the game for 0.4 s each: no fault of what is measured there.
+- **Places** (#297): huge objects that reach up to the player are drawn for real even when their cell is outside the 3x3 (`cell_reaches`, world.c). Effects
+  that rest invisible are listed in `world_prop_seen.h`. What a script turned off or on follows it, persistent or not. `scripts/shown_check.py` compares
+  every placed thing with the plugins (test 63). The first ride to Solstheim is `app_ship.inc.h`; its sounds need a new conversion. `OSK_LANDINGS=FILE`
+  with scenario 78 tests any list of landing places. Windhelm's market ruins could not be reproduced.

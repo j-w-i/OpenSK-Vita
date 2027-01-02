@@ -69,6 +69,7 @@ void ig_note(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
 // ---------------------------------------------------------------- running
 struct IgV3 { f32 x, y, z; };
+void ig_quality(const char *name);           // before ig_boot: "m3" = Performance on the Vita (3x3 cells), none = m1
 bool ig_boot(const std::string &data, u32 world, IgV3 at, f32 heading, f32 hour);
 void ig_shutdown();
 const OskAppFrame *ig_frame();               // the last one

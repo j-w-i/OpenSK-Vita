@@ -10,6 +10,7 @@
 #include "core/frame.h"
 #include "world/world_landscape.h"
 #include "world/world_prop_int.h"
+#include "world/world_prop_seen.h"
 
 #define PARTSETS 128u  /* props with parts of their own in play at once (Saarthal: 25 as one comes in, 23 of them the poles of one trap) */
 #define MATRICES 384u  /* per build */
@@ -27,6 +28,8 @@ typedef struct Prop {
     const OskPropSeq *seq;         /* what it plays or stands at the end of; NULL = none */
     u8 source, playing, looping, waited;
     u8 comes;                     /* only while bound: it is to be seen by its clips alone, see comes_and_goes */
+    const OskPropSeenModel *known; /* ... one of world_prop_seen.h; only while bound */
+    f32 mix, mix_to;              /* what osk_world_prop_show brought it up to of what its clip hides */
     f32 t, dur, speed;
     OskPropMotion motion;
     u8 fitted;
@@ -192,10 +195,15 @@ static const OskPropTrack *whole_track(const Prop *p) {
         if (!track_mesh(&t[i])) return &t[i];
     return NULL;
 }
+/* It waits for its hour (world_prop_seen.h): no meshes of parts are wanted for it. */
+static int waits_unseen(const Prop *p) {
+    const OskPropSeen *c = p->known && p->seq && p->mix_to <= 0.f ? osk_prop_seen_clip(p->known, osk_prop_anim_name(p->clip, p->seq->name)) : NULL;
+    return c && !c->top && !c->first && !c->last;
+}
 static void parts_in(Prop *p) {
     u32 n;
     const OskPropTrack *t = prop_tracks(p, &n);
-    if (!n || whole_track(p)) {
+    if (!n || whole_track(p) || waits_unseen(p)) {
         parts_out(p);
         return;
     }
@@ -261,6 +269,7 @@ static void swap_out(Prop *p) {
 static int comes_and_goes(const Prop *p) {
     static const char *const kClips[4] = {"Wait", "Play", "Idle", "Away"};
     if (!p->clip) return 0;
+    if (p->known) return 1;
     for (int i = 0; i < 4; i++) {
         const OskPropSeq *q = osk_prop_anim_find(p->clip, kClips[i]);
         if (!q || !name_same(osk_prop_anim_name(p->clip, q->name), kClips[i])) return 0;
@@ -271,6 +280,11 @@ static int comes_and_goes(const Prop *p) {
 static f32 comes_seen(const Prop *p) {
     if (!p->comes || !p->seq) return 1.f;
     const f32 at = p->dur > 0.f ? p->t / p->dur : 1.f;
+    if (p->known) {
+        const OskPropSeen *c = osk_prop_seen_clip(p->known, osk_prop_anim_name(p->clip, p->seq->name));
+        const f32 s = c ? osk_prop_seen_at(c, at) : 1.f;
+        return s + (1.f - s) * p->mix;
+    }
     const f32 k = name_same(p->anim, "Wait") ? 0.f : name_same(p->anim, "Play") ? (at - .1f) * (1.f / .45f) : name_same(p->anim, "Away") ? 1.f - at : 1.f;
     return k < 0.f ? 0.f : k > 1.f ? 1.f : k;
 }
@@ -279,6 +293,7 @@ static void prop_unbind(Prop *p) {
     swap_out(p);
     p->cell = 0;
     p->clip = NULL;
+    p->known = NULL;
     p->comes = 0;
     p->seq = p->from_seq = NULL, p->blend = 0.f;
     p->hidden = p->posed = 0;
@@ -307,6 +322,7 @@ static void prop_bind(Prop *p, u32 cell, u32 ref) {
     const void *payload = H.clip && p->mesh ? H.clip(H.clip_user, p->mesh, r->base_form_id, &size) : NULL;
     p->clip = payload ? osk_prop_anim_bind(payload, size) : NULL;
     if (payload && !p->clip) OSK_LOGW("world: bad animation payload for mesh %016llx", (unsigned long long)p->mesh);
+    p->known = osk_prop_seen_model(p->mesh);
     p->comes = (u8)comes_and_goes(p);
     p->seq = p->clip && p->source == OSK_PROP_PLAY_TRACK ? osk_prop_anim_find(p->clip, p->anim) : NULL;
     if (p->source == OSK_PROP_PLAY_TRACK && !p->seq && p->playing) anim_end(p); /* other data than it was left with */
@@ -422,6 +438,18 @@ int osk_world_prop_play(u32 ref_id, const char *anim, const char *wait_event, f3
     return source;
 }
 
+f32 osk_world_prop_seen(u32 ref_id) {
+    const Prop *p = prop_find(ref_id);
+    return p && p->cell ? comes_seen(p) : 1.f;
+}
+void osk_world_prop_show(u32 ref_id, f32 to, int now) {
+    Prop *p = prop_find(ref_id);
+    if (!p) return;
+    to = to < 0.f ? 0.f : to > 1.f ? 1.f : to;
+    if (p->mix_to <= 0.f && to > 0.f) p->mix_to = to, parts_in(p);
+    p->mix_to = to;
+    if (now) p->mix = to;
+}
 /* Text keys passed in [t0, t1) (t1 too at the end). */
 static void text_keys(Prop *p, f32 t0, f32 t1, int end) {
     if (!p->clip || !p->seq) return;
@@ -644,6 +672,7 @@ void wp_update(f32 dt) {
                 anim_step(p, dt);
                 if (!p->playing) p->col_todo = 1;
             }
+            if (p->mix != p->mix_to) p->mix = p->mix < p->mix_to ? fminf(p->mix + dt, p->mix_to) : fmaxf(p->mix - dt, p->mix_to);
         }
         if (p->host) p->hung = 1, hung++;
         else if (p->cell) prop_pose(p);

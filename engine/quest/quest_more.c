@@ -127,7 +127,7 @@ static void place(OskQuestSys *qs, u32 ref, const f32 pos[3], const f32 rot[3], 
     if (!rot && !(r->flags & RS_MOVED)) osk_q_ref_loc(qs, ref, NULL, r->rot, NULL, NULL);
     memcpy(r->pos, pos, 12);
     if (rot) memcpy(r->rot, rot, 12);
-    if (r->world != world || r->cell != cell || !(r->flags & RS_MOVED)) osk_q_bump_enable_gen(qs); /* it may leave the place it stood in */
+    if (r->world != world || r->cell != cell || !(r->flags & RS_MOVED)) osk_q_ref_said(qs, ref); /* it may leave the place it stood in */
     r->world = world;
     r->cell = cell;
     r->flags = RS_PLACE_NEXT(r->flags | RS_MOVED);
@@ -343,6 +343,14 @@ static int c_public(OskScriptCall *c, void *u) {
     if (k) *k = 0;
     return done(c);
 }
+/* Where one arrives at a map marker: the heading marker it is linked to. The map leaves out those without a picture (the
+ * ferry's by Castle Volkihar), so they are not in marker_arrival's list. */
+static u32 marker_heading(OskQuestSys *qs, u32 marker) {
+    const OskRecRefLoc *l = osk_q_ref_base(qs, marker) == 0x10u ? osk_q_refl(qs, marker) : NULL;
+    const u32 *e = l && l->linked.count ? osk_q_list(qs->t.refl, l->linked, 2) : NULL;
+    for (u32 i = 0; e && i < l->linked.count; i++) if (!e[2 * i] && e[2 * i + 1]) return e[2 * i + 1];
+    return marker;
+}
 static int g_fast_travel(OskScriptCall *c, void *u) {
     QS(u)->fast_travelling = 1;
     const u32 to = arg_of(QS(u), c, 0);
@@ -351,7 +359,7 @@ static int g_fast_travel(OskScriptCall *c, void *u) {
     /* the carriages name the towns' map markers, which the records know no place of */
     if (QS(u)->cfg.hooks.marker_arrival && QS(u)->cfg.hooks.marker_arrival(QS(u)->cfg.hooks.user, to, pos, &rot[2], &world))
         place(QS(u), OSK_PLAYER_REF, pos, rot, world, 0);
-    else if (!place_at(QS(u), OSK_PLAYER_REF, to)) OSK_LOGW("quest: FastTravel to %08x: it is nowhere", (unsigned)to);
+    else if (!place_at(QS(u), OSK_PLAYER_REF, marker_heading(QS(u), to))) OSK_LOGW("quest: FastTravel to %08x: it is nowhere", (unsigned)to);
     QS(u)->fast_travelling = 0;
     return done(c);
 }
@@ -1433,6 +1441,10 @@ f32 osk_q_graph_variable(OskQuestSys *qs, u32 ref, const char *name, int kind) {
     if (k) return bits_f(*k);
     f32 f = 0.f;
     return qs->cb.query && qs->cb.query(qs->cb.user, OSK_QASK_GRAPH_VARIABLE, ref, (u32)kind, 0, name, &f) ? f : 0.f;
+}
+f32 osk_quest_graph_variable(OskQuestSys *qs, u32 ref, const char *name) {
+    const u32 *k = qs ? osk_q_kv(qs, KV_ANIMVAR, ref, osk_rec_edid_hash(name), 0) : NULL;
+    return k ? bits_f(*k) : 0.f;
 }
 
 /* ---- natives ---- */

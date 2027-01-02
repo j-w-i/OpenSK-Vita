@@ -11106,6 +11106,7 @@ static const OskInput *quest_filter_input(const OskInput *in, OskInput *tmp, f32
 }
 /* T-INTROVIS: refs a script moved that are not actors (tethered carts, MoveTo props) -> world draw transforms. The
  * candidate list is refreshed every 30 frames (reference table walk), positions every frame. */
+static int ship_moved(OskWorldMovedRef *r);
 static void moved_props_frame(void) {
     OskQuestSys *qs = osk_quest_app_sys();
     OskWorldMovedRef mr[32];
@@ -11119,6 +11120,7 @@ static void moved_props_frame(void) {
             mr[n++].form_id = QG.props[i];
         }
     }
+    if (n < OSK_ARRAY_COUNT(mr)) n += (u32)ship_moved(&mr[n]);
     osk_world_set_moved_refs(mr, n);
     u32 ids[32];
     for (u32 i = 0; i < n; i++) ids[i] = mr[i].form_id;
@@ -12720,7 +12722,9 @@ static void prop_event(PropAnim *p, const char *ev, u32 n) {
     p->ev[p->nev++].due = 0;
 }
 /* OSK_QDO_ANIM / _WAIT. s: "animation" or "animation\nevent". Returns milliseconds, 0 = nothing plays. */
+static int ship_waits(const char *event);
 static int prop_anim_play(u32 ref, f32 known, const char *s) {
+    if (ref == 0x14u && s && s[0] == '\n') return ship_waits(s + 1);
     if (!ref || ref == 0x14u || !s || osk_actors_position(ref, (f32[3]){0}, NULL)) return 0;
     const char *nl = strchr(s, '\n');
     const u32 an = nl ? (u32)(nl - s) : (u32)strlen(s);
@@ -14589,7 +14593,11 @@ static int items_q_remove_all(void *u, u32 container, u32 transfer_to, int remov
              (unsigned)kept);
     return 1;
 }
-static int items_candidate(void *u, const OskCellRef *r) { (void)u; return osk_witems_ref_candidate(r); }
+static int items_candidate(void *u, const OskCellRef *r) { /* ... and what a script had a word about */
+    (void)u;
+    const int is = osk_witems_ref_candidate(r);
+    return is || r->flags & (OSK_REFF_PERSISTENT | OSK_REFF_DISABLED | OSK_REFF_ENABLE_PARENT) ? is : osk_quest_ref_has_word(osk_quest_app_sys(), r->form_id) ? OSK_WORLD_CAND_REF : 0;
+}
 /* the quest system's item hooks (I1). T-INTROVIS: also after New Game re-creates the quest system -- without this the
  * intro's AddItem / RemoveAllItems / EquipItem on the player never reached the inventory. */
 static u32 items_q_equipped_weapon(void *u, u32 actor, int left_hand) {
@@ -15773,6 +15781,7 @@ static void use_frame(const OskFrameView *v) {
 
 #include "app/app_grab.inc.h"
 #include "app/app_grip.inc.h"
+#include "app/app_ship.inc.h"
 #include "app/app_sit.inc.h"
 #include "app/app_killmove.inc.h"
 #include "app/app_pair.inc.h"
@@ -19922,7 +19931,7 @@ const OskAppFrame *osk_app_frame(const OskInput *in, f32 dt) {
         app_magic_camera_shake(sway);
         osk_camera_shake_update(&A.camera, pdt, sway);
     }
-    sit_camera_back(), km_camera_back();
+    sit_camera_back(), km_camera_back(), ship_camera_back();
     osk_camera_look(&A.camera, frozen ? NULL : in, rdt);
     bot_frame(pdt);
     if (A.camera.mode != OSK_CAMERA_FREE) {
@@ -19951,7 +19960,7 @@ const OskAppFrame *osk_app_frame(const OskInput *in, f32 dt) {
         OskInput pin;
         if (!frozen && !ride_player(dt)) { /* T-INTROVIS: seated in a quest vehicle: placed, no physics */
             f32 seat[3];
-            if (km_frame(pdt) || sit_frame(in, pdt)) {
+            if (km_frame(pdt) || ship_frame(pdt) || sit_frame(in, pdt)) {
             } else if (s_sit.active) { /* in a chair whose cell is not there yet: there, until he moves or gets up */
                 const int up = in && (in->pressed & (OSK_BTN_CROSS | OSK_BTN_TRIANGLE)) != 0;
                 osk_sit_update(&s_sit, 0.f, 0.f, in ? sqrtf(in->lx * in->lx + in->ly * in->ly) : 0.f, up, pdt, seat);
@@ -19992,7 +20001,7 @@ const OskAppFrame *osk_app_frame(const OskInput *in, f32 dt) {
                        A.snap_pending || DR.phase != OSK_APP_TRANSITION_NONE, pdt);
         if (s_mount.active && A.camera.mode == OSK_CAMERA_THIRD) mount_camera(dt);
         else osk_camera_update(&A.camera, &A.player, A.col, pdt);
-        sit_camera(pdt);
+        sit_camera(pdt), ship_camera();
         km_camera(s_clock.real), ak_camera(s_clock.real), dc_camera(s_clock.real);
     } else if (s_rm_cam) {
         /* T-CHARGEN: no input reaches the player, but it keeps falling to the ground and idling (a never-grounded
@@ -20167,6 +20176,12 @@ const OskAppFrame *osk_app_frame(const OskInput *in, f32 dt) {
     {
         static u32 going[OSK_QUEST_FADING_MAX];
         osk_world_set_vanishing(going, osk_quest_refs_fading(osk_quest_app_sys(), going));
+    }
+    {
+        const u32 *said = NULL;
+        int any;
+        const u32 n = osk_quest_refs_said(osk_quest_app_sys(), &said, &any);
+        if (n || any) osk_world_refs_turned(any ? NULL : said, n);
     }
     osk_world_update(load_at, vel);
     app_props_frame(dt);

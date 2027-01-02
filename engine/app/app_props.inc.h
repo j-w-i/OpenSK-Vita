@@ -8,6 +8,7 @@
 #include "world/world_prop_havok.h"
 #include "world/world_prop_break.h"
 #include "world/world_prop_pad.h"
+#include "world/world_prop_seen.h"
 #include "world/world_prop_words.h"
 
 /* ---- where a model's animation comes from */
@@ -146,9 +147,12 @@ static int prop_graph_src(u32 base, PropGraph *g) {
     memset(g, 0, sizeof *g);
     return (prop_own(base, &n) || !(prop_clip_src(base, &s) && osk_prop_havok_find(prop_clip_str(&s, s.model->behavior)))) && prop_graph_of(base, g);
 }
-/* The clip a graph starts in, of a thing nobody sees yet: a word the Greybeards lay on the floor, Valthume's pool (engine/world
- * fades these, world_prop_anim.c comes_and_goes). NULL = it is there from the start, as nearly everything is. */
-static const char *prop_graph_unseen(const PropGraph *g) {
+/* The clip a graph starts in, of a thing nobody sees yet: a word the Greybeards lay on the floor, Valthume's pool, Hermaeus
+ * Mora's arms (engine/world fades these, world_prop_anim.c comes_and_goes). NULL = it is there from the start, as nearly
+ * everything is. */
+static const char *prop_graph_unseen(const PropGraph *g, u64 mesh) {
+    const OskPropSeenModel *known = osk_prop_seen_model(mesh);
+    if (known) return known->rest;
     const int at = prop_graph_at(g, NULL, NULL);
     int play = 0, away = 0;
     if (at < 0 || strcasecmp(g->pool + g->state[at].clip, "Wait")) return NULL;
@@ -396,6 +400,15 @@ static void prop_breaks_frame(void) {
         osk_world_prop_play(s_breaks.e[i].ref, seq, NULL, 1.f, OSK_PROP_PLAYF_INSTANT);
     }
 }
+/* Things that a variable of their graph brings up (world_prop_seen.h, `blend`): what the scripts have set it to, a few a frame. */
+static struct { struct { u32 ref, cell; } e[64]; u32 n, at; } s_blends;
+static void prop_blend_see(u32 ref, int now) { osk_world_prop_show(ref, osk_quest_graph_variable(osk_quest_app_sys(), ref, "fToggleBlend"), now); }
+static void prop_blends_evict(u32 cell) {
+    for (u32 i = s_blends.n; i-- > 0;) if (s_blends.e[i].cell == cell) s_blends.e[i] = s_blends.e[--s_blends.n];
+}
+static void prop_blends_frame(void) {
+    for (u32 k = 0; k < 4u && k < s_blends.n; k++) prop_blend_see(s_blends.e[s_blends.at++ % s_blends.n].ref, 0);
+}
 /* A thing goes from one destruction stage to the next: the explosion of each stage it passes (DSTD: the strips that fly off a torn
  * web and its sound, the blast of a gas or oil trap, the dust of a column). TESV.exe 0x449b40: at the model's blast nodes for that
  * stage (0x448b00), else somewhere in the lower half of its bounds. Its debris only one thing nobody placed has. */
@@ -457,6 +470,7 @@ static void prop_rests(const OskWorldCell *c) {
     u32 size, last_base = 0;
     int last_has = 0, starts = 0;
     const char *unseen = NULL;
+    const OskPropSeenModel *known = NULL;
     for (u32 i = 0; i < c->ref_count; i++) {
         const u32 base = c->refs[i].base_form_id;
         if (!base) continue;
@@ -466,13 +480,19 @@ static void prop_rests(const OskWorldCell *c) {
             last_base = base;
             last_has = prop_own(base, &size) ? 1 : prop_clip_src(base, &s) &&
                        osk_prop_havok_seq(osk_prop_havok_find(prop_clip_str(&s, s.model->behavior)), OSK_PROP_HAVOK_REST);
-            unseen = prop_graph_src(base, &g) ? prop_graph_unseen(&g) : NULL;
+            const u64 mesh = c->refs[i].mesh_index < c->mesh_count ? c->mesh_keys[c->refs[i].mesh_index] : 0;
+            unseen = prop_graph_src(base, &g) ? prop_graph_unseen(&g, mesh) : NULL;
+            known = unseen ? osk_prop_seen_model(mesh) : NULL;
             starts = prop_clip_src(base, &s) && osk_prop_havok_seq(osk_prop_havok_find(prop_clip_str(&s, s.model->behavior)), "StartState02");
         }
         if (starts) prop_start_state(c, i);
         if (unseen) {
             OskWorldPropState st;
             if (!osk_world_prop_state(c->refs[i].form_id, &st)) osk_world_prop_play(c->refs[i].form_id, unseen, NULL, 1.f, OSK_PROP_PLAYF_INSTANT);
+            if (known && known->blend && s_blends.n < OSK_ARRAY_COUNT(s_blends.e)) {
+                s_blends.e[s_blends.n].ref = c->refs[i].form_id, s_blends.e[s_blends.n++].cell = c->id;
+                prop_blend_see(c->refs[i].form_id, 1);
+            }
             continue;
         }
         if (!last_has || (qs && osk_quest_door_open(qs, c->refs[i].form_id))) continue; /* (it stands open: swing_frame has it) */
@@ -557,6 +577,7 @@ static void prop_rests_frame(void) {
             prop_breaks_evict(s_prop_scan.id[k]);
             prop_wires_evict(s_prop_scan.id[k]);
             prop_pads_evict(s_prop_scan.id[k]);
+            prop_blends_evict(s_prop_scan.id[k]);
             s_prop_scan.id[k] = 0;
             s_prop_scan.c[k] = NULL;
         }
@@ -1140,7 +1161,7 @@ static int prop_graph_enter(u32 ref, const PropGraph *g, int s, int now) {
         if ((g->state[s].flags & (OSK_PROPS_START | OSK_PROPS_PLAYS)) == OSK_PROPS_START && !(p && p->flags & WPROP_HELD)) {
             osk_world_prop_clear(ref);
             if (p) p->flags &= ~(u32)(WPROP_ANIM | WPROP_QUIET | WPROP_PENDING), p->anim[0] = 0;
-            if ((clip = prop_graph_unseen(g))) osk_world_prop_play(ref, clip, NULL, 1.f, OSK_PROP_PLAYF_INSTANT);
+            if ((clip = prop_graph_unseen(g, osk_world_ref_model(ref)))) osk_world_prop_play(ref, clip, NULL, 1.f, OSK_PROP_PLAYF_INSTANT);
             return 0;
         }
         if (snd && !now) prop_sound(ref, snd);
@@ -1835,6 +1856,7 @@ static void app_props_frame(f32 dt) { /* after osk_world_update */
     prop_breaks_frame();
     prop_wires_frame(dt);
     prop_pads_frame();
+    prop_blends_frame();
     prop_wake_frame();
     wprops_forget();
     wprops_follow();

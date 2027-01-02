@@ -313,6 +313,8 @@ bool ig_until(int frames, const std::function<bool()> &done, OskInput in) {
     return done();
 }
 
+static const char *s_quality;
+void ig_quality(const char *name) { s_quality = name; }
 bool ig_boot(const std::string &data, u32 world, IgV3 at, f32 heading, f32 hour) {
     static std::string root;
     root = data;
@@ -332,7 +334,7 @@ bool ig_boot(const std::string &data, u32 world, IgV3 at, f32 heading, f32 hour)
     cfg.spawn[0] = at.x, cfg.spawn[1] = at.y, cfg.spawn[2] = at.z, cfg.spawn_heading = heading;
     cfg.start_hour = hour;
     static OskQuality q;
-    osk_quality_parse(&q, nullptr);
+    osk_quality_parse(&q, s_quality);
     osk_app_apply_quality(&cfg, &q);
     if (osk_app_init(&cfg) != OSK_OK) return false; // the host's sound device is a null device: the mixer runs, nothing is heard
     s_up = true;

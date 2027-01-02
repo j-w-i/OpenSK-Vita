@@ -298,6 +298,18 @@ void osk_quest_refl_cache_stats(const OskQuestSys *qs, u32 *hits, u32 *misses) {
 }
 
 u32 osk_quest_enable_gen(const OskQuestSys *qs) { return qs ? qs->enable_gen : 0u; }
+int osk_quest_ref_has_word(const OskQuestSys *qs, u32 ref) {
+    const RefState *r = qs ? osk_q_ref((OskQuestSys *)qs, ref, 0) : NULL;
+    return r && (r->flags & (RS_DISABLED_SET | RS_DELETED) || osk_quest_ref_elsewhere(qs, ref));
+}
+u32 osk_quest_refs_said(OskQuestSys *qs, const u32 **refs, int *any) {
+    const u32 n = qs ? qs->n_said : 0u;
+    *any = n > OSK_Q_SAID_MAX;
+    if (!n) return 0;
+    *refs = qs->said;
+    qs->n_said = 0;
+    return *any ? 0 : n;
+}
 u32 osk_quest_alias_gen(const OskQuestSys *qs) { return qs ? (qs->alias_gen ^ (qs->run_gen * 2654435761u)) : 0u; }
 
 const OskRecRefLoc *osk_q_refl(const OskQuestSys *qs, u32 form) {
@@ -1156,7 +1168,7 @@ static int fill_aliases(OskQuestSys *qs, QStartJob *j, u64 deadline) {
                         undo_set(j->undo.disabled, i);
                         if (r->flags & RS_DISABLED_SET) undo_set(j->undo.was_set, i);
                         r->flags |= RS_DISABLED_SET | RS_DISABLED;
-                        osk_q_bump_enable_gen(qs);
+                        osk_q_ref_said(qs, f);
                     }
                 }
             } else if (early && (a[i].fill == OSK_QFILL_CONDITIONS || a[i].fill == OSK_QFILL_FROM_EVENT) && !(a[i].flags & OSK_QALIAS_F_OPTIONAL))
@@ -2859,7 +2871,7 @@ OskResult osk_quest_load(OskQuestSys *qs, const void *data, u32 size) {
     qs->invfilt_flst_dirty = 1;
     osk_q_perks_changed();
     qs->ref_used = qs->ref_kept = qs->kv_used = qs->kv_legacy = 0;
-    osk_q_bump_enable_gen(qs);
+    osk_q_any_ref_said(qs);
     qs->door_gen++;
     qr(&r, &qs->game_days, 8);
     qs->next_dyn = qr32(&r);
