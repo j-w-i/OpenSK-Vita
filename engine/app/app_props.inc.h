@@ -336,10 +336,11 @@ static void prop_breaks_frame(void) {
     }
 }
 /* How a model stands before anything was played on it, when that is not how its NIF has it. */
+static void prop_start_state(const OskWorldCell *c, u32 i);
 static void prop_rests(const OskWorldCell *c) {
     const OskQuestSys *qs = osk_quest_app_sys();
     u32 size, last_base = 0;
-    int last_has = 0;
+    int last_has = 0, starts = 0;
     const char *unseen = NULL;
     for (u32 i = 0; i < c->ref_count; i++) {
         const u32 base = c->refs[i].base_form_id;
@@ -351,7 +352,9 @@ static void prop_rests(const OskWorldCell *c) {
             last_has = prop_own(base, &size) ? 1 : prop_clip_src(base, &s) &&
                        osk_prop_havok_seq(osk_prop_havok_find(prop_clip_str(&s, s.model->behavior)), OSK_PROP_HAVOK_REST);
             unseen = prop_graph_src(base, &g) ? prop_graph_unseen(&g) : NULL;
+            starts = prop_clip_src(base, &s) && osk_prop_havok_seq(osk_prop_havok_find(prop_clip_str(&s, s.model->behavior)), "StartState02");
         }
+        if (starts) prop_start_state(c, i);
         if (unseen) {
             OskWorldPropState st;
             if (!osk_world_prop_state(c->refs[i].form_id, &st)) osk_world_prop_play(c->refs[i].form_id, unseen, NULL, 1.f, OSK_PROP_PLAYF_INSTANT);
@@ -886,7 +889,8 @@ enum { WPROP_ANIM = 1u << 0, WPROP_HELD = 1u << 1 /* a translation left it at (o
        WPROP_PENDING = 1u << 3 /* of a save: its cell has not come in yet */, WPROP_QUIET = 1u << 4 /* shown as it was: nothing new for the scripts */,
        WPROP_GLIDES = 1u << 5 /* saved on its way */, WPROP_SWUNG = 1u << 6 /* by a DRAN row: the quests know the side it is on */,
        WPROP_STEPPED = 1u << 7 /* a pillar: `value` is the step it stands at (or turns to) */, WPROP_HOME = 1u << 8 /* its animation took it back to its place */,
-       WPROP_HUSH = 1u << 9 /* what a script's OnLoad sets makes no sound */, WPROP_FORGETS = 1u << 10 /* as it was placed, when it comes in again */ };
+       WPROP_HUSH = 1u << 9 /* what a script's OnLoad sets makes no sound */, WPROP_FORGETS = 1u << 10 /* as it was placed, when it comes in again */,
+       WPROP_LATE = 1u << 11 /* in a save only: not played yet (s_late) */ };
 typedef struct WProp {
     u32 ref, flags;
     char anim[OSK_PROP_NAME];
@@ -1121,6 +1125,21 @@ static void prop_late_play(void) {
         if (s_prop_fns.play == app_prop_world_play || !ui_row("DRAN", base, &da, sizeof da)) s_prop_fns.play(s_prop_fns.user, ref, base, c->id, k, anim);
     }
 }
+/* A pillar or ring whose script knows the side it is on (its state) and that stands as it was placed: it was turned there once,
+ * and that was lost (a save of 1.4 and before, or one written before its cell was there). It jumped on its first use (#287). */
+static void prop_start_state(const OskWorldCell *c, u32 i) {
+    static const char *const kAt[2] = {"position02", "position03"}, *const kStart[2] = {"StartState02", "StartState03"};
+    const u32 ref = c->refs[i].form_id;
+    OskScriptVM *vm = osk_quest_app_vm();
+    OskWorldPropState st;
+    if (!vm || !ref || osk_world_prop_state(ref, &st) || wprop_get(ref, 0)) return;
+    for (u32 k = 0; k < s_late.n; k++) if (s_late.e[k].ref == ref) return;
+    for (u32 k = 0; k < 2u; k++)
+        if (osk_script_form_in_state(vm, ref, 0, osk_script_name(vm, kAt[k]))) {
+            app_prop_world_play(NULL, ref, c->refs[i].base_form_id, c->id, i, kStart[k]);
+            return;
+        }
+}
 static int prop_anim_play(u32 ref, f32 known, const char *s);
 /* ApplyHavokImpulse on what hangs held back: it falls, once. 0 = it is not such a thing. */
 static int app_prop_fall(u32 ref) {
@@ -1345,7 +1364,7 @@ static u32 wprop_fill(SaveWProp *o, const WProp *p) { /* 0 = it is as it was pla
 static void wsta_save(OskSaveWriter *w) {
     u32 room = 0, off = (u32)sizeof(SaveWsta);
     u8 *dst = osk_save_begin(w, OSK_SAVE_CHUNK_WSTA, WSTA_VERSION + 1u, &room); /* (1 was osk_save_put_wsta's) */
-    if (!dst || room < sizeof(SaveWsta) + s_wp.n * sizeof(SaveWProp) + sizeof(SaveSummon) + sizeof(SaveSit)) {
+    if (!dst || room < sizeof(SaveWsta) + (s_wp.n + s_late.n) * sizeof(SaveWProp) + sizeof(SaveSummon) + sizeof(SaveSit)) {
         if (dst) osk_save_end(w, 0);
         w->overflow = 1;
         return;
@@ -1357,6 +1376,15 @@ static void wsta_save(OskSaveWriter *w) {
     for (u32 i = 0; i < s_wp.n; i++) {
         SaveWProp o;
         if (!wprop_fill(&o, &s_wp.e[i])) continue;
+        memcpy(dst + off, &o, sizeof o);
+        off += (u32)sizeof o, h.prop_count++;
+    }
+    for (u32 i = 0; i < s_late.n && h.prop_count < OSK_WORLD_PROPS; i++) { /* its script has done with it: nobody would say it again */
+        SaveWProp o;
+        if (wprop_get(s_late.e[i].ref, 0)) continue;
+        memset(&o, 0, sizeof o);
+        o.ref = s_late.e[i].ref, o.flags = WPROP_ANIM | WPROP_LATE;
+        snprintf(o.anim, sizeof o.anim, "%s", s_late.e[i].anim);
         memcpy(dst + off, &o, sizeof o);
         off += (u32)sizeof o, h.prop_count++;
     }
@@ -1412,6 +1440,8 @@ static void wsta_load(const OskSaveImage *img) {
         SaveWProp o;
         memset(&o, 0, sizeof o);
         memcpy(&o, p, h.prop_size < sizeof o ? h.prop_size : sizeof o);
+        o.anim[sizeof o.anim - 1] = 0;
+        if (o.ref && o.flags & WPROP_LATE) { prop_late_add(o.ref, o.anim); continue; }
         if (!o.ref || s_wp.n == OSK_WORLD_PROPS || !finite_n(&o.value, 15)) continue;
         WProp *d = &s_wp.e[s_wp.n++];
         memset(d, 0, sizeof *d);

@@ -149,6 +149,7 @@ OskResult osk_script_instance_set_property(OskScriptVM *vm, OskScriptInst inst, 
 OskResult osk_script_instance_get_var(const OskScriptVM *vm, OskScriptInst inst, u32 var_name_id, OskScriptValue *out);
 /* First instance attached to (form, alias) with a variable of that name (any script class). */
 OskResult osk_script_form_get_var(const OskScriptVM *vm, u32 form_id, u16 alias, u32 var_name_id, OskScriptValue *out);
+int osk_script_form_in_state(const OskScriptVM *vm, u32 form_id, u16 alias, u32 state_name_id); /* a script of it is in that state */
 void osk_script_form_each_var(const OskScriptVM *vm, u32 form_id, u16 alias, void (*fn)(void *user, const char *cls, const char *name, const OskScriptValue *v), void *user);
 OskResult osk_script_form_set_number(OskScriptVM *vm, u32 form_id, const char *name, f32 x); /* the console's SetPQV */
 u32 osk_script_instance_state(const OskScriptVM *vm, OskScriptInst inst);
