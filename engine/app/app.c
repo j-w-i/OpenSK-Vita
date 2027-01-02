@@ -5646,7 +5646,8 @@ static void cb_foe_seen(const OskCombatant *c, u32 i, int at) {
         f.reach = osk_pcombat_reach(&CB.pc, &CB.gmst), f.radius = 24.f;
     }
     const f32 dx = CB.caps[i].feet[0] - pos[0], dy = CB.caps[i].feet[1] - pos[1];
-    f.faces = fabsf(remainderf(atan2f(dx, dy) - yaw, 6.2831853f)) <= 35.f / 57.29578f; /* (as it looks for its blows, 0x7e6960) */
+    const f32 off = fabsf(remainderf(atan2f(dx, dy) - yaw, 6.2831853f)) * 57.29578f;
+    f.faces = off <= 20.f ? 2 : off <= 35.f; /* (as it looks for its blows, 0x7e6960) */
     f.held = c->held;
     osk_actors_set_foe(c->ref_id, &f);
 }
@@ -5755,10 +5756,22 @@ static void cb_brawls(OskCombatant *c, u32 npc_id) {
     cb_attack_data(c, have_s ? st.npc : npc_id, have_n ? n.race : 0u);
     OSK_LOGI("combat: %08x %s", (unsigned)c->ref_id, on ? "fights with its fists" : "has its weapon back");
 }
+/* A save keeps its health and what it holds, not its attacks (they come from the records): looked up once the game knows who it is. A race
+ * without any gets its pace from cb_attack_data too, so nobody is asked for twice. */
+static void cb_restore_attacks(OskCombatant *c, u32 npc_id) {
+    if (c->atk_pace > 0.f || c->atk.n || !npc_id || (c->flags & OSK_CBT_F_DEAD)) return;
+    OskQuestActorStats st;
+    OskRecNpc n;
+    OskQuestSys *qs = osk_quest_app_sys();
+    const u32 base = qs && osk_quest_actor_stats(qs, c->ref_id, npc_id, &st) && st.npc ? st.npc : npc_id;
+    const u32 race = osk_rec_lookup_row(&CB.npc, base, &n, sizeof n) ? n.race : 0u;
+    cb_attack_data(c, base, race);
+}
 static OskCombatant *cb_register(u32 ref, u32 npc_id) {
     OskCombatant *c = osk_combatant_get(ref);
     if (c) {
         osk_combatant_touch(c);
+        cb_restore_attacks(c, npc_id);
         return c;
     }
     c = osk_combatant_add(ref);
@@ -6727,6 +6740,7 @@ static void cb_npc_hit_npc(OskCombatant *c, u32 i) {
     if (c->ranged && osk_actors_has_bow(c->ref_id)) { cb_npc_looses(c, i, q, CB.caps[j].height * 0.6f); return; }
     const f32 rr = c->reach + CB.caps[i].radius + (CB.cap_dragon[j] ? fmaxf(CB.caps[j].radius, cb_dragon_side((u32)j, p)) : CB.caps[j].radius);
     if (d2 > rr * rr || fabsf(q[2] - p[2]) > 160.f || !cb_in_strike(c, q)) return;
+    if (cb_walled(p, CB.caps[i].height, q, CB.caps[j].height)) return; /* (a door may have closed since it began to swing) */
     cb_npc_strikes(c, t);
 }
 /* issue #4: actors the quest has in bleedout go down (osk_actors_set_bleedout) and get up when it ends. Work only while
@@ -7182,6 +7196,7 @@ static void cb_npc_hit_player(void *user, u32 ref) {
         f32 rr = c->reach + CB.caps[i].radius + (CB.cap_dragon[i] ? 60.f : 24.f); /* T-CHARS4: from the body surface (a dragon's root is mid-body); 24: the player's own */
         if (c->ranged && osk_actors_has_bow(ref)) { cb_npc_looses(c, i, A.player.pos, 80.f); return; }
         if (dx * dx + dy * dy > rr * rr || fabsf(A.player.pos[2] - p[2]) > 160.f || !cb_in_strike(c, A.player.pos)) return;
+        if (cb_walled(p, CB.caps[i].height, A.player.pos, 128.f)) return;
         cb_npc_strikes_player(c, p);
         return;
     }
@@ -15296,7 +15311,7 @@ static void items_activate(void) {
                 osk_items_get(got.s[i].form, &it);
                 osk_inv_add(osk_inv_player(), got.s[i].form, got.s[i].count, t->owned ? OSK_INVF_STOLEN : 0);
                 osk_app_item_acquired(got.s[i].form, got.s[i].count, 0, t->owned);
-                items_notice(it.name, got.s[i].count, "Added");
+                if (osk_item_shown(got.s[i].form)) items_notice(it.name, got.s[i].count, "Added");
                 osk_app_item_sound(got.s[i].form, 1);
             }
             osk_stat_add("Ingredients Harvested", 1);

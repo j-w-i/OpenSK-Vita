@@ -560,7 +560,7 @@ typedef struct OskActorFoe {
     u8 staggered, blocking;  /* it staggers; its guard is up */
     u8 swings;               /* 1 a blow is on its way, 2 a power attack */
     u8 melee;                /* it strikes, with something in its hand or without (no bow, staff or spell) */
-    u8 faces;                /* it is turned to who fights it */
+    u8 faces;                /* it is turned to who fights it, 2 straight at it (fCombatFallbackMaxAngle) */
     u8 in_water;
     u8 others;               /* the player: how many fight him */
     u8 held;                 /* what who fights it has in hand himself (OSK_ATKH_*) */
