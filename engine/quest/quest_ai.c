@@ -9102,7 +9102,7 @@ static void anim_swing(OskQuestSys *qs, u32 ref, const char *name) {
 }
 /* The game plays it on the loaded prop: how long that takes, 0 = it does not. event: what the script waits for (or NULL) */
 f32 osk_q_prop_anim(OskQuestSys *qs, u32 ref, const char *anim, const char *event) {
-    if (!qs->cb.action || !ref || (!anim[0] && !event) || is_actor(qs, ref) || !osk_q_ref_loaded(qs, ref)) return 0.f;
+    if (!qs->cb.action || !ref || (!anim[0] && !event) || (is_actor(qs, ref) && (ref != OSK_PLAYER_REF || anim[0])) || !osk_q_ref_loaded(qs, ref)) return 0.f;
     const u32 base = osk_q_ref_base(qs, ref);
     const OskRecDoorAnim *d = qs->t.dran && base ? (const OskRecDoorAnim *)osk_rec_find(qs->t.dran, base) : NULL;
     const f32 known = d ? fmaxf(d->open_s, d->close_s) : 0.f;

@@ -2012,12 +2012,13 @@ void osk_body_clip_place(int h, f32 place[4]) {
 int osk_body_clip_bone(int h, const char *bone, f32 t, f32 out[12]) {
     static OskAnimMat34 m[BMAX_BONES];
     const BClip *c = clip_at(h);
-    const int b = c ? find_bone(&B.r3.base, bone) : -1;
+    const BRig *r = c && B.r1.ok && !strncmp(c->name, OSK_BODY_CLIP_1ST, sizeof OSK_BODY_CLIP_1ST - 1u) ? &B.r1 : &B.r3;
+    const int b = c ? find_bone(&r->base, bone) : -1;
     f32 q[4], tr[3];
     if (b < 0 || !B.pe || !osk_anim_sample_bone(&c->clip, (u32)b, t, q, tr)) return 0;
-    osk_anim_pose_bind(&B.r3.base, B.pe);
+    osk_anim_pose_bind(&r->base, B.pe);
     osk_anim_sample(&c->clip, t, B.pe);
-    osk_anim_model_matrices(&B.r3.base, B.pe, m);
+    osk_anim_model_matrices(&r->base, B.pe, m);
     memcpy(out, m[b], 12 * sizeof(f32));
     return 1;
 }

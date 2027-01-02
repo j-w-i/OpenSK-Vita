@@ -334,6 +334,14 @@ static int c_public(OskScriptCall *c, void *u) {
     if (k) *k = 0;
     return done(c);
 }
+/* Where one arrives at a map marker: the heading marker it is linked to. The map leaves out those without a picture (the
+ * ferry's by Castle Volkihar), so they are not in marker_arrival's list. */
+static u32 marker_heading(OskQuestSys *qs, u32 marker) {
+    const OskRecRefLoc *l = osk_q_ref_base(qs, marker) == 0x10u ? osk_q_refl(qs, marker) : NULL;
+    const u32 *e = l && l->linked.count ? osk_q_list(qs->t.refl, l->linked, 2) : NULL;
+    for (u32 i = 0; e && i < l->linked.count; i++) if (!e[2 * i] && e[2 * i + 1]) return e[2 * i + 1];
+    return marker;
+}
 static int g_fast_travel(OskScriptCall *c, void *u) {
     QS(u)->fast_travelling = 1;
     const u32 to = arg_of(QS(u), c, 0);
@@ -342,7 +350,7 @@ static int g_fast_travel(OskScriptCall *c, void *u) {
     /* the carriages name the towns' map markers, which the records know no place of */
     if (QS(u)->cfg.hooks.marker_arrival && QS(u)->cfg.hooks.marker_arrival(QS(u)->cfg.hooks.user, to, pos, &rot[2], &world))
         place(QS(u), OSK_PLAYER_REF, pos, rot, world, 0);
-    else if (!place_at(QS(u), OSK_PLAYER_REF, to)) OSK_LOGW("quest: FastTravel to %08x: it is nowhere", (unsigned)to);
+    else if (!place_at(QS(u), OSK_PLAYER_REF, marker_heading(QS(u), to))) OSK_LOGW("quest: FastTravel to %08x: it is nowhere", (unsigned)to);
     QS(u)->fast_travelling = 0;
     return done(c);
 }
