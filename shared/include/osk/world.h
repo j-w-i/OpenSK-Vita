@@ -18,6 +18,10 @@
 #define OSK_WORLD_H
 
 #include "types.h"
+#ifdef __vita__ /* (newlib's sys/types.h makes `quad` a macro, which would rename the field below for whoever includes it later) */
+#include <sys/types.h>
+#undef quad
+#endif
 
 #define OSK_WORLD_MAGIC OSK_FOURCC('O', 'S', 'K', 'W')
 #define OSK_CELL_MAGIC OSK_FOURCC('O', 'S', 'K', 'C')

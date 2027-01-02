@@ -1,6 +1,6 @@
 /* Part of actor.c. When somebody in a fight strikes, raises the guard and bashes, as TESV.exe's behaviour trees "Melee" (0x8144e0) and
  * "Block" (0x7f4bf0) have it: chance nodes, thought over again after an idle of a quarter of a second; the chances are the
- * exe's own settings (fCombat*), Skyrim.esm changes none of them. */
+ * exe's own settings (fCombat*), Skyrim.esm changes only the bash's reach. */
 #define FT_THINK 0.25f
 #define FT_ATTACK_MIN 0.05f          /* fCombatAttackChanceMin, Max 1 */
 #define FT_BONUS 1.5f                /* fCombatAttackChanceLastAttackBonus, that long after the last one: */
@@ -11,7 +11,7 @@
 #define FT_BASH_MIN 0.025f           /* fCombatBashChanceMin, Max: out of its guard */
 #define FT_BASH_MAX 0.2f
 #define FT_BASH_OFFENSIVE 0.05f      /* fCombatOffensiveBashChanceMax */
-#define FT_BASH_REACH 128.f          /* fCombatBashReach */
+#define FT_BASH_REACH 141.f          /* fCombatBashReach: 128 in the exe, 141 in Skyrim.esm */
 #define FT_BLOCK_WEAPON 0.25f        /* fCombatBlockChanceWeaponMult: without a shield */
 #define FT_GUARD_EASE 0.2f           /* [ASSUMED] s the pose takes to come and go */
 
@@ -31,8 +31,8 @@ static f32 ft_attack_chance(const Actor *a, const OskCombatStyle *cs) { /* 0x837
 }
 static f32 ft_bash_mult(const Actor *a, const OskCombatStyle *cs) { /* 0x837ae0 */
     const f32 k = cs->bash_mult;
-    return a->foe.staggered ? k * cs->bash_recoiled_mult : a->foe.swings == 2 ? k * cs->bash_power_attack_mult : a->foe.swings ? k * cs->bash_attack_mult
-                                                                                                                : a->foe.blocking ? 0.f : k; /* (fCombatBashTargetBlockingMult 0) */
+    /* (its style's multiplier for a target that recoils is for a swing that bounced off, which nobody here does; a stagger is none) */
+    return a->foe.swings == 2 ? k * cs->bash_power_attack_mult : a->foe.swings ? k * cs->bash_attack_mult : a->foe.blocking ? 0.f : k; /* (fCombatBashTargetBlockingMult 0) */
 }
 static int ft_held(const Actor *a) { return a->shield && a->foe.held != OSK_ATKH_2H && a->foe.held != OSK_ATKH_GREATSWORD ? OSK_ATKH_SHIELD : a->foe.held; }
 static int ft_guards(const Actor *a) { return has_melee(a) && a->arm_out && !a->by_hand; }
