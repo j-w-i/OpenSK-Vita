@@ -3,15 +3,15 @@
 #include "ui/menu_input.h"
 #include "ui/ui.h"
 
-/* Both UI renderers use the same screen state.
- * No remembered opening gesture is needed when a button opened a section. */
-static inline int swipe_context(OskUiScreen screen, int blocked, int paused, int legacy_magic)
+/* Where a stroke counts. `front_bound`: a half of the screen is a button of the player's (osk_ui_controls_touch). Then the screen is
+ * that button's in the game and nothing else: a stroke begins as a press does, and a press must not wait to see what becomes of it. */
+static inline int swipe_context(OskUiScreen screen, int blocked, int paused, int legacy_magic, int front_bound)
 {
     if (blocked) return OSK_SWIPE_OFF;
     switch (screen) {
     case OSK_UI_NONE:
         if (legacy_magic) return OSK_SWIPE_MAGIC;
-        return paused ? OSK_SWIPE_OFF : OSK_SWIPE_PLAY;
+        return paused || front_bound ? OSK_SWIPE_OFF : OSK_SWIPE_PLAY;
     case OSK_UI_TWEEN: return OSK_SWIPE_COMPASS;
     case OSK_UI_SKILLS: return OSK_SWIPE_SKILLS;
     case OSK_UI_MAGIC: return OSK_SWIPE_MAGIC;

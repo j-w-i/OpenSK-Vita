@@ -2231,15 +2231,16 @@ int main(void) {
         /* the player's own buttons (settings, Controls), where the game listens and not a menu */
         const int playing = !route_owns_input && !osk_ui_active() && !osk_app_magic_menu_open() && !osk_app_race_menu_open() && !osk_dialogue_active();
         if (playing) osk_ui_controls_apply(&in);
-        osk_input_touch(osk_ui_controls_touch(playing));
+        const u32 touch = osk_ui_controls_touch(playing);
+        osk_input_touch(touch);
         const int legacy_magic = osk_app_magic_menu_open();
         const int swipe_blocked = !S.played || !F || F->transition != OSK_APP_TRANSITION_NONE ||
             S.pending_slot >= 0 || osk_dialogue_active() || osk_console_is_open() ||
             osk_app_race_menu_open() || RM.open || route_owns_input || quiet || CAP.on || intro_test ||
             free_cam || osk_app_player_dead() || osk_app_beast_form() || osk_app_combat_info()->autoplay ||
             osk_ui_quantity_active() || ui_box_wanted(&ctx) != OSK_UI_NONE;
-        const int swipe_mode = swipe_context(osk_ui_screen(), swipe_blocked, osk_app_is_paused(), legacy_magic);
-        const u32 stroke = osk_vita_tween_swipe(swipe_mode, &in);
+        const int swipe_mode = swipe_context(osk_ui_screen(), swipe_blocked, osk_app_is_paused(), legacy_magic, (touch & (OSK_BTN_FRONT_LEFT | OSK_BTN_FRONT_RIGHT)) != 0);
+        const u32 stroke = osk_vita_swipe(swipe_mode, &in);
         OskMenuShortcut shortcut = swipe_shortcut(&S.menu_input, &in, dt > .1f ? .1f : dt,
             !osk_ui_active() && !osk_app_magic_menu_open() && !osk_app_race_menu_open() && !osk_dialogue_active() && /* (Skyrim's
              * "Menu Mode" controls know neither the character menu nor the journal: a conversation is left with CIRCLE) */
@@ -2298,7 +2299,6 @@ int main(void) {
                 osk_ui_open_inventory(); osk_app_pause(1);
             } else if (shortcut == OSK_MENU_SHORTCUT_TWEEN) {
                 osk_ui_open(OSK_UI_TWEEN); osk_app_pause(1);
-                if (!swipe_blocked) (void)osk_vita_tween_swipe(OSK_SWIPE_COMPASS, &(OskInput){0});
             } else if (shortcut == OSK_MENU_SHORTCUT_MAP || shortcut == OSK_MENU_SHORTCUT_SKILLS) {
                 osk_ui_open(shortcut == OSK_MENU_SHORTCUT_MAP ? OSK_UI_MAP : OSK_UI_SKILLS);
                 osk_app_pause(1);
