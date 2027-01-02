@@ -30,10 +30,6 @@ static inline void app_style_from_record(OskCombatStyle *out, const OskRecCsty c
         out->strafe = app_style_unit(c.close_circle_mult);
         out->fallback_mult = app_style_unit(c.close_fallback_mult);
         out->long_range_strafe_mult = app_style_unit(c.long_range_strafe_mult);
-        /* The SSE fields are fractions. Do not take a fraction for a world
-         * distance or a duration. Bound movement to a short engagement. */
-        out->flank_distance = 96.f + 192.f * app_style_unit(c.close_flank_distance);
-        out->stalk_time = .5f + 2.f * app_style_unit(c.close_stalk_time);
     }
     if (bytes >= sizeof c) {
         out->flank = (c.flags & OSK_CSTY_F_FLANKING) != 0;

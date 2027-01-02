@@ -259,7 +259,6 @@ void osk_pcombat_revive(OskPlayerCombat *pc) {
     if (!pc) return;
     if (pc->av.cur[OSK_AV_HEALTH] <= 0.f) pc->av.cur[OSK_AV_HEALTH] = pc->av.base[OSK_AV_HEALTH];
     pc->dead = 0;
-    pc->impact_recovery = 0.f;
     pc->dead_t = 0.f;
     pc->reload_requested = 0;
     start(pc, OSK_BODY_ACT_NONE);
@@ -387,8 +386,6 @@ void osk_pcombat_update(OskPlayerCombat *pc, const OskInput *in, const OskGameSe
                         const OskCombatGmst *g) {
     dt = isfinite(dt) ? osk_f32_in(dt, 0.f, 60.f) : 0.f;
     pc->combat_t = fminf(pc->combat_t + dt, 1e9f);
-    if (pc->impact_recovery > 0.f && pc->action != OSK_BODY_ACT_STAGGER && !osk_body_act_down(pc->action))
-        pc->impact_recovery = fmaxf(0.f, pc->impact_recovery - dt);
     /* TESV.exe: the player is in combat while enemies are in combat with them, and only then (the regen multipliers,
      * the music and the HUD go by it); swinging at the air or a blow some time ago does not count. */
     pc->in_combat = (u8)(pc->hostiles_engaged > 0);
@@ -668,7 +665,7 @@ OskHitResult osk_pcombat_take_hit(OskPlayerCombat *pc, const OskHit *hit, const 
     return osk_pcombat_take_blow(pc, hit, NULL, from, pl, g);
 }
 void osk_pcombat_stagger(OskPlayerCombat *pc) {
-    if (pc->dead) return;
+    if (pc->dead || pc->action == OSK_BODY_ACT_STAGGER || osk_body_act_down(pc->action)) return; /* (TESV.exe 0x6bd700: who staggers does not begin anew) */
     start(pc, OSK_BODY_ACT_STAGGER);
     pc->attack_queued = 0;
 }
@@ -688,49 +685,17 @@ OskHitResult osk_pcombat_take_blow(OskPlayerCombat *pc, const OskHit *hit, const
     if (pc->dead || pc->spared) { memset(&r, 0, sizeof r); return r; }
     d.health_mult = osk_difficulty_taken; /* of what comes through: blocking costs no more stamina on Legendary */
     if (blow) h = *hit, osk_cperk_prepare_hit(blow, &h, &d, g), hit = &h;
-    /* A power blow with actual stagger force should be felt. The usual resolver
-     * still decides evasion, reflection, blocking, resistance and damage. */
-    OskCombatGmst impact;
-    if (g && g->stagger_chance > 0.f && hit && hit->kind == OSK_HIT_MELEE && hit->power && hit->stagger > 0.f) {
-        impact = *g;
-        impact.stagger_chance = 100.f;
-        g = &impact;
-    }
     r = osk_combat_resolve(hit, &d, &pc->av, g);
     if (pc->immortal && r.killed) r.killed = 0, pc->av.cur[OSK_AV_HEALTH] = 1.f;
     pc->hits_taken++;
     pc->combat_t = 0.f;
     if (r.killed) {
         osk_pcombat_kill(pc);
-    } else if (!osk_body_act_down(pc->action)) {
-        const int physical = hit && (hit->kind == OSK_HIT_MELEE || hit->kind == OSK_HIT_BASH || hit->kind == OSK_HIT_ARROW);
-        if (physical && (r.stagger || r.guard_break)) {
-            /* Never renew the timer on a follow-up hit. Other enemies share it.
-             * Guard breaks still cost stamina. Damage was already applied above. */
-            if (pc->action == OSK_BODY_ACT_STAGGER || pc->impact_recovery > 0.f) {
-                r.stagger = 0;
-                r.stagger_mag = 0.f;
-            } else if (r.guard_break) r.stagger = 1;
-        }
-        if (r.stagger) {
-            osk_pcombat_stagger(pc);
-            if (physical) {
-                const f32 seconds = r.guard_break || hit->power ? 0.48f : hit->kind == OSK_HIT_BASH ? 0.40f : 0.30f;
-                /* Play the existing reaction to completion at the new speed. */
-                pc->rate = pc->action_len > 0.f ? pc->action_len / seconds : 1.f;
-                pc->action_len = seconds;
-                /* Give the player time to counter even when several shields
-                 * take turns. The timer begins when the stagger finishes. */
-                pc->impact_recovery = hit->kind == OSK_HIT_BASH ? 1.5f : 1.f;
-                pc->def.blocking = 0;
-                pc->attack_held = pc->offhand_held = 0;
-            }
-        } else if (r.block_hit && pc->action != OSK_BODY_ACT_STAGGER && pc->action != OSK_BODY_ACT_BLOCK_HIT &&
-                   !(hit && hit->kind == OSK_HIT_BASH && pc->impact_recovery > 0.f)) {
-            /* A protected bash still costs stamina, but its block recoil
-             * must not take the player's controls a second time. */
-            start(pc, OSK_BODY_ACT_BLOCK_HIT);
-        }
+    } else if (osk_body_act_down(pc->action)) { /* (he lies already) */
+    } else if (r.stagger) {
+        osk_pcombat_stagger(pc);
+    } else if (r.block_hit) {
+        start(pc, OSK_BODY_ACT_BLOCK_HIT);
     }
     if (pc->perk_avoid_death) osk_pcombat_avoid_death(pc);
     return r;

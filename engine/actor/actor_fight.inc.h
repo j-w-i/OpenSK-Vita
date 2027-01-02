@@ -1,6 +1,6 @@
 /* Part of actor.c. When somebody in a fight strikes, raises the guard and bashes, as TESV.exe's behaviour trees "Melee" (0x8144e0) and
  * "Block" (0x7f4bf0) have it: chance nodes, thought over again after an idle of a quarter of a second; the chances are the
- * exe's own settings (fCombat*), Skyrim.esm changes none of them. */
+ * exe's own settings (fCombat*), Skyrim.esm changes only the bash's reach. */
 #define FT_THINK 0.25f
 #define FT_ATTACK_MIN 0.05f          /* fCombatAttackChanceMin, Max 1 */
 #define FT_BONUS 1.5f                /* fCombatAttackChanceLastAttackBonus, that long after the last one: */
@@ -11,8 +11,7 @@
 #define FT_BASH_MIN 0.025f           /* fCombatBashChanceMin, Max: out of its guard */
 #define FT_BASH_MAX 0.2f
 #define FT_BASH_OFFENSIVE 0.05f      /* fCombatOffensiveBashChanceMax */
-#define FT_BASH_COOLDOWN 3.f        /* OpenSK tuning, seconds between starts, including a miss */
-#define FT_BASH_REACH 128.f          /* fCombatBashReach */
+#define FT_BASH_REACH 141.f          /* fCombatBashReach: 128 in the exe, 141 in Skyrim.esm */
 #define FT_BLOCK_WEAPON 0.25f        /* fCombatBlockChanceWeaponMult: without a shield */
 #define FT_GUARD_EASE 0.2f           /* [ASSUMED] s the pose takes to come and go */
 
@@ -32,11 +31,8 @@ static f32 ft_attack_chance(const Actor *a, const OskCombatStyle *cs) { /* 0x837
 }
 static f32 ft_bash_mult(const Actor *a, const OskCombatStyle *cs) { /* 0x837ae0 */
     const f32 k = cs->bash_mult;
-    /* A stagger already stopped the swing. Leave other attack choices available. */
-    if (a->foe.staggered || a->bash_cool > 0.f) return 0.f;
-    if (a->foe.swings == 2) return k * cs->bash_power_attack_mult;
-    if (a->foe.swings) return k * cs->bash_attack_mult;
-    return a->foe.blocking ? 0.f : k; /* fCombatBashTargetBlockingMult 0 */
+    /* (its style's multiplier for a target that recoils is for a swing that bounced off, which nobody here does; a stagger is none) */
+    return a->foe.swings == 2 ? k * cs->bash_power_attack_mult : a->foe.swings ? k * cs->bash_attack_mult : a->foe.blocking ? 0.f : k; /* (fCombatBashTargetBlockingMult 0) */
 }
 static int ft_held(const Actor *a) { return a->shield && a->foe.held != OSK_ATKH_2H && a->foe.held != OSK_ATKH_GREATSWORD ? OSK_ATKH_SHIELD : a->foe.held; }
 static int ft_guards(const Actor *a) { return has_melee(a) && a->arm_out && !a->by_hand; }
@@ -48,52 +44,25 @@ static const OskAnimClip *ft_clip(Actor *a, AnimSet *S, const char *event) {
     return fc ? &fc->clip : NULL;
 }
 static int combat_strikes(Actor *a, AnimSet *S, f32 d, f32 dx, f32 dy);
-/* Evaluate an actual incoming blow before committing to an attack. A
- * failed attempt to parry does not give another roll in the same tick. */
-static int fight_thinks(Actor *a, AnimSet *S, const OskCollisionWorld *col, f32 d, f32 dx, f32 dy, int level, f32 dt) {
+/* `level`: on its target's floor, nothing between them. 1: it strikes. */
+static int fight_thinks(Actor *a, AnimSet *S, f32 d, f32 dx, f32 dy, int level, f32 dt) {
     const OskCombatStyle *cs = style_of(a);
     a->atk_since += dt;
-    /* The first decision is immediate. Count the elapsed frame only when
-     * there was already an interval running at its start. */
-    if (a->fight_think > 0.f) {
-        a->fight_think -= dt;
-        if (a->fight_think > .00001f) return 0;
-    }
-    /* Keep the fractional remainder across frames. Never catch up with a burst. */
-    a->fight_think = fmaxf(FT_THINK + a->fight_think, .001f);
-    const f32 near = body_of(a)->radius * a->scale + a->foe.radius;
-    const f32 from = near + a->foe.reach;
-    const int guards = ft_guards(a);
-    if (a->blocking && (!guards || a->block_t <= 0.f || !level ||
-        d > from + ft_lerp(cs->defensive, 128.f, 384.f))) block_end(a);
-    if (!level) return 0;
-    const int close = d <= fmaxf(a->combat_reach, FT_BASH_REACH + near);
-    const int lunge = !close && a->chase_direct && d <= a->combat_reach + CHASE_LOOK;
-    if (close || lunge) {
-        a->chase_wall = (u8)melee_obstructed(a, col);
-        if (a->chase_wall) {
-            a->chase_direct = 0;
-            a->chase_look = 0.f;
-            return 0;
+    if ((a->fight_think -= dt) > 0.f) return 0;
+    a->fight_think = FT_THINK;
+    if (level && rng_f(&a->rng) < ft_attack_chance(a, cs)) {
+        const AtkSet *k = atk_set(S);
+        const f32 on = k && k->n ? (k->longest > 0.f ? k->longest * a->scale : 200.f) : 0.f;
+        if (d <= a->combat_reach || (a->chase_direct && d <= a->combat_reach + on)) {
+            if (combat_strikes(a, S, d, dx, dy) > 0) return 1;
         }
     }
-    if (a->chase_wall) return 0;
-    const int facing = guards && fabsf(wrap_pi(atan2f(dx, dy) - a->heading)) < .85f;
-    const int danger = facing && a->foe.melee && a->foe.faces && a->foe.swings && !a->foe.staggered && d <= from + 32.f;
-    const int can_guard = facing && !a->blocking && a->block_cool <= 0.f && a->foe.melee &&
-        a->foe.faces && !a->foe.staggered && d <= from + ft_lerp(cs->defensive, 32.f, 192.f);
-    const f32 guard_p = cs->defensive * (a->shield ? 1.f : FT_BLOCK_WEAPON);
-    /* An unguarded fighter can raise the shield against a telegraphed swing.
-     * A fighter already guarding can instead bash to interrupt it. */
-    if (danger && can_guard && rng_f(&a->rng) < guard_p) {
-        block_begin(a, ft_lerp(cs->defensive, .65f, 2.f));
-        return 0;
-    }
-    if (facing && d <= FT_BASH_REACH + near && fabsf(wrap_pi(atan2f(dx, dy) - a->heading)) < .6f) {
+    if (!ft_guards(a)) return 0;
+    const f32 body = body_of(a)->radius * a->scale, near = body + a->foe.radius;
+    if (level && d <= FT_BASH_REACH + near && fabsf(wrap_pi(atan2f(dx, dy) - a->heading)) < 0.6f) {
         const f32 p = (a->blocking ? ft_lerp(cs->defensive, FT_BASH_MIN, FT_BASH_MAX) : ft_offence(a, cs) * FT_BASH_OFFENSIVE) * ft_bash_mult(a, cs);
         const u32 ev = osk_attack_event_id("bashstart");
-        if (p > 0.f && rng_f(&a->rng) < p && atk_find(S, ev, ft_held(a), 0, 0) > 0) {
-            a->bash_cool = FT_BASH_COOLDOWN;
+        if (rng_f(&a->rng) < p && atk_find(S, ev, ft_held(a), 0, 0) > 0) {
             a->tactic = OSK_TACTIC_BASH;
             cev(a, OSK_ACTOR_CEV_BASH, 0u, a->combat_target);
             atk_begin(a, S, ev, ft_held(a), 1.f, 0.f);
@@ -101,18 +70,18 @@ static int fight_thinks(Actor *a, AnimSet *S, const OskCollisionWorld *col, f32 
             return 1;
         }
     }
-    if ((close || lunge) && rng_f(&a->rng) < ft_attack_chance(a, cs)) {
-        const AtkSet *k = d > a->combat_reach && a->chase_direct ? atk_set(S) : NULL;
-        const f32 on = k && k->n ? (k->longest > 0.f ? k->longest * a->scale : 200.f) : 0.f;
-        if (d <= a->combat_reach + on && combat_strikes(a, S, d, dx, dy) > 0) return 1;
+    /* the guard goes up when somebody with something to strike with is near and does not back away (0x7f4290), and down when he is
+     * farther off (0x7f4490) or after a while: the time goes by how much it guards itself (0x837a80) */
+    const f32 from = near + a->foe.reach;
+    if (a->blocking) {
+        if (d > from + ft_lerp(cs->defensive, 128.f, 384.f)) block_end(a);
+    } else if (a->foe.melee && a->foe.faces && d <= from + ft_lerp(cs->defensive, 32.f, 192.f) && rng_f(&a->rng) < cs->defensive * (a->shield ? 1.f : FT_BLOCK_WEAPON)) {
+        const f32 k = 2.f * cs->defensive - 1.f;
+        block_begin(a, k > 0.f ? ft_lerp(k, 8.f, 10000.f) : ft_lerp(k + 1.f, 4.f, 8.f));
     }
-    if (!danger && can_guard && rng_f(&a->rng) < guard_p)
-        block_begin(a, ft_lerp(cs->defensive, 1.f, 4.f));
     return 0;
 }
 static void guard_step(Actor *a, f32 dt) {
-    /* Runs during attacks, movement and target changes as well as guarding. */
-    if (a->bash_cool > 0.f) a->bash_cool = fmaxf(0.f, a->bash_cool - dt);
     if (a->blocking) a->block_t -= dt;
     a->guard_w = approach(a->guard_w, guard_up(a) ? 1.f : 0.f, dt / FT_GUARD_EASE);
     if (a->guard_hit > 0.f) a->guard_hit += dt;

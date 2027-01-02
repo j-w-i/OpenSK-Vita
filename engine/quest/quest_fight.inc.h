@@ -5,10 +5,6 @@
  *  - anything else takes the fight's place for as long as its conditions hold: it runs to the lever, blows the horn, stays at the
  *    shrine under a shield (Harkon), runs away.
  * Included by quest_ai.c. */
-#include "quest/fight_post.h"
-#include "game/rec_lookup.h"
-#include <osk/records_dobj.h>
-
 #define ORDER_LOOKS_S 0.25f
 #define ORDER_KEPT_S 1.f     /* nobody asked for it that long: the fight is over */
 #define HOLD_LEAST 256.f     /* fCombatAreaHoldPositionMinimumRadius */
@@ -27,7 +23,7 @@ static struct FightOrder *order_of(const OskQuestSys *qs, u32 ref) {
     return NULL;
 }
 /* The first that may run now: of its quests' roles, the most important quest first, then its own. */
-static u32 order_pick(OskQuestSys *qs, u32 ref, u32 *quest, u8 *src, u32 *alias) {
+static u32 order_pick(OskQuestSys *qs, u32 ref, u32 *quest, u8 *src) {
     u32 best = 0;
     int prio = -1;
     if (qs->t.qaec) {
@@ -46,7 +42,6 @@ static u32 order_pick(OskQuestSys *qs, u32 ref, u32 *quest, u8 *src, u32 *alias)
                     is = e[2 * k];
                 }
                 if (done_today(qs, ref, e[2 * k + 1]) || !pkg_ok(qs, e[2 * k + 1], keys[i], ref, 1)) continue;
-                *alias = e[2 * k];
                 best = e[2 * k + 1], *quest = keys[i], *src = AI_SRC_ALIAS, prio = qs->qrows[qi].priority;
                 break;
             }
@@ -63,15 +58,11 @@ static u32 order_pick(OskQuestSys *qs, u32 ref, u32 *quest, u8 *src, u32 *alias)
 static void order_look(OskQuestSys *qs, struct FightOrder *f, u32 target) {
     const u32 was = f->pkg;
     f->quest = 0, f->src = 0;
-    u32 alias = 0;
-    f->pkg = order_pick(qs, f->ref, &f->quest, &f->src, &alias);
+    f->pkg = order_pick(qs, f->ref, &f->quest, &f->src);
     const int kind = f->o.kind;
     f->o.kind = OSK_QFO_NONE, f->o.package = f->pkg;
     const OskRecPkai *p = f->pkg ? pkai_of(qs, f->pkg) : NULL;
-    if (was != f->pkg) f->o.pursues = 0;
     if (!p) { if (was) f->o.back = 0; return; }
-    f->o.local_post = f->src == AI_SRC_NPC && !p->quest &&
-        !(p->flags & (OSK_PKAI_F_QUEST | OSK_PKAI_F_HAS_FRAGMENTS)) && p->leaves.count == 1;
     const OskRecPkaiLeaf *l = leaves_of(qs, p);
     AiActor a = {0}; /* (it need not be one the quests look after) */
     a.ref = f->ref, a.pkg = f->pkg, a.quest = f->quest;
@@ -93,18 +84,6 @@ static void order_look(OskQuestSys *qs, struct FightOrder *f, u32 target) {
             if (!r || r != target || kind != OSK_QFO_HOLDS || was != f->pkg) memcpy(f->o.pos, at.pos, sizeof f->o.pos); /* (not after the one it fights) */
             f->o.radius = rad > HOLD_LEAST ? rad : HOLD_LEAST;
             f->o.kind = OSK_QFO_HOLDS;
-            /* Only the winning combat alias matters. Keep the package, centre,
-             * radius and quest state intact when the player leaves the fight. */
-            if (f->src == AI_SRC_ALIAS && !r && in[i].sub == OSK_PLOC_NEAR_CURRENT) {
-                u32 slot;
-                if (osk_q_alias_filled_index(qs, f->quest, alias, &slot)) {
-                    const OskRecList one = {slot, 1};
-                    const OskRecQuestAlias *role = (const OskRecQuestAlias *)osk_q_list(qs->t.qust, one, 16);
-                    if (osk_boss_melee_post(role, osk_rec_dobj(OSK_DOBJ_LOCREFTYPE_BOSS), p, hold, &in[i]) &&
-                        !osk_quest_actor_in_scene(qs, f->ref) && !osk_quest_actor_restrained(qs, f->ref))
-                        f->o.local_post = OSK_POST_BOSS_MELEE;
-                }
-            }
             break;
         }
     }

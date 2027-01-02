@@ -1516,7 +1516,7 @@ u32 osk_quest_raised(const OskQuestSys *qs, u32 *ref, u32 cap); /* the dead that
 /* What somebody who fights `target` is told to do meanwhile (combat override packages): NULL fight as ever. Asked every frame of the
  * fight; it is looked at anew four times a second. */
 enum { OSK_QFO_NONE, OSK_QFO_HOLDS /* fights, but only within `radius` of `pos` */, OSK_QFO_INSTEAD /* does its package and does not fight */ };
-typedef struct OskQuestFightOrder { u8 kind, back /* the game's: on its way back there */, local_post, pursues; u32 package; f32 pos[3], radius; } OskQuestFightOrder;
+typedef struct OskQuestFightOrder { u8 kind, back /* the game's: on its way back there */, pad[2]; u32 package; f32 pos[3], radius; } OskQuestFightOrder;
 OskQuestFightOrder *osk_quest_fight_order(OskQuestSys *qs, u32 ref, u32 target);
 /* Whom a script (or a fight) has `actor` in combat with, 0 nobody. */
 u32 osk_quest_combat_target(OskQuestSys *qs, u32 actor);
