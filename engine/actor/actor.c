@@ -4284,6 +4284,9 @@ static int furn_pick(Actor *a, const f32 around[3], f32 radius, u32 mask, u32 on
                 const f32 up = mk->pos[2] - around[2];
                 if (G.sets[a->set].furn_loaded[use] == 2 || fv[i].furn->ref == a->sb_last) continue;
                 /* (fSandboxCylinderTop and Bottom; from one marker he does not go to the next one beside it, fSandBoxInterMarkerMinDist) */
+                /* (whom a quest has about a place keeps to its storey for seats and work as well: Saadia, hidden in her room upstairs, went
+                 * down to the kitchen's chairs under it) */
+                if (a->q_dir && (up > 150.f || up < -100.f)) continue;
                 if (mark && (up > 150.f || up < -100.f || (sb_weight(a, SB_MARKER) == 1u && score < 100.f * 100.f))) continue;
                 score = sb_lot(a, fv[i].furn->ref, m, (f32)sb_weight(a, sb_kind(fv[i].furn->kind)) / (f32)fv[i].furn->marker_count);
                 if (score < best) best = score, best_i = (int)i, best_m = (int)m;
@@ -6498,7 +6501,8 @@ static void behave(Actor *a, const f32 player[3], const OskCollisionWorld *col, 
         /* On another floor right over or under it he is not there yet (the bride on the balcony over her chair, DB05): what
          * counts is the floor at the goal, a marker may hang in the air. */
         int level = 1;
-        if (fabsf(a->q_goal[2] - a->pos[2]) > 160.f && gx * gx + gy * gy < 256.f * 256.f) {
+        const f32 over = a->q_may && G.loc.cell && stay > 256.f ? stay : 256.f; /* (about a place indoors, as far as it goes: quest_ai.c's storey_off) */
+        if (fabsf(a->q_goal[2] - a->pos[2]) > 160.f && gx * gx + gy * gy < over * over) {
             if (memcmp(a->q_floor_of, a->q_goal, sizeof a->q_floor_of) || !a->q_floor_at || G.frame - a->q_floor_at > 30u) {
                 a->q_floor = ground_any(col, a->q_goal[0], a->q_goal[1], a->q_goal[2] + 32.f, &a->q_floor_ok);
                 memcpy(a->q_floor_of, a->q_goal, sizeof a->q_floor_of), a->q_floor_at = G.frame | !G.frame;
@@ -6530,6 +6534,11 @@ static void behave(Actor *a, const f32 player[3], const OskCollisionWorld *col, 
         /* at a chair or a piece of work of the place he is about: he is done there first, then he strolls on */
         if (a->q_may && a->furn_state != FS_NONE && a->furn_state != FS_EXIT && gx * gx + gy * gy < 1024.f * 1024.f) far = 0;
         if (!far) a->q_tries = 0;
+        if (!far && a->q_may && level && a->furn_state == FS_NONE && !traveling && (fabsf(a->home[2] - a->q_goal[2]) > 100.f || hypotf(a->home[0] - a->q_goal[0], a->home[1] - a->q_goal[1]) > a->home_radius)) {
+            /* there already, but his schedule gave him a place elsewhere or on another storey as he was loaded: about this one from now on */
+            memcpy(a->home, a->q_goal, sizeof a->home);
+            a->home_radius = a->q_radius < 256.f ? a->q_radius : 256.f;
+        }
         if (far && moved) a->q_tries = 0;
         if (far && a->q_tries >= 2 && !moved && !traveling && a->furn_state == FS_NONE) {
             /* T-QUEST2: the goal was temporarily unreachable on foot. Retry every 2.5 s so a cleared doorway/crowd
@@ -6616,7 +6625,7 @@ static void behave(Actor *a, const f32 player[3], const OskCollisionWorld *col, 
     f32 want_w = 0.f, want_run = 0.f, want_turn = 0.f;
     const f32 heading0 = a->heading;
     int can_walk = S->have[CLIP_WALK] && ((a->on_terrain && col) || (G.nav_ok && osk_nav_locate(a->pos, NULL)));
-    if (G.curtain && G.loc.cell && a->q_dir == 1 && !a->q_exact && a->mode == MODE_TRAVEL && !(G.sets[a->set].set_flags & (OSK_ASET_FLOAT | OSK_ASET_SWIM | OSK_ASET_DRAGON)) && !osk_nav_locate(a->pos, NULL) && osk_nav_locate(a->goal, NULL)) {
+    if (G.curtain && G.loc.cell && a->q_dir == 1 && !a->q_exact && a->mode == MODE_TRAVEL && !(G.sets[a->set].set_flags & (OSK_ASET_FLOAT | OSK_ASET_SWIM | OSK_ASET_DRAGON)) && !osk_nav_stands(a->pos) && osk_nav_locate(a->goal, NULL)) {
         /* sent somewhere by a quest, he got so far on the straight line before the player came: out of the wall */
         f32 at[3];
         if (solid_here(a->pos[0], a->pos[1]) && osk_nav_footing(a->pos, 700.f, bears, (void *)(uintptr_t)col, at)) {

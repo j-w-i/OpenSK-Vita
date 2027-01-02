@@ -96,6 +96,14 @@ void osk_ui_model_matrix(const OskRecInvm *m, const OskUiModelPlace *p, const f3
     }
 }
 
+/* A note lies flat in its file, as in the world, and nothing there says how the menus show it (no BSInvMarker): the viewer would see
+ * its edge. It is put up instead, the written side to him; two thick books alike, with their back to the left. */
+void osk_ui_model_sheet(OskRecInvm *m, const f32 mn[3], const f32 mx[3]) {
+    const f32 x = mx[0] - mn[0], y = mx[1] - mn[1], z = mx[2] - mn[2], side = x < y ? x : y;
+    if (m->marker || z * 2 > side) return; /* it is said, or it does not lie flat */
+    m->rot[0] = 1570, m->rot[1] = 0, m->rot[2] = z * 8 > side ? 3141 : 0;
+}
+
 void osk_ui_model_face(const OskRecInvmFace *f, const f32 world[12], f32 out[12]) {
     f32 at[3], s = 0;
     for (int i = 0; i < 3; i++) at[i] = -(f->inv[i] * f->inv[3] + f->inv[4 + i] * f->inv[7] + f->inv[8 + i] * f->inv[11]), s += world[i * 4] * world[i * 4];
@@ -396,8 +404,12 @@ void osk_ui_model_tick(const OskInput *in, const OskFrameView *game, f32 dt) {
     if (!subs) return;
     OskUiModelPlace p = magic ? k_magic : k_item;
     OskItemInfo info;
+    f32 mn[3], mx[3];
     if (!magic) p.scale *= SIZE;
-    if (!magic && osk_items_get(form, &info) && info.kind == OSK_ITEM_AMMO) p.scale *= SIZE_AMMO;
+    if (!magic && osk_items_get(form, &info)) {
+        if (info.kind == OSK_ITEM_AMMO) p.scale *= SIZE_AMMO;
+        if (info.kind == OSK_ITEM_BOOK && osk_res_mesh_bounds(res, mn, mx)) osk_ui_model_sheet(&M.row, mn, mx);
+    }
     osk_ui_model_camera(&M.view);
     M.view.time_seconds = M.time;
     light(&M.view, game, p.pos);
