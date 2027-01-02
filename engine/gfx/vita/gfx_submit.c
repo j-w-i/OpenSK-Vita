@@ -912,8 +912,8 @@ void osk_gfx_set_gamma(f32 gamma) { g_gfx.gamma = gamma; }
 /* All that is on the screen so far ^ gamma (gfx/gfx_gamma.h). */
 void gfx_gamma_screen(f32 gamma) {
     if (g_gfx.prog_gamma < 0 || !osk_gamma_on(gamma)) return;
-    float k[4];
-    osk_gamma_k(gamma, k);
+    static float k[4], of;
+    if (of != gamma) osk_gamma_k(of = gamma, k);
     gfx_state_reset(); /* (the text before it sets its state by itself) */
     full_screen(g_gfx.prog_gamma, k);
 }

@@ -86,17 +86,28 @@ int main(void) {
         memset(px, 0, sizeof px);
         CHECK(osk_light_mean(px, 4.0f, &shown) < 0.0f && shown < 0.0f);
     }
-    for (int step = 0; step <= 8; step++) { /* the settings' brightness: the original's gamma ramp, by way of gamma_f.cg's two numbers */
+    for (int step = 0; step <= 8; step++) { /* the settings' brightness: the original's gamma ramp, by way of gamma_f.cg's curve */
         const f32 g = 1.4f + (f32)step / 8.0f * (0.6f - 1.4f);
-        f32 k[4], last = -1.0f;
+        f32 k[4], last = -1.0f, near_last = -1.0f;
         osk_gamma_k(g, k);
         CHECK(osk_gamma_on(g) == (step != 4)); /* in the middle nothing is drawn for it */
         for (int i = 0; i < 256; i++) {
             const f32 ramp = roundf(65535.0f * powf((f32)i / 255.0f, g)) / 257.0f, x = (f32)i / 255.0f;
-            const f32 shader = exp2f(log2f((f32)i) * k[0] + k[1]), y = osk_gamma(x, g);
-            CHECK(fabsf(shader - ramp) < 0.02f && fabsf(y * 255.0f - ramp) < 0.02f && y >= last);
+            const f32 shader = osk_gamma_near(x, k) * 255.0f, y = osk_gamma(x, g);
+            CHECK(fabsf(y * 255.0f - ramp) < 0.02f && y >= last);
+            CHECK(fabsf(shader - ramp) < (g < 0.65f ? 11.0f : g < 0.75f ? 6.0f : g < 0.85f ? 3.0f : 1.0f) && shader > near_last); /* never darker for a lighter colour */
+            near_last = shader;
             CHECK(fabsf(osk_gamma(y, 1.0f / g) - x) < 1e-3f); /* taken out again: the eye's measure, the picture behind a menu */
             last = y;
+        }
+    }
+    for (int step = 0; step < 4; step++) { /* the picture behind a menu: taken out by the same curve the other way, then put over it again */
+        const f32 g = 0.6f + (f32)step * 0.1f;
+        f32 k[4], back[4];
+        osk_gamma_k(g, k), osk_gamma_k(1.0f / g, back);
+        for (int i = 0; i < 256; i++) {
+            const f32 x = (f32)i / 255.0f, shown = osk_gamma_near(x, k);
+            CHECK(fabsf(osk_gamma_near(osk_gamma_near(shown, back), k) - shown) * 255.0f < 12.0f);
         }
     }
     printf("%s\n", s_bad ? "FAILED" : "ok");
