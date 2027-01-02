@@ -906,6 +906,7 @@ typedef struct OskActorState {
     f32 heading;             /* radians, 0 = +Y, clockwise (Skyrim rz) */
     f32 scale;
     f32 cap_radius, cap_height; /* body capsule (loaded actors with a pose, else 0) */
+    f32 front;               /* how far it reaches out as blows count it, from edge to edge (actor_front.inc.h); 0 not known */
     u32 world, cell;         /* location (world != 0: exterior) */
     u8 loaded, dead, combat, talking; /* combat: see OskActorInfo.combat */
     u8 dragon;               /* T-CHARS4: 0 not a dragon, else its fight state (OskActorInfo.dragon_state; 255 = none yet) */

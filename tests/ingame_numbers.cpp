@@ -102,7 +102,12 @@ static void play(const char *path) {
         } else if (w == "find") s >> a, s_who[a] = placed;
         else if (w == "press") s >> s_down >> s_up;
         else if (w == "guard") s >> s_guard, ig_press(OSK_BTN_R, 60); /* 1: drawn, and the block button is held from now on */
-        else if (w == "con") std::getline(s >> std::ws, a), ig_console(a.c_str(), &b), ig_step(OskInput{});
+        else if (w == "con" && l.find("player.setangle z") != std::string::npos) {
+            const IgV3 me = ig_player();
+            const float z = std::stof(l.substr(l.find(" z ") + 3)) / 57.29578f;
+            const f32 to[3] = {me.x + 1000.f * std::sin(z), me.y + 1000.f * std::cos(z), me.z + 120.f};
+            osk_app_test_aim(to);
+        } else if (w == "con") std::getline(s >> std::ws, a), ig_console(a.c_str(), &b), ig_step(OskInput{});
         else if (w == "ref") {
             s >> a, std::getline(s >> std::ws, b);
             char pre[32];

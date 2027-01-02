@@ -14,10 +14,13 @@
 #define FM_WAIT_MAX 1.5f
 #define FM_NEAR 0.75f             /* fCombatBackoffMinDistanceMult */
 #define FM_NEAR_CHANCE 0.25f      /* fCombatBackoffChance */
+#define FM_FLANK_THERE 0.6f       /* of that way left it begins to come about (measured: a wolf is 470 to 600 units off at most, its style says 768; a sabre cat 300 to 360 of 614) */
+#define FM_FLANK_TURN 2.5f        /* rad/s it turns with on the run */
+#define FM_STALK 1.1f             /* so many times its style's time it stays at its target, and ends its blow (measured: a wolf 6 to 8 s, its style says 4; a sabre cat 3 to 4.5 of 2) */
 #define FM_STRAFE_CHANCE 0.75f    /* fCombatStrafeChanceMax, Min 0 */
 #define FM_STRAFE_MIN 96.f        /* fCombatStrafeDistanceMin, Max */
 #define FM_STRAFE_MAX 256.f
-enum { FM_NONE, FM_CIRCLE, FM_BACK, FM_WAIT, FM_NEAR_BACK, FM_STRAFE };
+enum { FM_NONE, FM_CIRCLE, FM_BACK, FM_WAIT, FM_NEAR_BACK, FM_STRAFE, FM_FLANK };
 
 static int fm_over(Actor *a) {
     a->fm = FM_NONE, a->fm_think = FM_THINK, a->tactic = OSK_TACTIC_CLOSE;
@@ -29,6 +32,12 @@ static int fm_over(Actor *a) {
 static int fm_thinks(Actor *a, f32 d, f32 dt) {
     const OskCombatStyle *cs = style_of(a);
     const f32 *T = a->combat_target, reach = a->combat_reach;
+    if (cs->flank && !SHOOTS(a->arm_kind)) { /* "FlankingMovement" (0x800f30): at its target for a while, then past it and at it again from there */
+        if ((a->fm_stalk += dt) < FM_STALK * cs->stalk_time) return 0;
+        a->fm_stalk = 0.f, a->fm = FM_FLANK, a->fm_back = 0, a->fm_t = 5.f;
+        a->fm_way = atan2f(a->pos[0] - T[0], a->pos[1] - T[1]) + (1.f + 2.f * rng_f(&a->rng)) * (rng_f(&a->rng) < 0.5f ? -1.f : 1.f);
+        return 1;
+    }
     if ((a->fm_think -= dt) > 0.f) return 0;
     a->fm_think = FM_THINK;
     if (SHOOTS(a->arm_kind) && !a->by_hand) {
@@ -46,6 +55,26 @@ static int fm_thinks(Actor *a, f32 d, f32 dt) {
     a->strafe_dir = rng_f(&a->rng) < 0.5f ? -1.f : 1.f;
     a->fm_t = 3.f; /* (something holds it up: no longer than that) */
     return 1;
+}
+/* Who flanks runs past its target (round the body of it), and strikes nothing meanwhile; then it comes about in an arc. */
+static int fm_flanks(const Actor *a) { return a->fm == FM_FLANK; }
+static int fm_flank(Actor *a, AnimSet *S, const OskCollisionWorld *col, f32 x, f32 y, f32 d, f32 dt) {
+    const f32 out = style_of(a)->flank_distance, near = fmaxf(body_clear(a, 1) + 22.f, 0.8f * a->combat_reach);
+    f32 gx = a->combat_target[0] - a->pos[0], gy = a->combat_target[1] - a->pos[1];
+    if (!a->fm_back) {
+        const f32 wx = gx + sinf(a->fm_way) * out, wy = gy + cosf(a->fm_way) * out;
+        if (wx * wx + wy * wy < FM_FLANK_THERE * FM_FLANK_THERE * out * out) a->fm_back = 1;
+        else gx = wx, gy = wy;
+    }
+    if (a->fm_back && (d <= a->combat_reach || fabsf(wrap_pi(atan2f(gx, gy) - a->heading)) < 0.3f)) return 0; /* (the chase takes it from here) */
+    const f32 l = fmaxf(sqrtf(gx * gx + gy * gy), 1.f);
+    gx /= l, gy /= l;
+    const f32 in = gx * x + gy * y;
+    if (!a->fm_back && d < near && in < 0.f) gx -= in * x, gy -= in * y; /* (along it, not through it) */
+    const f32 left = cs_face(a, a->pos[0] + gx, a->pos[1] + gy, d < 1.5f * a->combat_reach ? 6.f : FM_FLANK_TURN, dt);
+    cs_walk_anim(a, S, 1.f, dt);
+    a->tactic = OSK_TACTIC_FLANK;
+    return left > 1.2f && d < a->combat_reach ? 1 : cs_step(a, col, sinf(a->heading), cosf(a->heading), (S->walk_speed + (S->run_speed - S->walk_speed) * a->run_w) * a->walk_w * a->scale, dt);
 }
 /* 1: it moved (or waits), this frame is dealt with. */
 static int fight_moves(Actor *a, AnimSet *S, const OskCollisionWorld *col, f32 d, f32 dt) {
@@ -74,16 +103,12 @@ static int fight_moves(Actor *a, AnimSet *S, const OskCollisionWorld *col, f32 d
         ux /= l, uy /= l;
         a->tactic = cs->flank ? OSK_TACTIC_FLANK : OSK_TACTIC_STRAFE;
     } else if (a->fm == FM_STRAFE) ux = sinf(a->fm_way) * a->strafe_dir, uy = cosf(a->fm_way) * a->strafe_dir, a->tactic = OSK_TACTIC_STRAFE;
+    if (a->fm == FM_FLANK) return fm_flank(a, S, col, x, y, d, dt) > 0 ? 1 : fm_over(a);
     int went = gait_go(a, S, col, ux, uy, dt);
     if (went < 0 && a->fm == FM_CIRCLE) { /* it has no steps to the side: it turns and walks */
         cs_face(a, a->pos[0] + ux, a->pos[1] + uy, 5.f, dt);
         cs_walk_anim(a, S, 0.f, dt);
         went = cs_step(a, col, ux, uy, S->walk_speed * a->walk_w * a->scale, dt);
-    }
-    if (went < 0 && a->fm != FM_STRAFE) { /* nor any backwards: it turns and runs off, to turn on its target again there (the original's wolf and sabre cat do) */
-        const f32 left = cs_face(a, a->pos[0] + ux, a->pos[1] + uy, 6.f, dt);
-        cs_walk_anim(a, S, a->fm == FM_BACK ? 1.f : 0.f, dt);
-        went = left > 1.2f ? 1 : cs_step(a, col, sinf(a->heading), cosf(a->heading), (S->walk_speed + (S->run_speed - S->walk_speed) * a->run_w) * a->walk_w * a->scale, dt);
     }
     if (went <= 0) return fm_over(a);
     if (a->fm == FM_BACK || a->fm == FM_NEAR_BACK) {

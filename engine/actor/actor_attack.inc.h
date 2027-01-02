@@ -16,6 +16,14 @@ static f32 hit_time(const OskAnimClip *c, f32 t) {
     osk_anim_events(c, 0.f, 60.f, 0, hit_frame, &h);
     return h.at;
 }
+/* People decide on a blow a moment before its clip begins; measured in the original, from the decision to the hit less the clip's
+ * own time to it: 0.04 to 0.13 s from standing, 0.20 to 0.24 s while the blow before it still runs. */
+#define ATK_LEAD 0.08f
+#define ATK_LEAD_CHAINED 0.22f
+static void window_opens(void *user, const OskAnimEvent *ev, const char *text) {
+    f32 *t = (f32 *)user;
+    if (text && *t <= 0.f && (!strcmp(text, "AttackWinStart") || !strcmp(text, "AttackWinStartLeft"))) *t = ev->time;
+}
 static AtkSet *atk_set(AnimSet *S) {
     if (S->atk) return S->atk;
     if (!(S->atk = (AtkSet *)calloc(1, sizeof(AtkSet)))) return NULL;
@@ -112,8 +120,9 @@ static void atk_begin(Actor *a, AnimSet *S, u32 event, int held, f32 pace, f32 s
     }
     if (pace > 0.f && S->set_flags & OSK_ASET_HUMAN && !shoots) a->atk_pace *= pace; /* (only their graph has weaponSpeedMult) */
     a->atk_n++;
-    a->combat = 3, a->combat_t = 0.f, a->combat_hit_fired = 0;
+    a->combat = 3, a->combat_t = 0.f, a->combat_hit_fired = 0, a->atk_win = 0.f, a->atk_open = 0;
     const OskAnimClip *c = atk_clip_of(a, S);
+    if (c && S->set_flags & OSK_ASET_HUMAN) osk_anim_events(c, 0.f, 60.f, 0, window_opens, &a->atk_win);
     a->hit_at = hit_time(c ? c : &S->clip[a->atk_clip ? a->atk_clip : CLIP_ATTACK], 0.f);
 }
 /* The attack carries it on: the clip's own way over the ground, or on at a run, up to whom it strikes. */

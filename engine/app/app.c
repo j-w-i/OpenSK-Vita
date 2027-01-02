@@ -3306,6 +3306,7 @@ static struct {
     f32 weapon_stagger, offhand_stagger; /* WEAP stagger of what the player has in hand */
     u8 cap_dragon[64];   /* T-CHARS4: capsule i is a dragon (wider engage range) */
     u8 cap_flies[64];    /* ... and in the air */
+    f32 cap_scale[64];   /* its size: its blows reach that much farther (0x6e1e80) */
     u32 breath_hits;
     u8 swing_hit[64];
     u32 swing_ref[64], swing_n, swing_blow;
@@ -5655,7 +5656,7 @@ static void cb_attack_data(OskCombatant *c, u32 npc, u32 race, u32 form) {
     if (form && osk_rec_lookup_row(&CB.weap, osk_item_base(form), &w, sizeof w))
         held = w.anim_type == 5 ? OSK_HELD_GREATSWORD : w.anim_type == 6 ? OSK_HELD_2H : w.anim_type == 7 || w.anim_type == 9 ? OSK_HELD_BOW : w.anim_type ? OSK_HELD_1H : OSK_HELD_FISTS;
     c->held = (u8)held;
-    if (held != OSK_HELD_FISTS && held != OSK_HELD_BOW && w.speed > 0.f) c->atk_pace = w.speed;
+    if (held != OSK_HELD_FISTS && held != OSK_HELD_BOW && w.speed > 0.f) c->atk_pace = w.speed * (held == OSK_HELD_2H || held == OSK_HELD_GREATSWORD ? 1.5f : 1.f); /* fWeaponTwoHandedAnimationSpeedMult */
     if (!osk_rec_lookup_row(&CB.atkd, race, &r, sizeof r)) return;
     for (int any = 0; any < 2 && !c->atk.n; any++) /* (a race without any for that hand: what it has) */
         for (u32 i = 0; i < r.attacks.count; i++) {
@@ -6698,6 +6699,13 @@ static void fxe_frame_update(f32 dt, const OskFrameView *v) {
 }
 
 static void cb_npc_strikes(OskCombatant *c, OskCombatant *t);
+/* Blows count from edge to edge (actor_front.inc.h): how far the body stands out of capsule i and of the player, and how far from
+ * middle to middle their blows go before the other's body is counted. */
+#define CB_FRONT 14.f /* of people */
+static f32 cb_front(u32 i) { return CB.caps[i].front > 0.f ? CB.caps[i].front : CB.caps[i].radius; }
+static f32 cb_my_size(void) { return A.player.height_scale > 0.f ? A.player.height_scale : 1.f; }
+static f32 cb_my_reach(void) { return (osk_pcombat_reach(&CB.pc, &CB.gmst) + CB_FRONT) * cb_my_size(); }
+static f32 cb_reach(const OskCombatant *c, u32 i) { return c->reach * CB.cap_scale[i] + cb_front(i); }
 /* Who shoots with a part of its body strikes with another when its target is near (a dwarven sphere). */
 static void cb_near(OskCombatant *c, const f32 *to, const f32 *at, f32 radius) {
     const f32 dx = to[0] - at[0], dy = to[1] - at[1], r = ((c->close ? c->reach : c->other_reach) + radius) * (c->close ? 2.f : 1.2f);
@@ -6760,7 +6768,7 @@ static void cb_stand(const OskCombatant *c, u32 i, int at, const f32 to[3], OskC
     s->dist = sqrtf(dx * dx + dy * dy + dz * dz);
     const OskCombatant *o = at >= 0 ? osk_combatant_get(CB.cap_ref[at]) : NULL;
     const f32 shoots = at >= 0 ? (o && o->ranged ? 4000.f : 0.f) : CB.pc.ranged ? 4000.f : app_magic_hand_range();
-    s->foe_range = CB.caps[i].radius + (at >= 0 ? CB.caps[at].radius : 24.f) + fmaxf(shoots, at >= 0 ? (o ? o->reach : 0.f) : osk_pcombat_reach(&CB.pc, &CB.gmst));
+    s->foe_range = cb_front((u32)i) + fmaxf(shoots, at >= 0 ? (o ? cb_reach(o, (u32)at) : 0.f) : cb_my_reach());
 }
 /* One character's blow lands on another. */
 /* How far from a dragon's middle somebody stands who comes at it from there: its body is solid (osk_body_solid). */
@@ -6787,6 +6795,7 @@ static const OskCombatCapsule *cb_before_him(void) {
             const f32 d = hypotf(x, y) - c[k].radius + (off > 0.7f ? 60.f : 0.f); /* (what he looks at first) */
             if (d < best) best = d, caps[i].feet[0] = c[k].x, caps[i].feet[1] = c[k].y, caps[i].radius = c[k].radius;
         }
+        if (caps[i].front > 0.f) caps[i].front = fmaxf(caps[i].radius, hypotf(caps[i].feet[0] - p[0], caps[i].feet[1] - p[1]) - hypotf(dx, dy) + caps[i].front);
     }
     return caps;
 }
@@ -6798,7 +6807,7 @@ static void cb_npc_hit_npc(OskCombatant *c, u32 i) {
     const f32 *p = CB.caps[i].feet, *q = CB.caps[j].feet;
     const f32 dx = q[0] - p[0], dy = q[1] - p[1], d2 = dx * dx + dy * dy;
     if (c->ranged && osk_actors_has_bow(c->ref_id)) { cb_npc_looses(c, i, q, CB.caps[j].height * 0.6f); return; }
-    const f32 rr = c->reach + CB.caps[i].radius + (CB.cap_dragon[j] ? fmaxf(CB.caps[j].radius, cb_dragon_side((u32)j, p)) : CB.caps[j].radius);
+    const f32 rr = cb_reach(c, (u32)i) + (CB.cap_dragon[j] ? fmaxf(CB.caps[j].radius, cb_dragon_side((u32)j, p)) : cb_front((u32)j));
     if (d2 > rr * rr || fabsf(q[2] - p[2]) > 160.f || !cb_in_strike(c, q)) return;
     if (cb_walled(p, CB.caps[i].height, q, CB.caps[j].height)) return; /* (a door may have closed since it began to swing) */
     cb_npc_strikes(c, t);
@@ -7092,7 +7101,7 @@ static void cb_uses_strikes(OskCombatant *c, u32 i) {
     OskCombatant *t = k >= 0 ? osk_combatant_get(c->uses) : NULL;
     cb_uses_one(c);
     if (c->ranged && osk_actors_has_bow(c->ref_id)) { cb_npc_looses(c, i, at, t ? CB.caps[k].height * 0.6f : 0.f); return; }
-    const f32 *p = CB.caps[i].feet, dx = at[0] - p[0], dy = at[1] - p[1], rr = c->reach + CB.caps[i].radius + radius;
+    const f32 *p = CB.caps[i].feet, dx = at[0] - p[0], dy = at[1] - p[1], rr = cb_reach(c, (u32)i) + radius;
     if (!(c->uses_how & OSK_QAI_FIRE_ALWAYS_HITS) && (dx * dx + dy * dy > rr * rr || fabsf(at[2] - p[2]) > 160.f || !cb_in_strike(c, at))) return;
     if (t) { cb_npc_strikes(c, t); return; }
     OskRayHit h;
@@ -7258,7 +7267,7 @@ static void cb_npc_hit_player(void *user, u32 ref) {
         if (CB.cap_ref[i] != ref) continue;
         const f32 *p = CB.caps[i].feet;
         f32 dx = A.player.pos[0] - p[0], dy = A.player.pos[1] - p[1];
-        f32 rr = c->reach + CB.caps[i].radius + (CB.cap_dragon[i] ? 60.f : 24.f); /* T-CHARS4: from the body surface (a dragon's root is mid-body); 24: the player's own */
+        f32 rr = cb_reach(c, i) + (CB.cap_dragon[i] ? 60.f : CB_FRONT * cb_my_size()); /* T-CHARS4: from the body surface (a dragon's root is mid-body) */
         if (c->ranged && osk_actors_has_bow(ref)) { cb_npc_looses(c, i, A.player.pos, 80.f); return; }
         if (dx * dx + dy * dy > rr * rr || fabsf(A.player.pos[2] - p[2]) > 160.f || !cb_in_strike(c, A.player.pos)) return;
         if (cb_walled(p, CB.caps[i].height, A.player.pos, 128.f)) return;
@@ -7471,6 +7480,7 @@ static void cb_gather(void) { /* A1: capsules come from engine/actor (osk_actors
         c->id = as[i].npc_id;
         CB.cap_dragon[CB.cap_n] = as[i].dragon != 0;
         CB.cap_flies[CB.cap_n] = as[i].flies;
+        c->front = as[i].front, CB.cap_scale[CB.cap_n] = as[i].dragon || !(as[i].scale > 0.f) ? 1.f : as[i].scale;
         OskCombatant *cb = cb_register(as[i].ref_id, as[i].npc_id);
         if (cb && as[i].dead) cb->flags |= OSK_CBT_F_DEAD; /* respawned dead */
         CB.cap_cbt[CB.cap_n] = cb;
@@ -8306,7 +8316,7 @@ static void cb_autoplay(OskInput *in, f32 dt) {
         return;
     }
     if (CB.cap_ref[best] != CB.auto_ref || d < CB.auto_best - 20.f) CB.auto_ref = CB.cap_ref[best], CB.auto_best = d, CB.auto_stuck = 0.f;
-    else if ((CB.auto_stuck += dt) > 4.f && d > osk_pcombat_reach(&CB.pc, &CB.gmst) + 60.f + CB.caps[best].radius &&
+    else if ((CB.auto_stuck += dt) > 4.f && d > cb_my_reach() + 60.f + CB.caps[best].radius &&
              !CB.cap_dragon[best]) { /* unreachable: next one (T-CHARS4: a circling dragon comes back down) */
         s_auto_far |= 1u << (CB.auto_skip_n % 8);
         CB.auto_skip[CB.auto_skip_n++ % 8] = CB.auto_ref;
@@ -8317,14 +8327,14 @@ static void cb_autoplay(OskInput *in, f32 dt) {
         OSK_LOGI("combat: autoplay target %08x at %.0f u (player %.0f %.0f %.0f)", (unsigned)CB.cap_ref[best], (double)d,
                  (double)A.player.pos[0], (double)A.player.pos[1], (double)A.player.pos[2]);
     const f32 rise = s_bot ? CB.caps[best].feet[2] - A.player.pos[2] : 0.f; /* (one further up the slope: nearer than on the level) */
-    if (d > osk_pcombat_reach(&CB.pc, &CB.gmst) * 0.8f + CB.caps[best].radius || (fabsf(rise) > 90.f && d > CB.caps[best].radius + 30.f)) {
+    if (d > cb_my_reach() * 0.8f + CB.caps[best].radius || (fabsf(rise) > 90.f && d > CB.caps[best].radius + 30.f)) {
         if (s_bot && bot_brink(want)) brink_t = fminf(brink_t + dt * 1.2f, 3.f);
         else in->ly = d > 600.f ? 1.f : 0.6f; /* (he does not walk off Kilkreath's bridges after an enemy below) */
         return;
     }
     if (s_bot) { /* the test player does not swing through a friend standing in front (MQ203 70: Esbern stepped between him
                   * and a skeever, took the blows, and fought him for 150 s): a step aside first */
-        const f32 reach = osk_pcombat_reach(&CB.pc, &CB.gmst) + 40.f;
+        const f32 reach = cb_my_reach() + 40.f;
         static f32 aside; /* (they stand all round, Boethiah's worshippers at the pillar: between them, then) */
         static int narrow; /* (for a while then, not for one frame: Drifa beside Bersi behind their counter, TG01) */
         aside = fmaxf(0.f, aside - dt * 0.5f);
@@ -8915,7 +8925,7 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) { /* dt: th
             if (bf.first_person) {
                 /* Immediate 3D pitch-aware 1st-person hit registration (eliminates +120 ms window-close latency). */
                 u8 hit[64] = {0};
-                if (osk_combat_arc_hits_3d(F->view.cam_pos, A.camera.yaw, A.camera.pitch, osk_pcombat_reach(&CB.pc, &CB.gmst),
+                if (osk_combat_arc_hits_3d(F->view.cam_pos, A.camera.yaw, A.camera.pitch, cb_my_reach(),
                                            0.70f, 0.45f, cb_before_him(), CB.cap_n, hit))
                     cb_apply_hits(hit, power);
             }
@@ -8929,16 +8939,16 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) { /* dt: th
         {
             const f32 qd[2] = {sinf(cb_strikes_to()), cosf(cb_strikes_to())};
             /* what lies loose there is knocked along the swing */
-            const f32 reach = osk_pcombat_reach(&CB.pc, &CB.gmst) * 0.75f;
+            const f32 reach = cb_my_reach() * 0.75f;
             const f32 at[3] = {A.player.pos[0] + qd[0] * reach, A.player.pos[1] + qd[1] * reach, A.player.pos[2] + 70.f};
             const f32 sv = CB.swing_power ? 420.f : 260.f, v[3] = {qd[0] * sv + qd[1] * sv * 0.5f, qd[1] * sv - qd[0] * sv * 0.5f, 60.f};
             app_phys_hit(at, v, reach * 0.6f);
         }
-        osk_combat_arc_hits(o, cb_strikes_to(), s_mount.active ? fmaxf(osk_pcombat_reach(&CB.pc, &CB.gmst), MOUNT_ATTACK_RANGE) : osk_pcombat_reach(&CB.pc, &CB.gmst),
+        osk_combat_arc_hits(o, cb_strikes_to(), s_mount.active ? fmaxf(cb_my_reach(), MOUNT_ATTACK_RANGE) : cb_my_reach(),
                             0.87f, cb_before_him(), CB.cap_n, hit);
         cb_apply_hits(hit, CB.swing_power);
         if (!CB.swing_n) /* it hit nobody: what is there hears it (OnHit), and may break */
-            cb_strikes_object(&F->view, osk_pcombat_reach(&CB.pc, &CB.gmst) + 60.f, osk_item_base(CB.weapon_form), CB.swing_power ? OSK_QHIT_POWER : 0u,
+            cb_strikes_object(&F->view, cb_my_reach() + 60.f, osk_item_base(CB.weapon_form), CB.swing_power ? OSK_QHIT_POWER : 0u,
                               cb_swing_damage(CB.swing_power));
         osk_pcombat_swing_done(&CB.pc, 0);
         CB.arc_tests++;
@@ -9141,7 +9151,7 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) { /* dt: th
         const int up = tg == 2 && CB.cap_flies[fk] && !dragon;
         if (up && (!(c->ranged && osk_actors_has_bow(c->ref_id)) || hypotf(to[0] - CB.caps[i].feet[0], to[1] - CB.caps[i].feet[1]) > CB_BOW_RANGE_UP)) tg = 3;
         if (tg) {
-            f32 reach = c->reach * 0.8f + CB.caps[i].radius;
+            f32 reach = CB.cap_dragon[i] ? c->reach * 0.8f + CB.caps[i].radius : cb_reach(c, i) + (tg == 2 ? cb_front((u32)fk) : CB_FRONT * cb_my_size());
             if (tg == 2 && CB.cap_dragon[fk]) reach = fminf(reach + cb_dragon_side((u32)fk, CB.caps[i].feet), OSK_ACTOR_REACH_FAR); /* (from where its body stops them) */
             if (c->ranged) cb_near(c, to, CB.caps[i].feet, CB.caps[i].radius);
             if (tg == 5) reach = c->ranged && osk_actors_has_bow(c->ref_id) ? 1e5f : c->reach * 0.6f + CB.caps[i].radius + use_wide;

@@ -44,11 +44,11 @@ static const OskAnimClip *ft_clip(Actor *a, AnimSet *S, const char *event) {
     return fc ? &fc->clip : NULL;
 }
 static int combat_strikes(Actor *a, AnimSet *S, f32 d, f32 dx, f32 dy);
-/* `level`: on its target's floor, nothing between them. 1: it strikes. */
-static int fight_thinks(Actor *a, AnimSet *S, f32 d, f32 dx, f32 dy, int level, f32 dt) {
+/* `level`: on its target's floor, nothing between them. 1: it strikes, 0: not now, -1: it has not thought. */
+static int fight_strikes(Actor *a, AnimSet *S, f32 d, f32 dx, f32 dy, int level, f32 dt) {
     const OskCombatStyle *cs = style_of(a);
     a->atk_since += dt;
-    if ((a->fight_think -= dt) > 0.f) return 0;
+    if ((a->fight_think -= dt) > 0.f) return -1;
     a->fight_think = FT_THINK;
     if (level && rng_f(&a->rng) < ft_attack_chance(a, cs)) {
         const AtkSet *k = atk_set(S);
@@ -57,6 +57,12 @@ static int fight_thinks(Actor *a, AnimSet *S, f32 d, f32 dx, f32 dy, int level, 
             if (combat_strikes(a, S, d, dx, dy) > 0) return 1;
         }
     }
+    return 0;
+}
+static int fight_thinks(Actor *a, AnimSet *S, f32 d, f32 dx, f32 dy, int level, f32 dt) {
+    const OskCombatStyle *cs = style_of(a);
+    const int went = fight_strikes(a, S, d, dx, dy, level, dt);
+    if (went) return went > 0;
     if (!ft_guards(a)) return 0;
     const f32 body = body_of(a)->radius * a->scale, near = body + a->foe.radius;
     if (level && d <= FT_BASH_REACH + near && fabsf(wrap_pi(atan2f(dx, dy) - a->heading)) < 0.6f) {

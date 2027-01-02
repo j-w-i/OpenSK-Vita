@@ -389,6 +389,7 @@ typedef struct AnimSet {
     u8 swim_keys;               /* 1 = swim[].key and swims resolved */
     u8 swims;                   /* index into kSwims + 1, 0 = walks on the bottom */
     FurnClip swim[SW_COUNT];    /* treading, swimming ahead; read on first use */
+    u16 front;                  /* actor_front.inc.h: 1 + how far the body reaches out, 0 not looked up yet */
     struct AtkSet *atk;         /* the clip of every attack (actor_attack.inc.h), NULL until somebody fights */
     struct GaitSet *gait;       /* steps to every side (actor_gait.inc.h), AK_COUNT of them, NULL until somebody takes one */
     FurnClip *ride;             /* a horse under its rider (OSK_RIDE_*, actor_ride.inc.h), NULL until somebody gets on */
@@ -523,6 +524,9 @@ typedef struct Actor {
     u8 leaves;                   /* a conjured one goes: dead to everybody, but it stands while it fades */
     u8 warn_want, warn_clip;      /* a clip to threaten with (index into S->warn + 1): wanted, playing (as an attack that strikes nobody) */
     u8 atk_row, atk_n;             /* the attack it makes (row of S->atk + 1, 0 the plain one); how many it has made */
+    struct { f32 in, pace, side; u32 event; u8 held; } atk_next; /* the attack it has decided on begins in so many seconds (ATK_LEAD); 0 none */
+    f32 atk_win;                   /* when the next may follow the one under way (AttackWinStart of its clip), 0: not before its end */
+    u8 atk_open;                   /* that time has come */
     f32 fight_think, atk_since;    /* seconds until it thinks again of striking, guarding, bashing; since its last blow */
     f32 guard_w, guard_hit;        /* its guard's pose; seconds since a blow landed on it, 0 none */
     OskActorFoe foe;               /* what it sees of whom it fights */
@@ -745,8 +749,8 @@ typedef struct Actor {
     OskRagGetUp getup;
     f32 kd_delay, kd_hold;      /* lies this long once still; at least this long altogether (paralysis) */
     f32 up_t;                   /* getting up: how far into S->up[up_clip - 1] */
-    f32 fm_think, fm_left, fm_t, fm_way; /* between blows (fight_moves): till it thinks of it again, how far yet, how long at most, which way it stepped aside */
-    u8 fm;
+    f32 fm_stalk, fm_think, fm_left, fm_t, fm_way; /* between blows (fight_moves): how long it has been at its target, till it thinks of it again, how far yet, how long at most, which way it stepped aside */
+    u8 fm, fm_back;
     u8 up_clip, gait_on, gait_was, gait_arm; /* gait_on: steps to this side now (gait_way), its eyes on its target */
     /* actors_separate: seconds he still counts as touching someone, held up by them on his way, and let through */
     f32 sep_touch, sep_held, sep_ghost;
@@ -1139,6 +1143,7 @@ static void furn_clip_bind(AnimSet *S, FurnClip *fc, void *p, u32 size) {
     if (!ok) { free(p); memset(&fc->clip, 0, sizeof fc->clip); return; }
     fc->mem = p;
     fc->clip.key = fc->key;
+    osk_fix_swing_times(&fc->clip, fc->key);
     fc->bytes = size + clip_remap_cost(&fc->clip);
     fc->ok = 1;
     track((ptrdiff_t)fc->bytes);
@@ -1275,6 +1280,7 @@ static int set_of(const AnimSet *S, const char *dir) {
     const size_t n = strlen(dir);
     return d && !strncmp(d + 7, dir, n) && d[7 + n] == '/';
 }
+#include "actor_front.inc.h"
 /* ---- issue #4: bleedout ----
  * The clips Skyrim's behaviour graphs play for an actor in bleedout, by skeleton folder: going down, the loop on one
  * knee, getting up. Humans have no going-down clip (0_Master blends into bleedout_idle) and get up with
@@ -10774,7 +10780,10 @@ static int combat_strikes(Actor *a, AnimSet *S, f32 d, f32 dx, f32 dy) {
         a->tactic = OSK_TACTIC_CLOSE;
         if (what == 2) a->tactic = OSK_TACTIC_POWER_ATTACK, cev(a, OSK_ACTOR_CEV_POWER_ATTACK, s.event, a->combat_target);
     }
-    atk_begin(a, S, s.event, s.held, s.pace, s.side);
+    if (S->set_flags & OSK_ASET_HUMAN && s.event) {
+        a->atk_next.in = a->combat == 3 ? ATK_LEAD_CHAINED : ATK_LEAD;
+        a->atk_next.event = s.event, a->atk_next.held = (u8)s.held, a->atk_next.pace = s.pace, a->atk_next.side = s.side;
+    } else atk_begin(a, S, s.event, s.held, s.pace, s.side);
     a->atk_since = 0.f, a->fight_think = 0.f; /* (as soon as it is done with it, it thinks of the next) */
     a->combat_cool = 1.2f + 1.3f * rng_f(&a->rng); /* (a bow's, and where nobody picks) */
     return 1;
@@ -10846,6 +10855,15 @@ static int combat_behave(Actor *a, const OskCollisionWorld *col, f32 dt) {
         return 1;
     }
     if (a->combat == 3 && a->warn_clip && !a->arrives && a->combat_reach > 0.f && a->combat_soft != SOFT_THREAT) a->combat = 4, a->combat_t = 0.f; /* enough of that */
+    if (a->atk_next.in > 0.f) {
+        if (a->combat == 1 || a->combat_reach <= 0.f || a->combat_soft) a->atk_next.in = 0.f;
+        else if ((a->atk_next.in -= dt) <= 0.f) a->atk_next.in = 0.f, atk_begin(a, (AnimSet *)S, a->atk_next.event, a->atk_next.held, a->atk_next.pace, a->atk_next.side);
+        else if (a->combat != 3) { /* (the clip before it, if there is one, runs on) */
+            cs_face(a, a->combat_target[0], a->combat_target[1], 4.f, dt);
+            a->speed = 0.f, a->walk_w = approach(a->walk_w, 0.f, dt * 8.f);
+            return 1;
+        }
+    }
     if (a->combat == 1 || a->combat == 3) {
         f32 at = 0.f, dur = 0.6f;
         const int draws = a->combat == 3 && (a->atk_clip == ARM_CLIP(AK_BOW, AC_ATK1) || a->atk_clip == ARM_CLIP(AK_XBOW, AC_ATK1)) && !a->atk_row && S->have[a->atk_clip];
@@ -10861,9 +10879,13 @@ static int combat_behave(Actor *a, const OskCollisionWorld *col, f32 dt) {
         }
         a->speed = 0.f;
         if (a->combat == 3) atk_moves(a, S, col, dt);
-        if (a->combat == 3 && !a->fm && !a->warn_clip && !a->combat_soft && G.pick_fn && a->combat_reach > 0.f && a->combat_reach <= OSK_ACTOR_REACH_FAR && !(SHOOTS(a->arm_kind) && !a->by_hand)) {
+        if (a->combat == 3 && !a->warn_clip && !a->combat_soft && G.pick_fn && a->combat_reach > 0.f && a->combat_reach <= OSK_ACTOR_REACH_FAR && !(SHOOTS(a->arm_kind) && !a->by_hand)) {
             const f32 off = hypotf(a->combat_target[0] - a->pos[0], a->combat_target[1] - a->pos[1]);
-            if (off <= a->combat_reach && fm_thinks(a, off, dt)) a->fight_think = FT_THINK; /* (it goes first) */
+            if (!a->fm && off <= a->combat_reach) (void)fm_thinks(a, off, dt);
+            if (!fm_flanks(a) && a->atk_win > 0.f && a->combat_t >= a->atk_win && a->atk_next.in <= 0.f && !a->flees) { /* people's blows follow each other from AttackWinStart on */
+                if (!a->atk_open) a->atk_open = 1, a->fight_think = 0.f;
+                (void)fight_strikes(a, (AnimSet *)S, off, a->combat_target[0] - a->pos[0], a->combat_target[1] - a->pos[1], fabsf(a->combat_target[2] - a->pos[2]) <= CHASE_LEVEL && !a->chase_wall, dt);
+            }
         }
         a->combat_t += dt * pace;
         a->walk_w = approach(a->walk_w, 0.f, dt * 6.f);
@@ -10907,7 +10929,7 @@ static int combat_behave(Actor *a, const OskCollisionWorld *col, f32 dt) {
     const int casts = a->keep_max > 0.f && style_of(a)->magic > 0.5f; /* its hands are for its spells, as long as it has magicka for them */
     if (!flees) a->hides = 0;
     else if (flee_hides(a, (AnimSet *)S, col, d, dt)) return 1;
-    if (strikes && !casts && !flees && ready && a->cast_t <= 0.f && S->have[CLIP_ATTACK] && fight_thinks(a, (AnimSet *)S, d, dx, dy, level && !a->chase_wall, dt)) return 1;
+    if (strikes && !casts && !flees && ready && a->cast_t <= 0.f && S->have[CLIP_ATTACK] && !fm_flanks(a) && fight_thinks(a, (AnimSet *)S, d, dx, dy, level && !a->chase_wall, dt)) return 1;
     if (!flees && !a->combat_soft && cs_tactics(a, S, col, d, dt)) {
         a->mode = MODE_FACE;
         a->t_idle = osk_anim_time(&S->clip[CLIP_IDLE], a->t_idle + dt, 1);
@@ -11329,7 +11351,7 @@ int osk_actors_rearm(u32 ref, const u32 (*held)[4], u32 n) {
     int kind = 0;
     for (u32 i = 0; i < n && !kind; i++)
         if ((kind = arm_kind_of(held[i][2])) != 0 && (!S->have[ARM_CLIP(kind, AC_IDLE)] || !osk_assets_find((u64)held[i][0] | ((u64)held[i][1] << 32), NULL))) return -1;
-    if (a->disarmed || a->arm_waits || bare(a) || a->swimming || a->km_on) return 0;
+    if (a->disarmed || bare(a) || a->swimming || a->km_on) return 0; /* (at a change already: it ends with this one, not with what it was given before) */
     memset(a->arm_next, 0, sizeof a->arm_next);
     if (n) memcpy(a->arm_next, held, n * sizeof held[0]);
     a->arm_next_n = (u8)n, a->arm_waits = 1;
@@ -12412,7 +12434,7 @@ static void fill_loaded_actor_state(const Actor *a, u32 ref, OskActorState *o) {
     o->npc_id = a->npc_id;
     memcpy(o->pos, a->pos, sizeof o->pos);
     o->heading = a->heading;
-    o->scale = a->scale;
+    o->scale = a->scale, o->front = front_of(a);
     if (a->model_valid) actor_capsule(a, &o->cap_radius, &o->cap_height);
     actor_body(a, o);
     o->world = G.loc.world;

@@ -368,6 +368,7 @@ OskHitResult osk_combat_resolve(const OskHit *hit, const OskDefense *def, OskAct
 typedef struct OskCombatCapsule {
     f32 feet[3];
     f32 radius, height;
+    f32 front; /* how far it reaches out as a blow's distance counts it, whatever side it comes from; 0: its radius */
     u32 id;
 } OskCombatCapsule;
 
