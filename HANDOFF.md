@@ -2798,3 +2798,33 @@ are shown without the word; a few bodies (spriggan matron, Wrathman, magic anoma
   again. The menus were compared screen by screen and are the same size. Left: for L and R the 2019 pictures say L2/R2 where the 2011 ones
   say L1/R1 (Sony's names changed places between them).
 - A late save on the Vita: script step `load NAME.sav` after `vita_usb.py run --upload`; `loadsave.txt` with a file name loads only in the intro.
+
+## 1.6 (2027-01-02, lead/1.6)
+- **Chases and crowds** (#289): who stands where round an opponent is in `actor/actor_spacing.inc.h` (TESV.exe 0x7f83e0, 0x81d020); combat styles' CSME
+  is read at run time; a stagger is not begun anew by the next blow (0x6bd700); a bash reaches 141. Hunters keep their shoulders out of walls by
+  steps of 41. In-game test 67, one dungeon at a time with `IG_PURSUIT`.
+- **newlib has a macro `quad`**: a field or variable of that name breaks the Vita build alone.
+- **Ways cost as in TESV.exe 0xb61640**: road 0.01, land 1, water 4, into and out of it 5. `ROAD_DRAW` 0.5 keeps the search small. The player's
+  ways and hunts keep the old weights (`osk_nav_request_marker` is the one with roads). Navmesh stage format 5 is `navroute.osk` only (about 2 minutes);
+  data from format 3 on still works, with a little less road on long ways. `osk_nav_route_held`: the last exterior's road network stays loaded indoors.
+- **Leaders** (0x5bf8a0, 0x71b7a0) run only when farther from the next place on the way than the player by "Run if Behind Distance". Jog is 0.65 and
+  fast walk 0.15 of the way from walk to run. Hadvar goes 268 a second (original 254 to 273), Camilla 124 (122 to 124).
+- MQ102 by console: stage 20 of MQ102A or MQ102B must be done, or the guide does not get the package for the road.
+- **Touches** go by finger (`touch_areas.c`), on both pads, until it is lifted. `osk_menu_let_go` comes before `osk_ui_controls_apply`: the button that
+  closes a menu stays out of the game.
+- **Brightness** (docs/env/LIGHTING.md section 10): gamma 1.4 - 0.8 x slider over everything, by the frame's last triangle. Full-screen steps that read
+  the tile memory are paid by the instruction: `c ^ gamma` itself took 1.9 ms of GPU a frame, so it is a fitted curve. Vita3K cannot read frames back.
+- **The crafting menu is live** (0x84eaf0: flags 0x6488, no pause and no saving): `osk_ui_live()`, `osk_ui_pauses()`; its item is drawn by
+  `osk_gfx_submit_over` / `osk_gfx_rt_over`. It goes when the furniture state ends (0x782ab0). Any hit makes the player leave furniture; the menu stays
+  until they stand (seen in the original at a forge and a vein). WarehouseCrafting is no use for attack scenes there: nothing ever reaches the player.
+- **Saved while digging**: the vein was still taken after loading. `sit_forget` tells the quests that nobody sits.
+- **Mannequins**: `frozen` in the directive is Actor.EnableAI(false).
+- **Hearthfire's planters** give ingredients that are marked "not playable" and never listed: `add_item` lets those through.
+- **A perk's activation choice** runs its spell as well as its script; Dawnguard counts a werewolf's meals in that spell (#295).
+- **A spell's school** is that of its costliest effect (0x409980); powers and shouts have none. Lesser powers cost their magicka, greater ones never do.
+- **Silent Roll** (`app/app_roll.inc.h`): one roll per press, only while sneaking forward, sprint's stamina cost. Original, undressed: 5.8 stamina, about
+  360 units with a few steps. The first-person clip is not converted.
+- The Grip perk's "Drain Blood" is never offered, as in the original. Magnitudes stop at 1e9 (`MAG_MAX`). Left out on purpose (#192): walking through a
+  wall with a plate, and things doubled by a follower.
+- To run the original: `slot.sh real env DYLD_INSERT_LIBRARIES=... ./Skyrim`; with the variable set outside `slot.sh` it never gets its slot.
+- In-game tests: 66 mannequins, 67 pursuit, 68 stations, 69 books, 70 controls, 71 the forms' perks.
