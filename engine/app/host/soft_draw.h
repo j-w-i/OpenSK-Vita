@@ -11,6 +11,7 @@
 #include "core/math.h"
 #include "oskview/tex_decode.h"
 #include <osk/mesh.h>
+#include <osk/mesh_cells.h>
 extern "C" {
 #include "app/host/mock_submit.h"
 #include "gfx/gfx_matanim.h"
@@ -151,7 +152,17 @@ inline void soft_draw(std::vector<float> &fb, const OskFrameView &v, const OskDr
             if (h->vertex_stride >= 24) dir((const s8 *)s + 20, o.t), o.t[3] = ((const s8 *)s)[23] < 0 ? -1.f : 1.f;
         }
         const u16 *idx = parts ? quads.data() : strip ? strip->idx : (const u16 *)(p + h->index_offset) + sm.index_first;
-        for (u32 t = 0; t + 2 < (parts ? quads.size() : strip ? strip->nidx : sm.index_count); t += 3) {
+        size_t indices = parts ? quads.size() : strip ? strip->nidx : sm.index_count;
+        std::vector<u16> left; /* a distant block without the cells whose real things are there, as the Vita draws it */
+        if (const OskMeshCellRange *cells = it->lod && it->lod_cell_mask ? osk_mesh_cell_table(h, 0xFFFFFFF0u) : nullptr) {
+            OskMeshLodRange runs[OSK_MESH_LOD_CELLS];
+            u32 skipped = 0;
+            const u32 n = osk_mesh_cell_runs(&cells[it->submesh], it->lod_cell_mask, runs, &skipped);
+            const u16 *all = (const u16 *)(p + h->index_offset);
+            for (u32 r = 0; r < n; r++) left.insert(left.end(), all + runs[r].index_first, all + runs[r].index_first + runs[r].index_count);
+            idx = left.data(), indices = left.size();
+        }
+        for (size_t t = 0; t + 2 < indices; t += 3) {
             const Vx *a[3] = {&vx[idx[t]], &vx[idx[t + 1]], &vx[idx[t + 2]]};
             float sx[3], sy[3];
             bool out = false;

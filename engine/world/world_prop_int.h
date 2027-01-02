@@ -37,6 +37,7 @@ int w_ref_find(u32 form, u32 *cell_id, u32 *ref_index);
 OskResMesh w_ref_mesh(u32 cell_id, u32 ref_index);
 int w_ref_set_prop(u32 cell_id, u32 ref_index, int on); /* hides the placement; 0 = no memory */
 void w_ref_unbatch(u32 cell_id, u32 ref_index);
+void w_cell_lights_mark(u32 cell_id); /* which of its lights are asked about */
 int w_script_moved(u32 form, f32 pos[3], f32 rot[3]);   /* osk_world_set_moved_refs has it */
 int w_moved_to(u32 form, f32 pos[3]);                   /* where it stands or glides now; 0 = at its placement */
 int w_script_moved_at(u32 i, u32 *form, f32 pos[3], f32 rot[3]); /* 0 past the last; form 0 = dropped */

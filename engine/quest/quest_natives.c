@@ -436,7 +436,7 @@ static int set_disabled(OskQuestSys *qs, u32 ref, int dis) {
         r->flags |= RS_DISABLED;
         osk_q_untether_horse(qs, ref);
     } else r->flags &= ~RS_DISABLED;
-    if ((r->flags & (RS_DISABLED_SET | RS_DISABLED)) != prev) osk_q_bump_enable_gen(qs);
+    if ((r->flags & (RS_DISABLED_SET | RS_DISABLED)) != prev) osk_q_ref_said(qs, ref);
     /* T-QUEST6: a ref enabled while its cell is loaded gets its 3D, and with it OnLoad. Scripts attached while the ref
      * was disabled (cell pass, a property touch) only got OnCellLoad, so a Trigger-derived script never set its
      * targetRef (Trigger.OnLoad): MQ106's inn room trigger (0003fb03, enabled by stage 10) ignored the player and
@@ -500,7 +500,7 @@ static int r_delete(OskScriptCall *c, void *u) {
     RefState *r = osk_q_ref(qs, sref(qs, c), 1);
     if (r && !(r->flags & RS_DELETED)) {
         r->flags |= RS_DELETED;
-        osk_q_bump_enable_gen(qs);
+        osk_q_ref_said(qs, r->form);
     }
     return done(c);
 }
@@ -525,7 +525,7 @@ static void move_ref(OskQuestSys *qs, u32 ref, u32 target, const f32 off[3], int
     if (!r) return;
     f32 old_rot[3];
     if (!osk_q_ref_loc(qs, ref, NULL, old_rot, NULL, NULL)) memset(old_rot, 0, 12);
-    if (r->world != w || r->cell != cl || !(r->flags & RS_MOVED)) osk_q_bump_enable_gen(qs); /* it may leave the place it stood in */
+    if (r->world != w || r->cell != cl || !(r->flags & RS_MOVED)) osk_q_ref_said(qs, ref); /* it may leave the place it stood in */
     r->flags |= RS_MOVED;
     memcpy(r->pos, p, 12);
     memcpy(r->rot, match_rot ? rot : old_rot, 12);
@@ -540,7 +540,7 @@ void osk_quest_put_ref(OskQuestSys *qs, u32 ref, const f32 pos[3], f32 heading, 
     const int was_loaded = osk_q_ref_loaded(qs, ref);
     RefState *r = osk_q_ref(qs, ref, 1);
     if (!r) return;
-    osk_q_bump_enable_gen(qs);
+    osk_q_ref_said(qs, ref);
     r->flags |= RS_MOVED;
     memcpy(r->pos, pos, 12);
     r->rot[0] = r->rot[1] = 0.f, r->rot[2] = heading;

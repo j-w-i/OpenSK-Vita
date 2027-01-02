@@ -296,6 +296,7 @@ static void sit_forget(void) { /* taken elsewhere, a load */
         osk_quest_anim_event(qs, 0x14u, "IdleFurnitureExit");
         osk_quest_player_plays(qs, 0), osk_quest_player_sits(qs, 0);
     }
+    ship_forget();
     if (!SU.state) return;
     sit_menu_gone();
     osk_actors_furn_take(0, 0);
@@ -358,7 +359,7 @@ static void sit_done(void) {
 /* A script has the player play an idle while he uses something: the block's and the ore's ask him to leave off that way. */
 static void qcb_player_idle(void *user, u32 idle) {
     (void)user;
-    if (beast_idle(idle)) return;
+    if (beast_idle(idle) || ship_idle(idle)) return;
     if (SU.state == SU_LOOP || SU.state == SU_ENTER) SU.leave = 1;
 }
 /* A save made in a chair: he sits in it once its cell is there. */

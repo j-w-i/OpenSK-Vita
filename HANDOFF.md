@@ -2838,3 +2838,21 @@ are shown without the word; a few bodies (spriggan matron, Wrathman, magic anoma
 - Tripwires: `asset/tripwire.h`, poses made in memory while a wire is near. In-game test 62 has all of these.
 - `OSK_SHOT_LOCAL=0` makes osk-sim's `shot` take the local map (osk-sim's pictures leave out the land); `OSK_HOLES_BY=8` makes `holes_sweep.py` list what
   the governor leaves out. Brittleshin Pass has a left-over second half of navmesh in empty space: a test eye there sees nothing.
+- **Attack buttons** follow AttackBlockHandler (0x774cb0): the press is the swing; held for `fInitialPowerAttackDelay` 0.3 s, then every 2.0 s, a power
+  attack takes over from it; a wanted block starts at `AttackWinStart` (test 81).
+- **Armour without a first-person model** uses the ordinary one (0x4a1bb0); never make up a "1stperson" name (test 82).
+- **`inventory/hands.c`** keeps what the other hand held while something takes both; 12 bytes 'HAND' behind WORN in the save, absent in 1.5's (test 83).
+- **A sound record with the loop flag goes on until stopped**: give it an owner, or use `osk_audio_play_desc_once`. `osk_audio_loops` lists what runs (test 84).
+- **Charges**: no EAMT means no charge. ENIT's cost counts only with flag 1, else it is the sum of the effects' costs (`osk_ench_cost`). A strike works
+  while charge >= floor(cost) (0x6ecc90, test 85).
+- **Steep ground** (0xd632e0): under 47 degrees one walks; from 47 to 78 it holds one but cannot be climbed, and there is no jump from it; steeper is a
+  wall. Horses too. Speed goes along the slope (0xdb8530). Steps count up to the step height (original: 31 yes, 38 no).
+- **The land one walks on has one diagonal everywhere**, the drawn land is split like a chessboard: both as in the original. What lies on the picture of
+  the ground adds `osk_collision_terrain_drawn`. `osk_collision_move_slide` takes the crease that leads farthest.
+- Downhill, move level and then set the body down: moving along the ground uses up the slide's few turns beside rocks.
+- In the original, `setpos` alone does not load a place's objects: `cow tamriel X Y` first. Logs of its runs: ~/.opensk/original/out/col*.
+- A Vita run's pictures at frames 150, 900 and 1800 stop the game for 0.4 s each: no fault of what is measured there.
+- **Places** (#297): huge objects that reach up to the player are drawn for real even when their cell is outside the 3x3 (`cell_reaches`, world.c). Effects
+  that rest invisible are listed in `world_prop_seen.h`. What a script turned off or on follows it, persistent or not. `scripts/shown_check.py` compares
+  every placed thing with the plugins (test 63). The first ride to Solstheim is `app_ship.inc.h`; its sounds need a new conversion. `OSK_LANDINGS=FILE`
+  with scenario 78 tests any list of landing places. Windhelm's market ruins could not be reproduced.

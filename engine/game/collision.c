@@ -275,35 +275,6 @@ int osk_collision_add_terrain_heights(OskCollisionWorld *w, s32 gx, s32 gy, cons
     return OSK_OK;
 }
 
-/* Derive the per-quad diagonal from the shared 17x17 index buffer. */
-static int read_diagonals(const u16 *idx, u32 index_count, u32 diag[8]) {
-    memset(diag, 0, 8 * sizeof(u32));
-    for (u32 t = 0; t + 2 < index_count; t += 3) {
-        u32 x[3], y[3];
-        for (int k = 0; k < 3; k++) {
-            if (idx[t + k] >= 17 * 17) return 0;
-            x[k] = idx[t + k] % 17u;
-            y[k] = idx[t + k] / 17u;
-        }
-        u32 qx = x[0], qy = y[0];
-        for (int k = 1; k < 3; k++) {
-            if (x[k] < qx) qx = x[k];
-            if (y[k] < qy) qy = y[k];
-        }
-        u32 corners = 0;
-        for (int k = 0; k < 3; k++) {
-            if (x[k] - qx > 1 || y[k] - qy > 1) return 0;
-            corners |= 1u << ((x[k] - qx) + 2 * (y[k] - qy)); /* SW=0 SE=1 NW=2 NE=3 */
-        }
-        if (qx > 15 || qy > 15) return 0;
-        if ((corners & 0x9u) != 0x9u) { /* does not contain both SW and NE: SE-NW diagonal */
-            u32 bit = qy * 16 + qx;
-            diag[bit >> 5] |= 1u << (bit & 31);
-        }
-    }
-    return 1;
-}
-
 int osk_collision_add_terrain(OskCollisionWorld *w, const void *payload, size_t size) {
     const u8 *p = (const u8 *)payload;
     if (!p || size < sizeof(OskTerrainHeader)) return OSK_ERR_FORMAT;
@@ -333,14 +304,11 @@ int osk_collision_add_terrain(OskCollisionWorld *w, const void *payload, size_t 
         }
     }
 
-    u32 diag[8] = { 0 };
-    if (h.index_count) {
-        size_t off = h.index_offset;
-        if ((off & 1u) || ((uintptr_t)p & 1u) || off > size || (size_t)h.index_count * 2 > size - off)
-            return OSK_ERR_FORMAT;
-        if (!read_diagonals((const u16 *)(const void *)(p + off), h.index_count, diag)) return OSK_ERR_FORMAT;
-    }
-    const int r = osk_collision_add_terrain_heights(w, h.grid_x, h.grid_y, heights, diag);
+    /* Every square is split from its south-west to its north-east corner: the land one walks on is a height field of Havok's
+     * (hkpTriSampledHeightFieldCollection), which has one diagonal for all, not the drawn land's that go to and fro like a
+     * chessboard's. Measured: on a hillside the original's feet are up to 11 units beside the other way's surface, and which
+     * squares are too steep to walk up goes by it. */
+    const int r = osk_collision_add_terrain_heights(w, h.grid_x, h.grid_y, heights, NULL);
     Cell *c = r == OSK_OK ? find_cell(w, h.grid_x, h.grid_y) : NULL;
     for (u32 q = 0; c && q < 4; q++) {
         memcpy(&c->texture[q * OSK_TERRAIN_QUAD_LAYERS], h.quad[q].layer_keys, sizeof h.quad[q].layer_keys);
@@ -433,32 +401,46 @@ static void quad_triangles(const Quad *q, f32 tri[2][3][3]) {
         for (int k = 0; k < 3; k++) gm_copy(tri[t][k], q->flip ? b[t][k] : a[t][k]);
 }
 
+/* The height at (fx, fy) of it, 0 to 1 from its south-west corner, and the rise along x and y there. */
+static f32 quad_height(const Quad *q, int flip, f32 fx, f32 fy, f32 *dx, f32 *dy) {
+    if (!flip) {
+        if (fx >= fy) { *dx = q->se - q->sw; *dy = q->ne - q->se; }
+        else { *dx = q->ne - q->nw; *dy = q->nw - q->sw; }
+        return q->sw + *dx * fx + *dy * fy;
+    }
+    if (fx + fy <= 1.0f) {
+        *dx = q->se - q->sw;
+        *dy = q->nw - q->sw;
+        return q->sw + *dx * fx + *dy * fy;
+    }
+    *dx = q->ne - q->nw;
+    *dy = q->ne - q->se;
+    return q->ne - *dx * (1.0f - fx) - *dy * (1.0f - fy);
+}
+
 int osk_collision_terrain_height(const OskCollisionWorld *w, f32 x, f32 y, f32 *z, f32 normal[3]) {
     s32 qx = floor_div(x, OSK_TERRAIN_SPACING), qy = floor_div(y, OSK_TERRAIN_SPACING);
     const Cell *cache = NULL;
     Quad q;
     if (!get_quad(w, qx, qy, &cache, &q)) return 0;
-    f32 fx = (x - q.x0) / OSK_TERRAIN_SPACING, fy = (y - q.y0) / OSK_TERRAIN_SPACING;
-    f32 h, dx, dy;
-    if (!q.flip) {
-        if (fx >= fy) { dx = q.se - q.sw; dy = q.ne - q.se; }
-        else { dx = q.ne - q.nw; dy = q.nw - q.sw; }
-        h = q.sw + dx * fx + dy * fy;
-    } else if (fx + fy <= 1.0f) {
-        dx = q.se - q.sw;
-        dy = q.nw - q.sw;
-        h = q.sw + dx * fx + dy * fy;
-    } else {
-        dx = q.ne - q.nw;
-        dy = q.ne - q.se;
-        h = q.ne - dx * (1.0f - fx) - dy * (1.0f - fy);
-    }
+    f32 dx, dy;
+    const f32 h = quad_height(&q, q.flip, (x - q.x0) / OSK_TERRAIN_SPACING, (y - q.y0) / OSK_TERRAIN_SPACING, &dx, &dy);
     if (z) *z = h;
     if (normal) {
         f32 n[3] = { -dx / OSK_TERRAIN_SPACING, -dy / OSK_TERRAIN_SPACING, 1.0f };
         gm_normalize(normal, n);
     }
     return 1;
+}
+
+f32 osk_collision_terrain_drawn(const OskCollisionWorld *w, f32 x, f32 y) {
+    const s32 qx = floor_div(x, OSK_TERRAIN_SPACING), qy = floor_div(y, OSK_TERRAIN_SPACING);
+    const Cell *cache = NULL;
+    Quad q;
+    if (!((qx ^ qy) & 1) || !get_quad(w, qx, qy, &cache, &q)) return 0.f;
+    const f32 fx = (x - q.x0) / OSK_TERRAIN_SPACING, fy = (y - q.y0) / OSK_TERRAIN_SPACING;
+    f32 dx, dy;
+    return quad_height(&q, 1, fx, fy, &dx, &dy) - quad_height(&q, q.flip, fx, fy, &dx, &dy);
 }
 
 void osk_collision_set_hole_fn(OskCollisionWorld *w, OskCollisionHoleFn fn, void *user) {
@@ -1329,16 +1311,19 @@ void osk_collision_move_slide(const OskCollisionWorld *w, const OskCapsule *cap,
         if (!ok) {
             /* No single-plane slide fits: slide along a crease (the line two planes share) that runs into none of
              * the others. Two planes: their crease. Three or more (a corner, or a crease plus a small step / seam
-             * triangle): every pair's crease is tried; only a true corner, where none fits, stops the motion. */
-            for (int i = 0; i < nplanes && !ok; i++)
-                for (int j = i + 1; j < nplanes && !ok; j++) {
-                    f32 crease[3];
+             * triangle): the pair whose crease leads on farthest (the upright joint of two walls fits too, and leads
+             * nowhere); only a true corner, where none fits, stops the motion. */
+            f32 best = 0.f;
+            for (int i = 0; i < nplanes; i++)
+                for (int j = i + 1; j < nplanes; j++) {
+                    f32 crease[3], c[3];
                     gm_cross(crease, planes[i], planes[j]);
                     if (gm_normalize(crease, crease) < 1e-3f) continue; /* (nearly) the same plane twice */
-                    gm_scale(v, crease, gm_dot(rem, crease));
-                    ok = 1;
-                    for (int k = 0; k < nplanes; k++)
-                        if (k != i && k != j && gm_dot(v, planes[k]) < -1e-4f) ok = 0;
+                    gm_scale(c, crease, gm_dot(rem, crease));
+                    int fits = gm_dot(c, motion) > best;
+                    for (int k = 0; k < nplanes && fits; k++)
+                        if (k != i && k != j && gm_dot(c, planes[k]) < -1e-4f) fits = 0;
+                    if (fits) ok = 1, best = gm_dot(c, motion), gm_copy(v, c);
                 }
             if (!ok) break;
         }

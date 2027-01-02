@@ -91,6 +91,9 @@ converted.
   the world lights, and darkens them with the location fade.
 - **Sounds:** MGEF SNDD slots (charge, ready, release, concentration loop, hit) and the PROJ sound. They go through
   `osk_audio_find_desc` / `osk_audio_play_desc`, and every play is logged ("magic: sound SNDR ... -> voice").
+  Many of them loop by their record, so each that goes on has an owner who ends it: what is heard of a spell held ready or
+  streaming follows its hand's state, a flight its projectile, a fire its hazard (`voices_frame`, `osk_magic_place_left`).
+  Whoever has no use for the handle plays with `osk_audio_play_desc_once`. `osk_audio_loops` lists what goes on (scenario 84).
 
 ## App glue (`engine/app/app_magic.c`)
 
@@ -146,6 +149,11 @@ straight away from the enemy, then ±0.6 and ±1.2 radians. If every way is bloc
 
 **Spells reach:** the player's capsule, and other NPCs, through the same projectiles, streams and hit path as the
 player's spells. A hit (and each burning tick) carries its caster, so the victim fights the right enemy.
+
+**Charges of weapons** (`osk_inv_weapon_strike_hand`, TESV.exe 0x6ecc90): a weapon holds its WEAP EAMT, and one without an
+amount has no charge at all: no bar, no message. It works while the charge is at least the whole part of the cost, so one
+that costs nothing always works. The cost is the ENIT's only if its flag 1 says it was set by hand; else it is the sum of
+the effects' costs (`osk_ench_cost`).
 
 **Staves** (player and NPCs): a staff casts its ENCH from the staff's charge, never magicka, and never swings.
 - Charge holds the WEAP EAMT (StaffFrostbite 0004DEE1: 500). Each cast takes the ENIT cost (16) scaled by

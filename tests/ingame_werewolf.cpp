@@ -49,7 +49,7 @@ static f32 pace(f32 x, f32 y, u32 buttons) {
         const IgV3 a = ig_player();
         ig_step(in);
         const IgV3 b = ig_player();
-        way += std::hypot(b.x - a.x, b.y - a.y);
+        way += ig_dist(a, b); // (along the slope: that is what a speed is)
     }
     return way / (30.f * IG_DT);
 }
@@ -102,6 +102,11 @@ void ig_werewolf(const std::string &data) {
     ig_press(OSK_BTN_L, 1);
     IG_CHECK(ig_until(40, [&] { return ig_health(foe) < half; }), "the left claw hits (%.0f -> %.0f)", (double)half, (double)ig_health(foe));
     ig_idle(25);
+    { // into the air: the press is a blow by itself, and one on a weak foe is the mauling instead
+        OskActorState f;
+        const IgV3 p = ig_player();
+        if (osk_actors_get_loaded(foe, &f)) ig_stand(p, std::atan2(p.x - f.pos[0], p.y - f.pos[1]));
+    }
     ig_hold(OSK_BTN_R, 30);
     ig_idle(45);
     IG_CHECK(av(OSK_AV_STAMINA) < before, "a blow with more behind it costs stamina (%.0f -> %.0f)", (double)before, (double)av(OSK_AV_STAMINA));

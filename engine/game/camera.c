@@ -258,13 +258,20 @@ void osk_camera_update(OskCamera *c, const OskPlayer *player, const OskCollision
 
     f32 feet[3];
     osk_player_render_pos(player, feet);
-    /* smooth the vertical jumps of stair steps; follow directly when airborne or teleported */
+    /* smooth the vertical jumps of stair steps; follow directly when airborne or teleported. The slope he walks on is no jump: what
+     * it lifts him by goes straight into it (in the original the camera stays 118 to 124 units above the feet on any hillside). */
     if (!c->has_smooth || !player->grounded || fabsf(feet[2] - c->smooth_z) > 2 * s->step_height) {
         c->smooth_z = feet[2];
         c->has_smooth = 1;
     } else {
+        const f32 *n = player->ground_n, dx = feet[0] - c->smooth_at[0], dy = feet[1] - c->smooth_at[1], up = feet[2] - c->smooth_at[2];
+        if (n[2] > 0.1f) {
+            const f32 rise = -(n[0] * dx + n[1] * dy) / n[2];
+            if (rise * up > 0.f) c->smooth_z += up > 0.f ? gm_minf(rise, up) : gm_maxf(rise, up);
+        }
         c->smooth_z += (feet[2] - c->smooth_z) * (1.0f - expf(-s->step_smooth_rate * dt));
     }
+    gm_copy(c->smooth_at, feet);
     f32 pivot[3] = { feet[0], feet[1], c->smooth_z + osk_player_eye_height(player) };
     if (player->seat_eye[2] > 0.f) { /* seated: where the clip has his head */
         const f32 ch = cosf(player->heading), sh = sinf(player->heading);
