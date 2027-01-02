@@ -2869,3 +2869,28 @@ are shown without the word; a few bodies (spriggan matron, Wrathman, magic anoma
 - Tried and dropped: foliage front to back, the chip's visibility test, coarser riders (0.6 ms, but visible), joint shadow tiles. `gxmcheck` still reports an older
   `vertex-wait`.
 - **A power attack's cry** comes with the swing (`cry_attack`, TESV.exe 0x7445c0), once for a blow.
+
+## 1.7: Survival Mode (2027-01-02, docs/survival/README.md)
+
+- The Special Edition's own plugin (`ccQDRSSE001-SurvivalMode.esl` and its archive, after the three DLCs) is converted like a DLC. Its
+  scripts run as they are; what they ask the game itself for is in app_survival.inc.h. Without the plugin nothing of it shows.
+- Abilities: MAX_ABILITIES is 128 now. Survival holds many at once, and the ones past the old limit were lost without a word.
+- A spell cast through a quest alias goes to who the alias holds. `app_magic_timed_av`: what a timed effect adds to a value.
+- Base, maximum and current values are three things: a script that lowers the maximum (cold, hunger) must not touch the base, and
+  drains that only lower the current value are left alone by it (`app_magic_spare_drains`, `live_av_added`, `live_av_full`).
+- Who falls out of the world is put back (`player_fell_out`).
+
+## 1.7: what issue #307 was about (2027-01-03)
+
+- A line said by a marker or a thing (Meridia at her statue) was heard by nobody: dialogue.c `listener_dist2` asked for an actor.
+- engine/ui/name_keys is the keyboard of the race menu and of "Rename Item" (TRIANGLE at the enchanting table). It is drawn over the
+  movie by `osk_ui_over_build`.
+- An ENCH of type 12 (a staff's spell) is never learnt.
+- Activators whose script plays a clip that moves them up (`OSK_QDO_OPENS`, `osk_q_opens`) stay as the clip left them.
+- A beam whose art is a model (`k_beam[]` in app_magic.c) is scaled along y to where it ends: the model's own length is in the table.
+- Arrows: TESAmmo::Clone3D (0x496250) takes the quiver away for one, and "ArrowN" and up for N. osk-mesh writes those as
+  "<path>#<n>" (OSK_STACK_KEY) to picked.osk, osk-physics gives each its body, `items_stack_key` picks one.
+- XRGD of a container, a static or a plant is the pose it was left in: osk-mesh --picked writes it as a mesh of its own
+  ("<path>#p<hash>") and "posed/refs.tbl" says which ref has which. Poses within 8 units of the model's own are left out (books).
+- What is left of ghosts begins at no size and grows over 3.3 s; here it is posed as its loop starts, at full size from the first frame.
+- Test: scenario 86, and 7 for the table.
