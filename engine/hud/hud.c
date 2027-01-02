@@ -55,6 +55,7 @@ static void text_centred(OskHudList *o, int cx, int y, u32 rgba, const char *s) 
 
 void osk_hud_init(OskHud *h) {
     memset(h, 0, sizeof *h);
+    h->temp_f = 40.f;
     for (int i = 0; i < 3; i++) h->last[i] = 1.f;
     h->enemy_t = 1e9f;
 }

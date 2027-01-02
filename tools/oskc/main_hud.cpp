@@ -77,7 +77,7 @@ struct Interface : SwfResolver {
         if (read_file("interface/translate_" + lower(lang) + ".txt", tr) || read_file("interface/translate_english.txt", tr)) osk::esm::read_words(tr, translate);
         {  // the letters its texts are written with (English: the fonts' Latin ones; or a translation sits in the English files)
             osk::esm::StringTables st;
-            for (const char *p : {"Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm"}) st.load_for_plugin(dir, p, lang);
+            for (const char *p : {"Skyrim.esm", "Update.esm", "Dawnguard.esm", "HearthFires.esm", "Dragonborn.esm", "ccQDRSSE001-SurvivalMode.esl"}) st.load_for_plugin(dir, p, lang);
             auto add = [&](const std::string &t) {
                 for (const char *s = t.c_str(); *s;) {
                     const u32 c = osk_utf8_next(&s);
@@ -1153,6 +1153,20 @@ int cmd_bake(Interface &ui, const char *out_path, const char *preview) {
     bake_meter(ui, *mv, "health", R + "Health", 99, "HealthLeft", 0, 199, flash, sp);
     bake_meter(ui, *mv, "magicka", R + "Magica", 39, "MagickaMeter_mc", 0, 199, flash, sp);
     bake_meter(ui, *mv, "stamina", R + "Stamina", 39, "StaminaMeter_mc", 0, 199, flash, sp);
+    // Survival Mode: what cold, exhaustion and hunger take of the bars (full; the engine shows a part of its columns), and the four
+    // pictures at the compass's ends, each where it is fully there (fire and freezing lie over warm and cold)
+    SwfMatrix none;
+    u16 pid;
+    if (find_instance(*mv, R + "Health.HealthPenaltyMeter_mc", none, pid, {})) {
+        bake_instance(ui, *mv, "penalty_health", R + "Health.HealthPenaltyMeter_mc", 0, {}, {}, sp);
+        bake_instance(ui, *mv, "penalty_magicka", R + "Magica.MagickaPenaltyMeter_mc", 0, {}, {}, sp);
+        bake_instance(ui, *mv, "penalty_stamina", R + "Stamina.StaminaPenaltyMeter_mc", 0, {}, {}, sp);
+        const std::string T = R + "CompassShoutMeterHolder.Compass.CompassTemperatureHolderInstance";
+        bake_instance(ui, *mv, "temp_fire", T, 1, {}, {}, sp);
+        bake_instance(ui, *mv, "temp_warm", T, 20, {}, {}, sp);
+        bake_instance(ui, *mv, "temp_cold", T, 60, {}, {}, sp);
+        bake_instance(ui, *mv, "temp_freezing", T, 80, {}, {}, sp);
+    }
     bake_meter(ui, *mv, "enemy", R + "EnemyHealth_mc", 0, "", 0, 199, {"BracketsInstance"}, sp);
     bake_instance(ui, *mv, "enemy_brackets", R + "EnemyHealth_mc.BracketsInstance", 99, {}, {"RolloverNameInstance"}, sp);
     bake_steps(ui, *mv, "shout", R + "CompassShoutMeterHolder.ShoutMeterInstance", 2, 149, 8, sp);

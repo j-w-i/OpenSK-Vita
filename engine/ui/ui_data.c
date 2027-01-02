@@ -233,10 +233,26 @@ static void numberf(Out *o, f32 v) {
     number(o, b, (u32)snprintf(b, sizeof b, "%d", (int)(v + 0.5f)));
 }
 
+/* "[SURV=...]": a part that holds in Survival Mode only, and is not there otherwise (0x949980 of SkyrimSE.exe). */
+static const char *survival_words(const char *t, char *out, u32 cap) {
+    if (!strstr(t, "[SURV=")) return t;
+    const int on = ui_swf.ctx && ui_swf.ctx->survival;
+    u32 n = 0;
+    int in = 0;
+    for (const char *p = t; *p && n + 1 < cap; p++) {
+        if (!in && !strncmp(p, "[SURV=", 6)) { in = 1, p += 5; continue; }
+        if (in && *p == ']') { in = 0; continue; }
+        if (!in || on) out[n++] = *p;
+    }
+    out[n] = 0;
+    return out;
+}
 /* A description: <mag>, <dur> and <area> are the effect's (NULL: 0; nothing where it has none), <Global=Name> a global's value, any
  * other word or number in <> is meant to stand out (TESV.exe 0x86db50). */
-static void sentence(Out *o, const char *t, const UiEffect *e) {
+static void sentence(Out *o, const char *text, const UiEffect *e) {
     OskRecMgef m;
+    char shown[1200];
+    const char *t = survival_words(text, shown, sizeof shown);
     if (!e || !ui_row("MGEF", e->mgef, &m, sizeof m)) memset(&m, 0, sizeof m);
     for (const char *p = t; *p;) {
         const char *a = strchr(p, '<'), *b = a ? strchr(a, '>') : NULL;

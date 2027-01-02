@@ -399,7 +399,7 @@ static int skills_buttons(u32 pressed) {
     if ((pressed & OSK_BTN_TRIANGLE) && try_prompt_legendary()) return 1;
     if (!V.perks) {
         const int d = V.form ? 0 : (pressed & OSK_BTN_RIGHT ? 1 : 0) - (pressed & OSK_BTN_LEFT ? 1 : 0);
-        const int wait_lv = !V.form && W.ctx && W.ctx->level_up && W.ctx->skills && osk_skills_level_waiting(W.ctx->skills);
+        const int wait_lv = !V.form && osk_ui_level_ready(W.ctx);
         if (pressed & OSK_BTN_CIRCLE) swfm_go(V.form ? OSK_UI_NONE : OSK_UI_TWEEN);
         else if ((pressed & (OSK_BTN_UP | OSK_BTN_CROSS)) && !wait_lv) to_perks(1);
         else if (d) {
@@ -633,7 +633,7 @@ const SwfMenu swf_menu_skills = {skills_open, NULL, skills_buttons, skills_tick,
 /* ---- a new level: one attribute to raise ---- */
 static int s_attribute; /* Magicka, Health, Stamina */
 int ui_levelup_wanted(const OskUiContext *c) {
-    return osk_ui_screen() == OSK_UI_SKILLS && !V.form && V.tree && V.t > 1.f && c->level_up && c->skills && osk_skills_level_waiting(c->skills);
+    return osk_ui_screen() == OSK_UI_SKILLS && !V.form && V.tree && V.t > 1.f && osk_ui_level_ready(c);
 }
 static void levelup_focus(void) {
     static const char *const k[] = {"LevelUpMenu_mc.MagickaButton", "LevelUpMenu_mc.HealthButton", "LevelUpMenu_mc.StaminaButton"};
@@ -654,7 +654,7 @@ static void levelup_request(const char *n, SwfVal id, int argc, const SwfVal *ar
         if (!strcmp(n, k[i])) {
             if (W.ctx && W.ctx->level_up && W.ctx->level_up(i)) {
                 V.rev = ~0u;
-                if (W.ctx->skills && osk_skills_level_waiting(W.ctx->skills)) {
+                if (osk_ui_level_ready(W.ctx)) {
                     s_attribute = 1;
                     levelup_focus();
                 }

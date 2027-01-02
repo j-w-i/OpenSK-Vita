@@ -439,12 +439,13 @@ bool BsaSet::open_data_dir(const std::string &data_dir, const std::vector<std::s
 std::vector<std::string> plugin_archives(const std::string &data_dir) {
     std::vector<std::string> out;
     const char *env = std::getenv("OSKC_PLUGINS");
-    if (!env || !*env || special_edition(data_dir)) return out;  // (the Special Edition has no archives of its own for them)
+    if (!env || !*env) return out;
+    const bool se = special_edition(data_dir);  // it has no archives of their own for the DLCs, only for what came after them (Survival Mode)
     std::map<std::string, std::string> have;
     for (const std::string &n : list_dir(data_dir)) have[to_lower(n)] = data_dir + "/" + n;
     for (const std::string &p : osk::esm::default_plugins(data_dir)) {
         const std::string l = to_lower(p);
-        if (l == "skyrim.esm" || l == "update.esm") continue;
+        if (l == "skyrim.esm" || l == "update.esm" || (se && (l == "dawnguard.esm" || l == "hearthfires.esm" || l == "dragonborn.esm"))) continue;
         if (auto it = have.find(l.substr(0, l.rfind('.')) + ".bsa"); it != have.end()) out.push_back(it->second);
     }
     return out;

@@ -149,7 +149,10 @@ The installer finds the Special Edition by itself. When both editions are instal
 - The menus are the Special Edition's own. They name the buttons as a PlayStation 4 does (OPTIONS is START), and the system
   menu has two more rows: Quicksave, and Installed Content, which stays grey.
 - Dawnguard, Hearthfire and Dragonborn are always part of it (`--dlc none` leaves them out).
-- The Creation Club's additions are left out, also those of the Anniversary Edition. Mods are not supported.
+- Survival Mode comes along when its two files (`ccQDRSSE001-SurvivalMode.esl` and `.bsa`) are in the Data folder: Skyrim
+  downloads them once, from Creations in its main menu. In the game it is off until you turn it on: START, System, Settings,
+  Gameplay, Survival Mode.
+- The Creation Club's other additions are left out, also those of the Anniversary Edition. Mods are not supported.
 - It has the texts of nine languages but only the voices of the one Steam installed. The installer asks which texts you want.
 - Going from one edition to the other converts everything again.
 

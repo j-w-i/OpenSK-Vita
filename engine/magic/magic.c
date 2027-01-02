@@ -1067,11 +1067,10 @@ static void entry_factors(const OskPerkOwner *po, const OskPerkOwner *to, const 
         if (to) d = osk_perk_value2(to, OSK_EP_MOD_INCOMING_SPELL_DURATION, s->form_id, d);
         *kdur *= d > 0.f ? d / e->duration : 0.f;
     }
-    if (*mag > 0.f) {
-        if (po) *mag = osk_perk_value3(po, OSK_EP_MOD_SPELL_MAGNITUDE, s->form_id, target_ref, *mag);
-        if (to) *mag = osk_perk_value2(to, OSK_EP_MOD_INCOMING_SPELL_MAGNITUDE, s->form_id, *mag);
-        if (*mag < 0.f) *mag = 0.f;
-    }
+    /* (one of no strength too: Survival Mode's penalties get all of theirs from a perk) */
+    if (po) *mag = osk_perk_value3(po, OSK_EP_MOD_SPELL_MAGNITUDE, s->form_id, target_ref, *mag);
+    if (to) *mag = osk_perk_value2(to, OSK_EP_MOD_INCOMING_SPELL_MAGNITUDE, s->form_id, *mag);
+    if (*mag < 0.f) *mag = 0.f;
 }
 
 #define MAX_AMOUNT 1e9f /* of a magnitude or duration: past any game value, and sums of them stay finite */

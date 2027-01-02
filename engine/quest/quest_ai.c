@@ -7840,8 +7840,10 @@ void osk_q_actor_ability(OskQuestSys *qs, u32 actor, u32 spell, int on) {
         return;
     const u32 n = qs->cb.form_list(qs->cb.user, OSK_FOURCC('S', 'P', 'E', 'L'), s.effects, 4, e, 8);
     for (u32 i = 0; i < n; i++) {
-        if (!on || !(s.cond_mask >> i & 1u)) ability_effect(qs, actor, e[4 * i], on);
         OskRecMgef m;
+        const int asks = s.cond_mask >> i & 1u || (actor == OSK_PLAYER_REF &&
+                         qs->cb.form_row(qs->cb.user, OSK_FOURCC('M', 'G', 'E', 'F'), e[4 * i], &m, sizeof m) && m.conditions);
+        if (!on || !asks) ability_effect(qs, actor, e[4 * i], on);
         f32 by;
         if (on && actor != OSK_PLAYER_REF && qs->cb.form_row(qs->cb.user, OSK_FOURCC('M', 'G', 'E', 'F'), e[4 * i], &m, sizeof m) && m.actor_value == AV_NO_FLY)
             osk_quest_set_actor_state(qs, actor, OSK_QAS_GROUNDS, 1);

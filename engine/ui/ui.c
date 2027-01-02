@@ -515,6 +515,9 @@ static void open_section(OskUiScreen to) {
     } else enter(to);
 }
 
+int osk_ui_level_ready(const OskUiContext *c) {
+    return c && c->level_up && c->skills && !c->level_barred && osk_skills_level_waiting(c->skills);
+}
 OskUiEvent osk_ui_update(const OskInput *in, const OskUiContext *c, f32 dt) {
     OskUiEvent ev = {OSK_UI_ACT_NONE, 0};
     if (!in || !osk_ui_active()) return ev;
@@ -608,7 +611,7 @@ OskUiEvent osk_ui_update(const OskInput *in, const OskUiContext *c, f32 dt) {
         }
         break;
     case OSK_UI_SKILLS:
-        if (c->level_up && c->skills && osk_skills_level_waiting(c->skills)) {
+        if (osk_ui_level_ready(c)) {
             if (pressed & OSK_BTN_LEFT && m->sel > 0) m->sel--;
             if (pressed & OSK_BTN_RIGHT && m->sel < 2) m->sel++;
             if (m->sel < 0 || m->sel > 2) m->sel = 0;
@@ -984,7 +987,7 @@ int osk_ui_build_art(OskHudList *o, const OskUiContext *c) {
             else if (lp > 0.f)
                 osk_hud_rect(o, meter->x, meter->y + meter->h + 1.f, (f32)meter->w * lp, 2.f, 0xc0e0e0e0u);
         }
-        if (c->level_up && c->skills && osk_skills_level_waiting(c->skills)) {
+        if (osk_ui_level_ready(c)) {
             static const char *const kAttr[3] = {"HEALTH", "MAGICKA", "STAMINA"};
             const int sel = (U.m[OSK_UI_SKILLS].sel >= 0 && U.m[OSK_UI_SKILLS].sel < 3) ? U.m[OSK_UI_SKILLS].sel : 0;
             char hint[96];

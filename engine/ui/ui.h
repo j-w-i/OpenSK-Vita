@@ -239,6 +239,12 @@ typedef struct OskUiContext {
     f32 form_progress;                /* percent of the way to the next */
     u32 (*form_powers)(u32 *out, u32 cap); /* what the favorites menu lists in the form, NULL = the favorites */
     const struct OskPerkOwner *perks; /* the player's perk entries (game/perk_engine.h): prices; NULL = by has_perk */
+    /* Survival Mode (docs/game/SURVIVAL.md) */
+    u8 survival;                      /* it is on */
+    u8 survival_allowed;              /* the settings have a row for it */
+    u8 level_barred;                  /* a level that waits cannot be taken now: he has to sleep first */
+    f32 warmth;                       /* of all he wears */
+    void (*set_survival)(int on);
 } OskUiContext;
 
 typedef struct OskUiDraw {
@@ -246,6 +252,7 @@ typedef struct OskUiDraw {
     void *user;
 } OskUiDraw;
 
+int osk_ui_level_ready(const OskUiContext *c); /* a level waits and can be taken */
 void osk_ui_init(void);
 /* Opens a screen (TITLE at boot, PAUSE on START). OSK_UI_NONE closes every menu. */
 void osk_ui_open(OskUiScreen s);

@@ -64,11 +64,11 @@ static f32 app_perk_av_cb(void *user, u32 owner, int av) {
         if (av == 42 && CB.ok) return CB.pc.def.shock_resist;
         if (av == 43 && CB.ok) return CB.pc.def.frost_resist;
         if (av == 44 && CB.ok) return CB.pc.def.magic_resist;
-        return app_player_av_bonus(av);
     }
-    f32 v = 0.f;
+    f32 v = 0.f; /* (the player's others: what scripts set, as Survival Mode's penalties are, and what is on him) */
     OskQuestSys *qs = osk_quest_app_sys();
-    return qs && osk_quest_actor_value(qs, owner, av, 0, &v) ? v : 0.f;
+    if (!qs && (owner == 0 || owner == 0x14u)) return app_player_av_bonus(av);
+    return qs && osk_quest_actor_value(qs, owner ? owner : 0x14u, av, 0, &v) ? v : 0.f;
 }
 static f32 app_perk_rand_cb(void *user, f32 lo, f32 hi) {
     (void)user;

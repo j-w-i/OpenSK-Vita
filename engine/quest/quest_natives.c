@@ -311,17 +311,18 @@ static int g_get_form_from_file(OskScriptCall *c, void *u) {
     u32 id = (u32)ai(c, 0, 0) & 0x00FFFFFFu;
     OskQuestSys *qs = QS(u);
     /* load order: the game's own (world fns), else the standard one: Skyrim.esm 00, Update.esm 01, Dawnguard.esm 02,
-     * HearthFires.esm 03, Dragonborn.esm 04. A plugin's form is returned only when the tables know it (a plugin that is
+     * HearthFires.esm 03, Dragonborn.esm 04, the Special Edition's Survival Mode 05. A plugin's form is returned only when the tables know it (a plugin that is
      * not loaded gives None, as in the game). */
     s32 idx = qs->wf.plugin_index ? qs->wf.plugin_index(qs->wf.user, file) : -2;
     if (idx == -2) {
-        static const char *const order[] = {"skyrim.esm", "update.esm", "dawnguard.esm", "hearthfires.esm", "dragonborn.esm"};
+        static const char *const order[] = {"skyrim.esm", "update.esm", "dawnguard.esm", "hearthfires.esm", "dragonborn.esm",
+                                            "ccqdrsse001-survivalmode.esl"}; /* (Survival Mode of the Special Edition) */
         char lc[64];
         u32 n = 0;
         for (; file[n] && n + 1 < sizeof lc; n++) lc[n] = (char)(file[n] >= 'A' && file[n] <= 'Z' ? file[n] + 32 : file[n]);
         lc[n] = 0;
         idx = -1;
-        for (u32 i = 0; i < 5; i++) if (!strcmp(lc, order[i])) idx = (s32)i;
+        for (u32 i = 0; i < OSK_ARRAY_COUNT(order); i++) if (!strcmp(lc, order[i])) idx = (s32)i;
     }
     if (idx < 0 || idx > 0xFE) return ret_o(c, 0);
     const u32 form = ((u32)idx << 24) | id;

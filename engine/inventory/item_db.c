@@ -208,6 +208,11 @@ static int in_list(const u32 *l, u32 n, u32 form) {
     }
     return a < n && l[a] == form;
 }
+/* ---- Survival Mode (docs/game/SURVIVAL.md): arrows, bolts and lockpicks weigh something only while it is on, and clothes keep one warm. */
+static int s_survival;
+#define SURVIVAL_LIGHT_WEIGHT 0.1f /* what every one of them weighs in the Special Edition's records */
+#define FORM_LOCKPICK 0xAu
+#define FORM_BOUND_ARROW 0x10b0a7u
 /* Reads a form's row into o. Returns 1 when found. */
 static int load_info(u32 form, OskItemInfo *o) {
     memset(o, 0, sizeof *o);
@@ -252,6 +257,7 @@ static int load_info(u32 form, OskItemInfo *o) {
         if (form == OSK_FORM_GOLD && !o->name[0]) snprintf(o->name, sizeof o->name, "Gold"), o->value = 1;
         o->fourcc = fcc("MISC"), o->kind = form == OSK_FORM_GOLD ? OSK_ITEM_GOLD : OSK_ITEM_MISC;
         if (form == OSK_FORM_GOLD) o->weight = 0.f;
+        if (form == FORM_LOCKPICK) o->weight = s_survival ? SURVIVAL_LIGHT_WEIGHT : 0.f;
         return 1;
     }
     if (inv_tab_has(T_ALCH, form) && osk_rec_lookup_row(&D.t[T_ALCH], form, &u.al, sizeof u.al)) {
@@ -276,6 +282,7 @@ static int load_info(u32 form, OskItemInfo *o) {
         fill_common(o, &u.am.item);
         o->fourcc = fcc("AMMO"), o->kind = OSK_ITEM_AMMO, o->damage = u.am.damage, o->flags = u.am.flags;
         o->playable = !(u.am.flags & 0x2u);
+        o->weight = s_survival && form != FORM_BOUND_ARROW ? SURVIVAL_LIGHT_WEIGHT : 0.f;
         return 1;
     }
     if (inv_tab_has(T_KEYM, form) && osk_rec_lookup_row(&D.t[T_KEYM], form, &u.m, sizeof u.m)) {
@@ -432,6 +439,36 @@ u32 osk_items_keywords(u32 form, u32 *out, u32 cap) {
         return osk_rec_lookup_row(&D.t[tabs[i]], form, &it, sizeof it) ? osk_rec_lookup_list(&D.t[tabs[i]], it.keywords, 1, out, cap) : 0;
     }
     return 0;
+}
+
+void osk_items_set_survival(int on) {
+    if (s_survival == (on != 0)) return;
+    s_survival = on != 0;
+    memset(D.cache, 0, sizeof D.cache); /* (the weights in them) */
+    memset(s_weight, 0, sizeof s_weight);
+}
+int osk_items_survival(void) { return s_survival; }
+/* 0x41e180 of SkyrimSE.exe: a piece counts for each part of the body its keywords name; one table for what is called warm,
+ * one for what is called cold, one for all the rest. */
+f32 osk_item_warmth(u32 form) {
+    enum { KW_COLD = 0x01002ED8, KW_WARM = 0x01002ED9, KW_JEWELRY = 0x0006BBE9 };
+    static const u32 k_part[4][2] = {{0x0006C0EC, 0x000A8657}, {0x0006C0EE, 0x0010CD11}, {0x0006C0EF, 0x0010CD13}, {0x0006C0ED, 0x0010CD12}};
+    static const f32 k_warmth[3][4] = {{27.f, 18.f, 13.f, 13.f}, {54.f, 29.f, 24.f, 24.f}, {17.f, 8.f, 7.f, 7.f}}; /* body, head, hands, feet */
+    u32 kw[64], n = osk_items_keywords(form, kw, 32);
+    OskRecArmo a;
+    const u32 base = osk_item_base(form);
+    if (!inv_tab_has(T_ARMO, base) || !osk_rec_lookup_row(&D.t[T_ARMO], base, &a, sizeof a)) return 0.f;
+    if (a.template_form && a.template_form != base) n += osk_items_keywords(a.template_form, kw + n, 32);
+    u32 kind = 0, parts = 0;
+    for (u32 i = 0; i < n; i++) {
+        if (kw[i] == KW_JEWELRY) return 0.f;
+        if (kw[i] == KW_COLD) kind = 2; /* (the last one counts) */
+        else if (kw[i] == KW_WARM) kind = 1;
+        for (u32 p = 0; p < 4; p++) if (kw[i] == k_part[p][0] || kw[i] == k_part[p][1]) parts |= 1u << p;
+    }
+    f32 w = 0.f;
+    for (u32 p = 0; p < 4; p++) if (parts >> p & 1u) w += k_warmth[kind][p];
+    return w;
 }
 
 int osk_items_container_info(u32 cont, char *name, u32 cap, u32 *flags) {

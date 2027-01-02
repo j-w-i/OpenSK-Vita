@@ -393,7 +393,7 @@ static const char kCondDefault[] =
     "..00...0000...000.........00.00.0.-0.0......0000000..00...00...0.0....0..0..00.0.......00..0.00-.0.0"
     "00.1....0....0.00000010000..0.0..000.......0...0..0.0.00....0000.00000000.0.00.00...0....0000.00000."
     "0000000.0.000000000000000000.00000.00000000.0000..000.0000.00...0.......0000-.0.00000......0000.0000"
-    "00000000.000.0000.000000000...0000";
+    "00000000.000.0000.000000000...00000"; /* (the last: 734 IsOverEncumbered, the Special Edition's) */
 int osk_q_cond_known(u32 func) { return func < sizeof kCondDefault - 1 && kCondDefault[func] != '.'; }
 
 /* CTDA "Form Type" parameter (GetIsObjectType, GetIsUsedItemType): the Creation Kit's list, not the engine's form types. */

@@ -74,7 +74,8 @@ static const u32 kShouts[] = {SHO_UNRELENTING_FORCE, SHO_WHIRLWIND_SPRINT, SHO_D
 static const u32 kPlayerFallback[] = {SPL_FLAMES, SPL_HEALING};
 #define MAX_SPELLS 192
 #define MAX_POWERS 16
-#define MAX_ABILITIES 32
+#define MAX_ABILITIES 128 /* (Survival Mode alone has 25 to 30) */
+#define SAVED_ABILITIES 32 /* in the first list of the save, as it was before */
 #define ABILITY_AV_MAX OSK_AV_NAMED_COUNT
 #define APP_MAGIC_CHUNK_ABLP OSK_FOURCC('A', 'B', 'L', 'P')
 #define APP_MAGIC_ABLP_VER 1u
@@ -86,9 +87,10 @@ typedef struct AppMagicAblpSave {
     u32 ability_count;
     u32 power_count;
     u32 reserved;
-    u32 abilities[MAX_ABILITIES];
+    u32 abilities[SAVED_ABILITIES];
     u32 powers[MAX_POWERS];
     struct { u32 of; f32 left; } waits[OSK_MAGIC_WAITS]; /* appended: what is not ready yet (of 0 the voice), besides what is in the slot */
+    u32 more_count, more[MAX_ABILITIES - SAVED_ABILITIES];               /* appended: the abilities after the first 32 */
 } AppMagicAblpSave;
 
 enum { SC_FLAMES = 0, SC_SPARKS, SC_FIREBOLT, SC_HEALING, SC_FORCE, SC_CANDLE, SC_COUNT };
@@ -214,10 +216,10 @@ static struct {
     u32 (*actor_flags)(u32 ref);
     void (*on_blast)(const f32 pos[3], int area);
     /* effects and keywords of the player's abilities (constant effects live outside the magic module's active list) */
-    struct { u32 spell, mgef; f32 mag; } ab_fx[64];
-    u32 ab_fx_n, ab_kw[64], ab_kw_n;
+    struct { u32 spell, mgef; f32 mag; } ab_fx[256];
+    u32 ab_fx_n, ab_kw[256], ab_kw_n;
     int ab_gated;           /* an ability goes by what is worn or had (app_magic_abilities_refresh) */
-    struct { u32 spell, mgef; u8 effect, on; } ab_asked[24]; /* effects of abilities whose conditions the data has: asked every second (app_magic_abilities_tick) */
+    struct { u32 spell, mgef; u8 effect, on, own; } ab_asked[48]; /* effects of abilities whose conditions the data has: asked every second (app_magic_abilities_tick) */
     u32 ab_asked_n;
     f32 ab_hurts[3];        /* health, magicka, stamina an ability eats a second (Apocrypha's water) */
     int (*cond_fn)(const OskRecCond *c, u32 n, u32 subject, u32 target);
@@ -981,16 +983,22 @@ static int ability_holds(u32 spell, u32 effect) {
 static const u32 kAbilityElsewhere[] = {
     0x0C1E8Bu, 0x0ED09Au, 0x0ED09Bu, 0x0ED09Cu, 0x02012D15u, 0x06C0F4u, 0x108A3Fu, 0x108A40u, 0x108A42u, 0x10CAAFu, 0x02011BB0u, 0x02012CCCu,
 };
-/* What the data itself asks of an effect of an ability: 1 it holds, 0 it does not, -1 nothing is known of it. */
-static int ability_asks(u32 spell, u32 effect) {
+/* What the data itself asks of an effect of an ability, the spell of it and the magic effect (`mgef`, 0: that has no conditions) for
+ * itself: 1 it holds, 0 it does not, -1 nothing is known of it. A magic effect's chance was its chance to be caught, and is over. */
+static int ability_asks(u32 spell, u32 effect, u32 mgef) {
     OskRecCond c[48];
     for (u32 i = 0; i < OSK_ARRAY_COUNT(kAbilityCond); i++) if (kAbilityCond[i].spell == spell && kAbilityCond[i].effect == effect) return -1;
     for (u32 i = 0; i < OSK_ARRAY_COUNT(kAbilityElsewhere); i++) if (kAbilityElsewhere[i] == spell) return -1;
     const u32 n = M.cond_fn ? osk_magic_conditions(&M.data, spell, effect, c, OSK_ARRAY_COUNT(c)) : 0u;
-    return n ? M.cond_fn(c, n, 0x14u, 0x14u) != 0 : -1;
+    const int holds = n ? M.cond_fn(c, n, 0x14u, 0x14u) != 0 : -1;
+    if (!mgef || !holds || !M.cond_fn || !M.data.efcd.ok) return holds;
+    u32 k = 0;
+    const u32 own = osk_magic_conditions(&M.data, mgef, 0u, c, OSK_ARRAY_COUNT(c));
+    for (u32 i = 0; i < own; i++) if (c[i].func != 77u /* GetRandomPercent */) c[k++] = c[i];
+    return !k || M.cond_fn(c, k, 0x14u, 0x14u) != 0;
 }
 static int ability_effect_holds(u32 spell, u32 effect) {
-    const int asks = ability_asks(spell, effect);
+    const int asks = ability_asks(spell, effect, 0u);
     return asks >= 0 ? asks : ability_holds(spell, effect);
 }
 static void recompute_player_abilities(void) {
@@ -1006,6 +1014,9 @@ static void recompute_player_abilities(void) {
         /* stones, shrines, the base diseases and the vampire / werewolf abilities act through OskBlessings too: their share
          * is kept apart (app_magic_av_bonus_own) */
         u32 theirs[MAX_ABILITIES], tn = 0;
+        OskBlessings ills; /* what it makes of the diseases by itself, whatever the records say now */
+        osk_blessings_init(&ills);
+        ills.disease_mask = 0;
         for (u32 i = 0; i < M.ability_n; i++)
             if (osk_blessings_owns_spell(M.abilities[i])) theirs[tn++] = M.abilities[i];
         osk_magic_resist_from_spells(&M.data, M.abilities, M.ability_n, M.player_res); /* (what has conditions comes below) */
@@ -1013,6 +1024,11 @@ static void recompute_player_abilities(void) {
         for (u32 i = 0; i < M.ability_n; i++) {
             OskRecSpel s;
             const int shared = osk_blessings_owns_spell(M.abilities[i]);
+            const OskDisease ill = osk_blessings_disease_from_form(M.abilities[i]);
+            if (ill != OSK_DISEASE_COUNT) { /* (a trap's Ataxia is Ataxia) */
+                if (ills.disease_mask >> ill & 1u) continue;
+                ills.disease_mask |= 1u << ill;
+            }
             if (!M.abilities[i] || !osk_rec_lookup_row(&M.data.spel, M.abilities[i], &s, sizeof s)) continue;
             if (s.type != OSK_SPEL_ABILITY && s.type != OSK_SPEL_DISEASE && s.type != OSK_SPEL_ADDICTION) continue;
             u32 e[8 * 4];
@@ -1027,12 +1043,13 @@ static void recompute_player_abilities(void) {
                 if (M.ab_kw_n < OSK_ARRAY_COUNT(M.ab_kw))
                     M.ab_kw_n += osk_rec_lookup_list(&M.data.mgef, m.keywords, 1, M.ab_kw + M.ab_kw_n, OSK_ARRAY_COUNT(M.ab_kw) - M.ab_kw_n);
                 int asks = -1;
-                if (s.cond_mask >> j & 1u && (asks = ability_asks(M.abilities[i], j)) >= 0 && M.ab_asked_n < OSK_ARRAY_COUNT(M.ab_asked)) {
+                if ((s.cond_mask >> j & 1u || m.conditions) && (asks = ability_asks(M.abilities[i], j, m.conditions ? e[j * 4] : 0u)) >= 0 && M.ab_asked_n < OSK_ARRAY_COUNT(M.ab_asked)) {
                     M.ab_asked[M.ab_asked_n].spell = M.abilities[i], M.ab_asked[M.ab_asked_n].mgef = e[j * 4];
-                    M.ab_asked[M.ab_asked_n].effect = (u8)j, M.ab_asked[M.ab_asked_n++].on = (u8)asks;
+                    M.ab_asked[M.ab_asked_n].effect = (u8)j, M.ab_asked[M.ab_asked_n].own = m.conditions != 0, M.ab_asked[M.ab_asked_n++].on = (u8)asks;
                 }
-                if (m.conditions) continue;
-                if (m.archetype != OSK_MGEF_ARCH_VALUE_MOD && m.archetype != OSK_MGEF_ARCH_PEAK_VALUE_MOD) continue;
+                if (m.conditions && asks <= 0) continue;
+                const int dual = m.archetype == OSK_MGEF_ARCH_DUAL_VALUE_MOD;
+                if (m.archetype != OSK_MGEF_ARCH_VALUE_MOD && m.archetype != OSK_MGEF_ARCH_PEAK_VALUE_MOD && !dual) continue;
                 if (m.actor_value < 0 || m.actor_value >= ABILITY_AV_MAX) continue;
                 f32 mag = 0.f;
                 memcpy(&mag, &e[j * 4 + 1], 4), mag = osk_mgef_worth(m.flags, m.archetype, mag);
@@ -1048,9 +1065,13 @@ static void recompute_player_abilities(void) {
                     continue;
                 }
                 M.ability_av[m.actor_value] += mag;
+                if (dual && m.second_av >= 0 && m.second_av < ABILITY_AV_MAX) M.ability_av[m.second_av] += mag * m.second_av_weight;
+                if (ill != OSK_DISEASE_COUNT) continue; /* (below) */
+                if (dual && shared && m.second_av >= 0 && m.second_av < ABILITY_AV_MAX) M.shared_av[m.second_av] += mag * m.second_av_weight;
                 if (shared && !(M.abilities[i] == OSK_LYCAN_AB_WEREWOLF && s.cond_mask >> j & 1u)) M.shared_av[m.actor_value] += mag; /* (Animal Vigor is not OskBlessings') */
             }
         }
+        for (s32 av = 0; ills.disease_mask && av < ABILITY_AV_MAX; av++) M.shared_av[av] += osk_blessings_disease_av(&ills, av);
     }
     /* Fallback to Skyrim LE racial passive table only when RACE records are absent (no chargen link dep). */
     if (!M.race.ok && M.race_ability_n == 0 && M.player_race) {
@@ -1618,7 +1639,7 @@ void app_magic_abilities_refresh(void) { if (M.ok && M.ab_gated) recompute_playe
 int app_magic_abilities_tick(void (*told)(u32 mgef, int on)) {
     int changed = 0;
     for (u32 i = 0; M.ok && i < M.ab_asked_n; i++) {
-        const int on = ability_asks(M.ab_asked[i].spell, M.ab_asked[i].effect) > 0;
+        const int on = ability_asks(M.ab_asked[i].spell, M.ab_asked[i].effect, M.ab_asked[i].own ? M.ab_asked[i].mgef : 0u) > 0;
         changed |= on != M.ab_asked[i].on;
         M.ab_asked[i].on = (u8)on;
     }
@@ -3696,7 +3717,9 @@ void app_magic_save(OskSaveWriter *w) {
     AppMagicAblpSave ab;
     memset(&ab, 0, sizeof ab);
     ab.version = APP_MAGIC_ABLP_VER;
-    ab.ability_count = M.ability_n < MAX_ABILITIES ? M.ability_n : MAX_ABILITIES;
+    ab.ability_count = M.ability_n < SAVED_ABILITIES ? M.ability_n : SAVED_ABILITIES;
+    ab.more_count = M.ability_n - ab.ability_count;
+    memcpy(ab.more, M.abilities + ab.ability_count, ab.more_count * sizeof(u32));
     ab.power_count = M.power_n < MAX_POWERS ? M.power_n : MAX_POWERS;
     if (ab.ability_count) memcpy(ab.abilities, M.abilities, ab.ability_count * sizeof(u32));
     if (ab.power_count) memcpy(ab.powers, M.powers, ab.power_count * sizeof(u32));
@@ -3732,16 +3755,18 @@ void app_magic_load(const OskSaveImage *img) {
         if (ap && aver == APP_MAGIC_ABLP_VER && asz >= offsetof(AppMagicAblpSave, waits)) {
             AppMagicAblpSave ab;
             memset(&ab, 0, sizeof ab);
-            memcpy(&ab, ap, asz < sizeof ab ? offsetof(AppMagicAblpSave, waits) : sizeof ab);
+            memcpy(&ab, ap, asz >= sizeof ab ? sizeof ab : asz >= offsetof(AppMagicAblpSave, more_count) ? offsetof(AppMagicAblpSave, more_count) : offsetof(AppMagicAblpSave, waits));
             memcpy(waits, ab.waits, sizeof waits);
-            const u32 an = ab.ability_count < MAX_ABILITIES ? ab.ability_count : MAX_ABILITIES;
+            const u32 first = ab.ability_count < SAVED_ABILITIES ? ab.ability_count : SAVED_ABILITIES;
+            const u32 an = first + (ab.more_count < OSK_ARRAY_COUNT(ab.more) ? ab.more_count : OSK_ARRAY_COUNT(ab.more));
             const u32 pn = ab.power_count < MAX_POWERS ? ab.power_count : MAX_POWERS;
             u32 restored[MAX_ABILITIES], added_ab = 0;
             for (u32 i = 0; i < an; i++) {
                 OskRecSpel sp;
-                if (!ab.abilities[i] || !osk_rec_lookup_row(&M.data.spel, ab.abilities[i], &sp, sizeof sp)) continue;
+                const u32 form = i < first ? ab.abilities[i] : ab.more[i - first];
+                if (!form || !osk_rec_lookup_row(&M.data.spel, form, &sp, sizeof sp)) continue;
                 if (sp.type != OSK_SPEL_ABILITY && sp.type != OSK_SPEL_DISEASE && sp.type != OSK_SPEL_ADDICTION) continue;
-                if (ability_add_raw(ab.abilities[i])) restored[added_ab++] = ab.abilities[i];
+                if (ability_add_raw(form)) restored[added_ab++] = form;
             }
             for (u32 i = 0; i < pn; i++) {
                 OskRecSpel sp;

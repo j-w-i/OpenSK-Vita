@@ -797,7 +797,8 @@ enum {
     OSK_QASK_FIRST_PERSON /* 1 = the camera is the player's eyes */,
     OSK_QASK_PROP_LAST /* 1 = a prop in the last its model does (a claw door that goes down): nobody uses it any more */,
     OSK_QASK_FRIEND_HITS /* the player's blows a friend of his has let go lately */,
-    OSK_QASK_HAND_SPELL /* the player's spell or power, a = 0 left, 1 right, 2 voice: form bits */
+    OSK_QASK_HAND_SPELL /* the player's spell or power, a = 0 left, 1 right, 2 voice: form bits */,
+    OSK_QASK_WARMTH /* what an actor wears and holds keeps it warm */, OSK_QASK_OVERENCUMBERED
 };
 /* RELA record between two actor bases. rank: -4 archnemesis .. 4 lover. assoc: ASTP form; parent: `a` is the association's
  * parent side (ASTP "parent" title); family: ASTP "family association" flag. */
@@ -1151,6 +1152,7 @@ u32 osk_quest_player_controls(const OskQuestSys *qs);
 int osk_quest_player_ai_driven(const OskQuestSys *qs);
 /* 1 while Game.FastTravel moves the player (inside the player_moved hook): the hours pass and it autosaves */
 int osk_quest_fast_travelling(const OskQuestSys *qs);
+void osk_quest_fast_travelled(OskQuestSys *qs, f32 hours); /* the player has: OnPlayerFastTravelEnd (the Special Edition's) */
 /* T-QUEST: Actor.SetVehicle on the player (MQ101 prisoner cart): 1 + where the player sits now (the cart follows its
  * horse, ObjectReference.TetherToHorse); the game places the player there each frame. 0 = not riding. */
 int osk_quest_player_vehicle(const OskQuestSys *qs, f32 pos[3]);

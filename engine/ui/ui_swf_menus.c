@@ -115,6 +115,17 @@ static f32 worn_armor(u32 biped) { /* rating of what wearing this would replace 
     }
     return sum;
 }
+static f32 worn_warmth(u32 biped) { /* the same of its warmth */
+    const OskInventory *inv = osk_inv_player();
+    f32 sum = 0;
+    for (u32 i = 0; i < inv->n; i++) {
+        OskItemInfo it;
+        if (!(inv->s[i].flags & OSK_INVF_EQUIPPED) || inv->s[i].kind != OSK_ITEM_ARMOR) continue;
+        osk_items_get(inv->s[i].form, &it);
+        if (it.biped & biped) sum += floorf(osk_item_warmth(it.form) + 0.5f);
+    }
+    return sum;
+}
 SwfVal ui_swf_item_card(const OskItemInfo *info, s32 count, u16 flags) {
     const OskItemInfo it = *info;
     SwfVal o = swf_object(W.p);
@@ -157,6 +168,11 @@ SwfVal ui_swf_item_card(const OskItemInfo *info, s32 count, u16 flags) {
         if (it.armor_type <= 1) swfm_skill_name((it.armor_type ? OSK_AV_HEAVY_ARMOR : OSK_AV_LIGHT_ARMOR) - OSK_AV_FIRST_SKILL, skill, sizeof skill);
         swfm_sets(o, "skillText", skill);
         if (!(flags & OSK_INVF_EQUIPPED)) swfm_setn(o, "armorChange", a - worn_armor(it.biped));
+        if (W.ctx && W.ctx->survival) { /* (the card has a line for it only then: 0x9472c0 of SkyrimSE.exe) */
+            const f32 w = floorf(osk_item_warmth(it.form) + 0.5f);
+            swfm_setn(o, "warmth", w);
+            if (!(flags & OSK_INVF_EQUIPPED)) swfm_setn(o, "warmthChange", w - worn_warmth(it.biped));
+        }
     } else if (it.kind == OSK_ITEM_POTION || it.kind == OSK_ITEM_FOOD) {
         int a = it.effect_count ? osk_item_effect_av(it.effects[0].mgef) : -1;
         if (a >= 0) swfm_setn(o, "potionType", a);
@@ -229,6 +245,7 @@ void ui_swf_player_info(void) {
         swfm_setn(o, max[i], W.ctx->av_max[i] > 0 ? W.ctx->av_max[i] : 100);
     }
     swfm_setn(o, "gold", osk_inv_count(inv, OSK_FORM_GOLD));
+    if (W.ctx->survival) swfm_setn(o, "warmth", floorf(W.ctx->warmth + 0.5f));
     /* Honor Conditioning (Heavy), Unhindered (Light), and Steed Stone (all worn armor) in carry weight. */
     const int wl_heavy = ui_has_perk_cb(NULL, OSK_PERK_CONDITIONING) || s_ui_bless_weightless_armor;
     const int wl_light = ui_has_perk_cb(NULL, OSK_PERK_UNHINDERED) || s_ui_bless_weightless_armor;
@@ -901,7 +918,7 @@ static void tween_open(void) {
     swfm_date(date, sizeof date, W.ctx->hour, W.ctx->day);
     swfm_call("TweenMenu_mc.InitExtensions", 0, NULL);
     const OskPlayerSkills *sk = W.ctx->skills;
-    SwfVal a[4] = {swf_bool(sk && osk_skills_level_waiting(sk)), swfm_str(date), swf_num(sk ? sk->level : 1), swf_num(0)};
+    SwfVal a[4] = {swf_bool(osk_ui_level_ready(W.ctx)), swfm_str(date), swf_num(sk ? sk->level : 1), swf_num(0)};
     if (sk) {
         a[3] = swf_num(100.0 * (double)osk_skills_level_progress(sk));
     }

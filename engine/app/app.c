@@ -4647,7 +4647,7 @@ static void app_on_ability_changed(u32 spell, int added) {
         if (dis != OSK_DISEASE_COUNT) osk_blessings_contract_disease(&s_bless, dis, 0.f, 0.f);
     } else if (osk_blessings_disease_from_form(spell) != OSK_DISEASE_COUNT) {
         const OskDisease dis = osk_blessings_disease_from_form(spell);
-        u32 ab[64], i = app_magic_abilities(ab, OSK_ARRAY_COUNT(ab));
+        u32 ab[128], i = app_magic_abilities(ab, OSK_ARRAY_COUNT(ab));
         while (i > 0 && osk_blessings_disease_from_form(ab[i - 1]) != dis) i--;
         if (!i) osk_blessings_lose_disease(&s_bless, dis);
     }
@@ -8501,6 +8501,9 @@ static void bot_spell(OskInput *in, f32 dt) {
     if (!s_bot_spell.staff) app_magic_equip_spell(1, 0);
 }
 #include "app/app_roll.inc.h"
+static int worn_in_slot(u32 ref, u32 slot, f32 *v);
+static f32 player_carries(void);
+#include "app/app_survival.inc.h"
 static const OskInput *combat_filter_input(const OskInput *in, OskInput *tmp) {
     if (!CB.ok) { /* A1: the player is frozen during dialogue even without the combat module */
         if (!osk_dialogue_active()) return in;
@@ -9238,6 +9241,7 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) { /* dt: th
         for (int k = 0; k < 3; k++)
             if (hi.av[k] < 0.25f) osk_ui_help_first((OskUiHelp)(OSK_HELP_LOW_HEALTH + k));
     hi.in_combat = CB.pc.in_combat;
+    survival_hud(&hi);
     hi.back = orders_on() ? ui_text("sBack", "Back") : NULL;
     hi.hidden = free_cam || watch_free() || DR.phase == OSK_APP_TRANSITION_LOADING || app_magic_menu_open();
     hi.dead = CB.pc.dead;
@@ -10470,6 +10474,7 @@ static int q3_condition(void *user, u32 func, u32 ref, u32 p1, u32 p2, f32 *v) {
         return 1;
     }
     case OSK_CF_GET_OFFERS_SERVICES_NOW: *v = (f32)(ref && !pc && vendor_open(ref)); return 1;
+    case 734: *v = (f32)(pc && osk_app_overencumbered()); return 1; /* IsOverEncumbered, the Special Edition's */
     case OSK_CF_IS_RAINING: *v = (f32)(A.env_ok && A.env_state.rain > 0.1f); return 1;
     case OSK_CF_IS_SNOWING: *v = (f32)(A.env_ok && A.env_state.snow > 0.1f); return 1;
     case OSK_CF_IS_PLEASANT: *v = (f32)(A.env_ok && (A.env_state.weather_flags & OSK_WEATHERF_PLEASANT)); return 1;
@@ -10517,6 +10522,9 @@ static int q3_condition(void *user, u32 func, u32 ref, u32 p1, u32 p2, f32 *v) {
         *v = (f32)app_detects_player(ref);
         return 1;
     case OSK_CF_IS_TALKING: *v = (f32)(ref && osk_dialogue_speaking(ref)); return 1;
+    case 117: /* IsPlayerInRegion: the cell he is in lists its regions */
+        *v = (f32)(!DR.interior && osk_soundscape_in_region(p1, DR.cur_world, (s32)floorf(A.player.pos[0] / OSK_CELL_SIZE), (s32)floorf(A.player.pos[1] / OSK_CELL_SIZE)));
+        return 1;
     case 185: { /* IsSwimming */
         OskActorState as;
         *v = pc ? (f32)(A.player.swimming != 0) : osk_actors_get_loaded(ref, &as) ? (f32)as.swimming : 0.f;
@@ -10645,6 +10653,7 @@ static void qg_player_moved(void *user, const f32 pos[3], f32 rot_z, u32 world, 
      * middle of the script that calls it */
     const int fast = osk_quest_fast_travelling(osk_quest_app_sys());
     if (fast) for (int i = fast_travel_hours(pos); i > 0; i--) osk_app_hour_passes(0, 0, 0);
+    if (fast) osk_quest_fast_travelled(osk_quest_app_sys(), (f32)fast_travel_hours(pos));
     if (fast) mount_travels(world, cell, pos, rot_z);
     /* same space: place the player there; far across it through the loading state, as by a door (who paid his fine on Whiterun's
      * market was put down before the jail at once and fell through the street, which came in a moment later) */
@@ -13706,7 +13715,6 @@ static int script_ask(int what, u32 ref, u32 a, f32 *v) {
     default: return 0;
     }
 }
-static int worn_in_slot(u32 ref, u32 slot, f32 *v);
 static int qcb_query(void *user, int what, u32 ref, u32 a, u32 b, const char *s, f32 *v) {
     (void)user;
     const int pc = (ref == 0 || ref == 0x14u);
@@ -13747,6 +13755,8 @@ static int qcb_query(void *user, int what, u32 ref, u32 a, u32 b, const char *s,
         *v = c ? (f32)osk_combat_slips(c, CB.clock) : 0.f;
         return 1;
     }
+    case OSK_QASK_WARMTH: *v = survival_warmth(ref); return 1;
+    case OSK_QASK_OVERENCUMBERED: *v = (f32)(pc && osk_app_overencumbered()); return 1;
     case OSK_QASK_IN_KILL_MOVE: *v = (f32)(ref == 0x14u ? km_active() : km_has(ref)); return 1;
     case OSK_QASK_WEATHER: {
         const u32 wf = A.env_ok ? A.env_state.weather_form_id : 0u;
@@ -15498,6 +15508,7 @@ void osk_app_hour_passes(int sleeping, int first, int last) {
         if (CB.ok) cb_apply_skills();
     }
     if (sleeping && last && qs) osk_quest_sleep_event(qs, 0, 0.f, 0.f);
+    if (sleeping && last) survival_woke();
 }
 
 int osk_app_take_loot_request(OskAppLootRequest *out) {
@@ -17028,6 +17039,7 @@ OskResult osk_app_fast_travel(u32 world, const f32 pos[3], f32 heading) {
     travel_begin_ex(&d, FAST_TRAVEL_FADE_S, 0.f, FAST_TRAVEL_FADE_S);
     DR.save_on_arrival = saved ? 0 : OSK_AUTOSAVE_TRAVEL;
     for (int i = 0; i < hours; i++) osk_app_hour_passes(0, 0, 0);
+    osk_quest_fast_travelled(osk_quest_app_sys(), (f32)hours);
     return OSK_OK;
 }
 
@@ -19972,6 +19984,7 @@ const OskAppFrame *osk_app_frame(const OskInput *in, f32 dt) {
         }
         A.player.view_yaw = A.camera.yaw;
         A.player.view_pitch = A.camera.pitch;
+        survival_frame();
         A.player.overencumbered = (u8)osk_app_overencumbered();
         if (frozen || QG.riding || QG.on_block || QG.ai_driven || QG.controls || osk_dialogue_active() || s_rm_cam ||
             CB.pc.in_combat || s_bot) /* (it turned the view off the body, and the test player, whose hands are no pad, struck beside every foe) */

@@ -118,6 +118,10 @@ int osk_items_is_npc(u32 base_form);       /* NPC_ */
 int osk_items_get(u32 form, OskItemInfo *out);
 int osk_items_get_plain(u32 form, OskItemInfo *out); /* the same, a name of a quest's not filled in: cheap */
 f32 osk_items_weight(u32 form, u32 *kind, s32 *armor_type); /* of one; remembered for all that a bag can hold (kind, armor_type: as OskItemInfo, may be NULL) */
+/* Survival Mode: while it is on, arrows, bolts and lockpicks have a weight */
+void osk_items_set_survival(int on);
+int osk_items_survival(void);
+f32 osk_item_warmth(u32 form); /* what wearing it gives (0 for jewelry and whatever is no clothing) */
 /* a name with a quest's in it ("Letter from <Alias=Enemy>"); `gen` changes whenever the names may (NULL: asked every time) */
 void osk_items_set_name_fn(void (*fn)(u32 form, char *name, u32 cap), u32 (*gen)(void));
 u32 osk_items_names_made(void); /* how often `fn` was asked (tests) */

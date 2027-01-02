@@ -86,6 +86,9 @@ typedef struct OskHudInput {
     s32 item_value;
     const struct OskHudFloat *floats; /* quest markers over their targets (FloatingQuestMarkerInstance) */
     u32 float_count;
+    u8 survival;                  /* Survival Mode is on: the two below count (ShowSurvivalElements) */
+    u8 temperature;               /* 0 neutral, 1 by a fire, 2 warm, 3 cold, 4 freezing */
+    f32 penalty[3];               /* share of health, magicka, stamina that cold, exhaustion, hunger took: the red part of the bar */
     u8 prompt_steal;              /* 1 = render activation prompt in steal red */
 } OskHudInput;
 
@@ -157,6 +160,8 @@ typedef struct OskHud {
     f32 anim_f[OSK_HUD_M_COUNT];   /* meter clip frame 0..199 */
     s8 anim_dir[OSK_HUD_M_COUNT];  /* +1 playing forward, -1 PlayReverse, 0 stopped */
     u8 meter_init;
+    f32 loss[3];         /* Survival Mode: displayed percent of each bar that is lost */
+    f32 temp_f;          /* ... and the frame the temperature icon stands on, 40 = nothing to see */
     f32 pct[OSK_HUD_M_COUNT];      /* displayed percent (Meter.Update: +2 / -3 per frame towards the target) */
     f32 last_v[OSK_HUD_M_COUNT];
     f32 flash_f[3];                /* magicka flash, stamina flash, shout warning: clip frame, < 0 idle */
