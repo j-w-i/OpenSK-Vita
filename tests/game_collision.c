@@ -318,6 +318,8 @@ static int no_ground(void *user, u32 body, f32 p[3]) {
     (void)p;
     return body != *(u32 *)user;
 }
+static u32 g_asked;
+static int counted_ground(void *user, u32 body, f32 p[3]) { (void)user, (void)body, (void)p; g_asked++; return 1; }
 static void test_bodies_separate(void) {
     /* two people on one spot, far from the origin: r1 + r2 apart, each gone half the way */
     OskBody b[6];
@@ -382,6 +384,21 @@ static void test_bodies_separate(void) {
     }
     CHECK(b[1].pos[1] >= 60.f);
     CHECK(nearest > 43.5f);
+    /* pressing on between two who stand fast: out of them, without asking thirty times a frame where the ground is (5.5 ms
+     * a frame on the Vita for as long as it lasted, on the stairs of Helgen's tower) */
+    b[0] = body(MAN, 0.f, 0.f, 0.f, 1.f), b[1] = body(MAN, -42.f, 30.f, 0.f, 0.f), b[2] = body(MAN, 41.f, 32.f, 0.f, 0.f);
+    u32 most = 0;
+    f32 in = 0.f;
+    for (int k = 0; k < 300; k++) {
+        b[0].pos[1] += 80.f / 60.f;
+        b[0].max_move = 512.f, g_asked = 0;
+        osk_bodies_separate(NULL, b, 3, counted_ground, NULL);
+        if (g_asked > most) most = g_asked;
+        for (int j = 1; j < 3; j++) { const f32 d = osk_bodies_overlap(&b[0], &b[j], n); if (k > 20 && d > in) in = d; }
+    }
+    printf("between two: the ground is asked for %u times in a frame at most, %.1f into them\n", most, (double)in);
+    CHECK(most > 0 && most <= 8);
+    CHECK(in < 3.f);
 }
 
 static void test_bodies_and_walls(void) {

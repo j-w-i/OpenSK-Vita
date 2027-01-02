@@ -231,6 +231,7 @@ typedef struct OskBody {
     u8 contact;                    /* out: touches another body (within OSK_BODY_TOUCH) */
 } OskBody;
 #define OSK_BODY_TOUCH 6.f
+#define OSK_BODY_REST 2.0f /* what may be left of an overlap until the next frame, once it was pushed apart in this one (3 cm) */
 /* Where the body would stand at pos (x, y set, z = now): writes pos[2], returns 0 when it cannot stand there. */
 typedef int (*OskBodyGroundFn)(void *user, u32 body, f32 pos[3]);
 /* Moves overlapping bodies apart, level, until none overlap or each has used its max_move. The lighter one goes

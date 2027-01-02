@@ -8317,15 +8317,21 @@ static f32 fight_half_len(const Actor *a, f32 radius, f32 half_len) {
 }
 #define SEP_DRAGON 96u /* (three dragons about) */
 static const Actor *s_sep_of[MAX_ACTORS + SEP_DRAGON];
+static struct { f32 at[3]; int ok; } s_sep_ground[MAX_ACTORS + SEP_DRAGON]; /* ok: 0 not asked yet, 1 stands there, -1 not */
 static f32 chase_stop(const Actor *a);
 static int sep_ground(void *user, u32 i, f32 p[3]) { /* the walkers' ground rules */
     const Actor *a = s_sep_of[i];
     const OskCollisionWorld *col = (const OskCollisionWorld *)user;
     if (!col) return 1;
+    /* (he was pushed there by a hair a moment ago: at a stair's edge it is ten rays each time) */
+    f32 *const at = s_sep_ground[i].at;
+    if (s_sep_ground[i].ok && fabsf(p[0] - at[0]) + fabsf(p[1] - at[1]) < OSK_BODY_REST && fabsf(p[2] - at[2]) < 1.f) return s_sep_ground[i].ok > 0;
     int ok = 0;
+    at[0] = p[0], at[1] = p[1], at[2] = p[2], s_sep_ground[i].ok = -1;
     const f32 gz = ground_of(a, col, p[0], p[1], p[2], &ok), dz = gz + a->hover - p[2];
     if (!ok || dz > ACTOR_STEP_HEIGHT + 8.f || dz < -64.f || (G.nav_ok && osk_nav_blocked(p))) return 0;
     p[2] += dz;
+    at[2] = p[2], s_sep_ground[i].ok = 1;
     return 1;
 }
 /* A dragon on the ground gives way to nobody: they go round what its body has at their height. */
@@ -8382,6 +8388,7 @@ static u32 actors_separate(const OskCollisionWorld *col, f32 dt) {
         s_sep_of[n++] = a;
     }
     if (n < 2) return 0;
+    memset(s_sep_ground, 0, sizeof s_sep_ground[0] * n);
     const u32 pairs = osk_bodies_separate(col, b, n, sep_ground, (void *)(uintptr_t)col);
     for (u32 i = 0; i < n; i++) {
         Actor *a = &G.actors[s_sep_of[i] - G.actors];
