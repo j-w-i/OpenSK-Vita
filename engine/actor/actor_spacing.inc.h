@@ -27,8 +27,7 @@ static int fm_over(Actor *a) {
     return 0;
 }
 /* Its next move, if it makes one: thought of every quarter of a second, in the middle of a blow too, when it begins once that is over
- * (the two trees run beside each other. Measured in the original: a sabre cat falls back after every third blow, a wolf after every
- * fifth; here they hardly did, and struck twice as often). */
+ * (the two trees run beside each other). */
 static int fm_thinks(Actor *a, f32 d, f32 dt) {
     const OskCombatStyle *cs = style_of(a);
     const f32 *T = a->combat_target, reach = a->combat_reach;
@@ -74,7 +73,16 @@ static int fm_flank(Actor *a, AnimSet *S, const OskCollisionWorld *col, f32 x, f
     const f32 left = cs_face(a, a->pos[0] + gx, a->pos[1] + gy, d < 1.5f * a->combat_reach ? 6.f : FM_FLANK_TURN, dt);
     cs_walk_anim(a, S, 1.f, dt);
     a->tactic = OSK_TACTIC_FLANK;
-    return left > 1.2f && d < a->combat_reach ? 1 : cs_step(a, col, sinf(a->heading), cosf(a->heading), (S->walk_speed + (S->run_speed - S->walk_speed) * a->run_w) * a->walk_w * a->scale, dt);
+    if (left > 1.2f && d < a->combat_reach) return 1;
+    f32 ux = sinf(a->heading), uy = cosf(a->heading), v = (S->walk_speed + (S->run_speed - S->walk_speed) * a->run_w) * a->walk_w * a->scale;
+    const f32 into = ux * x + uy * y;
+    if (d < near && into < 0.f) { /* (it has not turned far enough yet: no nearer, whatever way it looks) */
+        ux -= into * x, uy -= into * y;
+        const f32 n = sqrtf(ux * ux + uy * uy);
+        if (n < 0.2f) return 1;
+        ux /= n, uy /= n, v *= n;
+    }
+    return cs_step(a, col, ux, uy, v, dt);
 }
 /* 1: it moved (or waits), this frame is dealt with. */
 static int fight_moves(Actor *a, AnimSet *S, const OskCollisionWorld *col, f32 d, f32 dt) {

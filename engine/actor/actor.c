@@ -9913,8 +9913,9 @@ void osk_actors_default_combat_style(OskCombatStyle *cs) {
 #define CM_CON_WAIT_MIN 0.5f         /* fCombatCastConcentrationOffensiveMagicWaitTimeMin */
 #define CM_CON_WAIT_MAX 2.5f         /* fCombatCastConcentrationOffensiveMagicWaitTimeMax */
 #define CM_CON_MIN_CAST 2.f          /* fCombatMagicConcentrationMinCastTime */
-#define CM_DEFAULT_MIN_CAST 1.f      /* fCombatMagicDefaultMinCastTime: how often it thinks of a spell again */
-#define CM_OFFENSIVE_MIN_CAST 3.f    /* fCombatMagicOffensiveMinCastTime */
+#define CM_DEFAULT_MIN_CAST 1.f      /* fCombatMagicDefaultMinCastTime */
+#define CM_THINK 0.25f               /* how often it thinks of a spell again (measured: a mage's firebolts come 1.35 to 3.0 s after each other, an atronach's 2.1 to 3.3:
+                                      * nothing holds the next one back; fCombatMagicOffensiveMinCastTime, 3, is no wait between two) */
 #define CM_WARD_COOLDOWN 1.f         /* fCombatMagicWardCooldownTime */
 #define CM_WARD_CAST_LIMIT 0.25f     /* fCombatMagicWardMagickaCastLimit: of its magicka, to keep a ward up */
 #define CM_WARD_EQUIP_LIMIT 0.5f     /* fCombatMagicWardMagickaEquipLimit: to raise one */
@@ -10105,6 +10106,7 @@ f32 osk_actors_npc_spell_cost(f32 base, f32 skill) {
 }
 static int has_melee(const Actor *a) { return a->arm_kind == AK_1H || a->arm_kind == AK_2H; }
 /* A step along (ux, uy) with the chase's ground rules (step height, walls, closed doors). */
+#define CS_SLIT 6.f /* units */
 static int cs_step(Actor *a, const OskCollisionWorld *col, f32 ux, f32 uy, f32 v, f32 dt) {
     if (!col || v <= 0.f) return 0;
     v *= speed_k(a);
@@ -10112,9 +10114,12 @@ static int cs_step(Actor *a, const OskCollisionWorld *col, f32 ux, f32 uy, f32 v
     int ok = 0;
     const f32 gz = ground_of(a, col, nx, ny, a->pos[2], &ok);
     OskRayHit hit;
-    f32 o[3] = {a->pos[0], a->pos[1], a->pos[2] + body_knee(a)}, dir[3] = {ux, uy, 0.f};
-    if (!ok || gz - a->pos[2] > ACTOR_STEP_HEIGHT + 8.f || a->pos[2] - gz > 64.f || osk_collision_raycast(col, o, dir, step + body_clear(a, 0), &hit))
-        return 0;
+    const f32 dir[3] = {ux, uy, 0.f};
+    if (!ok || gz - a->pos[2] > ACTOR_STEP_HEIGHT + 8.f || a->pos[2] - gz > 64.f) return 0;
+    for (int i = 0; i < 2; i++) { /* (two, side by side: one alone went through the slit between a door and its frame, and a wolf after it) */
+        const f32 side = i ? CS_SLIT : -CS_SLIT, o[3] = {a->pos[0] + uy * side, a->pos[1] - ux * side, a->pos[2] + body_knee(a)};
+        if (osk_collision_raycast(col, o, dir, step + body_clear(a, 0), &hit)) return 0;
+    }
     const f32 np[3] = {nx, ny, gz};
     if (G.nav_ok && osk_nav_blocked(np)) return 0;
     a->pos[0] = nx, a->pos[1] = ny, a->pos[2] = gz + a->hover;
@@ -10222,7 +10227,7 @@ static void cast_over(Actor *a) {
     const OskCombatStyle *cs = style_of(a);
     const u8 k = a->mc_kind < OSK_ASPELL_KINDS ? a->mc_kind : 0;
     static const f32 kRestrict[OSK_ASPELL_KINDS] = {
-        [OSK_ASPELL_ATTACK] = CM_OFFENSIVE_MIN_CAST, [OSK_ASPELL_HEAL] = CM_HEAL_RESTRICT, [OSK_ASPELL_WARD] = CM_WARD_COOLDOWN,
+        [OSK_ASPELL_HEAL] = CM_HEAL_RESTRICT, [OSK_ASPELL_WARD] = CM_WARD_COOLDOWN,
         [OSK_ASPELL_CLOAK] = CM_CLOAK_MIN_CAST, [OSK_ASPELL_SUMMON] = CM_SUMMON_RESTRICT, [OSK_ASPELL_REANIMATE] = CM_REANIMATE_RESTRICT,
         [OSK_ASPELL_BOUND_WEAPON] = CM_DEFAULT_MIN_CAST, [OSK_ASPELL_INVISIBILITY] = CM_INVIS_MIN_CAST, [OSK_ASPELL_LIGHT] = CM_LIGHT_MIN_CAST,
         [OSK_ASPELL_DISARM] = CM_DISARM_RESTRICT, [OSK_ASPELL_PARALYZE] = CM_PARALYZE_RESTRICT, [OSK_ASPELL_SCROLL] = CM_DEFAULT_MIN_CAST,
@@ -10452,9 +10457,9 @@ static int cs_tactics(Actor *a, const AnimSet *S, const OskCollisionWorld *col, 
     /* offensive spells: who has a weapon in hand and likes it better (CSGD equipment score mults) strikes when near;
      * else, the target in a spell's range, a fire-and-forget spell with fCombatCastImmediateOffensiveMagicChance, a
      * concentration one with fCombatCastConcentrationOffensiveMagicChance (lerped by the style's offensive mult),
-     * thought of every fCombatMagicDefaultMinCastTime */
+     * thought of as often as its blows */
     if (a->nspell && a->magic_think <= 0.f && a->restrict_t[OSK_ASPELL_ATTACK] <= 0.f && a->cast_cool <= 0.f) {
-        a->magic_think = CM_DEFAULT_MIN_CAST;
+        a->magic_think = CM_THINK;
         if (!(has_melee(a) && d <= reach * 1.3f && cs->magic < 0.5f)) {
             const OskActorSpell *sp = cs_spell(a, OSK_ASPELL_ATTACK, d);
             if (sp) {
@@ -10537,8 +10542,9 @@ static const f32 *chase_way(Actor *a, const OskCollisionWorld *col, f32 d, int t
         if (there && col && !a->combat_soft && a->combat_reach <= OSK_ACTOR_REACH_FAR) { /* near enough, but bars or a wall between them (the skeever bit through Bleak Falls' shut gate) */
             a->chase_wall = 1;
             for (int up = 0; up < 2 && a->chase_wall; up++) { /* (a stone it can strike over is none) */
-                const f32 o[3] = {a->pos[0], a->pos[1], a->pos[2] - a->hover + fminf(0.7f * body_of(a)->height * a->scale, 100.f) + 30.f * (f32)up};
-                f32 dir[3] = {a->combat_target[0] - o[0], a->combat_target[1] - o[1], a->combat_target[2] + 70.f + 40.f * (f32)up - o[2]};
+                const f32 k = (up ? 2.f : -2.f) * CS_SLIT / fmaxf(d, 1.f), sx = k * (a->combat_target[1] - a->pos[1]), sy = -k * (a->combat_target[0] - a->pos[0]);
+                const f32 o[3] = {a->pos[0] + sx, a->pos[1] + sy, a->pos[2] - a->hover + fminf(0.7f * body_of(a)->height * a->scale, 100.f) + 30.f * (f32)up};
+                f32 dir[3] = {a->combat_target[0] + sx - o[0], a->combat_target[1] + sy - o[1], a->combat_target[2] + 70.f + 40.f * (f32)up - o[2]};
                 const f32 l = sqrtf(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
                 OskRayHit hit;
                 for (int j = 0; j < 3; j++) dir[j] /= l > 1.f ? l : 1.f;
@@ -10631,13 +10637,14 @@ static int chase_step(Actor *a, const OskCollisionWorld *col, const f32 *way, f3
         return 0;
     }
     OskRayHit hit;
-    const f32 o[3] = {a->pos[0], a->pos[1], a->pos[2] + body_knee(a)}, dir[3] = {ux, uy, 0.f}, np[3] = {nx, ny, gz};
+    const f32 side = way ? 0.f : CS_SLIT; /* (straight on: the slit beside a door's leaf is no way through) */
+    const f32 o[3] = {a->pos[0] + uy * side, a->pos[1] - ux * side, a->pos[2] + body_knee(a)}, dir[3] = {ux, uy, 0.f}, np[3] = {nx, ny, gz};
     if (osk_collision_raycast(col, o, dir, step + (way ? 8.f : body_clear(a, 0)), &hit) && hit.normal[2] < 0.6f && !(graze && chase_grazes(a, &hit))) {
         s_chase_n[0] = hit.normal[0], s_chase_n[1] = hit.normal[1], s_chase_owner = hit.owner;
         snprintf(s_chase_why, sizeof s_chase_why, "wall %x at %.0f normal %.1f %.1f %.1f", (unsigned)hit.owner, (double)hit.distance, (double)hit.normal[0], (double)hit.normal[1], (double)hit.normal[2]);
         return 0;
     }
-    const f32 c[3] = {o[0], o[1], z + chase_chest(a)};
+    const f32 c[3] = {a->pos[0] - uy * side, a->pos[1] + ux * side, z + chase_chest(a)};
     if (osk_collision_raycast(col, c, dir, step + (way ? 2.f : 8.f), &hit) && (!way || fabsf(hit.normal[2]) < 0.6f) && !(graze && chase_grazes(a, &hit))) {
         s_chase_n[0] = hit.normal[0], s_chase_n[1] = hit.normal[1], s_chase_owner = hit.owner;
         snprintf(s_chase_why, sizeof s_chase_why, "at its chest %x", (unsigned)hit.owner);

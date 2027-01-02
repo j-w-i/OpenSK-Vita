@@ -5590,7 +5590,7 @@ static void cb_pieces(OskCombatant *c, u32 npc_id, f32 light, f32 heavy) {
         if (osk_rec_lookup_row(&CB.armo, d.wears[i], &s, sizeof s) && s.armor_rating) sum += osk_combat_armor_piece(osk_armo_rating(&s), s.armor_type == 1 ? heavy : light), n++;
     c->def.armor_rating = sum, c->def.armor_pieces = n, c->def.shield = 0, c->def.shield_base_ar = 0.f;
 }
-static void cb_held(OskCombatant *c, u32 npc_id, const u8 *skill) {
+static void cb_holds(OskCombatant *c, u32 npc_id, const u8 *skill) {
     u32 k = 0;
     f32 shield = 0.f;
     const f32 light = osk_combat_armor_skill_factor(skill ? (f32)skill[OSK_AV_LIGHT_ARMOR - OSK_AV_FIRST_SKILL] : 0.f, 1, &CB.gmst);
@@ -5625,6 +5625,26 @@ static void cb_held(OskCombatant *c, u32 npc_id, const u8 *skill) {
             c->attack.weapon_damage += am.damage;
         }
     }
+}
+/* (Spells and abilities of its own add to the rating too: that part stays when what it wears is counted again.) */
+static void cb_held(OskCombatant *c, u32 npc_id, const u8 *skill) {
+    const f32 more = c->worn_known ? c->def.armor_rating - c->worn_ar : 0.f;
+    cb_holds(c, npc_id, skill);
+    c->worn_ar = c->def.armor_rating, c->worn_known = 1;
+    c->def.armor_rating = fmaxf(0.f, c->def.armor_rating + more);
+}
+/* Dressed otherwise, with the same weapon in hand: what protects it now. `known`: only what of its rating is worn (after a load). */
+static void cb_wears(OskCombatant *c, u32 npc_id, int known) {
+    OskQuestActorStats st;
+    OskCombatant t = *c;
+    const int have = npc_id && osk_quest_app_sys() && osk_quest_actor_stats(osk_quest_app_sys(), c->ref_id, npc_id, &st);
+    if (!npc_id) return;
+    t.def.shield = 0, t.def.shield_base_ar = 0.f;
+    cb_held(&t, npc_id, have ? st.skill : NULL);
+    c->worn_ar = t.worn_ar, c->worn_known = 1;
+    if (known) return;
+    c->def.armor_rating = t.def.armor_rating, c->def.armor_pieces = t.def.armor_pieces;
+    c->def.shield = t.def.shield, c->def.shield_base_ar = t.def.shield_base_ar;
 }
 /* The weapon it fights with, in its hand or still at its side. */
 static u32 cb_arms_with(const OskCombatant *c, u32 npc_id) {
@@ -5816,6 +5836,7 @@ static void cb_brawls(OskCombatant *c, u32 npc_id) {
  * without any gets its pace from cb_attack_data too, so nobody is asked for twice. */
 static void cb_restore_attacks(OskCombatant *c, u32 npc_id) {
     if (c->atk_pace > 0.f || c->atk.n || !npc_id || (c->flags & OSK_CBT_F_DEAD)) return;
+    if (!c->worn_known) cb_wears(c, npc_id, 1);
     OskQuestActorStats st;
     OskRecNpc n;
     OskQuestSys *qs = osk_quest_app_sys();
@@ -5967,8 +5988,9 @@ static int cb_sees_fn(void *user) { const CbSees *s = (const CbSees *)user; retu
 static int cb_walled(const f32 a[3], f32 ah, const f32 b[3], f32 bh) {
     if (!A.col) return 0;
     for (int i = 0; i < 2; i++) {
-        const f32 up = i ? 0.9f : 0.55f, o[3] = {a[0], a[1], a[2] + ah * up};
-        f32 d[3] = {b[0] - o[0], b[1] - o[1], b[2] + bh * up - o[2]};
+        const f32 up = i ? 0.9f : 0.55f, far = fmaxf(hypotf(b[0] - a[0], b[1] - a[1]), 1.f), k = (i ? 12.f : -12.f) / far; /* (side by side: the slit beside a door's leaf is no way through) */
+        const f32 sx = k * (b[1] - a[1]), sy = -k * (b[0] - a[0]), o[3] = {a[0] + sx, a[1] + sy, a[2] + ah * up};
+        f32 d[3] = {b[0] - a[0], b[1] - a[1], b[2] + bh * up - o[2]};
         const f32 l = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
         OskRayHit hit;
         if (l < 1.f) return 0;
@@ -6897,6 +6919,7 @@ static OskHit cb_npc_blow(const OskCombatant *c, f32 mass, int at_player) {
     OskRecWeap w;
     h.stagger = 0.f, h.power = 0;
     if (c->close && !CB.by_arrow) h.unarmed = 1;
+    h.weapon_base = h.unarmed ? 0.f : c->def.weapon_base_dmg;
     const f32 scale = osk_actors_ref_scale(c->ref_id);
     h.weapon_damage *= scale;
     s_blow = NULL;
@@ -7552,6 +7575,11 @@ static void crime_of_blow(OskCombatant *c, u32 npc, int dragon, int killed, int 
     c->wronged = 1;
     if (!killed && osk_quest_app_sys()) osk_quest_story_assault(osk_quest_app_sys(), c->ref_id, 0x14u, 1);
 }
+/* Whether the weapon in the left hand is the one that strikes. Where both hands strike together, plain or with power, the original
+ * takes the right one's damage for every blow (measured with an iron sword and an ebony axe: 7.7 twice, a power attack 11.55 twice). */
+static int cb_left_strikes(void) {
+    return CB.pc.dual_wield && CB.pc.offhand_swing && CB.offhand_form && !((CB.pc.both || CB.pc.dual_power) && CB.weapon_form);
+}
 /* A blow of the player's (or an arrow) lands on the one of that capsule. Returns 1 if it did. */
 static u32 s_bot_struck; /* whom the player hit last (for the test player) */
 static int cb_player_strikes(u32 i, OskHit h, int power) {
@@ -7561,8 +7589,9 @@ static int cb_player_strikes(u32 i, OskHit h, int power) {
     cb_essential(c); /* as it is now: a script may have changed it since the last look (Logrolf, DA10 stage 110) */
     const int was_hostile = (c->flags & OSK_CBT_F_HOSTILE) != 0;
     h.power = (u8)power;
-    const int offhand = !CB.by_arrow && CB.pc.offhand_swing && CB.offhand_form;
+    const int offhand = !CB.by_arrow && cb_left_strikes();
     const int w_skill_av = offhand ? CB.offhand_skill_av : CB.weapon_skill_av;
+    h.weapon_base = h.unarmed ? 0.f : offhand ? CB.offhand_xp : CB.weapon_xp;
     /* Unarmed must NEVER fall back to OSK_AV_ONE_HANDED (prevents Armsman perks from multiplying unarmed). */
     const int wav = CB.by_arrow ? OSK_AV_MARKSMAN : (h.unarmed ? -1 : w_skill_av);
     /* a sneak attack: on one who does not know where the player is, fighting or not */
@@ -7738,7 +7767,7 @@ static f32 cb_object_damage(OskHit h, int power, int offhand) {
     return osk_combat_resolve(&h, &none, &av, &CB.gmst).damage;
 }
 static f32 cb_swing_damage(int power) {
-    const int offhand = CB.pc.offhand_swing && CB.pc.dual_wield && CB.offhand_form;
+    const int offhand = cb_left_strikes();
     return cb_object_damage(offhand ? CB.pc.offhand_weapon : CB.pc.weapon, power, offhand);
 }
 /* A swing lands on one only, the one aimed at; with the Sweep perk a two-handed power attack lands on all it reaches. */
@@ -7810,20 +7839,10 @@ static void cb_apply_hits(const u8 *touched, int power) {
         if (dup) continue;
         if (CB.swing_n < 64) CB.swing_ref[CB.swing_n++] = ref;
         if (cb_blow_stops(&CB.caps[i], osk_item_base(CB.weapon_form), power ? OSK_QHIT_POWER : 0u)) continue;
-        if (CB.pc.both && CB.pc.dual_wield && CB.offhand_form) {
-            /* both weapons in the same moment (a flurry's blows are one hand's each: osk_pcombat_swing_done) */
-            const u8 prev_off = CB.pc.offhand_swing;
-            CB.pc.offhand_swing = 0;
-            n += (u32)cb_player_strikes(i, CB.pc.weapon, power);
-            if (!(c->flags & OSK_CBT_F_DEAD)) {
-                CB.pc.offhand_swing = 1;
-                n += (u32)cb_player_strikes(i, CB.pc.offhand_weapon, power);
-            }
-            CB.pc.offhand_swing = prev_off;
-        } else {
-            const OskHit strike_hit = (CB.pc.offhand_swing && CB.pc.dual_wield && CB.offhand_form) ? CB.pc.offhand_weapon : CB.pc.weapon;
-            n += (u32)cb_player_strikes(i, strike_hit, power);
-        }
+        const OskHit strike_hit = cb_left_strikes() ? CB.pc.offhand_weapon : CB.pc.weapon;
+        n += (u32)cb_player_strikes(i, strike_hit, power);
+        /* both weapons in the same moment (a flurry's blows are one hand's each: osk_pcombat_swing_done) */
+        if (CB.pc.both && CB.pc.dual_wield && CB.offhand_form && !(c->flags & OSK_CBT_F_DEAD)) n += (u32)cb_player_strikes(i, strike_hit, power);
     }
     if (n) osk_pcombat_swing_done(&CB.pc, n);
 }
@@ -9168,7 +9187,7 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) { /* dt: th
                 if (((CB.frame + i) % 20u) == 0) c->sees = (u8)cb_sees(CB.caps[i].feet, to);
                 if (c->sees || up) reach = up ? CB_BOW_RANGE_UP : CB_BOW_RANGE;
             } else if (!CB.cap_dragon[i]) { /* (a guard struck him through a fort's wall and never came round it) */
-                if (((CB.frame + i) % 20u) == 0)
+                if (((CB.frame + i) % (c->walled ? 3u : 20u)) == 0) /* (out from behind a rock it ran on into the player) */
                     c->walled = hypotf(to[0] - CB.caps[i].feet[0], to[1] - CB.caps[i].feet[1]) < reach + 80.f && cb_walled(CB.caps[i].feet, CB.caps[i].height, to, tg == 2 ? CB.caps[fk].height : 128.f);
                 if (c->walled) reach = fminf(reach, 24.f);
             }
@@ -14553,6 +14572,8 @@ static void dress_step(void) {
             if (as.dead || !has || !osk_actors_person(ref, &p)) { s_dress[i].ref = 0; continue; }
             for (u32 k = 0; k < OSK_ACTOR_HELD; k++) same &= has[k] == (k < p->held_n ? p->held[k][3] : 0u);
             const int does = same ? -1 : osk_actors_rearm(ref, p->held, p->held_n);
+            OskCombatant *c = does < 0 ? osk_combatant_get(ref) : NULL;
+            if (c) cb_wears(c, as.npc_id, 0);
             if (does < 0) s_dress[i].ref = 0;
             else if (does) s_dress[i].rearms = 2; /* (0: it swims, or is at the changing already: a little later) */
         } else if (!osk_actors_rearming(ref) || as.dead) { /* the old weapon is away, the new one at its side */
@@ -17276,7 +17297,7 @@ f32 osk_app_test_blow(u32 by, u32 at, const char *event, int left) {
         CB.pc.power_dir = (u8)(k[m].mode == OSK_PATK_DUAL ? OSK_PATK_NONE : k[m].mode), CB.pc.dual_power = k[m].mode == OSK_PATK_DUAL, CB.pc.offhand_swing = (u8)(left != 0);
         CB.pc.weapon.power_mult = CB.pc.offhand_weapon.power_mult = osk_pcombat_power_damage_mult(k[m].mode);
         const int bash = strncasecmp(event, "bash", 4) ? 0 : strstr(event, "Power") ? 2 : 1;
-        if (i >= 0) cb_player_strikes((u32)i, bash ? osk_pcombat_make_bash_hit(&CB.pc, bash == 2, &CB.gmst) : left ? CB.pc.offhand_weapon : CB.pc.weapon, bash ? bash == 2 : m != 0);
+        if (i >= 0) cb_player_strikes((u32)i, bash ? osk_pcombat_make_bash_hit(&CB.pc, bash == 2, &CB.gmst) : cb_left_strikes() ? CB.pc.offhand_weapon : CB.pc.weapon, bash ? bash == 2 : m != 0);
         CB.pc.power_dir = now.power_dir, CB.pc.dual_power = now.dual_power, CB.pc.offhand_swing = now.offhand_swing;
         CB.pc.weapon.power_mult = now.weapon.power_mult, CB.pc.offhand_weapon.power_mult = now.offhand_weapon.power_mult;
     } else {

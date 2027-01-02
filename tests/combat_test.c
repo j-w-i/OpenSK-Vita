@@ -309,6 +309,19 @@ static void test_resolve(void) {
     osk_av_init(&a_hp, 100.f, 50.f, 100.f);
     r = osk_combat_resolve(&arr, &wdef, &a_hp, &g);
     CHECK(!r.block_hit && r.blocked == 0.f && r.damage == 20.f);
+    /* a weapon that blocks: what it is does not count, what strikes does. A bear's 35 at Block 15, 60 and 100, with swords, a dagger, a
+     * greatsword or a warhammer: 30 % less in the original each time; an axe of 10 is stopped a little better by who can block */
+    OskHit beast = {.weapon_damage = 35.f, .npc_attacker = 1}, axe = {.weapon_damage = 35.f, .npc_attacker = 1, .weapon_base = 10.f};
+    for (int i = 0; i < 3; i++) {
+        wdef.block_skill = i == 0 ? 15.f : i == 1 ? 60.f : 100.f, wdef.weapon_base_dmg = 6.f * (f32)(i + 1);
+        osk_av_init(&a_hp, 100.f, 50.f, 100.f);
+        r = osk_combat_resolve(&beast, &wdef, &a_hp, &g);
+        NEAR(r.blocked, 0.3f * r.raw, 1e-3f);
+        osk_av_init(&a_hp, 100.f, 50.f, 100.f);
+        r = osk_combat_resolve(&axe, &wdef, &a_hp, &g);
+        NEAR(r.blocked, osk_combat_block_fraction_ex(wdef.block_skill, 0, 10.f, 0.f, 1.f, 0, &g) * r.raw, 1e-3f);
+    }
+    osk_av_init(&a_hp, 100.f, 50.f, 100.f);
     wdef.shield = 1; wdef.deflect_arrows = 1;
     r = osk_combat_resolve(&arr, &wdef, &a_hp, &g);
     CHECK(r.block_hit && r.damage == 0.f && r.blocked == 20.f);

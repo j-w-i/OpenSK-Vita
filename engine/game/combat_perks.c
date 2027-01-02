@@ -141,7 +141,7 @@ void osk_cperk_prepare_hit(const OskBlow *b, OskHit *h, OskDefense *d, const Osk
     if (d && d->blocking && d->shield && arrow && b->target) d->deflect_arrows = roll01(h->rng_roll) <= osk_cperk_deflect_chance(b->target);
     if (d && d->blocking && b->target) {
         const f32 wall = d->shield_wall_mult > 0.f ? d->shield_wall_mult : 1.f;
-        const f32 item = d->shield ? (d->shield_base_ar > 0.f ? d->shield_base_ar : 20.f) : d->weapon_base_dmg > 0.f ? d->weapon_base_dmg : 7.f;
+        const f32 item = d->shield ? (d->shield_base_ar > 0.f ? d->shield_base_ar : 20.f) : h->weapon_base;
         const f32 f = osk_combat_block_fraction_ex(d->block_skill, d->shield, item, d->shield_bonus, wall, h->power, g);
         if (f > 0.f) d->shield_wall_mult = wall * osk_cperk_block_fraction(b->target, f, g) / f;
     }

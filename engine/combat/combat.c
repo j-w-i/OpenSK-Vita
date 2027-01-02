@@ -589,8 +589,7 @@ OskHitResult osk_combat_resolve(const OskHit *hit, const OskDefense *def, OskAct
                 }
             }
         } else {
-            f32 item = def->shield ? (def->shield_base_ar > 0.f ? def->shield_base_ar : 20.0f)
-                                   : (def->weapon_base_dmg > 0.f ? def->weapon_base_dmg : 7.0f);
+            f32 item = def->shield ? (def->shield_base_ar > 0.f ? def->shield_base_ar : 20.0f) : hit->weapon_base;
             f32 sw = def->shield_wall_mult > 0.f ? def->shield_wall_mult : 1.0f;
             f32 bf = osk_combat_block_fraction_ex(def->block_skill, def->shield, item, def->shield_bonus, sw, hit->power, g);
             r.blocked = d * bf;
