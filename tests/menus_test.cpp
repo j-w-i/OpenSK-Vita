@@ -72,6 +72,7 @@ enum : u32 {
     PERK_A1 = 0x960, PERK_A2 = 0x961, PERK_B = 0x962,
     LAB = 0x970, STONE = 0x971, TABLE = 0x972, KW_STONE = 0x88108, KW_LAB = 0x979,
     LOAD_QUEST = 0x980, LOAD_NEVER = 0x981, LOAD_PLAIN = 0x982,
+    FIRE_SWORD = 0x990, FOUND_BLADE = 0x991,
 };
 
 // ---- record tables
@@ -149,6 +150,10 @@ static void write_records(const std::string &path) {
     OskRecWeap sword{};
     sword.item = item("WEAP", "Test Sword", 100, 9), sword.damage = 10, sword.anim_type = 1, sword.speed = sword.reach = 1, sword.skill = OSK_AV_ONE_HANDED;
     t["WEAP"].put(SWORD, sword);
+    sword.item = item("WEAP", "Test Sword of Embers", 300, 9), sword.template_form = SWORD, sword.enchantment = ENCH_FIRE; // (found; no recipe of its own)
+    t["WEAP"].put(FIRE_SWORD, sword);
+    sword.item = item("WEAP", "Old Blade", 300, 9), sword.template_form = 0, sword.enchantment = 0; // nobody can improve it
+    t["WEAP"].put(FOUND_BLADE, sword);
     OskRecSlgm gem{};
     gem.item = item("SLGM", "Grand Gem", 200, 1), gem.soul = gem.capacity = 5;
     t["SLGM"].put(GEM_GRAND, gem);
@@ -950,7 +955,27 @@ static void crafting_menu() {
     EXPECT(m && m->quality == 2 && osk_inv_find(inv, SWORD) < 0 && osk_inv_count(inv, SWORD) == 1 && osk_inv_count(inv, INGOT) == 0 && s_made_skill == OSK_AV_SMITHING);
     EXPECT_NEAR(s_made_xp, .2 * (8 * std::pow(100., .6) + 25), .05);
     step();
-    EXPECT(craft.n == 0); // no better at this skill
+    EXPECT(craft.n == 1 && !craft.row[0].ok); // no better at this skill, and it says so, parts or not
+    osk_inv_add(inv, INGOT, 3, 0), step();
+    ask("ChooseItem", {0});
+    EXPECT(said("lack the required skill") && !osk_ui_box_active());
+    leave();
+    // a better smith improves it again, as often as he gets better (issue #297); what was found enchanted as what it was made after
+    for (const auto &[skill, quality] : {std::pair{70, 3u}, std::pair{100, 4u}}) {
+        osk_skills_set_base(&s_sk, OSK_AV_SMITHING - OSK_AV_FIRST_SKILL, skill);
+        EXPECT(osk_ui_open_craft(STONE) && up(OSK_UI_CRAFT) && craft.n == 1 && craft.row[0].ok);
+        ask("ChooseItem", {0}), step(OSK_BTN_SQUARE);
+        EXPECT(osk_ui_box_active() && answer_box(0));
+        m = osk_item_made(made_of(SWORD));
+        EXPECT(m && m->quality == quality && osk_inv_count(inv, SWORD) == 1);
+        leave();
+    }
+    osk_inv_add(inv, FOUND_BLADE, 1, 0), osk_inv_add(inv, FIRE_SWORD, 1, 0);
+    EXPECT(osk_ui_open_craft(STONE) && up(OSK_UI_CRAFT) && craft.n == 2);
+    ask("ChooseItem", {(double)row_of(FIRE_SWORD)}), step(OSK_BTN_SQUARE);
+    EXPECT(osk_ui_box_active() && answer_box(0));
+    m = osk_item_made(made_of(FIRE_SWORD));
+    EXPECT(m && m->quality == 4 && ui_item_ench(made_of(FIRE_SWORD)) == ENCH_FIRE);
     leave();
     // the enchanter: the gem gives the charge, the skill the magnitude, at its most unless the slider is moved
     osk_ench_learn(ENCH_FIRE);
@@ -1188,13 +1213,13 @@ static void making_keeps() {
     EXPECT(at >= 0 && osk_inv_stack_extra(&inv->s[at], &y) == OSK_XD_NAME && !strcmp(y.name, "Widowmaker"));
     EXPECT(at >= 0 && (inv->s[at].flags & (OSK_INVF_EQUIPPED | OSK_INVF_EQUIP_L | OSK_INVF_EQUIP_R | OSK_INVF_STOLEN)) == (OSK_INVF_EQUIPPED | OSK_INVF_EQUIP_L | OSK_INVF_STOLEN));
     leave();
-    // found already better than this smith can make it: not on the list; worse: it is
+    // found already better than this smith can make it: he cannot improve it; worse: he can
     for (u32 q : {1u, 2u, 5u}) {
         x = sword();
         x.has = OSK_XD_HEALTH, x.health = osk_item_quality_health(q);
         EXPECT(osk_inv_set_extra(inv, 0, &x) == 0);
         osk_inv_add(inv, INGOT, 1, 0);
-        EXPECT(osk_ui_open_craft(STONE) && up(OSK_UI_CRAFT) && craft.n == (q < 2));
+        EXPECT(osk_ui_open_craft(STONE) && up(OSK_UI_CRAFT) && craft.n == 1 && craft.row[0].ok == (q < 2));
         if (q < 2) {
             ask("ChooseItem", {0}), step(OSK_BTN_SQUARE);
             EXPECT(osk_ui_box_active() && answer_box(0));

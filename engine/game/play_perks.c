@@ -161,15 +161,13 @@ f32 osk_pperk_enchant_charge(const OskPerkOwner *o, u32 ench, u32 item, f32 char
 u32 osk_pperk_enchantments_allowed(const OskPerkOwner *o) { /* 0x850f4a */
     return whole(ask1(o, OSK_EP_MOD_NUM_APPLIED_ENCHANTMENTS_ALLOWED, 1.f));
 }
-/* 0x59b840: health = 1 + ((skill - 15) x fSmithingConditionFactor + 1) / 100 x 0.5, in steps of 0.1; 0x856555: the entry changes
- * what is gained over the health the item has, and the sum is rounded. The first step is had from skill 14 on. */
+/* 0x59b840: health = fHealthDataValue1 (1.1) + ((skill - 15) x fSmithingConditionFactor + 1) / 100 x 0.5; 0x856490: the entry changes
+ * what is over that 1.1, the sum goes to the nearest 0.1. How well it is improved already has no part in it: taken off the gain (until
+ * 1.5.1), what a metal's perk had doubled was out of reach ever after, and nothing improved once could be improved again. */
 u32 osk_pperk_temper(const OskPerkOwner *o, u32 item, f32 skill, u32 now) {
-    if (!(skill >= 14.f)) return now;
-    const f32 has = now ? (f32)(now - 1u) : 0.f;
-    const f32 gain = ((skill - 15.f) * gs(G_fSmithingConditionFactor) + 1.f) * 0.05f - has;
-    if (gain <= 0.f) return now;
-    const f32 steps = at_least_0(ask2(o, OSK_EP_MODIFY_TEMPERING_HEALTH, item, gain)) + has + 0.5f;
-    const u32 q = 1u + (u32)osk_f32_in(steps, 0.f, 199.f);
+    const f32 gain = ((skill - 15.f) * gs(G_fSmithingConditionFactor) + 1.f) * 0.05f;
+    if (!(gain > 0.f)) return now;
+    const u32 q = 1u + (u32)osk_f32_in(at_least_0(ask2(o, OSK_EP_MODIFY_TEMPERING_HEALTH, item, gain)) + 0.5f, 0.f, 199.f);
     return q < now ? now : q;
 }
 
