@@ -222,6 +222,58 @@ static void wires() {
     IG_CHECK(plays(0x5931A, "Fall"), "a string of bones swings as one brushes it");
 }
 
+// Who is held hangs, kneels or is chained in what holds them (#286: Arvel sat in the spider's web as on a chair when the quest had
+// him before he was looked at): in a web, in the shackles of a wall, captives on their knees; and bound hands until they are cut.
+static void held() {
+    const auto hand = [](u32 ref) { f32 m[12] = {0}; return osk_actors_node_xform(ref, osk_anim_name_hash("NPC R Hand [RHnd]"), m) ? m[11] : 0.f; };
+    const auto head = [](u32 ref) { f32 p[3] = {0}; return osk_actors_head(ref, p) ? p[2] : 0.f; };
+    f32 feet[3] = {0};
+    if (!ig_travel(0, 0x371DE, {3700, -3313, -1785}, 1.57f)) { IG_CHECK(false, "Bleak Falls Temple loads"); return; }
+    ig_idle(60);
+    int sat = 0;
+    for (int k = 0; k < 8; k++) { // (whose turn it was to be looked at first was chance)
+        ig_console("39655.disable");
+        ig_idle(31);
+        ig_console("39655.enable");
+        ig_idle(120);
+        sat += !osk_actors_position(0x39655, feet, nullptr) || fabsf(feet[0] - 3918) > 8 || fabsf(feet[2] + 1779) > 8;
+    }
+    IG_CHECK(!sat, "Arvel hangs in the web and does not sit on it (%d of 8 times; %.0f %.0f %.0f)", sat, (double)feet[0], (double)feet[1], (double)feet[2]);
+
+    struct One { const char *name; u32 ref, cell; IgV3 at; bool up; };
+    static const One k[] = {
+        {"a captive of the abandoned shack kneels", 0x2E3F1, 0x50F1E, {2250, 1150, 7530}, false},
+        {"... the second", 0x2E3F2, 0x50F1E, {2250, 1150, 7530}, false},
+        {"... and the third", 0x2E3F3, 0x50F1E, {2250, 1150, 7530}, false},
+        {"a victim in the Dawnstar sanctuary hangs in the shackles", 0x15D0F, 0x193EE, {3790, 4420, 5710}, true},
+        {"... and another", 0x37DAB, 0x193EE, {3790, 4420, 5710}, true},
+        {"Thorald Gray-Mane hangs in his in Northwatch Keep", 0x39C8D, 0x15235, {-44, -6329, -430}, true},
+    };
+    u32 in = 0;
+    for (const One &o : k) {
+        if (in != o.cell && !ig_travel(0, o.cell, o.at, 0.f)) { IG_CHECK(false, "%s: the place loads", o.name); continue; }
+        in = o.cell;
+        char say[64];
+        snprintf(say, sizeof say, "%x.enable", (unsigned)o.ref), ig_console(say);
+        ig_idle(60);
+        const int here = osk_actors_position(o.ref, feet, nullptr);
+        ig_stand(o.at, atan2f(feet[0] - o.at.x, feet[1] - o.at.y)); // (who is out of sight is not posed)
+        ig_idle(90);
+        const f32 h = head(o.ref) - feet[2], r = hand(o.ref) - feet[2];
+        IG_CHECK(here && (o.up ? r > h : h < 95.f), "%s (head %.0f and hand %.0f over the floor)", o.name, (double)h, (double)r);
+    }
+    // Roggvir on Solitude's scaffold: a script binds his hands as he comes in
+    if (!ig_travel(0x37EDF, 0, {-64700, 105000, -8200}, 0.8f)) { IG_CHECK(false, "Solitude loads"); return; }
+    const auto bound = [&] {
+        OskActorInfo a;
+        for (u32 i = 0; i < 128; i++) if (osk_actors_debug_info(i, &a) && a.npc_id == 0xA3BDB) return (int)a.tied;
+        return -1;
+    };
+    int is = -1;
+    for (int f = 0; f < 600 && is != 1; f++) ig_idle(1), is = bound();
+    IG_CHECK(is == 1, "Roggvir's hands are bound (%d)", is);
+}
+
 void ig_dungeon_things(const std::string &data) {
     if (!ig_boot(data, IG_TAMRIEL, {23260.f, -44476.f, -8.f}, 2.3f, 12.f)) { IG_CHECK(false, "the engine starts"); return; }
     const char *only = std::getenv("OSK_INGAME_ONLY");
@@ -232,5 +284,6 @@ void ig_dungeon_things(const std::string &data) {
     if (!only || !std::strcmp(only, "shutting")) shutting();
     if (!only || !std::strcmp(only, "breaking")) breaking();
     if (!only || !std::strcmp(only, "wires")) wires();
+    if (!only || !std::strcmp(only, "held")) held();
     ig_shutdown();
 }

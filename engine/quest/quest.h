@@ -1260,6 +1260,7 @@ int osk_quest_package_uses(OskQuestSys *qs, u32 pack, u32 actor, OskQuestAiDirec
 int osk_quest_actor_has_task(void *qs, u32 ref); /* a running quest (an alias he fills, a scene) has a package for him now: that goes before his own day */
 int osk_quest_ref_gone_to(void *qs, u32 ref, u32 *world, u32 *cell, f32 pos[3]); /* where it is, if that is not where it was put down */
 int osk_quest_package_target(void *qs, u32 pack, u32 actor, u32 *world, u32 *cell, f32 pos[3]);
+u32 osk_quest_package_seat(OskQuestSys *qs, u32 pack, u32 actor); /* the very seat, bed or marker it names, 0 = none */
 /* What a package that has its people about a place lets them do there: OSK_QMAY_* (OSK_QMAY_ALL when it says nothing of it). */
 enum { OSK_QMAY_EAT = 1, OSK_QMAY_SLEEP = 2, OSK_QMAY_TALK = 4, OSK_QMAY_MARKERS = 8, OSK_QMAY_SIT = 16, OSK_QMAY_WANDER = 32, OSK_QMAY_SPECIAL = 64, OSK_QMAY_ALL = 127 };
 u32 osk_quest_package_may(void *qs, u32 pack_form);

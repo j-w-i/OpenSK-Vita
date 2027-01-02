@@ -559,7 +559,7 @@ struct OskQuestSys {
     u32 nidle_play;
     struct { u32 ref; f32 t, pos[3], rot[3]; u8 at; } pose[4]; /* Helgen's block: who plays what there */
     u32 npose;
-    u32 tied[16], ntied;   /* came off a prisoners' cart: their hands stay bound until the dragon */
+    u32 tied[16], ntied;   /* came off a prisoners' cart: their hands stay bound until the dragon; ~ref: a script bound them (OffsetBoundStandingStart) */
     u32 restrained[128], nrestrained; /* RS_RESTRAINED actors (SetRestrained / EnableAI(false)) */
     f32 player_vehicle_pos[3];
     u32 player_vehicle;
