@@ -1,0 +1,79 @@
+# 한국어
+set   PlayStation 버전의 트로피를 PS Vita의 OpenSK에서.
+quest “{}” 완료
+00 Platinum | 본편의 나머지 트로피 50개를 모두 획득
+01 Unbound
+02 Bleak Falls Barrow
+03 The Way of the Voice
+04 Diplomatic Immunity
+05 Alduin's Wall
+06 Elder Knowledge
+07 The Fallen
+08 Dragonslayer
+09 Take Up Arms | Companions에 가입
+10 Blood Oath | Circle의 일원이 되기
+11 Glory of the Dead
+12 Gatekeeper | College of Winterhold에 입학
+13 Revealing the Unseen
+14 The Eye of Magnus
+15 Taking Care of Business | Thieves Guild에 가입
+16 Darkness Returns
+17 One with the Shadows | Thieves Guild의 옛 영광을 되찾기
+18 With Friends Like These... | Dark Brotherhood에 가입
+19 Bound Until Death
+20 Hail Sithis!
+21 Taking Sides | Stormcloaks 또는 Imperial Legion에 가입
+22 War Hero | Fort Sungard 또는 Fort Greenwall 점령
+23 Hero of Skyrim | Solitude 또는 Windhelm 점령
+24 Sideways | 사이드 퀘스트 10개 완료
+25 Hero of the People | 기타 목표 50개 완료
+26 Hard Worker | 장작을 패고, 광석을 캐고, 음식을 요리하기
+27 Thief | 자물쇠 50개를 따고 소매치기 50회 성공
+28 Snake Tongue | 누군가를 설득하고, 매수하고, 협박하기
+29 Blessed | Standing Stone의 축복 선택
+30 Standing Stones | Standing Stone 13개 발견
+31 Citizen | 집 구입
+32 Wanted | 감옥에서 탈출
+33 Married | 결혼하기
+34 Artificer | 아이템을 하나 제작하고, 하나에 마법을 부여하고, 물약을 하나 만들기
+35 Master Criminal | 아홉 영지 모두에서 현상금 1,000골드 달성
+36 Golden Touch | 100,000골드 보유
+37 Delver | 던전 50곳 소탕
+38 Skill Master | 스킬 하나를 100까지 올리기
+39 Explorer | 장소 100곳 발견
+40 Reader | 스킬 책 50권 읽기
+41 Daedric Influence | 데이드릭 아티팩트 획득
+42 Oblivion Walker | 데이드릭 아티팩트 15개 수집
+43 Dragon Soul | 드래곤의 영혼 흡수
+44 Dragon Hunter | 드래곤의 영혼 20개 흡수
+45 Words of Power | 포효 하나의 세 단어를 모두 습득
+46 Thu'um Master | 포효 20개 습득
+47 Apprentice | 레벨 5 달성
+48 Adept | 레벨 10 달성
+49 Expert | 레벨 25 달성
+50 Master | 레벨 50 달성
+51 Awakening
+52 Beyond Death
+53 Kindred Judgment
+54 Lost to the Ages
+55 Soul Tear | “Soul Tear”의 세 단어를 모두 습득
+56 Auriel's Bow | Auriel's Bow의 특수한 힘 사용
+57 Werewolf Mastered | 늑대인간 퍽 11개 획득
+58 Vampire Mastered | 뱀파이어 퍽 11개 획득
+59 A New You | 얼굴 바꾸기
+60 Legend | 전설의 드래곤 처치
+61 Proud Parent | 아이 입양
+62 Landowner | 땅 한 필지 구입
+63 Architect | 집에 별채 세 개 짓기
+64 Land Baron | 땅 세 필지 구입
+65 Master Architect | 집 세 채 짓기
+66 Outlander | Solstheim에 도착
+67 The Temple of Miraak
+68 The Path of Knowledge
+69 At the Summit of Apocrypha
+70 Dragon Aspect | “Dragon Aspect”의 세 단어를 모두 습득
+71 Hidden Knowledge | Black Book 다섯 권의 비밀 습득
+72 Stalhrim Crafter | Stalhrim으로 아이템 제작
+73 Dragonrider | 드래곤 다섯 마리를 길들여 타기
+74 Raven Rock Owner | Raven Rock에 집 소유
+75 Solstheim Explorer | Solstheim에서 장소 30곳 발견

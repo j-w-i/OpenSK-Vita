@@ -1,0 +1,79 @@
+# Dansk
+set   Trofæerne fra PlayStation-versionen, til OpenSK på PS Vita.
+quest Fuldfør “{}”
+00 Platinum | Vind hovedspillets øvrige 50 trofæer
+01 Unbound
+02 Bleak Falls Barrow
+03 The Way of the Voice
+04 Diplomatic Immunity
+05 Alduin's Wall
+06 Elder Knowledge
+07 The Fallen
+08 Dragonslayer
+09 Take Up Arms | Slut dig til Companions
+10 Blood Oath | Bliv medlem af Circle
+11 Glory of the Dead
+12 Gatekeeper | Bliv optaget på College of Winterhold
+13 Revealing the Unseen
+14 The Eye of Magnus
+15 Taking Care of Business | Slut dig til Thieves Guild
+16 Darkness Returns
+17 One with the Shadows | Giv Thieves Guild dens gamle storhed tilbage
+18 With Friends Like These... | Slut dig til Dark Brotherhood
+19 Bound Until Death
+20 Hail Sithis!
+21 Taking Sides | Slut dig til Stormcloaks eller Imperial Legion
+22 War Hero | Indtag Fort Sungard eller Fort Greenwall
+23 Hero of Skyrim | Indtag Solitude eller Windhelm
+24 Sideways | Fuldfør 10 sidemissioner
+25 Hero of the People | Fuldfør 50 forskellige mål
+26 Hard Worker | Hug brænde, bryd malm og lav mad
+27 Thief | Dirk 50 låse op og tøm 50 lommer
+28 Snake Tongue | Overtal, bestik og tru nogen
+29 Blessed | Vælg en Standing Stones velsignelse
+30 Standing Stones | Find 13 Standing Stones
+31 Citizen | Køb et hus
+32 Wanted | Flygt fra fængslet
+33 Married | Bliv gift
+34 Artificer | Smed en genstand, fortryl en og bryg en eliksir
+35 Master Criminal | Hav en dusør på 1.000 guld i alle ni herreder
+36 Golden Touch | Hav 100.000 guld
+37 Delver | Ryd 50 fangekældre
+38 Skill Master | Få en færdighed op på 100
+39 Explorer | Opdag 100 steder
+40 Reader | Læs 50 færdighedsbøger
+41 Daedric Influence | Få fat i en daedrisk artefakt
+42 Oblivion Walker | Saml 15 daedriske artefakter
+43 Dragon Soul | Absorbér en dragesjæl
+44 Dragon Hunter | Absorbér 20 dragesjæle
+45 Words of Power | Lær alle tre ord i et råb
+46 Thu'um Master | Lær 20 råb
+47 Apprentice | Nå niveau 5
+48 Adept | Nå niveau 10
+49 Expert | Nå niveau 25
+50 Master | Nå niveau 50
+51 Awakening
+52 Beyond Death
+53 Kindred Judgment
+54 Lost to the Ages
+55 Soul Tear | Lær alle tre ord i “Soul Tear”
+56 Auriel's Bow | Brug den særlige kraft i Auriel's Bow
+57 Werewolf Mastered | Få 11 varulveevner
+58 Vampire Mastered | Få 11 vampyrevner
+59 A New You | Få dit ansigt ændret
+60 Legend | Besejr en legendarisk drage
+61 Proud Parent | Adoptér et barn
+62 Landowner | Køb en grund
+63 Architect | Byg tre fløje på et hus
+64 Land Baron | Køb tre grunde
+65 Master Architect | Byg tre huse
+66 Outlander | Ankom til Solstheim
+67 The Temple of Miraak
+68 The Path of Knowledge
+69 At the Summit of Apocrypha
+70 Dragon Aspect | Lær alle tre ord i “Dragon Aspect”
+71 Hidden Knowledge | Lær hemmelighederne i fem Black Books
+72 Stalhrim Crafter | Fremstil en genstand af Stalhrim
+73 Dragonrider | Tæm og rid på fem drager
+74 Raven Rock Owner | Ej et hus i Raven Rock
+75 Solstheim Explorer | Opdag 30 steder på Solstheim

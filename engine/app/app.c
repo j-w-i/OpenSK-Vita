@@ -8646,6 +8646,25 @@ static void stats_places(void) {
 }
 static void stats_gold(void) { osk_stat_max("Most Gold Carried", osk_inv_count(osk_inv_player(), OSK_FORM_GOLD)); }
 
+/* Trophies: the game's own scripts award them (Game.AddAchievement). Whoever shows them knows which ones the player has. */
+static void (*s_trophy_fn)(u32 id);
+void osk_app_on_trophy(void (*fn)(u32 id)) { s_trophy_fn = fn; }
+static int app_trophy(u32 id) {
+    static u32 told[4];
+    if (!id || id >= 128u) return 0;
+    if (!(told[id >> 5] >> (id & 31u) & 1u)) OSK_LOGI("app: trophy %u", (unsigned)id);
+    told[id >> 5] |= 1u << (id & 31u);
+    if (s_trophy_fn) s_trophy_fn(id);
+    return 1;
+}
+static void trophies_of_save(OskQuestSys *qs) {
+    const OskPlayerSkills *s = app_skills();
+    f32 best = 0.f;
+    for (int k = 0; s && k < OSK_SKILL_COUNT; k++) best = fmaxf(best, osk_skills_base(s, k));
+    stats_places(), stats_gold();
+    osk_quest_trophies_earned(qs, s ? (s32)s->level : 1, (s32)best);
+}
+
 /* test aid: osk_app_watch. from: 1 the player's eyes, 2 a free camera at off from the actor */
 static struct { u32 ref, frames, taken, from, fly, act_n; f32 every, t, off[3]; int due; } WATCH;
 static int watch_free(void);
@@ -13679,6 +13698,7 @@ static int qcb_action(void *user, int what, u32 ref, u32 a, u32 b, const f32 *f,
         OSK_LOGI("app: %08x is ashes (%08x, a %08x)", (unsigned)ref, (unsigned)pile, (unsigned)a);
         return pile != 0;
     }
+    case OSK_QDO_ACHIEVEMENT: return app_trophy(a);
     case OSK_QDO_GOD_MODE: s_god_mode = (a != 0); return 1;
     case OSK_QDO_TOGGLE_AI: s_ai_disabled = !s_ai_disabled; return 1;
     case OSK_QDO_TOGGLE_COLLISIONS: s_no_clip = !s_no_clip; return 1;
@@ -19997,6 +20017,7 @@ const OskAppFrame *osk_app_frame(const OskInput *in, f32 dt) {
     if (!app_paused() && DR.phase == OSK_APP_TRANSITION_NONE && s_pending_load_ev && osk_quest_app_sys()) {
         s_pending_load_ev = 0;
         osk_quest_player_load_game(osk_quest_app_sys());
+        trophies_of_save(osk_quest_app_sys());
     }
     OskInput qin;
     in = quest_filter_input(in, &qin, &dt); /* T-QUEST: controls disabled by scripts, race menu */

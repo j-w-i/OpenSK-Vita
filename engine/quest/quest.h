@@ -758,7 +758,7 @@ enum {
     OSK_QDO_BINK /* s, a = interruptible | mute audio << 1 | mute music << 2 | letterbox << 3 */, OSK_QDO_MAIN_MENU, OSK_QDO_QUIT,
     OSK_QDO_CAMERA_TARGET /* a = actor */, OSK_QDO_LAST_HORSE /* a = horse */, OSK_QDO_LIMITED_RACE_MENU,
     OSK_QDO_SUN_GAZE /* a = IMAD */, OSK_QDO_HAVOK_JOINT /* ref, a = other, s = "node\nother node", f = xyz, xyz, b = add */,
-    OSK_QDO_ACHIEVEMENT /* a */, OSK_QDO_CHARGEN_PRECACHE /* a = load */, OSK_QDO_IN_CHARGEN /* a = no save | no wait << 1 | show message << 2 */,
+    OSK_QDO_ACHIEVEMENT /* a: the trophy's number, 1.. (Game.AddAchievement) */, OSK_QDO_CHARGEN_PRECACHE /* a = load */, OSK_QDO_IN_CHARGEN /* a = no save | no wait << 1 | show message << 2 */,
     OSK_QDO_FLYING_MOUNT_LANDING /* a = on */, OSK_QDO_REPORT_CRIME /* a = on */, OSK_QDO_REQUEST_MODEL /* s */,
     /* Debug */
     OSK_QDO_GOD_MODE /* a = on */, OSK_QDO_TOGGLE_AI, OSK_QDO_TOGGLE_COLLISIONS, OSK_QDO_TOGGLE_MENUS, OSK_QDO_FOOT_IK /* a */,
@@ -1412,6 +1412,9 @@ void osk_quest_player_bow_shot(OskQuestSys *qs, u32 weapon, u32 ammo, f32 power,
 u32 osk_quest_shot_passes(OskQuestSys *qs, const f32 p0[3], const f32 p1[3], u32 spell);
 void osk_quest_player_load_game(OskQuestSys *qs);
 void osk_quest_tracked_stat(OskQuestSys *qs, const char *stat, s32 value);
+/* The trophies (OSK_QDO_ACHIEVEMENT) a loaded game shows to be earned already: one from before there were any. `level`: the
+ * character's, `skill`: the highest skill. What is earned from now on the game's own scripts say (quest_trophies.c). */
+void osk_quest_trophies_earned(OskQuestSys *qs, s32 level, s32 skill);
 /* T-QUEST6: `target` had `mgef` (or, mgef 0, an effect with `keyword`) applied in the last 10 s (durations are not
  * tracked). Backs Actor.HasMagicEffect / HasMagicEffectWithKeyword and the matching condition functions. */
 int osk_quest_has_magic_effect(const OskQuestSys *qs, u32 target, u32 mgef, u32 keyword);

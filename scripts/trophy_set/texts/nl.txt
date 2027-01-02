@@ -1,0 +1,79 @@
+# Nederlands
+set   De trofeeën van de PlayStation-versie, voor OpenSK op de PS Vita.
+quest Voltooi “{}”
+00 Platinum | Verdien de andere 50 trofeeën van de hoofdgame
+01 Unbound
+02 Bleak Falls Barrow
+03 The Way of the Voice
+04 Diplomatic Immunity
+05 Alduin's Wall
+06 Elder Knowledge
+07 The Fallen
+08 Dragonslayer
+09 Take Up Arms | Sluit je aan bij de Companions
+10 Blood Oath | Word lid van de Circle
+11 Glory of the Dead
+12 Gatekeeper | Ga naar het College of Winterhold
+13 Revealing the Unseen
+14 The Eye of Magnus
+15 Taking Care of Business | Sluit je aan bij de Thieves Guild
+16 Darkness Returns
+17 One with the Shadows | Herstel de Thieves Guild in haar oude glorie
+18 With Friends Like These... | Sluit je aan bij de Dark Brotherhood
+19 Bound Until Death
+20 Hail Sithis!
+21 Taking Sides | Sluit je aan bij de Stormcloaks of het Imperial Legion
+22 War Hero | Verover Fort Sungard of Fort Greenwall
+23 Hero of Skyrim | Verover Solitude of Windhelm
+24 Sideways | Voltooi 10 nevenmissies
+25 Hero of the People | Voltooi 50 losse opdrachten
+26 Hard Worker | Hak hout, delf erts en kook eten
+27 Thief | Kraak 50 sloten en rol 50 zakken
+28 Snake Tongue | Overtuig, koop om en intimideer iemand
+29 Blessed | Kies de zegen van een Standing Stone
+30 Standing Stones | Vind 13 Standing Stones
+31 Citizen | Koop een huis
+32 Wanted | Ontsnap uit de gevangenis
+33 Married | Trouw
+34 Artificer | Smeed een voorwerp, betover een voorwerp en brouw een drankje
+35 Master Criminal | Heb in alle negen regio's een premie van 1.000 goud op je hoofd
+36 Golden Touch | Bezit 100.000 goud
+37 Delver | Zuiver 50 kerkers
+38 Skill Master | Breng een vaardigheid naar 100
+39 Explorer | Ontdek 100 locaties
+40 Reader | Lees 50 vaardigheidsboeken
+41 Daedric Influence | Bemachtig een Daedrisch artefact
+42 Oblivion Walker | Verzamel 15 Daedrische artefacten
+43 Dragon Soul | Absorbeer een drakenziel
+44 Dragon Hunter | Absorbeer 20 drakenzielen
+45 Words of Power | Leer alle drie de woorden van een shout
+46 Thu'um Master | Leer 20 shouts
+47 Apprentice | Bereik niveau 5
+48 Adept | Bereik niveau 10
+49 Expert | Bereik niveau 25
+50 Master | Bereik niveau 50
+51 Awakening
+52 Beyond Death
+53 Kindred Judgment
+54 Lost to the Ages
+55 Soul Tear | Leer alle drie de woorden van “Soul Tear”
+56 Auriel's Bow | Gebruik de speciale kracht van Auriel's Bow
+57 Werewolf Mastered | Verkrijg 11 weerwolfperks
+58 Vampire Mastered | Verkrijg 11 vampierperks
+59 A New You | Laat je gezicht veranderen
+60 Legend | Versla een legendarische draak
+61 Proud Parent | Adopteer een kind
+62 Landowner | Koop een stuk land
+63 Architect | Bouw drie vleugels aan een huis
+64 Land Baron | Koop drie stukken land
+65 Master Architect | Bouw drie huizen
+66 Outlander | Kom aan op Solstheim
+67 The Temple of Miraak
+68 The Path of Knowledge
+69 At the Summit of Apocrypha
+70 Dragon Aspect | Leer alle drie de woorden van “Dragon Aspect”
+71 Hidden Knowledge | Leer de geheimen van vijf Black Books
+72 Stalhrim Crafter | Maak een voorwerp van Stalhrim
+73 Dragonrider | Tem en berijd vijf draken
+74 Raven Rock Owner | Bezit een huis in Raven Rock
+75 Solstheim Explorer | Ontdek 30 locaties op Solstheim

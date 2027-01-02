@@ -1,0 +1,79 @@
+# Deutsch
+set   Die Trophäen der PlayStation-Version, für OpenSK auf der PS Vita.
+quest Schließt „{}“ ab
+00 Platin-Trophäe | Erhaltet die übrigen 50 Trophäen des Hauptspiels
+01 Entfesselt
+02 Ödsturzhügelgrab
+03 Der Weg der Stimme
+04 Diplomatische Immunität
+05 Alduins Mauer
+06 Das Wissen der Alten
+07 Der Gefallene
+08 Drachentöter
+09 Zu den Waffen | Schließt Euch den Gefährten an
+10 Blutschwur | Werdet Mitglied des Zirkels
+11 Zu Ehren der Toten
+12 Torwächter | Tretet der Akademie von Winterfeste bei
+13 Enthüllung des Ungesehenen
+14 Das Auge von Magnus
+15 Geschäft ist Geschäft | Tretet der Diebesgilde bei
+16 Die Rückkehr der Finsternis
+17 Eins mit den Schatten | Verhelft der Diebesgilde zu altem Glanz
+18 Wer solche Freunde hat ... | Tretet der Dunklen Bruderschaft bei
+19 Bis dass der Tod euch scheidet
+20 Heil Sithis!
+21 Parteiisch | Schließt Euch den Sturmmänteln oder der Kaiserlichen Legion an
+22 Kriegsheld | Erobert Festung Sonnwacht oder Festung Grünwall
+23 Held von Himmelsrand | Erobert Einsamkeit oder Windhelm
+24 Auf Seitenwegen | Schließt 10 Nebenquests ab
+25 Held des Volkes | Erfüllt 50 verschiedene Aufgaben
+26 Harte Arbeit | Hackt Holz, baut Erz ab und kocht Essen
+27 Langfinger | Knackt 50 Schlösser und leert 50 Taschen
+28 Schlangenzunge | Überredet, bestecht und bedroht jemanden
+29 Gesegnet | Wählt den Segen eines Findlings
+30 Findlinge | Findet 13 Findlinge
+31 Bürger | Kauft ein Haus
+32 Steckbrieflich gesucht | Brecht aus dem Gefängnis aus
+33 Ab in die Flitterwochen | Heiratet
+34 Kunst kommt von Können | Schmiedet einen Gegenstand, verzaubert einen und braut einen Trank
+35 Schwerverbrecher | Habt in allen neun Fürstentümern ein Kopfgeld von 1.000 Gold
+36 Goldhamster | Besitzt 100.000 Gold
+37 Höhlenforscher | Säubert 50 Dungeons
+38 Meisterlich | Bringt eine Fertigkeit auf 100
+39 Weltenbummler | Entdeckt 100 Orte
+40 Leseratte | Lest 50 Fertigkeitenbücher
+41 Jäger und Sammler | Erlangt ein daedrisches Artefakt
+42 Schnapp' sie dir alle | Sammelt 15 daedrische Artefakte
+43 Drachenseele | Nehmt eine Drachenseele auf
+44 Drachenjäger | Nehmt 20 Drachenseelen auf
+45 Worte der Macht | Lernt alle drei Wörter eines Schreis
+46 Meister des Thu'um | Lernt 20 Schreie
+47 Lehrling | Erreicht Stufe 5
+48 Adept | Erreicht Stufe 10
+49 Experte | Erreicht Stufe 25
+50 Meister | Erreicht Stufe 50
+51 Erwachen
+52 Jenseits des Todes
+53 Ein vertrautes Urteil
+54 Verloren in der Vergangenheit
+55 Seelenreißer | Lernt alle drei Wörter von „Seelenreißer“
+56 Auriels Bogen | Nutzt die besondere Kraft von Auriels Bogen
+57 Meisterwerwolf | Erlangt 11 Werwolf-Talente
+58 Meistervampir | Erlangt 11 Vampir-Talente
+59 Ein neues Ich | Lasst Euer Gesicht verändern
+60 Legende | Besiegt einen legendären Drachen
+61 Elterlicher Stolz | Adoptiert ein Kind
+62 Landbesitzer | Kauft ein Grundstück
+63 Architekt | Baut drei Flügel an ein Haus
+64 Großgrundbesitzer | Kauft drei Grundstücke
+65 Meisterarchitekt | Baut drei Häuser
+66 Fremdling | Erreicht Solstheim
+67 Der Tempel von Miraak
+68 Der Weg des Wissens
+69 Auf dem Gipfel von Apocrypha
+70 Drachenform | Lernt alle drei Wörter von „Drachenform“
+71 Verborgenes Wissen | Erfahrt die Geheimnisse von fünf Schwarzen Büchern
+72 Stalhrimhandwerker | Fertigt einen Gegenstand aus Stalhrim
+73 Drachenreiter | Zähmt und reitet fünf Drachen
+74 Rabenfels-Eigentümer | Besitzt ein Haus in Rabenfels
+75 Solstheim-Entdecker | Entdeckt 30 Orte auf Solstheim

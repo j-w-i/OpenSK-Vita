@@ -91,6 +91,14 @@ void osk_gfx_submit(const OskFrameView *view, OskDrawList *list);
 void osk_gfx_submit_over(const OskFrameView *view, OskDrawList *list);
 void osk_gfx_debug_text(int x, int y, u32 rgba, const char *fmt, ...) __attribute__((format(printf, 4, 5)));
 void osk_gfx_end_frame(void);
+/* What the system draws over the pictures itself (its dialogs): fn gets every finished one before it is shown, on the
+ * thread that ends the frame. NULL: nobody. */
+typedef struct OskGfxPicture {
+    void *pixels; /* A8B8G8R8, linear */
+    u32 width, height, stride; /* in pixels */
+    void *sync;   /* SceGxmSyncObject: the picture is drawn when it says so */
+} OskGfxPicture;
+void osk_gfx_over_picture(void (*fn)(const OskGfxPicture *p));
 
 /* T-RT render thread (gfx_rt.c). Start once after osk_gfx_init. Per frame, instead of begin / submit / UI / end:
  *   if (osk_gfx_rt_record()) { gfx setters, fade, text / rect / ui_quad calls; osk_gfx_rt_kick(view, list); }

@@ -1,0 +1,79 @@
+# Türkçe
+set   PlayStation sürümünün kupaları, PS Vita'daki OpenSK için.
+quest “{}” görevini tamamla
+00 Platinum | Ana oyunun diğer 50 kupasını kazan
+01 Unbound
+02 Bleak Falls Barrow
+03 The Way of the Voice
+04 Diplomatic Immunity
+05 Alduin's Wall
+06 Elder Knowledge
+07 The Fallen
+08 Dragonslayer
+09 Take Up Arms | Companions'a katıl
+10 Blood Oath | Circle'ın üyesi ol
+11 Glory of the Dead
+12 Gatekeeper | College of Winterhold'a katıl
+13 Revealing the Unseen
+14 The Eye of Magnus
+15 Taking Care of Business | Thieves Guild'e katıl
+16 Darkness Returns
+17 One with the Shadows | Thieves Guild'i eski ihtişamına kavuştur
+18 With Friends Like These... | Dark Brotherhood'a katıl
+19 Bound Until Death
+20 Hail Sithis!
+21 Taking Sides | Stormcloaks'a veya Imperial Legion'a katıl
+22 War Hero | Fort Sungard'ı veya Fort Greenwall'u ele geçir
+23 Hero of Skyrim | Solitude'u veya Windhelm'i ele geçir
+24 Sideways | 10 yan görev tamamla
+25 Hero of the People | 50 çeşitli hedefi tamamla
+26 Hard Worker | Odun kes, maden çıkar ve yemek pişir
+27 Thief | 50 kilit aç ve 50 cep boşalt
+28 Snake Tongue | Birini ikna et, birine rüşvet ver ve birini tehdit et
+29 Blessed | Bir Standing Stone'un kutsamasını seç
+30 Standing Stones | 13 Standing Stone bul
+31 Citizen | Bir ev satın al
+32 Wanted | Hapisten kaç
+33 Married | Evlen
+34 Artificer | Bir eşya döv, bir eşya büyüle ve bir iksir hazırla
+35 Master Criminal | Dokuz bölgenin hepsinde başına 1.000 altın ödül konsun
+36 Golden Touch | 100.000 altına sahip ol
+37 Delver | 50 zindanı temizle
+38 Skill Master | Bir yeteneği 100'e çıkar
+39 Explorer | 100 yer keşfet
+40 Reader | 50 yetenek kitabı oku
+41 Daedric Influence | Bir Daedra eseri edin
+42 Oblivion Walker | 15 Daedra eseri topla
+43 Dragon Soul | Bir ejderha ruhu em
+44 Dragon Hunter | 20 ejderha ruhu em
+45 Words of Power | Bir haykırışın üç kelimesini de öğren
+46 Thu'um Master | 20 haykırış öğren
+47 Apprentice | 5. seviyeye ulaş
+48 Adept | 10. seviyeye ulaş
+49 Expert | 25. seviyeye ulaş
+50 Master | 50. seviyeye ulaş
+51 Awakening
+52 Beyond Death
+53 Kindred Judgment
+54 Lost to the Ages
+55 Soul Tear | “Soul Tear” için üç kelimenin hepsini öğren
+56 Auriel's Bow | Auriel's Bow'un özel gücünü kullan
+57 Werewolf Mastered | 11 kurt adam özelliği kazan
+58 Vampire Mastered | 11 vampir özelliği kazan
+59 A New You | Yüzünü değiştirt
+60 Legend | Efsanevi bir ejderhayı yen
+61 Proud Parent | Bir çocuk evlat edin
+62 Landowner | Bir arsa satın al
+63 Architect | Bir eve üç kanat inşa et
+64 Land Baron | Üç arsa satın al
+65 Master Architect | Üç ev inşa et
+66 Outlander | Solstheim'a var
+67 The Temple of Miraak
+68 The Path of Knowledge
+69 At the Summit of Apocrypha
+70 Dragon Aspect | “Dragon Aspect” için üç kelimenin hepsini öğren
+71 Hidden Knowledge | Beş Black Book'un sırlarını öğren
+72 Stalhrim Crafter | Stalhrim'den bir eşya yap
+73 Dragonrider | Beş ejderhayı evcilleştirip sür
+74 Raven Rock Owner | Raven Rock'ta bir eve sahip ol
+75 Solstheim Explorer | Solstheim'da 30 yer keşfet

@@ -1,0 +1,79 @@
+# Français
+set   Les trophées de la version PlayStation, pour OpenSK sur PS Vita.
+quest Terminez « {} »
+00 Trophée de platine | Obtenez les 50 autres trophées du jeu principal
+01 Libération
+02 Tertre des chutes tourmentées
+03 L'art de la Voix
+04 Immunité diplomatique
+05 Le mur d'Alduin
+06 Savoir ancien
+07 Le Déchu
+08 La chasse au dragon
+09 Prenez les armes | Rejoignez les Compagnons
+10 Le serment du sang | Devenez membre du Cercle
+11 Gloire funèbre
+12 Gardien | Entrez à l'Académie de Fortdhiver
+13 Voir l'invisible
+14 L'Œil de Magnus
+15 Les affaires sont les affaires | Rejoignez la Guilde des voleurs
+16 Vision nocturne
+17 Le triomphe des ombres | Rendez sa gloire d'antan à la Guilde des voleurs
+18 Mauvaises fréquentations | Rejoignez la Confrérie noire
+19 Jusqu'à la mort
+20 Gloire à Sithis !
+21 Choisir son camp | Rejoignez les Sombrages ou la Légion impériale
+22 Héros de guerre | Prenez le fort Gardesol ou le fort Tiremuraille
+23 Héros de Bordeciel | Prenez Solitude ou Vendeaume
+24 Détours | Terminez 10 quêtes secondaires
+25 Héros du peuple | Accomplissez 50 objectifs divers
+26 Dur à la tâche | Coupez du bois, extrayez du minerai et cuisinez
+27 Voleur | Crochetez 50 serrures et faites 50 poches
+28 Langue de serpent | Persuadez, soudoyez et intimidez quelqu'un
+29 Béni | Choisissez la bénédiction d'une pierre dressée
+30 Pierres dressées | Trouvez 13 pierres dressées
+31 Citoyen | Achetez une maison
+32 Recherché par la garde | Évadez-vous de prison
+33 La bague au doigt | Mariez-vous
+34 Manuel | Forgez un objet, enchantez-en un et préparez une potion
+35 Criminel de génie | Ayez une prime de 1 000 pièces d'or dans les neuf châtelleries
+36 Chercheur d'or | Possédez 100 000 pièces d'or
+37 Explorateur de souterrains | Nettoyez 50 donjons
+38 Héros compétent | Amenez une compétence à 100
+39 Explorateur | Découvrez 100 lieux
+40 Lecteur | Lisez 50 livres de compétences
+41 Influence des Daedra | Obtenez un artefact daedrique
+42 Explorateur d'Oblivion | Réunissez 15 artefacts daedriques
+43 Âme de dragon | Absorbez une âme de dragon
+44 Chasseur de dragons | Absorbez 20 âmes de dragon
+45 Mots de puissance | Apprenez les trois mots d'un cri
+46 Maître du Thu'um | Apprenez 20 cris
+47 Apprenti | Atteignez le niveau 5
+48 Adepte | Atteignez le niveau 10
+49 Expert | Atteignez le niveau 25
+50 Maître | Atteignez le niveau 50
+51 Prise de conscience
+52 Au-delà de la mort
+53 Jugement d'un pair
+54 Perdue dans les âges
+55 Déchirure d'âme | Apprenez les trois mots de « Déchirure d'âme »
+56 Arc d'Auriel | Utilisez le pouvoir spécial de l'arc d'Auriel
+57 Lycanthropie maîtrisée | Obtenez 11 atouts de loup-garou
+58 Vampirisme maîtrisé | Obtenez 11 atouts de vampire
+59 Peau neuve | Faites changer votre visage
+60 Légende | Terrassez un dragon légendaire
+61 Fierté parentale | Adoptez un enfant
+62 Propriétaire terrien | Achetez un terrain
+63 Architecte | Construisez trois ailes à une maison
+64 Grand propriétaire terrien | Achetez trois terrains
+65 Maître-architecte | Construisez trois maisons
+66 Étranger | Arrivez à Solstheim
+67 Le temple de Miraak
+68 La voie de la connaissance
+69 Au sommet d'Apocrypha
+70 Aspect draconique | Apprenez les trois mots de « Aspect draconique »
+71 Savoir caché | Apprenez les secrets de cinq Livres noirs
+72 Artisan de stalhrim | Fabriquez un objet en stalhrim
+73 Dresseur de dragons | Domptez et chevauchez cinq dragons
+74 Propriétaire de Corberoc | Possédez une maison à Corberoc
+75 Explorateur de Solstheim | Découvrez 30 lieux sur Solstheim
