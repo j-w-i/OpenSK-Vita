@@ -11,8 +11,8 @@
 // (preserving their draw order); a dropped layer's share falls to the base.
 // Legacy model (OSKC_TERRAIN_BLEND=over): layers composited in ascending layer order over the base, each with its
 // own opacity ("alpha over"): e_i = a_i * prod_{j>i}(1 - a_j), base = prod_j(1 - a_j), kept weights renormalised.
-// Triangulation: Skyrim's alternating checkerboard diagonals, (x + y) & 1 (odd quads split SE-NW); the engine reads
-// the diagonals back from these indices (collision, renderer IB choice).
+// Triangulation: Skyrim's alternating checkerboard diagonals, (x + y) & 1 (odd quads split SE-NW); the renderer reads
+// the diagonals back from these indices (IB choice); the ground one walks on has one diagonal for all squares (collision.c).
 #include "terrain_convert.h"
 
 #include <osk/hash.h>

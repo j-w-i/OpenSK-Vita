@@ -66,8 +66,8 @@ int osk_collision_is_blocked_unloaded(const OskCollisionWorld *w, f32 x, f32 y);
 /* A cell that is there and has no land, only what is placed in it: one moves in it, on that. osk_collision_remove_cell drops it. */
 int osk_collision_set_landless(OskCollisionWorld *w, s32 grid_x, s32 grid_y); /* OskResult */
 
-/* Terrain payload (OskTerrainHeader). The triangle diagonals are taken from its index buffer so
- * heights match the rendered mesh. The payload is not referenced after the call. */
+/* Terrain payload (OskTerrainHeader). Every square is split from south-west to north-east, as the original's ground is, not as
+ * the payload's index buffer draws it. The payload is not referenced after the call. */
 int osk_collision_add_terrain(OskCollisionWorld *w, const void *payload, size_t size); /* OskResult */
 /* heights: 33x33, row-major (y rows, x columns). diag_bits: NULL or 256 bits indexed by
  * quadrant-local quad (j*16+i); 0 = SW-NE diagonal, 1 = SE-NW. */
@@ -77,6 +77,9 @@ void osk_collision_remove_cell(OskCollisionWorld *w, s32 grid_x, s32 grid_y);
 /* The land texture that shows most there (path key; 0: none known). */
 u64 osk_collision_terrain_texture(const OskCollisionWorld *w, f32 x, f32 y);
 int osk_collision_terrain_height(const OskCollisionWorld *w, f32 x, f32 y, f32 *z, f32 normal[3]);
+/* How much higher the drawn land is there than the land one walks on: it is split the other way in every second square
+ * (terrain_convert.cpp). For what is laid on the picture of the ground. */
+f32 osk_collision_terrain_drawn(const OskCollisionWorld *w, f32 x, f32 y);
 /* Land the game does not draw (landhide.osk quadrants under the walled cities, cave mouths cut into hills): the
  * heightfield there is not the floor, so nothing may be snapped up onto it. fn(user, x, y) = 1 inside such land (e.g.
  * osk_world_land_hole); NULL (default) = no holes. osk_collision_terrain_hole asks it. */

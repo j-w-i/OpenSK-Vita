@@ -15,7 +15,8 @@ How a horse is ridden, and where each number is from. "Seen" means measured in t
 
 ## Moving
 
-The horse is a player body of its own (`OskPlayer`) with a horse's radius, step and slope, so walls, doors, stairs and
+The horse is a player body of its own (`OskPlayer`) with a horse's radius and step; 47 degrees is as steep
+as it climbs, the same as on foot. So walls, doors, stairs and
 water are those everybody has. It is longer than wide: `nose_and_tail` keeps its head and hind quarters out of walls.
 
 | | | from |

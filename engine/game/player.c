@@ -37,7 +37,9 @@ void osk_player_place(OskPlayer *p, const f32 pos[3], f32 heading) {
     p->submersion = 0.f;
     p->drown_damage = 0.f;
     p->breath = (p->settings && p->settings->breath_max > 0.f) ? p->settings->breath_max : 20.0f;
-    p->wedged = 0;
+    p->wedged = p->steep = p->steep_short = 0;
+    gm_set(p->ground_n, 0, 0, 1.f);
+    p->sink = p->prev_sink = 0.f;
     p->blk_valid = 0;
     p->ground_owner = OSK_COL_OWNER_NONE;
     gm_set(p->platform_delta, 0, 0, 0);
@@ -61,6 +63,7 @@ void osk_player_render_pos(const OskPlayer *p, f32 out[3]) {
     f32 a = gm_clampf(p->accumulator / OSK_PLAYER_STEP_DT, 0, 1), d[3];
     gm_sub(d, p->pos, p->prev_pos);
     gm_madd(out, p->prev_pos, d, a);
+    out[2] -= p->prev_sink + (p->sink - p->prev_sink) * a;
 }
 
 static void blockers_clip(OskPlayer *p, const OskCapsule *cap, f32 move[3]);
@@ -203,7 +206,39 @@ static int ground_hit(const OskCollisionWorld *w, const OskSweepHit *h, f32 walk
     if (bump_hit(w, h, walk_cos)) return 1;
     const f32 o[3] = { h->point[0] - fx / l * 2.f, h->point[1] - fy / l * 2.f, h->point[2] + 4.f }, dn[3] = { 0, 0, -1.f };
     OskRayHit r;
-    return osk_collision_raycast(w, o, dn, 8.f, &r) && r.normal[2] >= walk_cos;
+    return osk_collision_raycast(w, o, dn, 8.f, &r) && r.normal[2] >= walk_cos && r.point[2] > h->point[2] - 2.5f;
+}
+
+/* What bears him, as in the original (TESV.exe 0xd632e0): a face too steep to walk up, as far as 78 degrees, is ground he
+ * stands on all the same: he doesn't fall down it, he can go down it or along it. Going up it is a wall, and there is no jump from it. */
+#define BEAR_COS 0.2f
+
+/* What the probe met bears him: 1 = ground to walk on, 2 = a steep face, 0 = nothing. Its slope is what he goes along next. */
+static int stand_on(OskPlayer *p, const OskCollisionWorld *w, const OskSweepHit *h, f32 walk_cos) {
+    int walk = walkable_hit(h, walk_cos);
+    if (!walk && h->normal[2] > 0.01f) { /* (the edge of a step: see ground_hit) */
+        const f32 fx = h->face_normal[0], fy = h->face_normal[1], l = sqrtf(fx * fx + fy * fy);
+        const f32 o[3] = { h->point[0] - fx / gm_maxf(l, 0.1f) * 2.f, h->point[1] - fy / gm_maxf(l, 0.1f) * 2.f, h->point[2] + 4.f }, dn[3] = { 0, 0, -1.f };
+        OskRayHit r;
+        walk = l >= 0.1f && osk_collision_raycast(w, o, dn, 8.f, &r) && r.normal[2] >= walk_cos && r.point[2] > h->point[2] - 2.5f; /* (not the floor below the face) */
+    }
+    if (!walk && h->normal[2] < BEAR_COS) return 0;
+    if (!walk) gm_copy(p->ground_n, h->normal);
+    else if (h->face_normal[2] >= walk_cos) gm_copy(p->ground_n, h->face_normal);
+    else gm_set(p->ground_n, 0.f, 0.f, 1.f); /* (on a step's edge: its tread) */
+    p->ground_owner = h->owner;
+    return walk ? 1 : 2;
+}
+
+/* The way along the ground: as fast along its slope as on the level, up and down (0xdb8530), so the steeper the less far. Up a
+ * steep face as slowly, but level: the face is a wall, along which he goes. */
+static void along_ground(const OskPlayer *p, const f32 move[3], f32 out[3]) {
+    const f32 *n = p->ground_n, l2 = move[0] * move[0] + move[1] * move[1];
+    gm_set(out, move[0], move[1], 0.f);
+    if (n[2] < BEAR_COS || l2 <= 0.f) return;
+    const f32 dz = -(n[0] * move[0] + n[1] * move[1]) / n[2];
+    const f32 k = 1.f / sqrtf(1.f + dz * dz / l2);
+    gm_set(out, move[0] * k, move[1] * k, p->steep && dz > 0.f ? 0.f : dz * k);
 }
 
 /* A step up whose landing names the top edge of a riser with no tread behind it (a thin sill or a fence-like lip:
@@ -212,22 +247,29 @@ static int ground_hit(const OskCollisionWorld *w, const OskSweepHit *h, f32 walk
  * 18 units over the landing before the Tower of Mzark, its rim cut at 54 degrees): what lies past it, just behind the
  * edge or a body's width on, is floor, no lower than `floor_min_z`. Walkable ground there makes it a step like any
  * other. */
-static int lip_hit(const OskCollisionWorld *w, const OskSweepHit *h, f32 walk_cos, f32 floor_min_z, f32 top_z, f32 radius) {
+static int lip_hit(const OskCollisionWorld *w, const OskSweepHit *h, const f32 at[3], f32 walk_cos, f32 floor_min_z, f32 top_z, f32 step_z, f32 radius) {
     const f32 fx = h->face_normal[0], fy = h->face_normal[1], l = sqrtf(fx * fx + fy * fy), dn[3] = { 0, 0, -1.f }, up[3] = { 0, 0, 1.f };
     if (h->normal[2] <= 0.01f || l < 0.5f || h->point[2] - floor_min_z < 1.f) return 0;
     OskRayHit r;
     if (l >= 0.9f) { /* a riser near upright: just behind its top edge */
         const f32 o[3] = { h->point[0] - fx / l * 2.f, h->point[1] - fy / l * 2.f, h->point[2] + 4.f };
-        if (osk_collision_raycast(w, o, dn, o[2] - floor_min_z, &r) && r.normal[2] >= walk_cos) return 1;
+        const f32 c[3] = { h->point[0] + fx / l * 2.f, h->point[1] + fy / l * 2.f, o[2] }, in[3] = { -fx / l, -fy / l, 0.f };
+        if (osk_collision_raycast(w, o, dn, o[2] - floor_min_z, &r) && r.normal[2] >= walk_cos &&
+            !osk_collision_raycast(w, c, in, 4.f, &r)) return 1; /* (it does end there: a wall that leans has the floor below it too) */
     }
     /* a body's width on, from as high as a step goes: a level floor there (a deck, a landing: not a rock's next
-     * facet, which took him up a boulder by the road to Ivarstead he never came down from, MQ105 10), at most 20 units
-     * over where he stands (a bridge deck's 18; that boulder's top was more), and nothing just
+     * facet, which took him up a boulder by the road to Ivarstead he never came down from, MQ105 10), no higher than
+     * `step_z` (rubble of 31 units in Bleak Falls Barrow, its rim at 67 degrees: the original goes up it, and stops where it is 38), and nothing just
      * over that spot (from under a slope too steep to walk, rising on past the step's height, the floor beneath it would
-     * answer) */
+     * answer), nor between it and him (the floor goes on under a wall that leans) */
     const f32 o[3] = { h->point[0] - fx / l * radius, h->point[1] - fy / l * radius, top_z + 4.f };
-    return !osk_collision_raycast(w, o, up, 64.f, &r) && osk_collision_raycast(w, o, dn, o[2] - floor_min_z, &r) &&
-           r.normal[2] >= 0.97f && !r.terrain && r.point[2] <= floor_min_z + 52.f;
+    if (osk_collision_raycast(w, o, up, 64.f, &r) || !osk_collision_raycast(w, o, dn, o[2] - floor_min_z, &r) ||
+        r.normal[2] < 0.97f || r.terrain || r.point[2] > step_z) return 0;
+    const f32 c[3] = { at[0], at[1], o[2] };
+    f32 d[3];
+    gm_sub(d, o, c);
+    const f32 far = gm_normalize(d, d);
+    return far < 1e-3f || !osk_collision_raycast(w, c, d, far, &r);
 }
 
 static void set_grounded(OskPlayer *p) {
@@ -242,12 +284,22 @@ static void set_grounded(OskPlayer *p) {
             p->jump_cd < p->settings->jump_delay)
             p->jump_cd = p->settings->jump_delay;
     }
+    if (!p->grounded) p->steep_short = 0;
     p->grounded = 1;
     p->in_jump = p->falling = p->flung = 0;
-    p->wedged = 0;
+    p->wedged = p->steep = 0;
     p->vel[2] = 0;
     p->air_steps = p->stuck_steps = 0;
     p->fall_peak_z = p->pos[2];
+}
+
+/* No jump from a face too steep to walk up (JumpHandler, 0x7718d7, asks for the mark that only ground to walk on and steps set);
+ * but from a short one that he walks over, and out of a cleft that holds him. */
+static int can_jump(const OskPlayer *p, const OskCollisionWorld *w, f32 walk_cos) {
+    if (!p->steep || p->wedged) return 1;
+    const OskCapsule cap = osk_player_capsule(p);
+    OskSweepHit h;
+    return osk_collision_ground_probe(w, &cap, p->pos, 2.f, p->settings->skin, &h) && ground_hit(w, &h, walk_cos);
 }
 
 static f32 horizontal_dist2(const f32 a[3], const f32 b[3]) {
@@ -269,7 +321,7 @@ static int step_up(OskPlayer *p, const OskCollisionWorld *w, const OskCapsule *c
     const f32 down = lift + s->step_height;
     if (!(horizontal_dist2(q, start) > horizontal_dist2(flat, start) + 1e-4f) ||
         !osk_collision_ground_probe(w, cap, q, down, s->skin, &h) ||
-        !(ground_hit(w, &h, walk_cos) || lip_hit(w, &h, walk_cos, start[2] - s->step_height, start[2] + step + s->skin, s->radius)) ||
+        !(ground_hit(w, &h, walk_cos) || lip_hit(w, &h, q, walk_cos, start[2] - s->step_height, start[2] + step + s->skin, start[2] + s->step_height, s->radius)) ||
         h.point[2] - start[2] > step + s->skin)
         return 0;
     if (large) {
@@ -283,6 +335,7 @@ static int step_up(OskPlayer *p, const OskCollisionWorld *w, const OskCapsule *c
     q[2] -= down * h.t;
     gm_copy(p->pos, q);
     set_grounded(p);
+    p->steep = stand_on(p, w, &h, walk_cos) == 2;
     p->ground_owner = h.owner;
     return 1;
 }
@@ -299,31 +352,57 @@ static int large_step_up(OskPlayer *p, const OskCollisionWorld *w, const OskCaps
     return large > step * 1.02f && step_up(p, w, cap, start, flat, move, walk_cos, gm_minf(large, gm_maxf(step, LARGE_STEP_MAX)), 1);
 }
 
-/* Move on the ground by `move` (horizontal): flat slide, and when that falls short (step, ramp,
- * wall) also try step-up / forward / step-down, keeping whichever gets further.
- * Returns 1 when it ended by snapping to walkable ground (set_grounded) without a step-up. */
+/* Move on the ground by `move` (horizontal): along its slope, and when something stands in the way (a step, a wall) also try
+ * step-up / forward / step-down, keeping whichever gets further.
+ * Returns 1 when it ended by snapping to the ground (set_grounded) without a step-up. */
 static int ground_move_full(OskPlayer *p, const OskCollisionWorld *w, const f32 move[3], f32 walk_cos) {
     const OskGameSettings *s = p->settings;
     OskCapsule cap = osk_player_capsule(p);
     OskSweepHit h;
-    f32 start[3], flat[3];
+    OskSlideResult sl = { 0 };
+    f32 start[3], flat[3], along[3];
+    int held = 0; /* in a cleft: not even his weight draws him down */
     gm_copy(start, p->pos);
     gm_copy(flat, p->pos);
-    f32 want2 = move[0] * move[0] + move[1] * move[1];
-    if (want2 > 0) osk_collision_move_slide(w, &cap, flat, move, s->skin, walk_cos, 1, NULL);
+    along_ground(p, move, along);
+    const f32 level[3] = { along[0], along[1], 0.f }, want2 = level[0] * level[0] + level[1] * level[1];
+    /* (downhill he goes level and is set down below: along the ground itself every triangle under him stops the slide at once, and
+     *  beside a rock its few turns were used up before he had moved at all) */
+    const f32 go[3] = { along[0], along[1], gm_maxf(along[2], 0.f) };
+    if (want2 > 0) osk_collision_move_slide(w, &cap, flat, go, s->skin, walk_cos, 1, &sl);
 
-    if (want2 > 0 && horizontal_dist2(flat, start) < want2 * 0.999f &&
-        (step_up(p, w, &cap, start, flat, move, walk_cos, s->step_height, 0) || large_step_up(p, w, &cap, start, flat, move, walk_cos)))
+    if (want2 > 0 && horizontal_dist2(flat, start) < want2 * (sl.hit_wall ? 0.999f : 0.95f) && /* (bevelled stairs: a slope a hand long) */
+        (step_up(p, w, &cap, start, flat, level, walk_cos, s->step_height, 0) || large_step_up(p, w, &cap, start, flat, level, walk_cos)))
         return 0;
 
     gm_copy(p->pos, flat);
+    if (want2 > 0.f) p->steep_short = 0;
+    else if (p->steep && !p->steep_short) { /* (a short face he could walk over holds him too: asked once, when he comes to a stand) */
+        p->steep_short = 1 + !(osk_collision_ground_probe(w, &cap, p->pos, 2.f, s->skin, &h) && bump_hit(w, &h, walk_cos));
+    }
+    if (p->steep && (want2 > 0.f ? along[2] < 0.f : p->steep_short == 2)) {
+        /* His weight draws him down a steep face, as far as one step's gravity does: a slow creep while he stands */
+        const f32 *n = p->ground_n, g = s->gravity * OSK_PLAYER_STEP_DT * OSK_PLAYER_STEP_DT;
+        const f32 creep[3] = { g * n[0] * n[2], g * n[1] * n[2], -g * (1.f - n[2] * n[2]) };
+        f32 q[3];
+        gm_copy(q, p->pos);
+        osk_collision_move_slide(w, &cap, q, creep, s->skin, walk_cos, 0, &sl);
+        held = gm_minf(q[2] - flat[2] - 0.3f * creep[2], 0.f) == 0.f;
+        if (!sl.hit_ground) gm_copy(p->pos, q); /* (else there is ground at its foot, which holds him) */
+    }
     /* ground snapping: follow slopes and steps downwards */
     int hit = osk_collision_ground_probe(w, &cap, p->pos, s->step_height, s->skin, &h);
-    if (hit && ground_hit(w, &h, walk_cos)) {
-        p->pos[2] -= s->step_height * h.t;
-        set_grounded(p);
-        p->ground_owner = h.owner;
-        return 1;
+    if (hit) {
+        const f32 z = p->pos[2];
+        const int on = stand_on(p, w, &h, walk_cos);
+        if (on) {
+            const u32 stuck = on == 2 && held ? p->stuck_steps + 1u : 0u;
+            p->pos[2] = z - s->step_height * h.t;
+            set_grounded(p);
+            p->steep = on == 2;
+            p->stuck_steps = stuck, p->wedged = stuck > 10;
+            return 1;
+        }
     }
     if (hit && h.t * s->step_height < 1.0f && h.normal[2] < 0.3f) {
         /* It is the wall he touches that the probe met, not what is under him (between a brazier and a bench in Whiterun he
@@ -376,7 +455,9 @@ static void ground_move(OskPlayer *p, const OskCollisionWorld *w, const f32 move
     if (move[0] * move[0] + move[1] * move[1] > 0 && blk_match(p, w, move, cap, &exact)) {
         if (exact) gm_copy(p->pos, p->blk_out);
         else p->blk_age++;
+        const u8 steep = p->steep;
         set_grounded(p);
+        p->steep = steep;
         return;
     }
     f32 start[3];
@@ -514,16 +595,20 @@ static void air_move(OskPlayer *p, const OskCollisionWorld *w, f32 dt, f32 walk_
     if (res.hit_ceiling && p->vel[2] > 0) p->vel[2] = 0;
     if (res.hit_ground && dz <= 0) {
         set_grounded(p);
+        gm_set(p->ground_n, 0.f, 0.f, 1.f); /* (the next step looks) */
         return;
     }
     if (dz < 0 && res.hit_wall) {
-        /* (come down on a short steep face: he stands there, as when he walks onto it) */
+        /* (come down on a steep face: he stands there, as when he walks onto it) */
         OskSweepHit h;
-        if (osk_collision_ground_probe(w, &cap, p->pos, 2.f, s->skin, &h) && h.face_normal[2] < walk_cos && bump_hit(w, &h, walk_cos)) {
-            p->pos[2] -= 2.f * h.t;
-            set_grounded(p);
-            p->ground_owner = h.owner;
-            return;
+        if (osk_collision_ground_probe(w, &cap, p->pos, 2.f, s->skin, &h)) {
+            const int on = stand_on(p, w, &h, walk_cos);
+            if (on) {
+                p->pos[2] -= 2.f * h.t;
+                set_grounded(p);
+                p->steep = on == 2;
+                return;
+            }
         }
         /* sliding down a steep face keeps accelerating; the projection limits the motion.
          * wedged between steep faces: treat as standing so the player can jump out */
@@ -643,9 +728,26 @@ static int swim_ledge(const OskPlayer *p, const OskCollisionWorld *w, const OskC
     q[2] += up[2];
     osk_collision_move_slide(w, cap, q, on, s->skin, walk_cos, 1, NULL);
     if (horizontal_dist2(q, p->pos) < 8.f * 8.f || !osk_collision_ground_probe(w, cap, q, up[2], s->skin, &h) ||
-        !(ground_hit(w, &h, walk_cos) || lip_hit(w, &h, walk_cos, p->pos[2], water + s->step_height + s->skin, s->radius))) return 0;
+        !(ground_hit(w, &h, walk_cos) || lip_hit(w, &h, q, walk_cos, p->pos[2], water + s->step_height + s->skin, p->pos[2] + 52.f, s->radius))) return 0;
     *z = h.point[2] + 1.f;
     return h.point[2] > p->pos[2] + s->step_height * 0.5f;
+}
+
+/* The original's body ends in a blunt point (0xd1aa60), which comes to within 4 units of a slope right under him; the round end
+ * of the capsule stays 10 above one of 44 degrees and 14 above one of 50. So much lower he is drawn. */
+#define SINK_MAX 24.f
+#define SINK_SPEED 90.f /* units a second */
+static void feet_down(OskPlayer *p, const OskCollisionWorld *w) {
+    const f32 *n = p->ground_n, r = p->settings->radius;
+    f32 want = 0.f;
+    p->prev_sink = p->sink;
+    if (p->grounded && !p->swimming && n[2] < 0.985f && n[2] >= BEAR_COS) {
+        const f32 rest = gm_minf(4.f, 0.5f + 3.5f * sqrtf(1.f - n[2] * n[2]) / n[2]), most = gm_minf(r * (1.f / n[2] - 1.f), SINK_MAX);
+        const f32 o[3] = { p->pos[0], p->pos[1], p->pos[2] + r }, dn[3] = { 0, 0, -1.f };
+        OskRayHit h;
+        if (most > rest && osk_collision_raycast(w, o, dn, r + most + 1.f, &h)) want = gm_clampf(h.distance - r - rest, 0.f, most);
+    }
+    p->sink += gm_clampf(want - p->sink, -SINK_SPEED * OSK_PLAYER_STEP_DT, SINK_SPEED * OSK_PLAYER_STEP_DT);
 }
 
 static void substep(OskPlayer *p, const OskInput *in, const OskCollisionWorld *w) {
@@ -708,7 +810,8 @@ static void substep(OskPlayer *p, const OskInput *in, const OskCollisionWorld *w
     f32 speed2 = target[0] * target[0] + target[1] * target[1];
     f32 rate = p->swimming ? s->ground_accel
              : speed2 > p->vel[0] * p->vel[0] + p->vel[1] * p->vel[1] ? s->ground_accel : s->ground_decel;
-    if (p->grounded || p->swimming) approach_velocity(p->vel, target, rate, dt);
+    if (p->grounded && speed2 <= 0.f) p->vel[0] = p->vel[1] = 0.f; /* the stick let go: he stands, the very next frame, as in the original */
+    else if (p->grounded || p->swimming) approach_velocity(p->vel, target, rate, dt);
     else if (!p->flung) { /* he steers in the air as fast as he runs, and hangs still once the stick is let go (0xdb7c00: fJumpMoveMult of the way each step) */
         const f32 k = 1.f - expf(-s->air_steer * dt);
         p->vel[0] += (target[0] - p->vel[0]) * k, p->vel[1] += (target[1] - p->vel[1]) * k;
@@ -778,7 +881,7 @@ static void substep(OskPlayer *p, const OskInput *in, const OskCollisionWorld *w
         }
     } else {
         if (p->grounded && p->jump_cd > 0.f) p->jump_cd = gm_maxf(0.f, p->jump_cd - dt);
-        if (p->grounded && p->jump_cd <= 0.f && (pressed & s->btn_jump)) {
+        if (p->grounded && p->jump_cd <= 0.f && (pressed & s->btn_jump) && can_jump(p, w, walk_cos)) {
             /* Skyrim LE: jumping while sneaking keeps sneaking instead of forcing stand-up. */
             p->grounded = 0;
             p->in_jump = 1;
@@ -789,9 +892,12 @@ static void substep(OskPlayer *p, const OskInput *in, const OskCollisionWorld *w
             p->fall_peak_z = p->pos[2];
         }
         if (p->grounded) {
-            f32 move[3] = { p->vel[0] * dt, p->vel[1] * dt, 0 };
+            f32 move[3] = { p->vel[0] * dt, p->vel[1] * dt, 0 }, down[3];
             if (p->blocker_count) blockers_clip(p, &cap, move);
+            along_ground(p, move, down);
             ground_move(p, w, move, walk_cos);
+            /* Over an edge's corner he comes off it going down already (the original at a run from Valtheim's bridge: 391 units in 0.73 s, 941 in 1.23). */
+            if (!p->grounded) p->vel[2] = gm_clampf(down[2] / dt, -0.75f * sqrtf(p->vel[0] * p->vel[0] + p->vel[1] * p->vel[1]), 0.f);
         } else {
             air_move(p, w, dt, walk_cos);
         }
@@ -845,6 +951,7 @@ static void substep(OskPlayer *p, const OskInput *in, const OskCollisionWorld *w
         p->pos[2] = ground + s->skin;
         set_grounded(p);
     }
+    feet_down(p, w);
 }
 
 void osk_player_dash(OskPlayer *p, f32 heading, f32 speed, f32 seconds) {

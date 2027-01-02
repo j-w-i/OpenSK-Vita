@@ -49,7 +49,7 @@ static f32 pace(f32 x, f32 y, u32 buttons) {
         const IgV3 a = ig_player();
         ig_step(in);
         const IgV3 b = ig_player();
-        way += std::hypot(b.x - a.x, b.y - a.y);
+        way += ig_dist(a, b); // (along the slope: that is what a speed is)
     }
     return way / (30.f * IG_DT);
 }

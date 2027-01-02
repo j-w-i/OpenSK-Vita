@@ -180,7 +180,7 @@ static void nose_and_tail(OskMountState *m, const OskCollisionWorld *world) {
         const f32 o[3] = {b->pos[0], b->pos[1], b->pos[2] + OSK_HORSE_CHEST * m->scale}, d[3] = {(f32)e * sinf(m->heading), (f32)e * cosf(m->heading), 0.f};
         OskRayHit h;
         OskSweepHit sh;
-        if (!osk_collision_raycast(world, o, d, reach, &h) || fabsf(h.normal[2]) > cosf(GM_DEG(OSK_HORSE_MAX_SLOPE_DEG))) continue; /* (a slope: it climbs that) */
+        if (!osk_collision_raycast(world, o, d, reach, &h) || fabsf(h.normal[2]) > cosf(GM_DEG(70.f))) continue; /* (a slope, not a wall) */
         const f32 l = sqrtf(h.normal[0] * h.normal[0] + h.normal[1] * h.normal[1]);
         if (l < 1e-3f) continue;
         const f32 in = (h.normal[0] * d[0] + h.normal[1] * d[1]) / l, deep = (reach - h.distance) * fabsf(in), k = (in > 0.f ? -deep : deep) / l;
@@ -262,9 +262,9 @@ void osk_mount_update(OskMountState *m, const OskMountInput *in, f32 dt, const O
         osk_player_dash(b, m->heading, m->speed, 1.f);
         osk_player_update(b, NULL, dt, world);
         if (b->grounded) nose_and_tail(m, world);
-        /* A wall ahead: it gets no further, so it does not gallop on the spot. (How far the last step took it; up a slope that is
-         * as much as on the level.) */
-        const f32 sx = b->pos[0] - b->prev_pos[0], sy = b->pos[1] - b->prev_pos[1], went = sqrtf(sx * sx + sy * sy) / OSK_PLAYER_STEP_DT;
+        /* A wall ahead: it gets no further, so it does not gallop on the spot. (How far the last step took it, along the slope.) */
+        const f32 sx = b->pos[0] - b->prev_pos[0], sy = b->pos[1] - b->prev_pos[1], sz = b->grounded ? b->pos[2] - b->prev_pos[2] : 0.f;
+        const f32 went = sqrtf(sx * sx + sy * sy + sz * sz) / OSK_PLAYER_STEP_DT;
         if (went < m->speed - 1.f) {
             const f32 k = m->speed > 1.f ? went / m->speed : 0.f;
             b->vel[0] *= k, b->vel[1] *= k;
