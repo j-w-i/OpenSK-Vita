@@ -234,7 +234,7 @@ static void gets_away() {
             const IgV3 a = ig_player();
             ig_hold(0, 60, 0.f, 1.f);
             if (ig_dist(a, ig_player()) < 400.f) continue; // (against a wall)
-            ig_hold(0, 30 * 12, 0.f, 1.f);
+            ig_hold(0, 30 * 16, 0.f, 1.f); // (farther than the 5000 he runs below: behind 4900 to the east is a nook between two rocks)
             const f32 d = ig_dist(a, ig_player());
             if (d > open) open = d, hd = h, plain = there;
         }
