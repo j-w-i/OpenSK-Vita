@@ -5,9 +5,12 @@
 //       attack that cuts into the swing, and a block comes as the swing lets go
 //   72  what is worn on the arms is there in first person too: every glove, sleeve and robe, on every race and sex
 //   73  after a bow, a greatsword or a master spell the other hand gets back what it had (engine/inventory/hands.c)
+//   74  the sounds that go on until they are stopped: a spell held ready, one that streams, what flies, what burns on the ground.
+//       Each is heard while it lasts, and none is left however it ends
 #include "ingame_harness.h"
 
 #include <algorithm>
+#include <unistd.h>
 
 extern "C" {
 #include "anim/anim.h"
@@ -381,4 +384,146 @@ void ig_hands_back(const std::string &data) { // 73
     IG_CHECK(n && osk_inv_load(was.data(), n) == OSK_OK, "the bag is saved and loaded");
     into(SWORD, false);
     IG_CHECK(hands_are(FLAMES, SWORD), "saved with the bow out: Flames come back after loading too");
+}
+
+// ---------------------------------------------------------------- 74: sounds that go on
+namespace {
+std::set<u32> g_place; // the records of the loops the place itself makes
+std::vector<OskAudioLoop> loops_now() {
+    OskAudioLoop all[64];
+    const u32 n = std::min(osk_audio_loops(all, 64), 64u);
+    std::vector<OskAudioLoop> r;
+    for (u32 i = 0; i < n; i++)
+        if (all[i].sndr && all[i].category != OSK_SCAT_MUSIC && !g_place.count(all[i].sndr)) r.push_back(all[i]);
+    return r;
+}
+bool goes_on(u32 sndr) {
+    for (const OskAudioLoop &l : loops_now()) if (l.sndr == sndr) return true;
+    return false;
+}
+bool quiet(const char *when, int frames = 20) {
+    const bool ok = ig_until(frames, [] { return loops_now().empty(); });
+    for (const OskAudioLoop &l : loops_now()) ig_note("%s: %08x still sounds at %.0f %.0f %.0f", when, l.sndr, (double)l.pos[0], (double)l.pos[1], (double)l.pos[2]);
+    for (const OskAudioLoop &l : loops_now()) osk_audio_stop(l.voice, 0.f); // (the next check starts from silence)
+    return ok;
+}
+void drawn_with(u32 spell) {
+    app_magic_hold(spell, OSK_APP_HAND_RIGHT, 1), ig_idle(10);
+    for (int i = 0; i < 3 && !osk_app_combat_info()->weapon_drawn; i++) ig_press(OSK_BTN_SQUARE, 60);
+    ig_console("player.restoreav magicka 3000"), ig_console("player.restoreav health 3000");
+}
+} // namespace
+
+void ig_loops_end(const std::string &data) { // 74
+    if (!ig_boot(data, IG_TAMRIEL, AT, 0.f, 13.f)) { IG_CHECK(false, "the game starts in the hills"); return; }
+    ig_until(900, ig_arrived), ig_idle(60);
+    ig_console("killall"), ig_console("tai"), ig_read_boxes(true);
+    ig_console("player.setav magicka 3000"), ig_console("player.setav health 3000");
+    app_magic_hold(0, OSK_APP_HAND_LEFT, 0), app_magic_hold(0, OSK_APP_HAND_RIGHT, 0), osk_inv_empty_hands(), ig_lower(), ig_idle(60);
+    for (int i = 0; i < 120; i++) { // wind, water, a fire near by
+        OskAudioLoop all[64];
+        for (u32 k = 0, n = std::min(osk_audio_loops(all, 64), 64u); k < n; k++) g_place.insert(all[k].sndr);
+        ig_idle(1);
+    }
+    constexpr u32 FIREBOLT = 0x12FD0, ICE_SPIKE = 0x2B96C, LIGHTNING = 0x2DD29, OAKFLESH = 0x5AD5C, FAMILIAR = 0x640B6, COURAGE = 0x4DEE8, HEAL_OTHER = 0x12FD2, FLAMES = 0x12FCD, FROSTBITE = 0x2B96B, SPARKS = 0x2DD2A,
+                  HEALING = 0x12FCC, WARD = 0x13018, SPECTRAL = 0xAB23D, ICE_STORM = 0x45F9C, PARALYZE = 0x5AD5F, FIREBALL = 0x1C789, WALL = 0x35D7F, FIRE_RUNE = 0x5DB90;
+    for (u32 f : {FIREBOLT, ICE_SPIKE, LIGHTNING, OAKFLESH, FAMILIAR, COURAGE, HEAL_OTHER, FLAMES, FROSTBITE, SPARKS, HEALING, WARD, SPECTRAL, ICE_STORM, PARALYZE, FIREBALL, WALL, FIRE_RUNE}) app_magic_learn(f);
+    const OskMagic *m = app_magic_state();
+    const auto state = [&] { return m->hand[1].state; };
+    const auto sound_of = [&](u32 k) { return m->hand[1].spell ? m->hand[1].spell->sounds[k] : 0u; };
+    const auto looping = [](u32 sndr) { const OskSoundDesc *d = sndr ? osk_audio_find_desc(sndr) : nullptr; return d && (d->flags & OSK_SDESC_LOOP); };
+    // holds the button till the spell is ready (or streams) and for a while; 1: its loop is heard, 0 it is not, -1 it has none
+    OskInput in{};
+    const auto holds = [&](u32 spell) {
+        drawn_with(spell);
+        in = OskInput{}, in.buttons = in.pressed = OSK_BTN_R;
+        for (int i = 0; i < 200 && state() != OSK_MAGIC_ST_READY && state() != OSK_MAGIC_ST_CASTING; i++) ig_step(in), in.pressed = 0;
+        const u32 s = state() == OSK_MAGIC_ST_READY ? sound_of(OSK_MGEF_SND_READY) : state() == OSK_MAGIC_ST_CASTING ? sound_of(OSK_MGEF_SND_CAST_LOOP) : 0u;
+        for (int i = 0; i < 20; i++) ig_step(in);
+        if (!s) ig_note("%08x: state %d", spell, (int)state());
+        return !looping(s) ? -1 : goes_on(s) ? 1 : 0;
+    };
+    const IgV3 sky = {AT.x + 200.f, AT.y + 3000.f, AT.z + 2500.f};
+    const struct { const char *what; std::function<void()> end; } ends[] = {
+        {"let go", [&] { ig_step(OskInput{}), ig_idle(150); }},
+        {"the hands put away", [&] { in.buttons |= OSK_BTN_SQUARE, in.pressed = OSK_BTN_SQUARE, ig_step(in), ig_idle(60), ig_lower(), ig_idle(30); }},
+        {"another spell in that hand", [&] { app_magic_hold(OAKFLESH, OSK_APP_HAND_RIGHT, 1), ig_idle(30); }},
+        {"a sword in that hand", [&] { osk_inv_equip_hand(SWORD, 0, 1), ig_idle(30), osk_inv_equip_hand(SWORD, 0, 0); }},
+        {"a menu, and let go in it", [&] { osk_ui_open(OSK_UI_INVENTORY), ig_idle(40), ig_menus_close(), ig_idle(150); }}};
+    osk_inv_add(osk_inv_player(), SWORD, 1, 0);
+    for (const auto &e : ends) {
+        int heard = 0, had = 0, left = 0;
+        for (u32 f : {FIREBOLT, ICE_SPIKE, LIGHTNING, FAMILIAR, COURAGE, HEAL_OTHER, FLAMES, FROSTBITE, SPARKS, HEALING, WARD}) {
+            ig_aim(sky, 20);
+            const int h = holds(f);
+            had += h >= 0, heard += h > 0;
+            if (h == 0) ig_note("%08x: nothing is heard of it while it is held", f);
+            e.end();
+            if (!quiet(e.what)) left++, ig_note("... of %08x", f);
+        }
+        IG_CHECK(had >= 9 && heard == had, "%s: till then %d of %d spells were heard", e.what, heard, had);
+        IG_CHECK(!left, "%s: of %d spells something went on sounding", e.what, left);
+    }
+    // what flies: heard as long as it does, from where it is; then it has struck, or is gone
+    for (const auto &[f, what] : {std::pair<u32, const char *>{SPECTRAL, "Spectral Arrow"}, {ICE_SPIKE, "Ice Spike"}, {PARALYZE, "Paralyze"}, {ICE_STORM, "Ice Storm"}, {FIREBALL, "Fireball"}})
+        for (int up = 1; up >= 0; up--) {
+            ig_aim(up ? sky : IgV3{AT.x, AT.y + 260.f, AT.z - 60.f}, 30);
+            holds(f);
+            const u32 was = m->st.projectiles_fired;
+            f32 far_ = 0.f;
+            bool heard = false, loops = false;
+            ig_step(OskInput{});
+            for (int i = 0; i < 300; i++) {
+                ig_idle(1);
+                bool any = false;
+                for (const OskMagicProjectile &p : m->proj) {
+                    if (!p.live || !p.def) continue;
+                    any = true, loops = looping(p.def->sound);
+                    for (const OskAudioLoop &l : loops_now())
+                        if (l.sndr == p.def->sound) heard = true, far_ = std::fmax(far_, ig_dist({l.pos[0], l.pos[1], l.pos[2]}, {p.pos[0], p.pos[1], p.pos[2]}));
+                }
+                if (m->st.projectiles_fired > was && !any) break;
+            }
+            IG_CHECK(m->st.projectiles_fired > was, "%s %s is let go", what, up ? "into the sky" : "at the ground");
+            if (up) IG_CHECK(heard == loops && far_ < 150.f, "%s: %s in flight, %.0f units from it", what, heard ? "heard" : "silent", (double)far_);
+            ig_until(900, [&] { for (const OskMagicHazard &z : m->hazard) if (z.live) return false; return true; }); // (what it left burns for a while)
+            IG_CHECK(quiet(what), "%s %s: silent once it is gone", what, up ? "into the sky" : "at the ground");
+        }
+    // fire on the ground, and arrows in the air, when he goes elsewhere
+    const IgV3 inn = {0.f, 0.f, 64.f};
+    const auto fills = [&] {
+        OskAudioStats st; // (sounds last as long as they do, the game runs faster here: first those of before have to end, or they take the voices)
+        for (int i = 0; i < 100 && (osk_audio_get_stats(&st), st.active_voices > 8); i++) usleep(50000), ig_idle(1);
+        const auto burns = [&] { for (const OskMagicHazard &z : m->hazard) if (z.live && looping(z.def->sound)) return true; return false; };
+        for (int k = 0; k < 4 && !burns(); k++) { // (the view comes round to the ground)
+            ig_aim({AT.x, AT.y + 300.f, AT.z - 20.f}, 30), holds(WALL);
+            for (int i = 0; i < 60 && !burns(); i++) ig_step(in);
+            ig_step(OskInput{}), ig_idle(5);
+        }
+        ig_aim(sky, 20), holds(SPECTRAL);
+        const u32 was = m->st.projectiles_fired;
+        ig_step(OskInput{}), ig_until(60, [&] { return m->st.projectiles_fired > was; }), ig_idle(2);
+        return burns() && loops_now().size() >= 2;
+    };
+    IG_CHECK(fills(), "fire on the ground and an arrow in the air are heard (%d)", (int)loops_now().size());
+    const auto back = [&] { ig_travel(IG_TAMRIEL, 0, AT, 0.f), ig_idle(60); };
+    // a place's own loops are not those of its neighbour: only what was heard out here counts
+    std::set<u32> ours;
+    for (const OskAudioLoop &l : loops_now()) ours.insert(l.sndr);
+    const auto left_over = [&] { int n = 0; for (const OskAudioLoop &l : loops_now()) n += ours.count(l.sndr) != 0; return n; };
+    IG_CHECK(ig_travel(0, 0x133C6, inn, 0.f), "into an inn");
+    IG_CHECK(!left_over(), "through a door: nothing of it is heard any more (%d)", left_over());
+    back(), quiet("back");
+    const std::vector<u8> img = ig_save();
+    IG_CHECK(fills(), "again (%d)", (int)loops_now().size());
+    const u32 done = ig_frame()->transitions_done;
+    IG_CHECK(!img.empty() && osk_app_load_state(img.data(), (u32)img.size()) == OSK_OK && ig_settle(done), "a save is loaded meanwhile");
+    IG_CHECK(!left_over(), "after loading nothing of it is heard any more (%d)", left_over());
+    quiet("loaded");
+    // he dies with a spell in his hand
+    ig_until(600, ig_arrived), ig_idle(30);
+    const int h = holds(FIREBOLT);
+    ig_console("player.kill");
+    for (int i = 0; i < 60; i++) ig_step(in);
+    IG_CHECK(h > 0 && quiet("dead"), "he dies with a spell held: silent");
 }

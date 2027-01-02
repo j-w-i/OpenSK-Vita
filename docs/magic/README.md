@@ -94,6 +94,9 @@ converted.
 
 ## App glue (`engine/app/app_magic.c`)
 
+  Many of them loop by their record, so each that goes on has an owner who ends it: what is heard of a spell held ready or
+  streaming follows its hand's state, a flight its projectile, a fire its hazard (`voices_frame`, `osk_magic_place_left`).
+  Whoever has no use for the handle plays with `osk_audio_play_desc_once`. `osk_audio_loops` lists what goes on (scenario 74).
 - **Controls** (main_vita.c header): a spell hand casts with its button.
   - R = right hand and L = left hand, instead of attack and block.
   - Pressing R or L with the hands down raises them first.

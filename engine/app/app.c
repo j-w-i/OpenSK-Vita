@@ -1560,7 +1560,7 @@ static void swing_frame(f32 dt) {
                 s->open = open;
                 const int a = swing_anim(s->base);
                 const OskSoundDesc *sd = a >= 0 ? osk_audio_find_desc(open ? SW.anim[a].a.open_sound : SW.anim[a].a.close_sound) : NULL;
-                if (sd && DR.phase == OSK_APP_TRANSITION_NONE) osk_audio_play_desc(sd, r->pos, 1.f);
+                if (sd && DR.phase == OSK_APP_TRANSITION_NONE) osk_audio_play_desc_once(sd, r->pos, 1.f);
                 OSK_LOGI("app: door %08x %s", (unsigned)s->form, open ? "opens" : "shuts");
             }
         }
@@ -1946,6 +1946,7 @@ static void env_enter(void) {
 static void sit_forget(void);
 /* Performs the switch (screen is black). Returns 0 if the destination is not converted. */
 static void load_check_switch(void); /* the load check's arrival half (osk_app_load_check) */
+static void space_left(void);
 static int travel_switch(const Travel *d) {
     if (!door_dest_exists(d)) {
         OSK_LOGW("app: destination %s %08x not in the mounted paks", d->interior_cell ? "interior" : "world",
@@ -1953,6 +1954,7 @@ static int travel_switch(const Travel *d) {
         return 0;
     }
     OskResult r;
+    const int other = d->interior_cell ? !DR.interior || DR.interior_cell != d->interior_cell : DR.interior || DR.cur_world != d->world;
     if (d->interior_cell) {
         r = osk_world_open_interior(d->interior_cell);
         col_reset_terrain();
@@ -1973,6 +1975,7 @@ static int travel_switch(const Travel *d) {
     if (r != OSK_OK) OSK_LOGE("app: location switch failed (%d)", (int)r);
     osk_world_set_fade_context(DR.interior ? OSK_FADE_CTX_INTERIOR : OSK_FADE_CTX_DEFAULT);
     env_enter();
+    if (other) space_left();
     sit_forget(); /* on his way to a grindstone when a script or the law took him elsewhere, he was put beside it over there */
     osk_player_place(&A.player, d->pos, d->heading);
     A.camera.yaw = d->heading;
@@ -3914,7 +3917,7 @@ static int app_unlock_shout(u32 shout_form, const u32 words[3]) {
             if (i == 0) osk_stat_add("Shouts Unlocked", 1);
             if (i == 2 || !words[i + 1]) osk_stat_add("Shouts Mastered", 1);
             const OskSoundDesc *d = osk_audio_find_desc_by_name(i == 2 || !words[i + 1] ? "UIShoutLearnAll" : "UIShoutLearnSingle"); /* 0x872e30 */
-            if (d) osk_audio_play_desc(d, NULL, 1.f);
+            if (d) osk_audio_play_desc_once(d, NULL, 1.f);
             return 1;
         }
     }
@@ -5988,17 +5991,18 @@ static const OskSoundDesc *named_desc(const char *name) {
     }
     return d;
 }
-static OskVoice cb_named_sound(const char *name, const f32 *at) {
+static OskVoice named_voice(const char *name, const f32 *at, int goes_on) { /* goes_on: a loop sounds until the caller stops it */
     const OskSoundDesc *d = named_desc(name);
-    const OskVoice v = d ? osk_audio_play_desc(d, at, 1.f) : 0;
+    const OskVoice v = !d ? 0 : goes_on ? osk_audio_play_desc(d, at, 1.f) : osk_audio_play_desc_once(d, at, 1.f);
 #ifdef OSK_HOST
     if (getenv("OSK_SOUND_TRACE")) OSK_LOGI("sounds: %s%s", name, !d ? " (none)" : v ? "" : " (not played)");
 #endif
     return v;
 }
+static OskVoice cb_named_sound(const char *name, const f32 *at) { return named_voice(name, at, 0); }
 /* What the clips of things and people sound: heard till it is over or the clip says "SoundStop." of it. A loop does not start over
- * itself, and goes with the thing it comes from. */
-static struct ClipSound { u32 ref, desc; OskVoice voice; u8 loops, thing; } s_clip_sounds[32];
+ * itself, and goes with the thing or the one it comes from. */
+static struct ClipSound { u32 ref, desc; OskVoice voice; u8 loops, thing, dead; } s_clip_sounds[32];
 static int clip_sound_on(const struct ClipSound *c) {
     const int st = c->voice ? osk_audio_voice_state(c->voice) : OSK_VOICE_NONE;
     return st == OSK_VOICE_PENDING || st == OSK_VOICE_PLAYING;
@@ -6012,8 +6016,9 @@ static void clip_sound(u32 ref, const char *name, const f32 *at, int thing) {
         if (!clip_sound_on(c)) { if (!to) to = c; continue; }
         if (loops && c->ref == ref && c->desc == d->form_id) return;
     }
-    const OskVoice v = cb_named_sound(name, at);
-    if (v && to) *to = (struct ClipSound){ref, d->form_id, v, loops, (u8)thing};
+    OskActorState as;
+    const OskVoice v = named_voice(name, at, to != NULL);
+    if (v && to) *to = (struct ClipSound){ref, d->form_id, v, loops, (u8)thing, (u8)(loops && !thing && osk_actors_get_loaded(ref, &as) && as.dead)};
 }
 static int clip_sound_stop(u32 ref, const char *event) { /* 1: it was such an event */
     if (strncmp(event, "SoundStop.", 10)) return 0;
@@ -6032,8 +6037,11 @@ static void clip_sounds_frame(void) {
     static u32 at;
     struct ClipSound *c = &s_clip_sounds[at++ % OSK_ARRAY_COUNT(s_clip_sounds)];
     f32 m[12];
-    if (!c->voice || !c->loops || !c->thing) return;
-    if (osk_world_ref_matrix(c->ref, m) && !(osk_quest_app_sys() && osk_quest_ref_disabled(osk_quest_app_sys(), c->ref))) return;
+    if (!c->voice || !c->loops) return;
+    if (!c->thing) { /* one who died in the middle of the clip, or is gone, says "SoundStop." of nothing any more */
+        OskActorState as;
+        if (c->ref == 0x14u ? !CB.pc.dead : osk_actors_get_loaded(c->ref, &as) && (!as.dead || c->dead)) return;
+    } else if (osk_world_ref_matrix(c->ref, m) && !(osk_quest_app_sys() && osk_quest_ref_disabled(osk_quest_app_sys(), c->ref))) return;
     osk_audio_stop(c->voice, 0.5f), c->voice = 0;
 }
 static const char *event_sound(const char *e) { /* the SNDR a clip's event asks for */
@@ -8529,7 +8537,7 @@ static void qn_push(const char *name, const char *status, const char *const *obj
     /* the sounds the original plays with them (ShowNotification aSoundID / ShowObjectives "UIObjectiveNew") */
     const char *snd = !status ? "UIObjectiveNew" : !strcmp(status, "Completed") ? "UIQuestComplete" : !strcmp(status, "Failed") ? "UIQuestUpdate" : "UIQuestNew";
     const OskSoundDesc *d = osk_audio_find_desc_by_name(snd);
-    if (d) osk_audio_play_desc(d, NULL, 1.f);
+    if (d) osk_audio_play_desc_once(d, NULL, 1.f);
     else OSK_LOGW("hud: sound %s not in the sound bank", snd);
 }
 
@@ -9436,7 +9444,7 @@ void osk_app_ui_sound(const char *name) {
         snprintf(sd, sizeof sd, "%sSD", name);
         d = osk_audio_find_desc_by_name(sd);
     }
-    if (d) osk_audio_play_desc(d, NULL, 1.f);
+    if (d) osk_audio_play_desc_once(d, NULL, 1.f);
     else OSK_LOGW("menu: no sound %s", name);
 }
 void osk_app_map_audio(int open, f32 fade_s) {
@@ -9467,7 +9475,7 @@ void osk_app_item_sound(u32 form, int up) {
     OskRecUsnd u;
     ui_row("USND", osk_item_base(form), &u, sizeof u);
     const OskSoundDesc *d = osk_audio_find_desc(up ? u.up : u.down);
-    if (d) osk_audio_play_desc(d, NULL, 1.f);
+    if (d) osk_audio_play_desc_once(d, NULL, 1.f);
     else osk_app_ui_sound(up ? "UIItemGenericUpSD" : "UIItemGenericDownSD");
 }
 void osk_app_pick_broke(void) { app_skills_lockpick(0, 0); }
@@ -10809,7 +10817,7 @@ static void qg_music(void *user, u32 form, int add) {
     if (form) osk_soundscape_music(form, add);
 }
 static int q3_ref_position(void *user, u32 ref, f32 pos[3], u32 *world, u32 *cell);
-static struct { s32 handle; OskVoice voice; } s_script_sounds[32];
+static struct { s32 handle; OskVoice voice; u32 ref; } s_script_sounds[32];
 static s32 s_script_sound_next = 1;
 static void qg_script_sounds_stop_all(void) {
     for (u32 i = 0; i < OSK_ARRAY_COUNT(s_script_sounds); i++) {
@@ -10826,6 +10834,7 @@ static int sound_from(u32 ref, f32 at[3]) {
     if (!ref || ref == 0x14u || !script_ref_place(ref, at, &world, &cell)) return 0;
     return space_is_here(world, cell) ? 1 : -1;
 }
+static void q3_sound_stop(void *user, s32 instance);
 static s32 q3_sound_play(void *user, u32 form, u32 ref) {
     (void)user;
     const OskSoundDesc *d = osk_audio_find_desc(form);
@@ -10843,11 +10852,21 @@ static s32 q3_sound_play(void *user, u32 form, u32 ref) {
         }
         slot = i;
     }
+    if (s_script_sounds[slot].handle) osk_audio_stop(s_script_sounds[slot].voice, 0.05f); /* (none was free: nobody could stop this one any more) */
     const s32 h = s_script_sound_next++;
     if (s_script_sound_next <= 0) s_script_sound_next = 1;
     s_script_sounds[slot].handle = h;
     s_script_sounds[slot].voice = v;
+    s_script_sounds[slot].ref = ref;
     return h;
+}
+/* He is somewhere else now: what was heard of the place he left ends with it, its loops would go on at the same numbers here. */
+static void space_left(void) {
+    f32 at[3];
+    app_magic_place_left();
+    clip_sounds_end(), cb_dragon_streams_end(1);
+    for (u32 i = 0; i < OSK_ARRAY_COUNT(s_script_sounds); i++)
+        if (s_script_sounds[i].handle && sound_from(s_script_sounds[i].ref, at) < 0) q3_sound_stop(NULL, s_script_sounds[i].handle);
 }
 static void q3_sound_stop(void *user, s32 instance) {
     (void)user;
@@ -10896,6 +10915,7 @@ static int qg_sound_wait(void *user, u32 form, u32 ref, u32 stack) {
             s_sound_wait[i].voice = v, s_sound_wait[i].stack = stack, s_sound_wait[i].t = 0.f;
             return 1;
         }
+    if (v && d->flags & OSK_SDESC_LOOP) osk_audio_stop(v, 0.05f);
     return 0;
 }
 static void qg_sound_wait_tick(f32 dt) {
@@ -10904,6 +10924,7 @@ static void qg_sound_wait_tick(f32 dt) {
         if (!s_sound_wait[i].stack) continue;
         s_sound_wait[i].t += dt;
         if (osk_audio_voice_state(s_sound_wait[i].voice) != OSK_VOICE_DONE && s_sound_wait[i].t < 30.f) continue;
+        osk_audio_stop(s_sound_wait[i].voice, 0.3f); /* (a loop: it was waited for long enough) */
         const u32 st = s_sound_wait[i].stack;
         s_sound_wait[i].stack = 0;
         if (qs) osk_quest_sound_done(qs, st);
@@ -11020,6 +11041,7 @@ static void qg_install_hooks(void) {
     hk.marker_arrival = qg_marker_arrival;
     hk.help = qg_help;
     hk.sound_wait = qg_sound_wait;
+    for (u32 i = 0; i < OSK_ARRAY_COUNT(s_sound_wait); i++) if (s_sound_wait[i].stack) osk_audio_stop(s_sound_wait[i].voice, 0.f);
     memset(s_sound_wait, 0, sizeof s_sound_wait);
     hk.player_spell = qg_player_spell;
     hk.player_knows = qg_player_knows;
@@ -13302,7 +13324,7 @@ static void app_on_explosion(u32 expl, const f32 pos[3], u32 by) { /* a spell's:
     for (u32 i = 0; i < 2; i++) {
         const u32 snd = i ? e.sound2 : e.sound1;
         const OskSoundDesc *d = snd ? osk_audio_find_desc(snd) : NULL;
-        if (d) osk_audio_play_desc(d, pos, 1.f);
+        if (d) osk_audio_play_desc_once(d, pos, 1.f);
     }
     flash_explosion(e.imod, e.is_radius, pos);
     explosion_strikes(&e, pos);

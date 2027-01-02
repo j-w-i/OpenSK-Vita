@@ -108,7 +108,7 @@ void osk_strike_play(u16 sound, const f32 *pos, f32 gain) {
 #ifdef OSK_HOST
     if (getenv("OSK_SOUND_TRACE")) OSK_LOGI("sounds: %08x%s at %.0f %.0f", (unsigned)T.sound[sound], d ? "" : " (none)", pos ? (double)pos[0] : 0.0, pos ? (double)pos[1] : 0.0);
 #endif
-    if (d) osk_audio_play_desc(d, pos, gain);
+    if (d) osk_audio_play_desc_once(d, pos, gain);
 }
 void osk_strike_object(u32 crc, u16 on, const f32 *pos, f32 gain) {
     if (!T.havok) return;

@@ -373,7 +373,8 @@ typedef struct OskMagicHooks {
     void (*hit)(void *user, u32 id, const OskMagicHitEvent *e);
     /* static world: 1 when the segment from + dir * [0, len] hits; *t = distance */
     int (*raycast)(void *user, const f32 from[3], const f32 dir[3], f32 len, f32 *t);
-    /* SNDR playback: returns a voice handle (0 none). loop: keep until stop. */
+    /* SNDR playback. loop 0: heard once, whatever its record says, returns nothing to keep; 1: as its record says, and the
+     * handle belongs to whoever asked, who stops it; 2: as 1, but one that ends by itself is left to do so and returns nothing. */
     u32 (*sound)(void *user, u32 sndr, const f32 pos[3], int loop);
     void (*sound_stop)(void *user, u32 voice);
     /* T-SKILLS (optional, appended): the player used a spell of skill `skill_av` (actor value 18..22) worth `base_xp`. */
@@ -401,6 +402,8 @@ typedef struct OskMagicHooks {
     void (*over)(void *user, u32 id, u32 mgef);
     /* Optional: a spell on oneself with an explosion (expl_own) goes off, `feet` the caster's. */
     void (*burst)(void *user, const struct OskMagicSpell *s, u32 caster, const f32 feet[3]);
+    /* Optional: where a sound that goes on is now. */
+    void (*sound_move)(void *user, u32 voice, const f32 pos[3]);
 } OskMagicHooks;
 
 /* ---- runtime state ---- */
@@ -412,7 +415,7 @@ typedef struct OskMagicCaster {
     u8 dual, beam_flash_dual, pad_c[2]; /* dual: hand is part of an active synchronized dual cast */
     f32 t;                   /* time in state */
     f32 cast_t;              /* concentration: seconds cast this hold */
-    u32 loop_voice;
+    u32 loop_voice, loop_sndr; /* what is heard of a spell that is held ready or streams (voices_frame), and of which record */
     u32 last_target;         /* stream/beam: target of the previous frame (first-contact detection) */
     f32 stream_len;          /* stream/beam visible length this frame */
     f32 origin[3], dir[3];   /* this frame's cast origin / aim */
@@ -476,6 +479,7 @@ typedef struct OskMagicProjectile {
     u32 serial;              /* appended: another one in this slot (it can come and strike within one frame) */
     u32 struck_who;          /* appended: struck 1: the capsule's id */
     f32 below_t;             /* appended: a cone wave: seconds since it last looked for the ground below it */
+    u32 voice;               /* appended: its flight, while it goes on */
 } OskMagicProjectile;
 
 /* What a cone wave does as it goes: it strikes somebody, or the ground below it. The app shows them and empties the list. */
@@ -701,6 +705,8 @@ void osk_magic_npc_aim(OskMagic *m, u32 caster, int hand, const f32 origin[3], c
 void osk_magic_npc_stop(OskMagic *m, u32 caster, int hand);
 /* The caster's held cast in `hand` (< 0 any), NULL none. */
 const OskMagicNpcCast *osk_magic_npc_get(const OskMagic *m, u32 caster, int hand);
+/* The place is left: what flew or lay about in it is gone, and what was heard of it. */
+void osk_magic_place_left(OskMagic *m);
 /* Stops loops and casting (menus, death, unequip). */
 void osk_magic_cancel(OskMagic *m);
 /* Applies a spell to target `id` directly (tests, scripts): scale = 1 for fire and forget, dt for a concentration

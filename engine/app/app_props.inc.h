@@ -603,7 +603,7 @@ static int prop_lid(u32 ref, u32 base, int open) {
     u32 snd[2] = {0, 0};
     f32 m[12];
     const OskSoundDesc *sd = ui_row("CSND", base, snd, sizeof snd) && snd[!open] ? osk_audio_find_desc(snd[!open]) : NULL;
-    if (sd && osk_world_ref_matrix(ref, m)) osk_audio_play_desc(sd, (f32[3]){m[3], m[7], m[11]}, 1.f);
+    if (sd && osk_world_ref_matrix(ref, m)) osk_audio_play_desc_once(sd, (f32[3]){m[3], m[7], m[11]}, 1.f);
     return osk_world_prop_play(ref, open ? "Open" : "Close", NULL, 1.f, 0) == OSK_PROP_PLAY_TRACK;
 }
 /* A lever one leans on or a chain one pulls (furniture) goes as it is used; the graph of whoever uses it would say so. */
