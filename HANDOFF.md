@@ -2828,3 +2828,13 @@ are shown without the word; a few bodies (spriggan matron, Wrathman, magic anoma
   wall with a plate, and things doubled by a follower.
 - To run the original: `slot.sh real env DYLD_INSERT_LIBRARIES=... ./Skyrim`; with the variable set outside `slot.sh` it never gets its slot.
 - In-game tests: 66 mannequins, 67 pursuit, 68 stations, 69 books, 70 controls, 71 the forms' perks.
+- **Frame memory is used in turn by two frames**: never recognise a draw list by its address alone. Every second frame the local map's first items were
+  taken for the player's hands and drawn with the screen's viewport (#283: the map twice). `gxmcheck` now reports a viewport larger than its picture.
+  `in_localmap` with `in_over` is an item over the screen's own picture, and has the screen's viewport.
+- **Destruction stages** have their explosions (0x449b40), which also strike the things about them (0x7928d0): oil lights oil, a struck lamp falls.
+- **Pillars and rings** whose script knows a start state are put there when their cell comes in (#287: old saves lack the pose).
+- **Who hangs in a web or shackles** is taken into it before the package can seat them (`seated_held`, #286).
+- **`osk_draw_shuts`** marks what closes an opening (doors, gates, puzzle rings): the governor leaves it out no sooner than a wall (#291).
+- Tripwires: `asset/tripwire.h`, poses made in memory while a wire is near. In-game test 62 has all of these.
+- `OSK_SHOT_LOCAL=0` makes osk-sim's `shot` take the local map (osk-sim's pictures leave out the land); `OSK_HOLES_BY=8` makes `holes_sweep.py` list what
+  the governor leaves out. Brittleshin Pass has a left-over second half of navmesh in empty space: a test eye there sees nothing.
