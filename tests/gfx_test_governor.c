@@ -32,8 +32,9 @@ int main(void) {
     /* a model counts as one thing, undergrowth for less than anything solid of its size (Whiterun's door, r 111, whose
      * alpha-tested leaves went before the panel behind them; a small tree; clutter) */
     for (f32 r = 10.0f; r < 1500.0f; r += 10.0f) {
-        CHECK(osk_gov_weight(r, 0) > osk_gov_weight(r, 1));
-        CHECK(osk_gov_weight(r, 0) <= osk_gov_weight(r + 10.0f, 0));
+        CHECK(osk_gov_weight(r, 0, 0) > osk_gov_weight(r, 1, 0));
+        CHECK(osk_gov_weight(r, 0, 0) <= osk_gov_weight(r + 10.0f, 0, 0));
+        CHECK(osk_gov_weight(r, 0, 1) >= osk_gov_weight(1000.0f, 0, 0)); /* a door of any size as a house */
     }
 
     /* off: nothing culled or scaled, LOD multiplier 1, pred == kept */
