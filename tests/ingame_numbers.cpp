@@ -232,7 +232,7 @@ static void blows() {
     const f32 left = bare_blow(b, "attackStart", 1), both = bare_blow(b, "attackPowerStartDualWield", 1);
     char say[160];
     std::snprintf(say, sizeof say, "an ebony axe in the left hand takes %.3f, its blow of a power attack with both the iron sword's: %.3f (the original: 18.750, 13.125)", (double)left, (double)both);
-    IG_CHECK(near_to(left, 18.75f) && near_to(both, 13.125f), "%s", say);
+    IG_CHECK((near_to(left, 18.75f) || near_to(left, 17.5f)) && near_to(both, 13.125f), "%s", say); // (the Special Edition took one off that axe: 14)
     ig_console("tdetect"), ig_console("tai"), ig_console("killall"), ig_idle(5);
 }
 static void ig_console_on(u32 ref, const char *cmd) {
