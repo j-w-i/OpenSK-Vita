@@ -887,6 +887,24 @@ static const OskNmTilt *nm_tilt_find(const OskMaterial *m) {
     return lo < OSK_ARRAY_COUNT(k_nm_tilt) && k_nm_tilt[lo].key == key ? &k_nm_tilt[lo] : NULL;
 }
 
+/* Soft, rim and back light of a body (osk_edge_light): its numbers into `b`. Returns whether it has any, and so needs the _edge programs. */
+static int edge_light(OskShMaterial *b, const OskMaterial *m) {
+    if ((m->shader_class != OSK_SHADER_LIT && m->shader_class != OSK_SHADER_LIT_NM) || (m->flags & OSK_MAT_TREE_ANIM)) return 0;
+    const OskEffPal *e = effpal_find(osk_edge_key(m->diffuse_key));
+    if (!e) e = effpal_find(osk_edge_key(m->normal_key));
+    b->v[OSK_M_PARAMS][2] = 0.0f;
+    if (!e) return 0;
+    const u8 *s = e->corner[0], *k = e->corner[1];
+    const int on = (m->flags & (OSK_MAT_SOFT_LIGHT | OSK_MAT_RIM_LIGHT)) != 0;
+    b->v[OSK_M_PARAMS][1] = m->flags & OSK_MAT_RIM_LIGHT ? 1.0f + half_to_f32(m->param_h[1]) : 1.0f;
+    b->v[OSK_M_PARAMS][2] = m->flags & OSK_MAT_SOFT_LIGHT ? half_to_f32(m->param_h[0]) : 0.0f;
+    b->v[OSK_M_EXTRA1][2] = on ? (f32)((u32)s[0] << 16 | (u32)s[1] << 8 | s[2]) : 0.0f;
+    b->v[OSK_M_EXTRA1][3] = (f32)((u32)k[0] << 16 | (u32)k[1] << 8 | k[2]);
+    if (b->v[OSK_M_EXTRA1][2] + b->v[OSK_M_EXTRA1][3] > 0.0f) return 1;
+    b->v[OSK_M_PARAMS][1] = 0.0f;
+    return 0;
+}
+
 static void build_material_block(OskShMaterial *b, const OskMaterial *m, const f32 pos_scale[3], const f32 pos_bias[3],
                                  u32 synth, f32 height_u) {
     memset(b, 0, sizeof *b);
@@ -954,21 +972,7 @@ static void build_material_block(OskShMaterial *b, const OskMaterial *m, const f
             for (int i = 0; i < 3; i++) b->v[OSK_M_SPEC][i] = e ? e->corner[0][i] / 255.0f : 1.0f;
         }
     }
-    if (!effect && !synth && (m->shader_class == OSK_SHADER_LIT || m->shader_class == OSK_SHADER_LIT_NM) && !(m->flags & OSK_MAT_TREE_ANIM)) {
-        /* soft, rim and back light of a body (osk_edge_light, skinned programs) */
-        const OskEffPal *e = effpal_find(osk_edge_key(m->diffuse_key));
-        if (!e) e = effpal_find(osk_edge_key(m->normal_key));
-        b->v[OSK_M_PARAMS][2] = 0.0f;
-        if (e) {
-            const u8 *s = e->corner[0], *k = e->corner[1];
-            const int on = (m->flags & (OSK_MAT_SOFT_LIGHT | OSK_MAT_RIM_LIGHT)) != 0;
-            b->v[OSK_M_PARAMS][1] = m->flags & OSK_MAT_RIM_LIGHT ? 1.0f + half_to_f32(m->param_h[1]) : 1.0f;
-            b->v[OSK_M_PARAMS][2] = m->flags & OSK_MAT_SOFT_LIGHT ? half_to_f32(m->param_h[0]) : 0.0f;
-            b->v[OSK_M_EXTRA1][2] = on ? (f32)((u32)s[0] << 16 | (u32)s[1] << 8 | s[2]) : 0.0f;
-            b->v[OSK_M_EXTRA1][3] = (f32)((u32)k[0] << 16 | (u32)k[1] << 8 | k[2]);
-            if (b->v[OSK_M_EXTRA1][2] + b->v[OSK_M_EXTRA1][3] <= 0.0f) b->v[OSK_M_PARAMS][1] = 0.0f;
-        }
-    }
+    if (!effect && !synth) edge_light(b, m);
     /* foliage_shv_v's shadow bias over the shadow map's depth (~2350 u): 20 u clears roots sunk into the ground; a crown
      * is a caster itself and sways, so what shades a branch is at least 60 u nearer to the sun */
     if (!effect && !synth && (m->shader_class == OSK_SHADER_FOLIAGE || (m->flags & OSK_MAT_TREE_ANIM)))
@@ -1409,6 +1413,8 @@ static OskGpuMesh api_mesh_create(void *user, void *cookie, const OskMaterialTex
         d->tree_shade = mesh_h >= PLANT_LOW_U && d->program >= 0 && !strcmp(gfx_program(d->program)->vname, "foliage_shv_v");
         d->bone_count = 0;
         d->max_weights = 0;
+        OskShMaterial lit;
+        d->edge = (u8)(h->vertex_format == OSK_VF_SKINNED && h->material_count && edge_light(&lit, mt));
         if (h->vertex_format == OSK_VF_SKINNED) {
             u32 bc = skin_sub ? skin_sub[i].palette_count : 1;
             d->bone_count = (u16)(bc > OSK_SKIN_PALETTE ? OSK_SKIN_PALETTE : bc);

@@ -380,9 +380,10 @@ static inline int item_prog_ckey(u32 i, const GfxSubDraw *d, int *out_p, u32 *ou
         }
         if (d->at_two) at1 = 1u; /* its program keeps the opacity where the depth step looks for it */
     }
-    const u32 stier = (d->bone_count && !g_gfx_skin_compact_off)
+    u32 stier = (d->bone_count && !g_gfx_skin_compact_off)
                           ? (d->bone_count <= 1u ? 1u : d->bone_count <= 4u ? ((d->max_weights && d->max_weights <= 2u) ? 2u : 3u) : d->bone_count <= 24u ? 4u : 0u)
                           : 0u;
+    if (d->edge) stier = stier ? 5u : 6u; /* 5: and the twin for 24 bones */
     const u32 fol_ns = (g_gfx.foliage_nosoft && d->no_soft_light) ? 1u : 0u;
     const u32 dither = ((s_pi[i].fade & 0xFFu) < 255u) ? 1u : 0u;
     const u32 nmtilt = (d->nm_tilt && !s_pi[i].no_nmtilt) ? 1u : 0u;
@@ -528,7 +529,12 @@ static inline int item_prog_q(u32 i, const GfxSubDraw *d, int lazy) {
         if (ns >= 0) p = ns;
     }
     if (stier) { /* Compact 1/4/24-bone actor shaders */
-        const GfxProgram *gp = gfx_program(p);
+        if (stier >= 5u) { /* soft, rim and back light */
+            const int eg = gfx_program_edge_q(p, lazy);
+            if (eg == -2) return -2;
+            if (eg >= 0) p = eg;
+        }
+        const GfxProgram *gp = stier < 6u ? gfx_program(p) : NULL;
         if (gp && gp->bones.param) {
             int sc = gfx_program_skin_compact_q(p, d->bone_count, d->max_weights, lazy);
             if (sc == -2) return -2;

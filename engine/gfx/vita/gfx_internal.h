@@ -320,6 +320,8 @@ static inline int gfx_program_nosun_q(int idx, int lazy) {
     return gfx_twin_lookup_q(g_gfx_twin_nosun, idx, lazy, gfx_program_nosun);
 }
 /* Compact skinned palette twins (1-bone rigid / 4-bone 2-weight / 4-bone / 24-bone) */
+int gfx_program_edge(int idx);
+int gfx_program_edge_q(int idx, int lazy);
 int gfx_program_skin_compact(int idx, u32 bone_count, u32 max_weights);
 int gfx_program_skin_compact_q(int idx, u32 bone_count, u32 max_weights, int lazy);
 /* T-SNOW (osk/snow.h): projected-snow twin of a static lit / normal-mapped program, opaque or alpha-tested; -1 when none. */
@@ -475,6 +477,7 @@ typedef struct GfxSubDraw {
     u8 shine;                /* GFX_SHINE_*: mirrors its surroundings (osk_material_shines): layer[2] = its mask, layer[3] = the cube */
     u8 pal_level;            /* which level of its palette it reads (small_palette) */
     u8 sheer;                /* GFX_SHEER_*: blended by its material's alpha, which can be 0: nothing to draw then (gfx_sub_unseen) */
+    u8 edge;                 /* skinned: its material has soft, rim or back light (edge_light), which the _edge twins add */
 } GfxSubDraw;
 enum { GFX_SHEER_GONE = 1 /* always 0 */, GFX_SHEER_ANIM = 2 /* as its tracks say */ };
 int gfx_sub_unseen(const GfxSubDraw *d);

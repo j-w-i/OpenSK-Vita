@@ -659,6 +659,7 @@ s16 g_gfx_twin_nosm[GFX_MAX_PROGRAMS]; /* sunmap-free twins for distant L8/L16 L
 s16 g_gfx_twin_skin_nosh[GFX_MAX_PROGRAMS]; /* shadow-free vertex+frag twins for out-of-box / interior / night skinned actors */
 s16 g_gfx_twin_pl_omni[3][GFX_MAX_PROGRAMS]; /* omni (w==0) point-light twins: 0=3..4 lights, 1=2 lights, 2=1 light */
 s16 g_gfx_twin_water[3][GFX_MAX_PROGRAMS]; /* water twins: 0=noglint, 1=far opaque, 2=far opaque noglint */
+static s16 s_edge[GFX_MAX_PROGRAMS]; /* the twin with the light of furs, wings and ice */
 static s16 s_skin_compact[4][GFX_MAX_PROGRAMS]; /* 0=b1, 1=b4w2, 2=b4, 3=b24 compact skinned palette twins */
 s16 g_gfx_twin_plv[GFX_MAX_PROGRAMS]; /* T-LIGHTSETS */
 s16 g_gfx_twin_plx[GFX_MAX_PROGRAMS]; /* effects lit per pixel */
@@ -813,6 +814,8 @@ static const char *dither_skin_vs(const GfxProgram *p, int shadowed) {
         const size_t sl = strlen(k_suf[i]);
         if (n > sl && !strcmp(p->vname + n - sl, k_suf[i])) { k = i; break; }
     }
+    if (strstr(p->vname, "_edge_")) /* (for 24 bones or all) */
+        return shadowed ? (k == 4 ? "lit_skin_edge_v" : "lit_skin_edge_b24_v") : (k == 4 ? "lit_skin_nosh_edge_v" : "lit_skin_nosh_edge_b24_v");
     return shadowed ? k_sh[k] : k_ns[k];
 }
 
@@ -1421,6 +1424,29 @@ int gfx_program_skin_compact(int idx, u32 bone_count, u32 max_weights) {
     return tab[idx] > 0 ? tab[idx] - 1 : -1;
 }
 
+/* lit_skin_nosh_v -> lit_skin_nosh_edge_v: soft, rim and back light as well (GfxSubDraw.edge). Before the compact twin, of which there
+ * is one for 24 bones. -1 = none: hair, faces and skin have no such light. */
+int gfx_program_edge(int idx) {
+    GfxProgram *p = gfx_program(idx);
+    if (!p || !p->used) return -1;
+    if (!s_edge[idx]) {
+        int t = -1;
+        const size_t n = strlen(p->vname);
+        char vs[sizeof p->vname];
+        if (p->abi && p->bones.param && n > 2 && n + 5 < sizeof vs && !strstr(p->vname, "_edge") && strstr(p->vname, "_skin")) {
+            snprintf(vs, sizeof vs, "%.*s_edge_v", (int)(n - 2), p->vname);
+            if (osk_shader_blob(vs, NULL)) t = twin_get(vs, p->fname, p->layout, p->blend);
+        }
+        s_edge[idx] = (s16)(t >= 0 ? t + 1 : -1);
+    }
+    return s_edge[idx] > 0 ? s_edge[idx] - 1 : -1;
+}
+int gfx_program_edge_q(int idx, int lazy) {
+    GfxProgram *p = gfx_program(idx);
+    if (p && p->used && !s_edge[idx] && !lazy) return -2;
+    return gfx_program_edge(idx);
+}
+
 int gfx_program_skin_compact_q(int idx, u32 bone_count, u32 max_weights, int lazy) {
     GfxProgram *p = gfx_program(idx);
     const int tier = skin_compact_tier(bone_count, max_weights);
@@ -1997,6 +2023,7 @@ void gfx_programs_shutdown(void) {
     memset(s_skin_nosh, 0, sizeof s_skin_nosh);
     memset(s_pl_omni, 0, sizeof s_pl_omni);
     memset(s_water, 0, sizeof s_water);
+    memset(s_edge, 0, sizeof s_edge);
     memset(s_skin_compact, 0, sizeof s_skin_compact);
     memset(s_snow, 0, sizeof s_snow);
     memset(s_nmtilt, 0, sizeof s_nmtilt);
