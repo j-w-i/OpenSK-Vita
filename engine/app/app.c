@@ -6218,7 +6218,7 @@ static void cb_player_sounds(void) {
     if (out != CB.snd_out && osk_quest_app_sys()) osk_quest_anim_event(osk_quest_app_sys(), 0x14u, out ? "weaponDraw" : "weaponSheathe");
     CB.snd_out = out;
     osk_body_action_events(a, begun ? 0.f : CB.snd_t, t, cb_player_event, NULL);
-    if (begun) cry_attack(a);
+    cry_attack(a, begun);
     CB.snd_action = a, CB.snd_t = t;
     if (CB.ground_wait) CB.ground_wait--;
     else CB.ground_wait = 6, CB.ground_mat = osk_strike_ground(A.col, A.player.pos), s_ground_crc = osk_strike_ground_crc(CB.ground_mat);
