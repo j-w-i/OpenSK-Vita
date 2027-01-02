@@ -67,7 +67,7 @@ static int s_checks, s_fails;
 
 enum : u32 {
     KW_FLOWER = 0x900, FLST_FLOWERS = 0x901, FLST_LONG = 0x902, ROSE = 0x910, LILY = 0x911, ROCK = 0x912, RELIC = 0x913, PICK = 0xA, GOLD = 0xF, SKELETON_KEY = 0x3A070,
-    SWORD = 0x920, INGOT = 0x921, GEM_GRAND = 0x922, GEM_PETTY = 0x923, HERB_A = 0x924, HERB_B = 0x925,
+    SWORD = 0x920, INGOT = 0x921, GEM_GRAND = 0x922, GEM_PETTY = 0x923, HERB_A = 0x924, HERB_B = 0x925, HERB_C = 0x926, HERB_D = 0x927,
     BOOK = 0x930, NOTE = 0x931, TOME = 0x932, BLANK = 0x933, SCROLL = 0x934,
     FX_HEAL = 0x940, FX_FIRE = 0x941, FX_WARD = 0x942, ENCH_FIRE = 0x943, FX_SUN = 0x944, FX_FEAR = 0x945, FX_HIDDEN = 0x946,
     SP_BOLT = 0x950, SP_WARD = 0x951, SHOUT = 0x952, POWER = 0x953,
@@ -161,10 +161,10 @@ static void write_records(const std::string &path) {
     t["SLGM"].put(GEM_GRAND, gem);
     gem.item = item("SLGM", "Petty Gem", 10, 1), gem.soul = gem.capacity = 1;
     t["SLGM"].put(GEM_PETTY, gem);
-    for (u32 k = 0; k < 2; k++) {
+    for (u32 k = 0; k < 4; k++) {
         OskRecIngr g{};
-        g.item = item("INGR", k ? "Herb B" : "Herb A", 3, .1f);
-        g.effects = t["INGR"].list({FX_HEAL, bits(10.f), 0, 0}, 4);
+        g.item = item("INGR", k == 3 ? "Herb D" : k == 2 ? "Herb C" : k ? "Herb B" : "Herb A", 3, .1f);
+        g.effects = t["INGR"].list({k >= 2 ? (u32)FX_FIRE : (u32)FX_HEAL, bits(10.f), 0, 0}, 4); // (C and D make a poison)
         t["INGR"].put(HERB_A + k, g);
     }
     auto book = [&](u32 form, const char *name, const char *text, u8 flags) {
@@ -956,6 +956,22 @@ static void crafting_menu() {
     EXPECT(osk_inv_count(inv, HERB_A) == 1 && osk_inv_count(inv, HERB_B) == 0 && osk_inv_count(inv, s_made_form) == 1);
     EXPECT(s_made_skill == OSK_AV_ALCHEMY && m && s_made_xp == (f32)m->value && (osk_ingr_known(HERB_A) & 1) && (osk_ingr_known(HERB_B) & 1));
     EXPECT(osk_ui_box_active() && answer_box(0)); // what was discovered
+    leave();
+    // what makes nothing is used up, and still teaches a little
+    osk_inv_add(inv, HERB_C, 1, 0);
+    EXPECT(osk_ui_open_craft(LAB) && up(OSK_UI_CRAFT) && craft.n == 2);
+    for (u32 f : {(u32)HERB_A, (u32)HERB_C}) ask("ChooseItem", {(double)row_of(f)});
+    s_made_skill = 0, s_made_xp = 0, s_made_form = ~0u, s_sounds.clear();
+    step(OSK_BTN_SQUARE);
+    EXPECT(!s_made_form && s_made_skill == OSK_AV_ALCHEMY && s_made_xp == 5 && osk_inv_count(inv, HERB_A) == 0 && osk_inv_count(inv, HERB_C) == 0);
+    EXPECT(count(s_sounds, "UIAlchemyFail") == 1 && count(s_sounds, "UIAlchemyCreatePotion") == 0);
+    leave();
+    osk_inv_add(inv, HERB_C, 1, 0), osk_inv_add(inv, HERB_D, 1, 0);
+    EXPECT(osk_ui_open_craft(LAB) && up(OSK_UI_CRAFT));
+    for (u32 f : {(u32)HERB_C, (u32)HERB_D}) ask("ChooseItem", {(double)row_of(f)});
+    s_sounds.clear(), step(OSK_BTN_SQUARE);
+    EXPECT(osk_items_kind(s_made_form) == OSK_ITEM_POISON && count(s_sounds, "UIAlchemyCreatePoison") == 1 && count(s_sounds, "UIAlchemyCreatePotion") == 0);
+    EXPECT(osk_ui_box_active() && answer_box(0));
     leave();
     // the grindstone: Smithing 50 without a perk makes it Superior (2), from its value of 100
     osk_inv_clear(inv);

@@ -104,7 +104,7 @@ int main(void) {
     for (int step = 0; step < 4; step++) { /* the picture behind a menu: taken out by the same curve the other way, then put over it again */
         const f32 g = 0.6f + (f32)step * 0.1f;
         f32 k[4], back[4];
-        osk_gamma_k(g, k), osk_gamma_k(1.0f / g, back);
+        osk_gamma_k(g, k), osk_gamma_back_k(g, back);
         for (int i = 0; i < 256; i++) {
             const f32 shown = osk_gamma_near((f32)i, k);
             CHECK(fabsf(osk_gamma_near(osk_gamma_near(shown, back), k) - shown) < 12.0f);

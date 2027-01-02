@@ -784,7 +784,7 @@ void gfx_state_reset(void);
 void gfx_clear_screen(void);
 void gfx_unseen_begin(void);
 void gfx_fade_screen(void);
-void gfx_gamma_screen(f32 gamma);
+void gfx_gamma_screen(f32 gamma, int back);
 int gfx_text_init(void);
 u32 gfx_ui_image_kb(void); /* T-VMEM: GPU memory of the UI images (osk_gfx_ui_image), KB */
 int gfx_ui_image_of(const GfxMem *m, u32 w, u32 h); /* RGBA8, w a multiple of 8; osk_gfx_ui_image_free frees m */

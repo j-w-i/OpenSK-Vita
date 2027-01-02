@@ -590,7 +590,7 @@ void osk_gfx_backdrop_draw(int soft) {
             text_draw(p, 1, 1);
         }
     }
-    if (BD.gamma > 0.f) gfx_gamma_screen(1.f / BD.gamma);
+    if (BD.gamma > 0.f) gfx_gamma_screen(BD.gamma, 1);
     gfx_state_reset();
 }
 

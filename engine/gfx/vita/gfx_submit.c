@@ -909,11 +909,12 @@ void gfx_fade_screen(void) {
 
 void osk_gfx_set_gamma(f32 gamma) { g_gfx.gamma = gamma; }
 
-/* All that is on the screen so far ^ gamma (gfx/gfx_gamma.h). */
-void gfx_gamma_screen(f32 gamma) {
+/* All that is on the screen so far ^ gamma (gfx/gfx_gamma.h); back: takes that out of it again. */
+void gfx_gamma_screen(f32 gamma, int back) {
     if (g_gfx.prog_gamma < 0 || !osk_gamma_on(gamma)) return;
-    static float k[4], of;
-    if (of != gamma) osk_gamma_k(of = gamma, k);
+    static float s_k[2][4], s_of[2];
+    float *const k = s_k[back != 0];
+    if (s_of[back != 0] != gamma) (back ? osk_gamma_back_k : osk_gamma_k)(gamma, k), s_of[back != 0] = gamma;
     gfx_state_reset(); /* (the text before it sets its state by itself) */
     full_screen(g_gfx.prog_gamma, k);
 }
