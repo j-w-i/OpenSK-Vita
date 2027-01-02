@@ -15050,10 +15050,16 @@ static void app_item_left(u32 form, s32 count, u32 to) {
 static int app_quest_place(u32 base, u32 container) { return osk_quest_container_takes(osk_quest_app_sys(), container, base); }
 static int app_quest_item(u32 base) { return osk_quest_item_is_quest_object(osk_quest_app_sys(), OSK_FORM_PLAYER, base); }
 
+static u32 app_loot_added(u32 list, u32 i, u32 *form, s32 *level, s32 *count) {
+    OskQuestSys *qs = osk_quest_app_sys();
+    return qs ? osk_quest_leveled_added(qs, list, i, form, level, count) : 0;
+}
+
 static void items_init(void) {
     memset(&IT, 0, sizeof IT);
     osk_loot_set_extra(loot_extra);
     osk_loot_set_global_fn(app_loot_global);
+    osk_loot_set_added_fn(app_loot_added);
     osk_inv_set_perk_fn(osk_app_has_perk);
     osk_inv_set_quest_item_fn(app_quest_item);
     osk_inv_set_quest_place_fn(app_quest_place);

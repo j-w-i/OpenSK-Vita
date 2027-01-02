@@ -516,6 +516,10 @@ u32 osk_loot_level(void);
 /* Optional global evaluator for LVLI LVLG chance-none globals. */
 typedef f32 (*OskLootGlobalFn)(u32 global_form);
 void osk_loot_set_global_fn(OskLootGlobalFn fn);
+/* Optional: the i-th entry a script added to a levelled list (LeveledItem.AddForm); returns how many there are.
+ * Hearthfire's straw reaches the merchants this way. */
+typedef u32 (*OskLootAddedFn)(u32 list, u32 i, u32 *form, s32 *level, s32 *count);
+void osk_loot_set_added_fn(OskLootAddedFn fn);
 /* Opens (resolving on first use) the contents of a container ref (base = CONT form) or a dead actor (base = NPC_).
  * When full, gives up others: untouched ones, corpses, ones that fill up again; what people keep things in last. */
 int osk_loot_emptied(u32 ref); /* opened before, with nothing (left) in it */
