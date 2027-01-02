@@ -63,6 +63,7 @@
 #define SKIN_SLOTS 192
 #define SKIN_HEAP_BYTES (1024u * 1024u)
 #define SPAWN_CANDIDATES 128
+#define SPAWN_PARTS 8u
 #define MAX_ATTACH 4          /* rigid attachments per actor */
 #define REMEMBER 256          /* last positions of despawned unscheduled actors (saved); was 64: the 65th sent the first back to its start */
 #define DEAD_MAX 512          /* killed refs remembered (saved); was 64: kill #65 brought #1 back to life on reload */
@@ -3711,10 +3712,10 @@ static int actor_enabled(const OskRecActorRef *r, const OskActorRefState *qst) {
     return (r->flags & OSK_ACTOR_F_DEFAULT_ENABLED) != 0;
 }
 
-/* Non-scheduled placements of one ACTC row (scheduled actors spawn from their low state instead). */
-static void cand_from_list(const void *tab, const OskRecList *l, const f32 cam[3], f32 r2, Cand *cand, u32 *nc) {
+/* Non-scheduled placements of one ACTC row (scheduled actors spawn from their low state instead); every `of`-th, beginning at `at`. */
+static void cand_from_list(const void *tab, const OskRecList *l, const f32 cam[3], f32 r2, u32 at, u32 of, Cand *cand, u32 *nc) {
     const u32 *ids = osk_rec_list(tab, *l, 1);
-    for (u32 k = 0; k < l->count; k++) {
+    for (u32 k = at; k < l->count; k += of) {
         if (is_spawned(ids[k]) || sim_index(ids[k]) >= 0) continue;
         const OskRecActorRef *r = achr_row(ids[k]);
         if (!r || !(r->flags & OSK_ACTOR_F_HAS_LOOK)) continue;
@@ -3769,8 +3770,8 @@ static int is_visitor(u32 ref) {
     for (u32 k = 0; k < g_nvisitors; k++) if (g_visitors[k] == ref) return 1;
     return 0;
 }
-static void cand_from_visitors(const f32 cam[3], f32 r2, Cand *cand, u32 *nc) {
-    for (u32 k = 0; k < g_nvisitors; k++) {
+static void cand_from_visitors(const f32 cam[3], f32 r2, u32 at, u32 of, Cand *cand, u32 *nc) {
+    for (u32 k = at; k < g_nvisitors; k += of) {
         u32 id = g_visitors[k];
         const OskRecActorRef *r = achr_row(id);
         if (!r || !(r->flags & OSK_ACTOR_F_HAS_LOOK) || is_spawned(id)) continue;
@@ -3825,33 +3826,35 @@ static void spawn_update(const f32 cam[3], const OskCollisionWorld *col) {
             if (d2 > dr2 && !((G.sets[a->set].set_flags & OSK_ASET_DRAGON) && (a->combat_dead || is_visitor(a->ref_id)) && d2 < far * far)) actor_release(a);
         }
     }
-    /* who is in reach: every placement in the cells around and everybody on a schedule. Eight times a second will do,
-     * or at once when the place changed or there was more to spawn than one update does. */
-    static u32 s_next;
+    /* who is in reach: every placement in the cells around and everybody on a schedule, an eighth of them a frame (all in one was 2 ms
+     * of every eighth frame in Helgen), or all at once when the place changed or there was more to spawn than one update does. */
+    static u32 s_part, s_last;
     static OskSchedLoc s_at;
     static f32 s_cam[2];
-    if (!s_next || G.frame >= s_next || s_next - G.frame > 8u || !osk_sched_loc_eq(s_at, G.loc)) s_next = G.frame + 8u;
-    else return;
-    if (!osk_sched_loc_eq(s_at, G.loc) || hypotf(cam[0] - s_cam[0], cam[1] - s_cam[1]) > 3000.f) G.arrived = G.frame; /* (loaded, travelled) */
+    static Cand cand[SPAWN_CANDIDATES];
+    static u32 nc;
+    const int elsewhere = !osk_sched_loc_eq(s_at, G.loc) || hypotf(cam[0] - s_cam[0], cam[1] - s_cam[1]) > 3000.f; /* (loaded, travelled) */
+    const int all = s_part >= SPAWN_PARTS || s_last + 1u != G.frame || elsewhere;
+    if (elsewhere) G.arrived = G.frame;
     s_cam[0] = cam[0], s_cam[1] = cam[1];
-    s_at = G.loc;
-    Cand cand[SPAWN_CANDIDATES];
-    u32 nc = 0;
+    s_at = G.loc, s_last = G.frame;
+    if (all) s_part = 0;
+    if (!s_part) nc = 0;
+    const u32 at = s_part, of = all ? 1u : SPAWN_PARTS;
     if (interior) {
         const OskRecList *l = G.actc_int ? (const OskRecList *)osk_rec_find(G.actc_int, G.loc.cell) : NULL;
-        if (l) cand_from_list(G.actc_int, l, cam, sr2, cand, &nc);
+        if (l) cand_from_list(G.actc_int, l, cam, sr2, at, of, cand, &nc);
     } else if (G.actc && G.actc_world == G.loc.world) {
         s32 R = (s32)ceilf(G.cfg.spawn_radius / OSK_CELL_SIZE);
         s32 cgx = (s32)floorf(cam[0] / OSK_CELL_SIZE), cgy = (s32)floorf(cam[1] / OSK_CELL_SIZE);
         for (s32 gy = cgy - R; gy <= cgy + R; gy++)
             for (s32 gx = cgx - R; gx <= cgx + R; gx++) {
                 const OskRecList *l = (const OskRecList *)osk_rec_find(G.actc, osk_rec_grid_key(gx, gy));
-                if (l) cand_from_list(G.actc, l, cam, sr2, cand, &nc);
+                if (l) cand_from_list(G.actc, l, cam, sr2, at, of, cand, &nc);
             }
     }
-    cand_from_visitors(cam, sr2, cand, &nc); /* T-QUEST */
-    cand_from_followers(cam, sr2, cand, &nc);
-    for (u32 i = 0; i < G.sim_count; i++) { /* scheduled actors whose low state is here */
+    cand_from_visitors(cam, sr2, at, of, cand, &nc); /* T-QUEST */
+    for (u32 i = at; i < G.sim_count; i += of) { /* scheduled actors whose low state is here */
         OskSimActor *sm = &G.sims[i];
         if (!sm->row || sm->slot) continue;
         /* (the simulation comes round to each of them twice a minute: on a new place, and for who is on his way here, now) */
@@ -3869,6 +3872,15 @@ static void spawn_update(const f32 cam[3], const OskCollisionWorld *col) {
         } /* Q3 */
         cand_add(cand, &nc, sm->ref, d2);
     }
+    if (!all && ++s_part < SPAWN_PARTS) return;
+    s_part = 0;
+    for (u32 i = 0; !all && i < nc;) { /* (found some frames ago: a script may have sent them away since) */
+        OskActorRefState qst;
+        ref_state(cand[i].id, &qst);
+        if (is_spawned(cand[i].id) || !actor_enabled(achr_row(cand[i].id), &qst) || (qst.moved && !ref_state_here(&qst))) cand[i] = cand[--nc];
+        else i++;
+    }
+    cand_from_followers(cam, sr2, cand, &nc);
     for (u32 i = 0; i < nc; i++)
         if (cand[i].d2 > 1500.f * 1500.f) {
             const OskRecActorRef *r = achr_row(cand[i].id);
@@ -3907,7 +3919,7 @@ static void spawn_update(const f32 cam[3], const OskCollisionWorld *col) {
         actor_spawn(slot, cand[i].id, r, L, B ? &who : NULL, set, col);
         spawned++;
     }
-    if (spawned) s_next = 0;
+    if (spawned) s_part = SPAWN_PARTS; /* (everybody again in the next frame) */
 }
 
 /* ------------------------------------------------------------------ schedules (F4) */

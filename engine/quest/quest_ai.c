@@ -2263,6 +2263,7 @@ u32 osk_quest_dynamic_base(const OskQuestSys *qs, u32 ref) {
 u32 osk_quest_dynamic_actors_near(const OskQuestSys *qs, const f32 pos[3], u32 world, u32 cell, f32 range, u32 *out, u32 cap) {
     u32 n = 0;
     for (u32 i = 0; i < qs->ref_cap && n < cap; i++) {
+        REFS_AHEAD(qs, i);
         const RefState *r = &qs->refs[i];
         if (!r->form || !(r->flags & RS_DYNAMIC) || (r->flags & (RS_DEAD | RS_DELETED)) || !r->base) continue;
         /* (here first: a look into the game's tables costs 5 us on the Vita, and a built house has a thousand rows) */
@@ -6008,6 +6009,7 @@ u32 osk_quest_moved_props(const OskQuestSys *qs, u32 *forms, u32 max) {
     u32 n = 0;
     for (u32 i = 0; i < qs->ntethers && n < max; i++) forms[n++] = qs->tethers[i].cart;
     for (u32 i = 0; i < qs->ref_cap && n < max; i++) {
+        REFS_AHEAD(qs, i);
         const RefState *r = &qs->refs[i];
         if (!r->form || !(r->flags & RS_MOVED) || (r->flags & (RS_DYNAMIC | RS_DELETED)) || r->form == OSK_PLAYER_REF) continue;
         /* (what is home_loaded and not elsewhere is in the player's space; asked first, as this costs nothing) */
@@ -6025,6 +6027,7 @@ u32 osk_quest_moved_props(const OskQuestSys *qs, u32 *forms, u32 max) {
 u32 osk_quest_moved_actors_in(const OskQuestSys *qs, u32 world, u32 cell, const f32 at[3], f32 range, u32 *forms, u32 max) {
     u32 n = 0;
     for (u32 i = 0; qs && i < qs->ref_cap && n < max; i++) {
+        REFS_AHEAD(qs, i);
         const RefState *r = &qs->refs[i];
         if (!r->form || !(r->flags & RS_MOVED) || (r->flags & (RS_DYNAMIC | RS_DELETED)) || r->form == OSK_PLAYER_REF) continue;
         const f32 dx = r->pos[0] - at[0], dy = r->pos[1] - at[1];

@@ -11999,7 +11999,12 @@ static void qg_directives(f32 dt) {
         if (wolf && nnow < QG_DIRECTED) osk_actors_set_directive(wolf, &ad), now[nnow++] = wolf;
     }
     seated_frame(qs, dt, now, &nnow);
-    if ((A.frame_index % 30u) == 0 || s_summon.dirty) { /* quest-moved actors & player summon here may spawn */
+    /* quest-moved actors & player summon here may spawn (the two walks over all references and those of moved_props_frame in frames of their own) */
+    static u32 made[32], nm, made_at;
+    const u32 turn = A.frame_index % 30u;
+    const int come = turn == 20u || s_summon.dirty;
+    if (turn == 10u || (come && made_at + 10u != A.frame_index)) nm = osk_quest_dynamic_actors_near(qs, A.player.pos, here_world, here_cell, 8000.f, made, 24), made_at = A.frame_index;
+    if (come) {
         s_summon.dirty = 0;
         u32 vis[64], nv = 0;
         for (u32 i = 0; i < SUMMON_MAX; i++) {
@@ -12009,14 +12014,13 @@ static void qg_directives(f32 dt) {
             vis[nv++] = m->ref;
         }
         if (beast_directive(&(OskActorDirective){0})) vis[nv++] = beast_directive(&(OskActorDirective){0});
-        u32 made[32], nm = osk_quest_dynamic_actors_near(qs, A.player.pos, here_world, here_cell, 8000.f, made, 24);
         { /* and their bodies: a dead dragon is still there after a load, or when he comes back */
             u32 body[8];
             const u32 nb = osk_actors_dead_made(A.player.pos, 8000.f, body, OSK_ARRAY_COUNT(body));
             for (u32 i = 0; i < nb && nm < OSK_ARRAY_COUNT(made); i++)
                 if (osk_quest_dynamic_base(qs, body[i]) && !osk_quest_commander(qs, body[i]) && !osk_quest_ref_disabled(qs, body[i])) made[nm++] = body[i];
         }
-        for (u32 i = 0; i < nm; i++) app_add_dynamic(made[i], osk_quest_dynamic_base(qs, made[i]));
+        for (u32 i = 0; i < nm; i++) if (osk_quest_dynamic_base(qs, made[i])) app_add_dynamic(made[i], osk_quest_dynamic_base(qs, made[i])); /* (found ten frames ago) */
         for (u32 i = 0; i < nm + n + nr && nv < 64; i++) {
             u32 ref = i < nm ? made[i] : i < nm + n ? d[i - nm].ref : riders[i - nm - n];
             f32 p[3], rot[3];

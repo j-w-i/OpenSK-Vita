@@ -8,7 +8,11 @@
 #define STEP OSK_SUNMAP_STEP
 #define SNAP (STEP * 8.0f)          /* 2048 units grid snap */
 #define RECENTER_THRESH (STEP * 16.0f) /* 4096 units (1 cell) before starting background recenter */
+/* Rows marched in a frame: 8 take a Vita 2.3 ms. Only a load, a teleport or a time skip waits for its map; the sun's drift (0.6 degrees,
+ * every 17 seconds) and a map moved along under the player have seconds, and are seen only when they are whole. */
 #define ROWS_PER_FRAME 8u
+#define ROWS_MOVED 2u
+#define ROWS_DRIFT 1u
 
 static struct {
     int init;
@@ -300,8 +304,9 @@ void osk_sunmap_update(const f32 cam_pos[3], const f32 sun_dir[3], int interior)
         return;
     }
     if (SM.stage == 2) {
-        march_rows_buf(SM.next_h_terr, SM.next_h_canopy, SM.next_vis, SM.stage_row, ROWS_PER_FRAME, SM.next_sun);
-        SM.stage_row += ROWS_PER_FRAME;
+        const u32 rows = SM.next_snap ? ROWS_PER_FRAME : ROWS_MOVED;
+        march_rows_buf(SM.next_h_terr, SM.next_h_canopy, SM.next_vis, SM.stage_row, rows, SM.next_sun);
+        SM.stage_row += rows;
         if (SM.stage_row >= N) {
             const f32 old_ox = SM.ox, old_oy = SM.oy;
             SM.ox = SM.next_ox;
@@ -321,7 +326,7 @@ void osk_sunmap_update(const f32 cam_pos[3], const f32 sun_dir[3], int interior)
         return;
     }
 
-    /* Amortized sweep: update 8 rows per frame when sun drifts or sweep is in progress. */
+    /* Amortized sweep: a row per frame when sun drifts or sweep is in progress. */
     const int sun_drifted = sdot < 0.99995f; /* ~0.6 deg */
     if (SM.row_cursor == 0 && !sun_drifted) return;
 
@@ -331,12 +336,12 @@ void osk_sunmap_update(const f32 cam_pos[3], const f32 sun_dir[3], int interior)
     }
     /* March into the idle staging bank's rows (free while stage == 0: a rebuild rewrites every row), then copy
      * only rows that really changed. The generation (= the renderer's texture re-upload) moves once per sweep
-     * when something changed, not on each of its 16 frames. */
+     * when something changed, not on each of its frames. */
     const u32 y0 = SM.row_cursor;
-    const u32 cnt = (y0 + ROWS_PER_FRAME <= N) ? ROWS_PER_FRAME : (N - y0);
+    const u32 cnt = (y0 + ROWS_DRIFT <= N) ? ROWS_DRIFT : (N - y0);
     march_rows_buf(SM.h_terr, SM.h_canopy, SM.next_vis, y0, cnt, SM.sun);
     for (u32 y = y0; y < y0 + cnt && !SM.sweep_dirty; y++) SM.sweep_dirty = memcmp(SM.vis + y * N, SM.next_vis + y * N, N) != 0;
-    SM.row_cursor += ROWS_PER_FRAME;
+    SM.row_cursor += cnt;
     if (SM.row_cursor >= N) { /* the whole new map at once, blended in (vis is what a blend runs towards: never half-swept) */
         SM.row_cursor = 0;
         if (SM.sweep_dirty) {

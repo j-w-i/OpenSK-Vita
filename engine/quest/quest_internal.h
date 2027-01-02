@@ -66,6 +66,8 @@ typedef struct RefState {
     f32 rot[3];
     s32 lock_level;
 } RefState;
+/* A walk over all of them (4096 rows and more, a memory access each: 1 ms on the Vita): asks for the rows to come. */
+#define REFS_AHEAD(qs, i) __builtin_prefetch((const char *)(qs)->refs + ((size_t)(i) + 10u) * sizeof(RefState))
 /* flags, bits 24..30: the times (mod 128) a script put the ref somewhere (MoveTo, SetPosition) */
 #define RS_PLACE_SHIFT 24
 #define RS_PLACE(f) (((f) >> RS_PLACE_SHIFT) & 0x7Fu)
