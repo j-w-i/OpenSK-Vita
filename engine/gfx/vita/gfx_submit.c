@@ -3239,21 +3239,10 @@ static int prep_a_item(const PrepCtx *c, u32 i, int lazy, int guess, PrepWorldCa
     f32 ak_act = 0.0f;
     if (is_skinned_item(it, m)) {
         ak_act = prep_wc_lod_k(wc, it, m, c);
-        /* Tiered anti-blob character LOD:
-         * - FaceGen heads & eyes (act_h_px > 50 px, ~1100 u): ALWAYS 100% crisp LOD0 (never blobby!).
-         * - Foreground / dialogue / melee bodies (act_h_px > 180 px, ~300 u: Ralof, Hadvar): 100% crisp LOD0.
-         * - Mid-range bodies (90..180 px, ~300..600 u: Cart 1, Horse 2, courtyard guards): cap at clean LOD1 (lv <= 1).
-         * - Distant bodies (< 90 px, > 600 u): full meshlod selection. */
         const f32 act_h_px = 128.0f * ak_act;
         const int is_face = (d->xtex == GFX_XTEX_FACEGEN || d->xtex == GFX_XTEX_EYE);
         if (m->lod_levels && c->actor_lod_px > 0.0f) {
-            u32 lv = 0u;
-            if (act_h_px > 200.0f || (is_face && act_h_px > 45.0f)) {
-                lv = 0u;
-            } else {
-                lv = osk_meshlod_select(m->lod_err, m->lod_levels, ak_act, c->actor_lod_px, ~0u);
-                if (act_h_px >= 110.0f && lv > 1u) lv = 1u;
-            }
+            const u32 lv = osk_meshlod_person(m->lod_err, m->lod_levels, ak_act, c->actor_lod_px, is_face);
             if (lv) {
                 s_pi[i].lod = (u8)lv;
                 tris = lod_range_tris(c, m, it->submesh, lv);

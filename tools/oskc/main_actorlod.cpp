@@ -9,6 +9,7 @@
 //     of different meshes switch at about the same distance;
 //   - the metric is position + normal + texture coordinates + bone weights (the weights through a fixed random projection:
 //     a collapse across a joint costs as much as moving the vertex by the joint's bending), so joints do not collapse;
+//   - a dense mesh with a single such level gets one within 0.2 units before it, which cannot be told from it close up;
 //   - border vertices are locked (neck, wrist, ankle and armour seams stay closed), except in hair, whose cards are all
 //     border: a hair piece keeps at least kHairArea of its area at every level or keeps its full detail;
 //   - translucent pieces (eyes, brows, lashes) and eyes keep their base indices (T-ACTLOD drops them when small);
@@ -46,6 +47,8 @@ constexpr f32 kUvScale = 0.5f;      // a texture shift of one unit of surface co
 constexpr f32 kSkinUnits = 4.0f;    // bone weight moved completely to another bone
 constexpr f32 kHairArea = 0.80f;
 constexpr f32 kHeadError = 1.5f;    // FaceGen heads: full detail up to 1.5x the distance of other meshes
+constexpr f32 kFineError = 0.2f;    // less than a pixel where somebody sits across from the camera (130 units away)
+constexpr u32 kDenseTris = 1500;
 constexpr int kSkinAttr = 24, kAttr = 3 + 2 + kSkinAttr;  // meshopt: at most 32
 
 struct Opt {
@@ -285,9 +288,10 @@ Result build(u64 key, const std::vector<u8> &P, const Opt &opt) {
     u32 prev_drawn = 0;
     for (const Sub &S : subs) prev_drawn += S.keep ? 0u : S.icount / 3;
     R.tris = prev_drawn;  // translucent pieces do not count
-    for (u32 L = 0; L < 2; L++) {
+    // one level within `err` units; false = nothing to gain from it against `over` triangles, or something is wrong (note)
+    auto make = [&](f32 err, u32 over, f32 most, Level &lv, u32 &hair) {
         f32 e = 0;
-        const std::vector<u32> out = simplify(all, opt.err[L], true, &e);
+        const std::vector<u32> out = simplify(all, err, true, &e);
         std::vector<std::vector<u32>> per(subs.size());
         bool bad = false;
         for (size_t i = 0; i + 2 < out.size(); i += 3) {
@@ -295,11 +299,11 @@ Result build(u64 key, const std::vector<u8> &P, const Opt &opt) {
             if (owner[out[i + 1]] != o || owner[out[i + 2]] != o) { bad = true; break; }
             for (int k = 0; k < 3; k++) per[o].push_back(out[i + k] - subs[o].vfirst);
         }
-        if (bad) { R.note = "a triangle across submeshes"; break; }
+        if (bad) { R.note = "a triangle across submeshes"; return false; }
         for (u32 s = 0; s < subs.size(); s++) {
             if (cards[s].empty()) continue;
             const double want = kHairArea * area_of(hair_idx[s]);
-            for (f32 he = opt.err[L]; he > 0.05f; he *= 0.7f) { // the largest error that does not thin the hair out
+            for (f32 he = err; he > 0.05f; he *= 0.7f) { // the largest error that does not thin the hair out
                 std::vector<u32> o;
                 f32 e1 = 0;
                 for (const std::vector<u32> &c : cards[s]) {
@@ -314,27 +318,39 @@ Result build(u64 key, const std::vector<u8> &P, const Opt &opt) {
                 break;
             }
         }
-        Level lv;
-        lv.idx.resize(subs.size());
+        lv.idx.assign(subs.size(), {});
         lv.base.assign(subs.size(), 0);
-        lv.err = std::max(e, 0.5f * opt.err[L]) * (head ? kHeadError : 1.f);
+        lv.err = std::max(e, 0.5f * err) * (head ? kHeadError : 1.f);
         for (u32 s = 0; s < subs.size(); s++) {
             const Sub &S = subs[s];
             if (S.mouth) continue;
-            if (S.keep || per[s].size() >= S.icount || (per[s].empty() && (S.hair || L == 0))) { lv.base[s] = 1; continue; }
+            if (S.keep || per[s].size() >= S.icount || (per[s].empty() && (S.hair || err <= opt.err[0]))) { lv.base[s] = 1; continue; }
             std::vector<u32> o(per[s].size());
             if (!o.empty()) meshopt_optimizeVertexCache(o.data(), per[s].data(), per[s].size(), S.vcount);
             lv.idx[s].assign(o.begin(), o.end());
         }
         u32 drawn = 0;
         for (u32 s = 0; s < subs.size(); s++) drawn += subs[s].keep ? 0u : (lv.base[s] ? subs[s].icount : (u32)lv.idx[s].size()) / 3;
-        if ((f32)drawn > 0.85f * (f32)prev_drawn) break;  // not worth a level
+        if ((f32)drawn > most * (f32)over) return false;  // not worth a level
         lv.tris = drawn;
-        if (!levels.empty()) lv.err = std::max(lv.err, levels.back().err);
+        hair = 0;
         for (u32 s = 0; s < subs.size(); s++)
-            if (subs[s].hair && !subs[s].keep) (L ? R.hair2 : R.hair1) += (lv.base[s] ? subs[s].icount : (u32)lv.idx[s].size()) / 3;
+            if (subs[s].hair && !subs[s].keep) hair += (lv.base[s] ? subs[s].icount : (u32)lv.idx[s].size()) / 3;
+        return true;
+    };
+    for (u32 L = 0; L < 2; L++) {
+        Level lv;
+        if (!make(opt.err[L], prev_drawn, 0.85f, lv, L ? R.hair2 : R.hair1)) break;
+        if (!levels.empty()) lv.err = std::max(lv.err, levels.back().err);
         levels.push_back(lv);
-        prev_drawn = drawn;
+        prev_drawn = lv.tris;
+    }
+    // A dense piece that has room for it gets one for close up as well: bound hands have as many triangles as four suits of
+    // clothes, and the three prisoners across from the player on the cart wear them.
+    if (levels.size() == 1 && !head && R.tris >= kDenseTris) {
+        Level lv;
+        u32 hair;
+        if (make(kFineError, R.tris, 0.7f, lv, hair) && lv.err < levels[0].err && lv.tris > levels[0].tris) levels.insert(levels.begin(), lv);
     }
     if (levels.empty()) { if (R.note.empty()) R.note = "nothing to remove"; return R; }
 
