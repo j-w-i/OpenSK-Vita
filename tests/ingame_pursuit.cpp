@@ -1,5 +1,7 @@
 // Scenario 67: a fight with many, and hunters of every size in narrow places.
-//   - whoever hunts the player over the navmesh of five dungeons gets there, whatever its size, and its body stays out of the walls
+//   - whoever hunts the player over the navmesh of six dungeons gets there, whatever its size, and its body stays out of the walls
+//   - what they fight by: their style's own numbers, no more bashes for somebody who staggers, no stagger begun anew in the middle of
+//     one, and all of their attacks after a save in the middle of the fight (#289)
 //   - a fight with a dozen costs so much a frame for each of them (instructions, as scenario 55 counts them)
 // IG_PURSUIT=N: N hunts in each dungeon instead of 4, to compare two builds (the same ones every time); IG_PURSUIT_IN=K: in the Kth dungeon only.
 #include "ingame_harness.h"
@@ -13,7 +15,10 @@
 
 extern "C" {
 #include "actor/nav.h"
+#include "app/people.h"
+#include "quest/quest_internal.h"
 #include "game/collision.h"
+#include "game/player_combat.h"
 }
 
 namespace {
@@ -61,7 +66,7 @@ f32 in_wall(const OskActorState &s) { // how far walls reach into the body, at t
 }
 
 void hunts() {
-    static const struct { u32 cell; const char *name; } D[] = {{0x371DEu, "Bleak Falls Temple"}, {0x2A03Au, "Dustman's Cairn"}, {0x41777u, "Swindler's Den"}, {0x270ABu, "Ustengrav"}, {0x54B70u, "Mzulft"}};
+    static const struct { u32 cell; const char *name; } D[] = {{0x371DEu, "Bleak Falls Temple"}, {0x2A03Au, "Dustman's Cairn"}, {0x41777u, "Swindler's Den"}, {0x270ABu, "Ustengrav"}, {0x15280u, "Folgunthur"}, {0xBA599u, "Broken Oar Grotto"}};
     const int want = getenv("IG_PURSUIT") ? atoi(getenv("IG_PURSUIT")) : 4, only = getenv("IG_PURSUIT_IN") ? atoi(getenv("IG_PURSUIT_IN")) : 0;
     int tried = 0, got = 0, frames = 0, in = 0;
     f32 all = 0.f, worst = 0.f;
@@ -123,6 +128,50 @@ void hunts() {
     IG_CHECK(tried >= (only ? 3 : 15) && got * 10 >= tried * 9, "hunters of five sizes reach the player: %d of %d", got, tried);
 }
 
+void rules(IgV3 at) {
+    ig_stand(at, 0.f), ig_idle(30);
+    const u32 b = spawn(BANDIT, {at.x + 110.f, at.y, at.z + 30.f});
+    OskCombatant *c = osk_combatant_get(b);
+    IG_CHECK(c != nullptr, "a bandit");
+    if (!c) return;
+    OskCombatStyle cs{};
+    IG_CHECK(app_person_combat_style(b, BANDIT, &cs), "it has a combat style");
+    IG_CHECK(cs.attack_staggered_mult < 1.f && cs.bash_attack_mult < 1.4f && cs.strafe > 0.5f, "its numbers are its record's: strikes who staggers %.2f, bashes a blow %.2f, goes round %.2f",
+             (double)cs.attack_staggered_mult, (double)cs.bash_attack_mult, (double)cs.strafe);
+    // it staggers again and again: each of them ends
+    int on = 0, ends = 0;
+    for (int f = 0, was = 0; f < 240; f++) {
+        if (f % 10 == 0) osk_actors_command(b, OSK_ACTOR_CMD_STAGGER);
+        ig_idle(1);
+        OskActorHeard h{};
+        osk_actors_heard(b, &h);
+        on += h.staggers, ends += was && !h.staggers, was = h.staggers;
+    }
+    IG_CHECK(ends >= 2, "who is struck while it staggers does not begin anew: %d staggers ended in 8 s (%d frames of them)", ends, on);
+    // the player staggers all the time: that is no reason to bash him
+    c->flags |= OSK_CBT_F_HOSTILE | OSK_CBT_F_IN_COMBAT, c->av.cur[0] = c->av.base[0] = 1e5f;
+    cs.bash_mult = 0.01f, cs.bash_recoiled_mult = 1e5f, cs.bash_attack_mult = cs.bash_power_attack_mult = 1.f, cs.strafe = cs.fallback_mult = 0.f;
+    int bashes = 0, staggers = 0;
+    for (int f = 0, was = 0; f < 30 * 20; f++) {
+        osk_actors_set_combat_style(b, &cs);
+        ig_qs()->wf.push_actor_away(ig_qs()->wf.user, 0, IG_PLAYER, 0.f);
+        ig_idle(1);
+        OskActorCombatInfo ci{};
+        const int now = osk_actors_combat_info(b, &ci) && ci.tactic == OSK_TACTIC_BASH;
+        bashes += now && !was, was = now, staggers += osk_app_combat_info()->action == OSK_BODY_ACT_STAGGER;
+    }
+    IG_CHECK(staggers > 300 && bashes <= 1, "no more bashes because he staggers: %d in 20 s", bashes);
+    // saved in the middle of it
+    osk_actors_set_combat_style(b, nullptr);
+    const u32 had = c->atk.n, done = ig_frame()->transitions_done;
+    const std::vector<u8> img = ig_save();
+    IG_CHECK(osk_app_load_state(img.data(), (u32)img.size()) == OSK_OK && ig_settle(done), "saved and loaded in the middle of a fight");
+    ig_idle(60);
+    c = osk_combatant_get(b);
+    IG_CHECK(had > 0 && c && c->atk.n == had, "it still knows its %u attacks (%d)", had, c ? (int)c->atk.n : -1);
+    kill(b), ig_idle(30);
+}
+
 double a_frame(int stretches) { // the middle one of stretches of 30 frames
     std::vector<double> c;
     for (int i = 0; i < stretches; i++) {
@@ -167,6 +216,6 @@ void ig_pursuit(const std::string &data) { // 67
     ig_until(900, ig_arrived), ig_idle(60);
     ig_console("tgm"), ig_console("killall"), ig_read_boxes(true), ig_console("set timescale to 0");
     ig_hurry(true);
-    if (!getenv("IG_PURSUIT_IN")) crowd("the hills", at, 420.f);
+    if (!getenv("IG_PURSUIT_IN")) rules(at), ig_hurry(true), crowd("the hills", at, 420.f);
     hunts();
 }

@@ -576,6 +576,7 @@ typedef struct Actor {
     f32 cpath_age, cpath_retry;    /* seconds the detour has been followed; cooldown before asking again */
     f32 cpath_to[3];               /* where the target was when it asked */
     f32 drop_z, drop_v;            /* jumping down a ledge: the ground below, how fast it falls (0 not) */
+    f32 chase_held, chase_thin;    /* its shoulders have been held up by walls that long; so long yet only the middle of it minds them */
     f32 chase_graze;               /* past a corner without looking for walls, this long */
     u32 graze_owner;               /* ... whose corner; a barrier or a gate of another it does not go through */
     f32 chase_at[2], chase_near, chase_idle, chase_blind, chase_blinds; /* the waypoint it heads for, the nearest it came to that, how long since; so long straight on instead, and next time */
@@ -10474,6 +10475,7 @@ static int chase_clear(const Actor *a, const OskCollisionWorld *col, f32 d) {
 static const f32 *chase_way(Actor *a, const OskCollisionWorld *col, f32 d, int there, f32 dt) {
     if (a->cpath_retry > 0.f) a->cpath_retry -= dt;
     if (a->chase_graze > 0.f) a->chase_graze -= dt;
+    if (a->chase_thin > 0.f) a->chase_thin -= dt;
     if (a->cnav_ticket) {
         f32 pts[OSK_NAV_MAX_PATH][3];
         u32 pn = 0;
@@ -10560,13 +10562,26 @@ static u32 s_chase_owner; /* whose collision that was */
 static f32 s_chase_n[2]; /* the wall the last refused step ran into, its face */
 static char s_chase_why[96]; /* (OSK_CHASE_TRACE: what the last refused step ran into) */
 static int chase_grazes(const Actor *a, const OskRayHit *hit) { return hit->owner == a->graze_owner || !G.door_fn || G.door_fn(G.door_user, a->ref_id, hit->owner) != 4; }
-static int s_chase_held;         /* the wall beside it took most of that step */
+/* Nothing between it and where the wall beside it pushes it (the leaf of a shut door, the other wall). */
+static int chase_room(const Actor *a, const OskCollisionWorld *col, f32 x, f32 y) {
+    const f32 o[3] = {a->pos[0], a->pos[1], a->pos[2] + body_knee(a)};
+    f32 d[3] = {x - o[0], y - o[1], 0.f};
+    const f32 l = sqrtf(d[0] * d[0] + d[1] * d[1]);
+    OskRayHit hit;
+    if (l < 0.01f) return 1;
+    d[0] /= l, d[1] /= l;
+    return !osk_collision_raycast(col, o, d, l + 8.f, &hit) || fabsf(hit.normal[2]) > 0.6f;
+}
 static int chase_step(Actor *a, const OskCollisionWorld *col, const f32 *way, f32 ux, f32 uy, f32 v, f32 step) {
-    f32 nx = a->pos[0] + ux * step, ny = a->pos[1] + uy * step;
+    f32 nx = a->pos[0] + ux * step, ny = a->pos[1] + uy * step, sx = nx, sy = ny;
     const f32 z = a->pos[2] - a->hover;
     const int graze = way && a->chase_graze > 0.f;
     int ok = 0;
-    s_chase_held = a->hover <= 0.f && !graze && step > 0.f && body_slide(a, col, 0, step, &nx, &ny) && (nx - a->pos[0]) * ux + (ny - a->pos[1]) * uy < 0.35f * step;
+    /* its shoulders keep out of the wall, as who walks a way does; where that holds it up for a while the middle of it goes on alone */
+    if (a->hover <= 0.f && !graze && a->chase_thin <= 0.f && a->dist < WALL_FAR && body_slide(a, col, a->dist > 1000.f, step, &sx, &sy) && chase_room(a, col, sx, sy)) {
+        nx = sx, ny = sy;
+        if ((sx - a->pos[0]) * ux + (sy - a->pos[1]) * uy < 0.35f * step && (a->chase_held += step / fmaxf(v, 1.f)) > 0.4f) a->chase_held = 0.f, a->chase_thin = 1.5f;
+    }
     s_chase_n[0] = s_chase_n[1] = 0.f, s_chase_owner = 0;
     f32 gz = ground_of(a, col, nx, ny, z, &ok);
     if (way && (!ok || z - gz > 40.f) && z - way[2] > 40.f && z - way[2] <= CHASE_DROP) { /* (deeper than the ground is looked for) */
@@ -10574,7 +10589,10 @@ static int chase_step(Actor *a, const OskCollisionWorld *col, const f32 *way, f3
         const f32 lz = ok ? gz : ground_any(col, nx, ny, way[2] + 48.f, &low);
         if ((ok || low) && z - lz <= CHASE_DROP) gz = lz, ok = 2;
     }
-    if (!ok || gz - z > 40.f || (ok != 2 && z - gz > 64.f)) { snprintf(s_chase_why, sizeof s_chase_why, "ground %d %.0f", ok, (double)(gz - z)); return 0; }
+    if (!ok || gz - z > (way ? 48.f : 40.f) || (ok != 2 && z - gz > 64.f)) { /* (a way leads up steps of 41: Ustengrav) */
+        snprintf(s_chase_why, sizeof s_chase_why, "ground %d %.0f", ok, (double)(gz - z));
+        return 0;
+    }
     OskRayHit hit;
     const f32 o[3] = {a->pos[0], a->pos[1], a->pos[2] + body_knee(a)}, dir[3] = {ux, uy, 0.f}, np[3] = {nx, ny, gz};
     if (osk_collision_raycast(col, o, dir, step + (way ? 8.f : body_clear(a, 0)), &hit) && hit.normal[2] < 0.6f && !(graze && chase_grazes(a, &hit))) {
@@ -10633,11 +10651,7 @@ static int chase_walk(Actor *a, const AnimSet *S, const OskCollisionWorld *col, 
         const f32 np[3] = {a->pos[0] + sinf(a->heading) * step, a->pos[1] + cosf(a->heading) * step, a->pos[2]};
         if (osk_nav_over(a->pos, NULL) && !osk_nav_over(np, NULL)) { a->speed = 0.f, a->chase_hold = 2.f; return 1; }
     }
-    if (chase_step(a, col, way, sinf(a->heading), cosf(a->heading), v, step)) {
-        a->chase_stuck = s_chase_held ? a->chase_stuck + dt : 0.f;
-        if (way && a->chase_stuck > 0.8f) a->chase_stuck = 0.f, a->chase_graze = 0.8f, a->graze_owner = 0; /* (too narrow for its shoulders: through, as who walks a way does) */
-        return 1;
-    }
+    if (chase_step(a, col, way, sinf(a->heading), cosf(a->heading), v, step)) { a->chase_stuck = 0.f; return 1; }
     /* blocked: round what is in the way (another body, a post at a corner), and look for a way at once */
     static const f32 k_side[4] = {0.7f, -0.7f, 1.3f, -1.3f};
     a->chase_direct = 0;
