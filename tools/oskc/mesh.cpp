@@ -554,6 +554,18 @@ bool convert_nif(const u8 *data, size_t size, const std::string &path, const Mes
     }
     if (opt.balls) seq::geom_balls(std::vector<u8>(data, data + size), nif);
     if (opt.variant) apply_variant(nif, *opt.variant);
+    if (opt.stack) { // the first is "Arrow:0", outside the quiver, the others "Arrow1" and on inside it
+        const size_t all = nif.geoms.size();
+        bool quiver = false;
+        for (const NifGeom &g : nif.geoms) quiver |= g.parent_name == "ArrowQuiver";
+        nif.geoms.erase(std::remove_if(nif.geoms.begin(), nif.geoms.end(), [&](const NifGeom &g) {
+            u32 k = 0;
+            int end = 0;
+            if (std::sscanf(g.name.c_str(), "Arrow%1u%n", &k, &end) == 1 && end == (int)g.name.size() && k >= opt.stack) return true;
+            return opt.stack == 1 && quiver && g.parent_name == "ArrowQuiver";
+        }), nif.geoms.end());
+        out.stats.picked += quiver ? (u32)(all - nif.geoms.size()) : 0;
+    }
     if (opt.picked) {
         out.stats.picked = nif.switched;
         for (NifGeom &g : nif.geoms)

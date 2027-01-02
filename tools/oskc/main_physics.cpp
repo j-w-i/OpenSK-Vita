@@ -15,6 +15,7 @@
 #include "common/pak_writer.h"
 
 #include <osk/hash.h>
+#include <osk/mesh.h>
 #include <osk/pak.h>
 #include <osk/physics.h>
 
@@ -110,7 +111,8 @@ struct Item {
     std::vector<V3> verts;
     std::vector<std::array<f32, 4>> planes;
     std::vector<std::array<f32, 4>> pieces; // compound: per piece a marker {0,0,0,count} and its planes (else empty)
-    u32 npieces = 0;
+    u32 npieces = 0, stack = 0; // stack: so many arrows of a quiver's model (OSK_STACK_KEY)
+    bool quiver = false;
 };
 
 // Is the shape made of several convex pieces (an open crate: a floor and four walls) hollow enough that its hull would
@@ -291,9 +293,8 @@ int main(int argc, char **argv) {
     ColOptions opt;
     opt.only_dynamic = true;
     opt.round_segments = 8;
-    parallel_for(items.size(), threads, [&](size_t i) {
-        Item &it = items[i];
-        it.path = paths[i];
+    for (size_t i = 0; i < items.size(); i++) items[i].path = paths[i];
+    const auto convert = [&](Item &it) {
         const std::string model = oskv::model_of(it.path);
         if (!set.find(model)) { it.missing = true; return; }
         std::vector<u8> d;
@@ -302,6 +303,10 @@ int main(int argc, char **argv) {
         NifParseOptions po;
         po.collision = true;
         if (!nif_parse(d.data(), d.size(), po, nif, it.err)) return;
+        // One arrow alone has the body of its own, a stack only the quiver's (osk/mesh.h OSK_STACK_KEY)
+        for (const NifCollisionRef &c : nif.collisions) it.quiver |= c.owner_name == "ArrowQuiver";
+        if (it.stack)
+            nif.collisions.erase(std::remove_if(nif.collisions.begin(), nif.collisions.end(), [&](const NifCollisionRef &c) { return (c.owner_name == "ArrowQuiver") == (it.stack == 1); }), nif.collisions.end());
         ColSoup soup;
         ColStats st;
         if (!extract_collision(nif, d.data(), d.size(), opt, soup, st, it.err)) return;
@@ -372,7 +377,7 @@ int main(int argc, char **argv) {
             it.npieces = compound_of(parts, it.planes, size, it.pieces);
         }
         OskPhysBody &o = it.body;
-        o.mesh_key = osk_path_key(it.path.c_str());
+        o.mesh_key = osk_path_key(it.path.c_str()) ^ (it.stack ? OSK_STACK_KEY(it.stack) : 0);
         o.mass = b.mass > 0.01f ? b.mass : 1.f;
         o.friction = b.friction, o.restitution = b.restitution, o.lin_damp = b.lin_damp, o.ang_damp = b.ang_damp;
         // havok's centre is inside the shape; when it is not (or zero by default), the middle of the hull
@@ -403,7 +408,13 @@ int main(int argc, char **argv) {
         o.material = b.material;
         o.layer = b.layer, o.motion = b.motion, o.quality = b.quality;
         o.pieces = (u8)it.npieces;
-    });
+    };
+    parallel_for(items.size(), threads, [&](size_t i) { convert(items[i]); });
+    std::vector<Item> stacks;
+    for (const Item &it : items)
+        for (u32 n = 1; it.quiver && n <= OSK_STACK_MAX; n++) stacks.emplace_back(), stacks.back().path = it.path, stacks.back().stack = n;
+    parallel_for(stacks.size(), threads, [&](size_t i) { convert(stacks[i]); });
+    items.insert(items.end(), std::make_move_iterator(stacks.begin()), std::make_move_iterator(stacks.end()));
 
     std::vector<OskPhysBody> bodies;
     std::vector<f32> verts, planes;

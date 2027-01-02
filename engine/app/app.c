@@ -14677,14 +14677,41 @@ static u32 items_q_equipped_weapon(void *u, u32 actor, int left_hand) {
 static u32 items_q_stands_for(void *u, u32 ref) { return (void)u, osk_stand_in_known(ref); }
 static int plant_picked(void *user, u32 ref) { (void)user; return osk_witems_is_taken(ref); }
 static u32 plants_gen(void *user) { (void)user; return osk_witems_revision(); }
+/* Arrows that lie about show how many they are (osk/mesh.h OSK_STACK_KEY). `key`: the model of anything at all. */
+static u64 items_stack_key(u64 key, s32 count) {
+    static u64 have[48]; /* the models it is so with */
+    static u32 n, of;
+    if (of != osk_pak_mount_count()) {
+        OskRecLookup t = {0};
+        OskRecAmmo a;
+        of = osk_pak_mount_count(), n = 0;
+        osk_rec_lookup_open(&t, OSK_FOURCC('A', 'M', 'M', 'O'));
+        for (u32 i = 0; t.ok && i < t.hdr.count && n < OSK_ARRAY_COUNT(have); i++) {
+            if (!osk_rec_lookup_row_at(&t, i, &a, sizeof a)) continue;
+            const u64 k = a.item.model_key;
+            u32 j = 0;
+            while (j < n && have[j] != k) j++;
+            if (j == n && k && osk_assets_find(k ^ OSK_STACK_KEY(1), NULL)) have[n++] = k;
+        }
+        if (t.ok) osk_rec_lookup_close(&t);
+    }
+    if (!key || count < 1 || count > OSK_STACK_MAX) return key;
+    for (u32 i = 0; i < n; i++)
+        if (have[i] == key) return osk_assets_find(key ^ OSK_STACK_KEY((u32)count), NULL) ? key ^ OSK_STACK_KEY((u32)count) : key;
+    return key;
+}
 /* Placed things that stand in for one from a levelled list, as their cell loads (osk_world_set_stand_in_fns). */
 static u32 stand_in_level(u32 ref) { return osk_quest_app_sys() ? osk_quest_encounter_level(osk_quest_app_sys(), ref) : osk_loot_level(); }
-static int stand_in_what(void *user, u32 ref, OskWorldStandIn *out) {
+static int stand_in_what(void *user, const OskCellRef *r, u64 mesh, OskWorldStandIn *out) {
     (void)user;
     memset(out, 0, sizeof *out);
-    if (!osk_stand_in(ref, &out->base)) return 0;
+    if (!osk_stand_in(r->form_id, &out->base)) {
+        out->base = r->base_form_id, out->radius = 40.f;
+        out->mesh = items_stack_key(mesh, mesh ? osk_placed_count(r->form_id) : 0);
+        return out->mesh != mesh;
+    }
     OskItemInfo it;
-    if (out->base && osk_items_get(out->base, &it)) out->mesh = it.model_key;
+    if (out->base && osk_items_get(out->base, &it)) out->mesh = items_stack_key(it.model_key, osk_placed_count(r->form_id));
     out->radius = 40.f; /* until its model is in */
     return 1;
 }
@@ -15639,7 +15666,7 @@ static void items_draws(OskAppFrame *F, u32 world, u32 cell) {
         if (d && d->world == world && d->cell == cell) {
             OskItemInfo it;
             osk_items_get(d->form, &it);
-            key = items_mesh_exists(it.model_key) ? it.model_key : 0;
+            key = items_mesh_exists(it.model_key) ? items_stack_key(it.model_key, d->count) : 0;
         }
         if (key != IT.drop_key[i]) {
             if (IT.drop_res[i]) osk_res_release(IT.drop_res[i]);
@@ -21752,6 +21779,13 @@ static int con_command(void *u, const char *cmd, u32 ref, int argc, const char *
             osk_app_set_player_look(&look);
             return 1;
         }
+        return 0;
+    }
+    if (!strcmp(cmd, "drop")) {
+        const OskInventory *inv = osk_inv_player();
+        const long n = argc > 1 ? strtol(argv[1], NULL, 10) : 1;
+        for (u32 i = 0; con_is_player(ref) && n > 0 && i < inv->n; i++)
+            if (inv->s[i].form == form) return osk_witems_drop(i, (s32)n) > 0;
         return 0;
     }
     if (!strcmp(cmd, "placeatme")) { /* actors (NPC_), side by side in front of where the player looks, 200 units away or as far as is said */

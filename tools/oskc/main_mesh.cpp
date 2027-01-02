@@ -79,6 +79,7 @@ static bool load_pose(const std::string &archive, const std::string &skeleton, c
 }
 
 // The models of what can be picked: FLOR and TREE with something to give, as their forms are drawn (other textures: a variant).
+// And of arrows, as stacks of each size: "<path>#<how many>".
 static bool pickable_models(const std::string &data, std::string plugins, const oskv::Variants &variants, std::vector<std::string> &paths) {
     namespace esm = osk::esm;
     esm::LoadOrder lo;
@@ -92,6 +93,11 @@ static bool pickable_models(const std::string &data, std::string plugins, const 
     }
     if (!lo.build(&err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return false; }
     for (const esm::Record &r : lo.records()) {
+        if (r.type == esm::tag("AMMO") && lo.winner(r.form_id) == &r && !r.deleted() && lo.read(r, d)) {
+            const std::string model = esm::normalize_asset_path(std::string(d.zstring(esm::tag("MODL"))), "meshes/");
+            for (int n = 1; n <= OSK_STACK_MAX && !model.empty(); n++) paths.push_back(model + "#" + std::to_string(n));
+            continue;
+        }
         if ((r.type != esm::tag("FLOR") && r.type != esm::tag("TREE")) || lo.winner(r.form_id) != &r || r.deleted() || !lo.read(r, d)) continue;
         const esm::Subrecord *gives = d.find(esm::tag("PFIG"));
         const std::string model = esm::normalize_asset_path(std::string(d.zstring(esm::tag("MODL"))), "meshes/");
@@ -248,9 +254,10 @@ int main(int argc, char **argv) {
             Item &it = items[i];
             it.path = paths[c0 + i];
             MeshOptions iopt = opt;
-            const std::string model = oskv::model_of(it.path);
+            std::string model = oskv::model_of(it.path);
+            if (const size_t at = it.path.rfind('#'); opt.picked && at != std::string::npos) iopt.picked = false, iopt.lod_levels = 0, iopt.stack = (u32)std::atoi(it.path.c_str() + at + 1), model = it.path.substr(0, at);
             if (node_pose.count(model)) iopt.skinned_node_pose = true;
-            if (model != it.path) {
+            if (model != it.path && !iopt.stack) {
                 auto v = variants.by_path.find(it.path);
                 if (v == variants.by_path.end()) { it.missing = true; return; }
                 iopt.variant = &v->second;
@@ -292,8 +299,10 @@ int main(int argc, char **argv) {
                 continue;
             }
             if (opt.sun_split && !s.sun_tris) continue;
+            if (opt.picked && !s.picked && it.path.find('#') != std::string::npos) continue;
             if (opt.picked && !s.picked) { std::printf("picked: %s keeps its look\n", it.path.c_str()); continue; }
-            pak.add(osk_path_key(it.path.c_str()) ^ (opt.quivers ? OSK_QUIVER_KEY : opt.picked ? OSK_PICKED_KEY : 0), OSK_ASSET_MESH, it.res.payload.data(), it.res.payload.size(), it.path);
+            if (const size_t at = it.path.rfind('#'); opt.picked && at != std::string::npos) pak.add(osk_path_key(it.path.substr(0, at).c_str()) ^ OSK_STACK_KEY(std::atoi(it.path.c_str() + at + 1)), OSK_ASSET_MESH, it.res.payload.data(), it.res.payload.size(), it.path);
+            else pak.add(osk_path_key(it.path.c_str()) ^ (opt.quivers ? OSK_QUIVER_KEY : opt.picked ? OSK_PICKED_KEY : 0), OSK_ASSET_MESH, it.res.payload.data(), it.res.payload.size(), it.path);
             ok++;
             cell_meshes += s.lod_cell_bytes != 0;
             cell_bytes += s.lod_cell_bytes;

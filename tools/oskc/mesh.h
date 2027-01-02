@@ -63,6 +63,7 @@ struct MeshOptions {
     // eggs); a model without one has its alpha test go from 128 to 160, which its blossoms' alpha in the texture lies between
     // (iFloraFullAlpha, iFloraEmptyAlpha). MeshStats::picked = shapes or switches it changed.
     bool picked = false;
+    u32 stack = 0;          // so many arrows lie there (OSK_STACK_KEY), 0 = the model as it is
     bool balls = false;     // shapes on the loose balls of an explosion become submeshes of their own (OSK_BILLBOARD_BALL)
     bool sun_split = false; // triangles the model's own walls and roof keep out of the sun become submeshes of their own
     bool lod_blocks = false;
