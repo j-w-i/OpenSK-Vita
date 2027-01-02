@@ -195,7 +195,7 @@ OPTIONAL_STAGES = ["film", "pvs"]
 #   files: the Oculory's domes, traps that hit, anvils beside a forge).
 #   records v37 (the parts of Hearthfire's houses are not for the player, MISC by the record's own flag: they lay in the bag to be dropped and sold).
 #   navmesh v5 (navroute.osk: long ways by the roads, as in the original).
-#   doors v17 (picked.osk: arrows that lie about, as many in the quiver as there are and one alone without it; Meridia's statue lifts her
+#   doors v17 (picked.osk: corpses to search and game on tables lie as they were left; arrows that lie about, as many in the quiver as there are and one alone without it; Meridia's statue lifts her
 #   beacon), physics v8 (those arrows' bodies), effects v24 (magicfx.osk: what is left of ghosts, as big and dark as it gets).
 STAGE_FORMAT = {"env": 4, "records": 37, "scripts": 3, "doors": 17, "questai": 16, "actors": 15, "player": 11, "chargen": 2, "meshes": 8, "world": 3,
                 "world2": 4, "lodblk": 4, "anims": 15, "collision": 6, "effects": 24, "ui": 12, "audio": 5, "voices": 4,

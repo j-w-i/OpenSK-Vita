@@ -9,14 +9,14 @@
 
 constexpr size_t kPoseRow = 28; // u8 body part, 3 bytes of anything, f32 position[3], f32 turn[3]
 struct PlacedPose { std::vector<u8> parts; std::vector<f32> at, turn; }; // in their parents
-// The rows of an XRGD: false when it is none, or the body was thrown about (its root is to be where the reference is).
-inline bool pose_rows(const u8 *p, size_t n, PlacedPose &o) {
+// The rows of an XRGD: false when it is none, or its root is further than `far` from where the reference is (somebody thrown about).
+inline bool pose_rows(const u8 *p, size_t n, PlacedPose &o, f32 far = 8.f) {
     if (!n || n % kPoseRow) return false;
     for (size_t i = 0; i < n; i += kPoseRow) {
         f32 v[6];
         std::memcpy(v, p + i + 4, sizeof v);
         for (f32 f : v) if (!std::isfinite(f) || std::fabs(f) > 1e4f) return false;
-        if (!i && std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) > 8.f) return false;
+        if (!i && std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) > far) return false;
         o.parts.push_back(p[i]);
         o.at.insert(o.at.end(), v, v + 3);
         o.turn.insert(o.turn.end(), v + 3, v + 6);

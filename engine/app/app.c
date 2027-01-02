@@ -14700,14 +14700,32 @@ static u64 items_stack_key(u64 key, s32 count) {
         if (have[i] == key) return osk_assets_find(key ^ OSK_STACK_KEY((u32)count), NULL) ? key ^ OSK_STACK_KEY((u32)count) : key;
     return key;
 }
+/* Corpses and game that lie as they were left (osk/mesh.h OSK_POSED_KEY_PATH): the mesh of that reference, 0 = its model's. */
+static struct { OskPosedRef *r; u32 n; } s_posed;
+static void posed_read(void) {
+    OskPak *pak = NULL;
+    const OskPakEntry *e = osk_assets_find(osk_path_key(OSK_POSED_KEY_PATH), &pak);
+    free(s_posed.r), s_posed.r = NULL, s_posed.n = 0;
+    if (!e || !(s_posed.r = (OskPosedRef *)malloc(e->size + 1u))) return;
+    if (osk_pak_read_sync(pak, e, 0, s_posed.r, e->size) == (s64)e->size) s_posed.n = e->size / (u32)sizeof *s_posed.r;
+}
+static u64 posed_mesh(u32 ref) {
+    u32 lo = 0, hi = s_posed.n;
+    while (lo < hi) {
+        const u32 mid = (lo + hi) >> 1;
+        if (s_posed.r[mid].ref < ref) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo < s_posed.n && s_posed.r[lo].ref == ref ? (u64)s_posed.r[lo].mesh_hi << 32 | s_posed.r[lo].mesh_lo : 0;
+}
 /* Placed things that stand in for one from a levelled list, as their cell loads (osk_world_set_stand_in_fns). */
 static u32 stand_in_level(u32 ref) { return osk_quest_app_sys() ? osk_quest_encounter_level(osk_quest_app_sys(), ref) : osk_loot_level(); }
 static int stand_in_what(void *user, const OskCellRef *r, u64 mesh, OskWorldStandIn *out) {
     (void)user;
     memset(out, 0, sizeof *out);
     if (!osk_stand_in(r->form_id, &out->base)) {
-        if (r->flags & OSK_REFF_CONTAINER && mesh && osk_assets_find(OSK_POSED_KEY((u64)r->form_id), NULL)) mesh = 0, out->mesh = OSK_POSED_KEY((u64)r->form_id);
-        else out->mesh = items_stack_key(mesh, mesh ? osk_placed_count(r->form_id) : 0);
+        const u64 lies = mesh ? posed_mesh(r->form_id) : 0;
+        out->mesh = lies ? lies : items_stack_key(mesh, mesh ? osk_placed_count(r->form_id) : 0);
         out->base = r->base_form_id, out->radius = 40.f;
         return out->mesh != mesh;
     }
@@ -15301,6 +15319,7 @@ static void items_init(void) {
     osk_world_set_ref_changes_fn(app_ref_changes, NULL);
     osk_world_set_ref_candidate_fn(items_candidate, NULL);
     osk_stand_in_init(osk_quest_app_table(OSK_FOURCC('X', 'L', 'I', 'B')), stand_in_level);
+    posed_read();
     osk_world_set_stand_in_fns(cell_comes, stand_in_what, stand_in_bounds, NULL);
     osk_world_set_picked_fns(plant_picked, plants_gen, NULL);
     osk_world_set_sun_probe(sun_probe_at);
@@ -15334,6 +15353,7 @@ static void items_shutdown(void) {
     if (osk_quest_app_sys()) osk_quest_sys_set_item_fns(osk_quest_app_sys(), NULL);
     osk_world_set_ref_candidate_fn(NULL, NULL);
     osk_world_set_stand_in_fns(NULL, NULL, NULL, NULL);
+    free(s_posed.r), s_posed.r = NULL, s_posed.n = 0;
     osk_world_set_picked_fns(NULL, NULL, NULL);
     osk_items_shutdown();
     memset(&IT, 0, sizeof IT);

@@ -170,8 +170,10 @@ enum {
  * stack as many are in it as there are. Under their path's key ^ OSK_STACK_KEY(how many); none where the plain mesh does. */
 #define OSK_STACK_MAX 7
 #define OSK_STACK_KEY(n) (0x6B1F94D2C83E57A1ull + (n))
-/* A corpse that is a container, limp as it was left there (REFR XRGD; osk-mesh --picked, picked.osk): the mesh of that reference. */
-#define OSK_POSED_KEY(ref) (0xD4083B7E91C6F520ull ^ (ref))
+/* Limp things that are no people lie as they were left (REFR XRGD; osk-mesh --picked, picked.osk): corpses to search, game on a
+ * table. Each pose is a mesh; the payload of this key (OSK_ASSET_RAW) has which reference has which, sorted by reference. */
+#define OSK_POSED_KEY_PATH "posed/refs.tbl"
+typedef struct OskPosedRef { u32 ref, mesh_lo, mesh_hi; } OskPosedRef;
 
 /* Shapes the converter DROPS since v1.3 (never drawn by Skyrim in game, counted in meshes_report):
  *  - shapes named "EditorMarker*" or under such a node (Creation Kit previews: furniture horses/drivers, FX bird
