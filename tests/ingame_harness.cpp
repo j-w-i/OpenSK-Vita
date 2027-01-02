@@ -350,6 +350,7 @@ bool ig_boot(const std::string &data, u32 world, IgV3 at, f32 heading, f32 hour)
     osk_console_init();
     osk_app_install_console_callbacks();
     std::memset(&s_menu_in, 0, sizeof s_menu_in);
+    if (ig_qs()) osk_quest_set_global(ig_qs(), 0x050008DFu, 1.f); // Survival_PlayerHasBeenPrompted: its question would stop a fight in the middle
     return true;
 }
 const std::vector<SwfQuad> &ig_ui_drawn() {

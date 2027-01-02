@@ -906,6 +906,7 @@ typedef struct OskActorState {
     f32 heading;             /* radians, 0 = +Y, clockwise (Skyrim rz) */
     f32 scale;
     f32 cap_radius, cap_height; /* body capsule (loaded actors with a pose, else 0) */
+    f32 front;               /* how far it reaches out as blows count it, from edge to edge (actor_front.inc.h); 0 not known */
     u32 world, cell;         /* location (world != 0: exterior) */
     u8 loaded, dead, combat, talking; /* combat: see OskActorInfo.combat */
     u8 dragon;               /* T-CHARS4: 0 not a dragon, else its fight state (OskActorInfo.dragon_state; 255 = none yet) */
@@ -1096,7 +1097,7 @@ void osk_actors_set_visitors(const u32 *refs, u32 n);
  * shield is left out, as it is not worn, with a two-handed weapon or a bow. Any may be NULL. Returns 1 when the actor tables know the ref (rating may be 0: clothes). Works loaded or not. */
 int osk_actors_armor(u32 ref_id, f32 *rating, u32 *pieces, f32 *shield);
 /* The same with what the wearer's skill makes of light and heavy pieces (osk_combat_armor_skill_factor) in the rating;
- * *shield stays the shield's own rating. */
+ * *shield stays the shield's own rating. 2: what it wears cannot be told apart (pieces that share an ARMA): ask for the pieces. */
 int osk_actors_armor_skilled(u32 ref_id, f32 light_mult, f32 heavy_mult, f32 *rating, u32 *pieces, f32 *shield);
 /* The placed reference's own scale (XSCL; 1 when it has none or is not known): its blows count this much. */
 f32 osk_actors_ref_scale(u32 ref_id);

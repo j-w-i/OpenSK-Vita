@@ -38,6 +38,8 @@
 #define MAX_T 20.f        /* in any case (a body wedged somewhere that never quite stops) */
 #define CREEP_T 8.f       /* after this, slow creeping counts as still */
 #define CREEP_V 30.f
+#define TOUCH_K 2.5f      /* who lies on another is held by it once a step, not once a substep: what it falls in between is no moving */
+#define TOUCH_MU 0.6f
 /* Skyrim LE TESV.exe buoyancy GMSTs: fBuoyancyMultBody = 1.0, fBuoyancyMultExtremity = -0.3 */
 #define BUOY_MULT_BODY 1.0f
 #define BUOY_MULT_EXTREMITY -0.3f
@@ -884,7 +886,9 @@ int osk_ragdoll_step(OskRagdoll *r, const OskCollisionWorld *col, f32 dt) {
         const f32 k = dt / (dt + 0.15f);
         r->avg_v += (v - r->avg_v) * k, r->avg_w += (w - r->avg_w) * k;
     }
-    r->still = r->avg_v < STILL_V && r->avg_w < STILL_W ? r->still + dt : 0.f;
+    const f32 k = r->touch ? TOUCH_K : 1.f;
+    r->touch = 0;
+    r->still = r->avg_v < STILL_V * k && r->avg_w < STILL_W * k ? r->still + dt : 0.f;
     return r->still > STILL_S || r->t > MAX_T || (r->t > CREEP_T && r->avg_v < CREEP_V && r->avg_w < 3.f * STILL_W);
 }
 int osk_ragdoll_creeps(const OskRagdoll *r) { return r->t > 0.5f && r->avg_v < CREEP_V && r->avg_w < 3.f * STILL_W; }
@@ -1086,6 +1090,31 @@ static void rag_aabb(const OskRagdoll *r, f32 mn[3], f32 mx[3]) {
     }
 }
 
+/* Two parts that meet do not go on into each other, and rub (n: from b to a). Put apart alone they kept the speed they fell with
+ * and came back every step: a heap of dead twitched for 8 to 20 s, each of them worked out all that time. */
+static void part_speeds(OskRagBody *a, const f32 *ra, OskRagBody *b, const f32 *rb, const f32 *n) {
+    f32 va[3], vb[3], v[3], t[3], ca[3], cb[3];
+    cross3(a->w, ra, va), cross3(b->w, rb, vb);
+    for (int k = 0; k < 3; k++) v[k] = a->v[k] + va[k] - b->v[k] - vb[k];
+    const f32 vn = dot3(v, n);
+    if (vn >= 0.f) return;
+    for (int k = 0; k < 3; k++) t[k] = -(v[k] - n[k] * vn);
+    const f32 vt = norm3(t);
+    f32 j = 0.f;
+    for (int way = 0; way < 2; way++) {
+        const f32 *d = way ? t : n;
+        cross3(ra, d, ca), cross3(rb, d, cb);
+        const f32 w = a->im + b->im + dot3(ca, ca) * a->ii + dot3(cb, cb) * b->ii;
+        if (w <= 0.f || (way && vt < 1e-3f)) return;
+        const f32 l = way ? fminf(vt / w, TOUCH_MU * j) : -vn / w;
+        j = l;
+        for (int k = 0; k < 3; k++) {
+            a->v[k] += d[k] * l * a->im, a->w[k] += ca[k] * l * a->ii;
+            b->v[k] -= d[k] * l * b->im, b->w[k] -= cb[k] * l * b->ii;
+        }
+    }
+}
+
 u32 osk_ragdoll_collide_ragdoll(OskRagdoll *a, OskRagdoll *b) {
     if (!a || !b || a == b || !a->n || !b->n) return 0u;
     /* Broadphase AABB reject (O(1) skip when ragdolls are separated) */
@@ -1119,10 +1148,11 @@ u32 osk_ragdoll_collide_ragdoll(OskRagdoll *a, OskRagdoll *b) {
             for (int c = 0; c < 3; c++) ra[c] = p[c] - n[c] * ba->r - ba->x[c], rb[c] = q[c] + n[c] * bb->r - bb->x[c];
             const f32 g[3] = {n[0] * in, n[1] * in, n[2] * in};
             pull(ba, ra, bb, rb, g);
+            part_speeds(ba, ra, bb, rb, n);
             hits++;
         }
     }
-    if (hits) a->still = b->still = 0.f;
+    if (hits) a->touch = b->touch = 1;
     return hits;
 }
 

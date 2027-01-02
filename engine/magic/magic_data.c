@@ -699,10 +699,11 @@ u32 osk_magic_resist_from_spells(OskMagicData *d, const u32 *spells, u32 n, f32 
             if (!osk_rec_lookup_row(&d->mgef, e[j * 4], &m, sizeof m) || m.conditions || (s.cond_mask >> j & 1u)) continue;
             if (m.archetype != OSK_MGEF_ARCH_VALUE_MOD && m.archetype != OSK_MGEF_ARCH_PEAK_VALUE_MOD) continue;
             int r = osk_magic_resist_index(m.actor_value);
-            if (r < 0 || (m.flags & OSK_MGEF_F_DETRIMENTAL)) continue;
+            if (r < 0) continue;
             f32 mag;
             memcpy(&mag, &e[j * 4 + 1], 4);
-            resist[r] += osk_mgef_worth(m.flags, m.archetype, mag);
+            mag = osk_mgef_worth(m.flags, m.archetype, mag);
+            resist[r] += m.flags & OSK_MGEF_F_DETRIMENTAL ? -mag : mag; /* (a troll's weakness to fire) */
             used++;
         }
     }

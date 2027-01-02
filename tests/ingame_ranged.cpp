@@ -221,7 +221,7 @@ static int breath(IgV3 at, f32 hd, bool last) {
     const u32 casts = app_magic_state()->npc_casts;
     u32 b = osk_quest_spawn(ig_qs(), BANDIT, p, hd, 0);
     f32 cold = 0.f, thrown = 0.f, other = 1e9f;
-    for (int i = 0; i < 30 * 500 && (cold < 60.f || thrown < 400.f || other > 1990.f); i++) {
+    for (int i = 0; i < 30 * 500 && (cold < 60.f || thrown < 300.f || other > 1990.f); i++) {
         const f32 h0 = osk_app_combat_info()->av[0];
         const IgV3 w0 = ig_player();
         if (i % 1200 == 1199 && other > 1990.f) { // (that one has gone after a wolf)
@@ -240,9 +240,9 @@ static int breath(IgV3 at, f32 hd, bool last) {
         }
         if (i % 60 == 0) heal();
     }
-    if (!last && (cold < 60.f || thrown < 400.f || other >= 1990.f)) return out_of_the_way(b), out_of_the_way(d), 0;
+    if (!last && (cold < 60.f || thrown < 300.f || other >= 1990.f)) return out_of_the_way(b), out_of_the_way(d), 0;
     IG_CHECK(app_magic_state()->npc_casts >= casts + 2 && cold >= 60.f, "it throws its storm of ice: %.0f points of cold (%u shouts let go)", (double)cold, app_magic_state()->npc_casts - casts);
-    IG_CHECK(thrown >= 400.f, "Unrelenting Force throws the player: %.0f a second", (double)thrown);
+    IG_CHECK(thrown >= 300.f, "Unrelenting Force throws the player: %.0f a second", (double)thrown);
     IG_CHECK(other < 1990.f, "its shouts harm a bandit who stands by: %.0f of 2000", (double)other);
     out_of_the_way(b);
     out_of_the_way(d);

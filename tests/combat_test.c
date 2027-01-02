@@ -122,7 +122,7 @@ static void test_skill_factors(void) {
     osk_combat_calc_armor(pc, 2, &in, &out);
     NEAR(out.total_ar, 25.f + 60.f, 1e-3f);
 
-    CHECK(osk_combat_armor_piece(20.f, 1.2f) == 24.f && osk_combat_armor_piece(21.f, 1.2f) == 26.f && osk_combat_armor_piece(0.f, 1.2f) == 0.f);
+    CHECK(osk_combat_armor_piece(20.f, 1.2f) == 24.f && osk_combat_armor_piece(21.f, 1.2f) == 26.f && osk_combat_armor_piece(25.f, 1.2f) == 30.f && osk_combat_armor_piece(0.f, 1.2f) == 0.f);
     /* no regeneration delay is longer than its maximum */
     osk_combat_gmst_set(&g, "fDamagedMagickaRegenDelay", 9.f), osk_combat_gmst_set(&g, "fDamagedHealthRegenDelay", 9.f);
     osk_combat_gmst_set(&g, "fDamagedStaminaRegenDelay", 9.f);
@@ -309,6 +309,19 @@ static void test_resolve(void) {
     osk_av_init(&a_hp, 100.f, 50.f, 100.f);
     r = osk_combat_resolve(&arr, &wdef, &a_hp, &g);
     CHECK(!r.block_hit && r.blocked == 0.f && r.damage == 20.f);
+    /* a weapon that blocks: what it is does not count, what strikes does. A bear's 35 at Block 15, 60 and 100, with swords, a dagger, a
+     * greatsword or a warhammer: 30 % less in the original each time; an axe of 10 is stopped a little better by who can block */
+    OskHit beast = {.weapon_damage = 35.f, .npc_attacker = 1}, axe = {.weapon_damage = 35.f, .npc_attacker = 1, .weapon_base = 10.f};
+    for (int i = 0; i < 3; i++) {
+        wdef.block_skill = i == 0 ? 15.f : i == 1 ? 60.f : 100.f, wdef.weapon_base_dmg = 6.f * (f32)(i + 1);
+        osk_av_init(&a_hp, 100.f, 50.f, 100.f);
+        r = osk_combat_resolve(&beast, &wdef, &a_hp, &g);
+        NEAR(r.blocked, 0.3f * r.raw, 1e-3f);
+        osk_av_init(&a_hp, 100.f, 50.f, 100.f);
+        r = osk_combat_resolve(&axe, &wdef, &a_hp, &g);
+        NEAR(r.blocked, osk_combat_block_fraction_ex(wdef.block_skill, 0, 10.f, 0.f, 1.f, 0, &g) * r.raw, 1e-3f);
+    }
+    osk_av_init(&a_hp, 100.f, 50.f, 100.f);
     wdef.shield = 1; wdef.deflect_arrows = 1;
     r = osk_combat_resolve(&arr, &wdef, &a_hp, &g);
     CHECK(r.block_hit && r.damage == 0.f && r.blocked == 20.f);
@@ -382,6 +395,8 @@ static void test_stagger(void) {
     NEAR(osk_combat_stagger(1.f, 1.25f, 2.f, 0, 0.f, &g), 0.625f, 1e-5f);
     NEAR(osk_combat_stagger(4.f, 1.f, 4.1f, 0, 0.f, &g), 4.f / 4.1f - 2.f * 0.15f, 1e-5f); /* over 2.1: shrugs some off */
     NEAR(osk_combat_stagger(1.f, 1.f, 1.f, 1, 0.f, &g), 1.f / 2.5f - 0.4f * 0.15f, 1e-5f); /* the player weighs 2.5 times as much */
+    NEAR(osk_combat_stagger(0.75f, 1.f, 1.f, 1, 0.f, &g), 0.24f, 1e-5f);                /* a mace's and a draugr's power attacks on the player, */
+    NEAR(osk_combat_stagger(1.15f, 1.f, 1.f, 1, 0.f, &g), 0.40f, 1e-5f);                /* as measured in the original */
     NEAR(osk_combat_stagger(0.1f, 1.f, 10.f, 0, 0.f, &g), 0.f, 0.f);
     NEAR(osk_combat_stagger(0.f, 1.f, 1.f, 0, 0.25f, &g), 0.25f, 1e-5f);                   /* BowStaggerBonus of Power Shot */
     /* a bash: (0.5 + 0.01 x Block) x what it is done with */

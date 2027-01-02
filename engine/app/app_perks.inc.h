@@ -225,13 +225,14 @@ static u32 app_attack_kind(OskPowerAttackDir d) {
     default: return 0;
     }
 }
-/* A blow of somebody at somebody, for the perk entries of both. weapon: its record; 0 = bare hands. */
+/* A blow of somebody at somebody, for the perk entries of both. weapon: its record; 0 = bare hands, for which the original has a
+ * weapon of its own (0x1F4, Unarmed): a centurion's own perk, on all that is no crossbow or staff, is on its fists by it. */
 static OskBlow app_blow(u32 attacker, u32 target, u32 weapon) {
     OskBlow b;
     OskRecWeap w;
     memset(&b, 0, sizeof b);
     b.attacker = app_people_perks(attacker), b.target = app_people_perks(target);
-    b.attacker_ref = attacker, b.target_ref = target, b.weapon = weapon;
+    b.attacker_ref = attacker, b.target_ref = target, b.weapon = weapon ? weapon : 0x1F4u;
     b.crit_chance_mult = 1.f;
     if (weapon && osk_rec_lookup_row(&CB.weap, weapon, &w, sizeof w)) b.anim_type = w.anim_type, b.crit_chance_mult = w.crit_mult;
     return b;

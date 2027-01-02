@@ -589,8 +589,7 @@ OskHitResult osk_combat_resolve(const OskHit *hit, const OskDefense *def, OskAct
                 }
             }
         } else {
-            f32 item = def->shield ? (def->shield_base_ar > 0.f ? def->shield_base_ar : 20.0f)
-                                   : (def->weapon_base_dmg > 0.f ? def->weapon_base_dmg : 7.0f);
+            f32 item = def->shield ? (def->shield_base_ar > 0.f ? def->shield_base_ar : 20.0f) : hit->weapon_base;
             f32 sw = def->shield_wall_mult > 0.f ? def->shield_wall_mult : 1.0f;
             f32 bf = osk_combat_block_fraction_ex(def->block_skill, def->shield, item, def->shield_bonus, sw, hit->power, g);
             r.blocked = d * bf;
@@ -721,7 +720,7 @@ u32 osk_combat_arc_hits(const f32 o[3], f32 heading, f32 reach, f32 half_angle, 
         const OskCombatCapsule *c = &caps[j];
         f32 dx = c->feet[0] - o[0], dy = c->feet[1] - o[1];
         f32 dist = sqrtf(dx * dx + dy * dy);
-        f32 d = dist - c->radius;
+        f32 d = dist - (c->front > 0.f ? c->front : c->radius);
         if (d > reach) continue;
         /* up and down as far as the others' blows reach (feet to feet; o is 80 over them): a skeever a few steps lower on a
          * stair bit the player and could not be struck. The original's test (TESV.exe 007e6960) has an angle to the side only */
@@ -750,7 +749,7 @@ u32 osk_combat_arc_hits_3d(const f32 o[3], f32 heading, f32 pitch, f32 reach, f3
         f32 z_hi = c->feet[2] + (c->height > 2.f * c->radius ? c->height - c->radius : c->radius);
         f32 cz = clampf(o[2], z_lo, z_hi);
         f32 dz = cz - o[2];
-        f32 dist_3d = sqrtf(dx * dx + dy * dy + dz * dz) - c->radius;
+        f32 dist_3d = sqrtf(dx * dx + dy * dy + dz * dz) - (c->front > 0.f ? c->front : c->radius);
         if (dist_3d > reach) continue;
         /* Horizontal yaw cone (widened by capsule silhouette) */
         f32 widen = dist_xy > c->radius ? asinf(c->radius / dist_xy) : 3.14159265f;

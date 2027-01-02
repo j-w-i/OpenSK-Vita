@@ -309,6 +309,7 @@ u32 osk_ui_controls_touch(int playing);     /* the touch halves to listen to: th
 /* QuantityMenu / stack-split slider popup (Skyrim.esm iInventoryAskQuantityAt, default 5). */
 typedef void (*OskUiQuantityFn)(void *user, s32 amount); /* amount <= 0 means cancelled */
 void osk_ui_set_quantity_threshold(s32 threshold);
+f32 osk_ui_worn_damage(void); /* the damage at the bottom of the inventory, while a menu is up */
 s32 osk_ui_quantity_threshold(void);
 int osk_ui_open_quantity(const char *prompt, s32 min_val, s32 max_val, s32 initial, OskUiQuantityFn fn, void *user);
 int osk_ui_quantity_active(void);

@@ -324,7 +324,7 @@ def blow(weapon, skill, perks=(), av={}, npc=False, kind=0, dual=False, sneak=Fa
     args = [form, skill, npc, 5 if dual else kind and kind - 0x914E4, sneak, rating, pieces]
     with_perks("blow", perks, av, args, v * (1 - stopped / 100))
     crdt = get(r, "CRDT")
-    chance = entry_point(1, 0.0, owner, av, form, 0, kind=kind, dual=dual) * f32(crdt, 4)
+    chance = entry_point(1, 0.0 * f32(crdt, 4), owner, av, form, 0, kind=kind, dual=dual)  # (CRDT's multiplier is for his own chance only, 0x59a410)
     with_perks("crit_chance", perks, av, args, min(chance, 100.0) / 100)
     with_perks("crit_damage", perks, av, args, entry_point(2, struct.unpack_from("<H", crdt, 0)[0], owner, av, form, 0, kind=kind, dual=dual))
 

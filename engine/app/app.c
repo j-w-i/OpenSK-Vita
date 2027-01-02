@@ -3306,6 +3306,7 @@ static struct {
     f32 weapon_stagger, offhand_stagger; /* WEAP stagger of what the player has in hand */
     u8 cap_dragon[64];   /* T-CHARS4: capsule i is a dragon (wider engage range) */
     u8 cap_flies[64];    /* ... and in the air */
+    f32 cap_scale[64];   /* its size: its blows reach that much farther (0x6e1e80) */
     u32 breath_hits;
     u8 swing_hit[64];
     u32 swing_ref[64], swing_n, swing_blow;
@@ -5339,8 +5340,16 @@ static f32 s_weapon_speed_av[2]; /* his actor values WeaponSpeedMult and LeftWea
  * goes by CombatHealthRegenMult: the player's PCHealRateCombat (0.7) and e.g. the Argonians' Histskin. Called with the
  * skills and every few frames (potions start and run out). */
 static void cb_player_regen(const OskInvEnchBonuses *eb, const OskBlessingBonuses *bb) {
-    const f32 base3[3] = {CB.base_regen[0] > 0.f ? CB.base_regen[0] : 0.7f, CB.base_regen[1] > 0.f ? CB.base_regen[1] : 3.f,
-                          CB.base_regen[2] > 0.f ? CB.base_regen[2] : 5.f};
+    f32 base3[3] = {CB.base_regen[0] > 0.f ? CB.base_regen[0] : 0.7f, CB.base_regen[1] > 0.f ? CB.base_regen[1] : 3.f,
+                    CB.base_regen[2] > 0.f ? CB.base_regen[2] : 5.f};
+    static u32 beast; /* (a werewolf's wounds do not close by themselves, its stamina comes back four times as fast) */
+    static f32 its[3];
+    const u32 race = app_magic_race();
+    if (race == OSK_WEREWOLF_RACE || race == 0x0200283Au /* DLC1VampireBeastRace */) {
+        OskRecRace r;
+        if (beast != race && osk_rec_lookup_row(&CB.race, race, &r, sizeof r)) beast = race, its[0] = r.regen_health, its[1] = r.regen_magicka, its[2] = r.regen_stamina;
+        if (beast == race) memcpy(base3, its, sizeof base3);
+    }
     const f32 bless3[3] = {bb->health_regen_pct, bb->magicka_regen_pct, bb->stamina_regen_pct};
     const f32 *cb = CB.con_regen_base, *cm = CB.con_regen_mod; /* the console's base values and modifiers */
     for (int k = 0; k < 3; k++) {
@@ -5550,32 +5559,65 @@ static void cb_essential(OskCombatant *c) {
 }
 /* What its race's and its own abilities do to its regen (TESV.exe reads the AVs: HealRate.., CombatHealthRegenMult,
  * HealRateMult..): once, when its spell list is known (it may stream in a few frames after first sight). */
+static void cb_heals_on(OskCombatant *c, const OskRecRace *r) {
+    c->heals_on = (r->flags & 0x00080000u) != 0;
+    if (c->heals_on) osk_av_set_combat_health_regen(&c->av, 1.f); /* "Regen HP In Combat" (TESV.exe 0x6df560 asks nothing else then): trolls */
+}
 static void cb_npc_regen(OskCombatant *c) {
     f32 d[APP_MAGIC_REGEN_AVS];
     if (c->regen_done || !app_magic_npc_regen(c->ref_id, d)) return;
     c->regen_done = 1;
-    for (int k = 0; k < 3; k++) c->av.rate[k] = fmaxf(0.f, c->av.rate[k] + d[k]), c->av.rate_mult_add[k] = d[4 + k];
-    osk_av_set_combat_health_regen(&c->av, d[3]); /* the AV's default is 0 */
+    for (int k = 0; k < 3; k++) c->av.rate_mult_add[k] += d[4 + k];
+    c->speed_mult += d[9];
+    if (c->loaded) return; /* (the rest is in the save's values: each load gave a chaurus its armour once more) */
+    for (int k = 0; k < 3; k++) c->av.rate[k] = fmaxf(0.f, c->av.rate[k] + d[k]);
+    if (!c->heals_on) osk_av_set_combat_health_regen(&c->av, d[3]); /* the AV's default is 0 */
     /* UnarmedDamage (an elder dragon's bite, a giant spider's, a vampire's hands), DamageResist (a chaurus) */
     if (c->attack.unarmed) c->attack.weapon_damage += d[7];
     else if (c->other_damage > 0.f) c->other_damage += d[7];
-    c->speed_mult += d[9];
     c->def.armor_rating = fmaxf(0.f, c->def.armor_rating + d[8]);
 }
 /* An NPC on first sight: health and skills at its level (osk_quest_actor_stats), and what it fights with (ATTA): weapon,
  * shield and ammunition, else the race's unarmed damage; hostility comes from osk_quest_actor_hostile (below). */
 static void cb_out_of_health(OskCombatant *c);
 static void app_bleedout(OskQuestSys *qs, u32 ref);
-static void cb_held(OskCombatant *c, u32 npc_id, const u8 *skill) {
+/* A creature with a shield nobody sees among its things: what guards a spriggan, a frost atronach and a wispmother (24). */
+static void cb_hide(OskCombatant *c, u32 npc_id, f32 light, f32 heavy) {
+    OskRecNpc n;
+    OskRecArmo s;
+    u32 e[2];
+    if (c->def.shield || !osk_rec_lookup_row(&CB.npc, npc_id, &n, sizeof n)) return;
+    for (int i = 0; i < 4 && n.template_flags & 0x100u && osk_rec_lookup_row(&CB.npc, n.template_form, &n, sizeof n);) i++;
+    for (u32 i = 0; i < n.inventory.count; i++) {
+        const OskRecList one = {n.inventory.first + i, 1u};
+        if (!osk_rec_lookup_list(&CB.npc, one, 2u, e, 1) || !osk_rec_lookup_row(&CB.armo, e[0], &s, sizeof s) || !(s.biped_flags & 1u << 9)) continue;
+        c->def.shield = 1, c->def.shield_base_ar = osk_armo_rating(&s);
+        c->def.armor_rating += osk_combat_armor_piece(osk_armo_rating(&s), s.armor_type == 1 ? heavy : light), c->def.armor_pieces++;
+        return;
+    }
+}
+/* What it has on looks like more than one thing: by the pieces themselves then. */
+static void cb_pieces(OskCombatant *c, u32 npc_id, f32 light, f32 heavy) {
+    static OskDress d;
+    OskRecArmo s;
+    if (!app_person_wears(c->ref_id, npc_id, &d) || !d.wears_n) return;
+    f32 sum = 0.f;
+    u32 n = 0;
+    for (u32 i = 0; i < d.wears_n; i++)
+        if (osk_rec_lookup_row(&CB.armo, d.wears[i], &s, sizeof s) && s.armor_rating) sum += osk_combat_armor_piece(osk_armo_rating(&s), s.armor_type == 1 ? heavy : light), n++;
+    c->def.armor_rating = sum, c->def.armor_pieces = n, c->def.shield = 0, c->def.shield_base_ar = 0.f;
+}
+static void cb_holds(OskCombatant *c, u32 npc_id, const u8 *skill) {
     u32 k = 0;
     f32 shield = 0.f;
     const f32 light = osk_combat_armor_skill_factor(skill ? (f32)skill[OSK_AV_LIGHT_ARMOR - OSK_AV_FIRST_SKILL] : 0.f, 1, &CB.gmst);
     const f32 heavy = osk_combat_armor_skill_factor(skill ? (f32)skill[OSK_AV_HEAVY_ARMOR - OSK_AV_FIRST_SKILL] : 0.f, 1, &CB.gmst);
-    osk_actors_armor_skilled(c->ref_id, light, heavy, &c->def.armor_rating, &c->def.armor_pieces, &shield); /* A1: worn outfit (NPCA ARMA -> ARMO) */
+    const int got = osk_actors_armor_skilled(c->ref_id, light, heavy, &c->def.armor_rating, &c->def.armor_pieces, &shield); /* A1: worn outfit (NPCA ARMA -> ARMO) */
+    if (got == 2) cb_pieces(c, npc_id, light, heavy);
     if (c->brawls) { c->def.shield = 0, c->def.shield_base_ar = 0.f; return; }
     if (shield > 0.f) c->def.shield = 1, c->def.shield_base_ar = shield;
     const u32 *e = osk_actors_held(c->ref_id, npc_id, &k);
-    if (!e) return;
+    if (!e) { cb_hide(c, npc_id, light, heavy); return; }
     int armed = 0;
     for (u32 i = 0; i < k; i++) {
         const u32 f = e[i * 4 + 3];
@@ -5592,17 +5634,85 @@ static void cb_held(OskCombatant *c, u32 npc_id, const u8 *skill) {
             if (skill) c->attack.skill = (f32)skill[c->ranged ? 2 : w.anim_type == 5 || w.anim_type == 6 ? 1 : 0];
             c->reach = (w.reach > 0.f ? w.reach : 1.f) * CB.gmst.combat_distance;
             c->def.stagger_ar = osk_combat_stagger_weapon_ar(w.anim_type, &CB.gmst);
-        } else if (armed && osk_rec_lookup_row(&CB.armo, f, &s, sizeof s)) {
+        } else if (osk_rec_lookup_row(&CB.armo, f, &s, sizeof s) && !c->def.shield) { /* (without a weapon too: what guards a spriggan) */
             c->def.shield = 1, c->def.shield_base_ar = c->def.stagger_ar = osk_armo_rating(&s);
-            c->def.armor_rating += osk_armo_rating(&s) * (s.armor_type == 1 ? heavy : light), c->def.armor_pieces++;
+            c->def.armor_rating += osk_combat_armor_piece(osk_armo_rating(&s), s.armor_type == 1 ? heavy : light), c->def.armor_pieces++;
         } else if (armed && c->ranged && osk_rec_lookup_row(&CB.ammo, f, &am, sizeof am)) {
             c->ammo = f;
             c->attack.weapon_damage += am.damage;
         }
     }
 }
-/* RACE ATKD, with what the NPC_ itself says of an attack in its place: what its blows, power attacks and bashes do. */
-static void cb_attack_data(OskCombatant *c, u32 npc, u32 race) {
+static f32 cb_worn_av(const OskCombatant *c, int av) {
+    f32 v = 0.f;
+    for (u32 i = 0; i < c->worn_fx_n; i++) if (c->worn_fx[i].av == av) v += c->worn_fx[i].v;
+    return v;
+}
+/* What its clothes' enchantments do: a warlock's robes bring its magicka back half as fast again. Resistances and what perks ask
+ * for are read where they are needed (cb_worn_av). `known`: health and the like are right already (after a load). */
+static void cb_worn_fx(OskCombatant *c, u32 npc_id, int known) {
+    static OskDress d;
+    OskRecArmo s;
+    f32 was[7], now[7]; /* health, magicka, stamina and how fast they come back */
+    static const s32 of[7] = {24, 25, 26, 155, 156, 157, 39};
+    for (int k = 0; k < 7; k++) was[k] = cb_worn_av(c, of[k]);
+    c->worn_fx_n = 0;
+    if (app_person_wears(c->ref_id, npc_id, &d))
+        for (u32 i = 0; i < d.wears_n; i++) {
+            s32 av[4];
+            f32 v[4];
+            if (!osk_rec_lookup_row(&CB.armo, d.wears[i], &s, sizeof s) || !s.enchantment) continue;
+            const u32 n = app_magic_worn_fx(s.enchantment, av, v, 4);
+            for (u32 k = 0; k < n; k++) {
+                u32 at = 0;
+                while (at < c->worn_fx_n && c->worn_fx[at].av != av[k]) at++;
+                if (at == OSK_ARRAY_COUNT(c->worn_fx)) continue;
+                if (at == c->worn_fx_n) c->worn_fx[c->worn_fx_n].av = av[k], c->worn_fx[c->worn_fx_n++].v = 0.f;
+                c->worn_fx[at].v += v[k];
+            }
+        }
+    for (int k = 0; k < 7; k++) now[k] = cb_worn_av(c, of[k]) - was[k];
+    for (int k = 0; k < 3; k++) {
+        c->av.rate_mult_add[k] += now[3 + k];
+        if (known || now[k] == 0.f || (c->flags & OSK_CBT_F_DEAD)) continue;
+        c->av.base[k] = fmaxf(1.f, c->av.base[k] + now[k]);
+        c->av.cur[k] = fmaxf(k ? 0.f : 1.f, c->av.cur[k] + now[k]);
+    }
+    if (!known) c->def.armor_rating = fmaxf(0.f, c->def.armor_rating + now[6]);
+}
+/* (Spells and abilities of its own add to the rating too: that part stays when what it wears is counted again.) */
+static void cb_held(OskCombatant *c, u32 npc_id, const u8 *skill) {
+    const f32 more = c->worn_known ? c->def.armor_rating - c->worn_ar : 0.f;
+    cb_holds(c, npc_id, skill);
+    c->worn_ar = c->def.armor_rating, c->worn_known = 1;
+    c->def.armor_rating = fmaxf(0.f, c->def.armor_rating + more);
+}
+/* Dressed otherwise, with the same weapon in hand: what protects it now. `known`: only what of its rating is worn (after a load). */
+static void cb_wears(OskCombatant *c, u32 npc_id, int known) {
+    OskQuestActorStats st;
+    OskCombatant t = *c;
+    const int have = npc_id && osk_quest_app_sys() && osk_quest_actor_stats(osk_quest_app_sys(), c->ref_id, npc_id, &st);
+    if (!npc_id) return;
+    t.def.shield = 0, t.def.shield_base_ar = 0.f;
+    cb_held(&t, npc_id, have ? st.skill : NULL);
+    c->worn_ar = t.worn_ar, c->worn_known = 1;
+    if (known) { cb_worn_fx(c, npc_id, 1); return; }
+    c->def.armor_rating = t.def.armor_rating, c->def.armor_pieces = t.def.armor_pieces;
+    c->def.shield = t.def.shield, c->def.shield_base_ar = t.def.shield_base_ar;
+    cb_worn_fx(c, npc_id, 0);
+}
+/* The weapon it fights with, in its hand or still at its side. */
+static u32 cb_arms_with(const OskCombatant *c, u32 npc_id) {
+    u32 k = 0;
+    OskRecWeap w;
+    const u32 *e = osk_actors_held(c->ref_id, npc_id, &k);
+    for (u32 i = 0; e && i < k; i++)
+        if (e[i * 4 + 3] && osk_rec_lookup_row(&CB.weap, osk_item_base(e[i * 4 + 3]), &w, sizeof w) && w.damage) return e[i * 4 + 3];
+    return 0;
+}
+/* RACE ATKD, with what the NPC_ itself says of an attack in its place: what its blows, power attacks and bashes do. `form`: the
+ * weapon, drawn or not (who draws it later swung a battleaxe like a sword, as fast as one). */
+static void cb_attack_data(OskCombatant *c, u32 npc, u32 race, u32 form) {
     OskRecAttack own[16], a;
     char ev[64], ov[64];
     memset(&c->atk, 0, sizeof c->atk);
@@ -5616,12 +5726,12 @@ static void cb_attack_data(OskCombatant *c, u32 npc, u32 race) {
         if (r.attack_race) race = r.attack_race;
     }
     int held = OSK_HELD_FISTS;
-    const u32 form = c->attack.unarmed ? 0u : cb_weapon_of(c->ref_id);
+    if (c->attack.unarmed) form = 0;
     if (!c->attack.unarmed) held = c->ranged ? OSK_HELD_BOW : OSK_HELD_1H;
     if (form && osk_rec_lookup_row(&CB.weap, osk_item_base(form), &w, sizeof w))
         held = w.anim_type == 5 ? OSK_HELD_GREATSWORD : w.anim_type == 6 ? OSK_HELD_2H : w.anim_type == 7 || w.anim_type == 9 ? OSK_HELD_BOW : w.anim_type ? OSK_HELD_1H : OSK_HELD_FISTS;
     c->held = (u8)held;
-    if (held != OSK_HELD_FISTS && held != OSK_HELD_BOW && w.speed > 0.f) c->atk_pace = w.speed;
+    if (held != OSK_HELD_FISTS && held != OSK_HELD_BOW && w.speed > 0.f) c->atk_pace = w.speed * (held == OSK_HELD_2H || held == OSK_HELD_GREATSWORD ? 1.5f : 1.f); /* fWeaponTwoHandedAnimationSpeedMult */
     if (!osk_rec_lookup_row(&CB.atkd, race, &r, sizeof r)) return;
     for (int any = 0; any < 2 && !c->atk.n; any++) /* (a race without any for that hand: what it has) */
         for (u32 i = 0; i < r.attacks.count; i++) {
@@ -5722,7 +5832,7 @@ static void cb_arm(OskCombatant *c, int armed) {
     c->other_damage = c->attack.weapon_damage, c->other_reach = c->reach;
     c->attack.unarmed = 1, c->ranged = 0, c->close = 0, c->ammo = 0, c->def.weapon_base_dmg = 0.f;
     if (armed) cb_held(c, id, have ? st.skill : NULL);
-    cb_attack_data(c, have ? st.npc : id, osk_rec_lookup_row(&CB.npc, have ? st.npc : id, &n, sizeof n) ? n.race : 0u);
+    cb_attack_data(c, have ? st.npc : id, osk_rec_lookup_row(&CB.npc, have ? st.npc : id, &n, sizeof n) ? n.race : 0u, cb_arms_with(c, id));
 }
 /* The weapon leaves its hand (TESV.exe 0x6c9d10): it lies there, one of its things still. */
 static u32 weapon_falls(u32 ref) {
@@ -5774,19 +5884,24 @@ static void cb_brawls(OskCombatant *c, u32 npc_id) {
     c->reach = have_r && r.unarmed_reach > 4.f ? r.unarmed_reach : (have_r && r.unarmed_reach > 0.f ? r.unarmed_reach : 1.f) * CB.gmst.combat_distance;
     c->other_damage = c->attack.weapon_damage, c->other_reach = c->reach;
     cb_held(c, npc_id, have_s ? st.skill : have_n ? n.skill_values : NULL);
-    cb_attack_data(c, have_s ? st.npc : npc_id, have_n ? n.race : 0u);
+    cb_attack_data(c, have_s ? st.npc : npc_id, have_n ? n.race : 0u, cb_arms_with(c, npc_id));
     OSK_LOGI("combat: %08x %s", (unsigned)c->ref_id, on ? "fights with its fists" : "has its weapon back");
 }
 /* A save keeps its health and what it holds, not its attacks (they come from the records): looked up once the game knows who it is. A race
  * without any gets its pace from cb_attack_data too, so nobody is asked for twice. */
 static void cb_restore_attacks(OskCombatant *c, u32 npc_id) {
     if (c->atk_pace > 0.f || c->atk.n || !npc_id || (c->flags & OSK_CBT_F_DEAD)) return;
+    if (!c->worn_known) cb_wears(c, npc_id, 1);
     OskQuestActorStats st;
     OskRecNpc n;
     OskQuestSys *qs = osk_quest_app_sys();
     const u32 base = qs && osk_quest_actor_stats(qs, c->ref_id, npc_id, &st) && st.npc ? st.npc : npc_id;
-    const u32 race = osk_rec_lookup_row(&CB.npc, base, &n, sizeof n) ? n.race : 0u;
-    cb_attack_data(c, base, race);
+    const int have = osk_rec_lookup_row(&CB.npc, base, &n, sizeof n);
+    const u32 race = have ? n.race : 0u;
+    OskRecRace r;
+    if (race && osk_rec_lookup_row(&CB.race, race, &r, sizeof r)) cb_heals_on(c, &r);
+    if (c->loaded) c->speed_mult += have ? (f32)n.speed_mult : 100.f; /* (not saved; its abilities may have come first) */
+    cb_attack_data(c, base, race, cb_arms_with(c, npc_id));
 }
 static OskCombatant *cb_register(u32 ref, u32 npc_id) {
     OskCombatant *c = osk_combatant_get(ref);
@@ -5820,6 +5935,7 @@ static OskCombatant *cb_register(u32 ref, u32 npc_id) {
          * protected get better by themselves; a bandit stays as hurt as it is */
         if (r.flags & 1u && !(osk_quest_actor_protection(osk_quest_app_sys(), ref) & (OSK_QACT_ESSENTIAL | OSK_QACT_PROTECTED))) c->av.rate[0] = 0.f;
     }
+    if (have_r) cb_heals_on(c, &r);
     c->attack.npc_attacker = 1;
     c->attack.unarmed = 1;
     c->attack.weapon_damage = have_r && r.unarmed_damage > 0.f ? r.unarmed_damage : 4.f;
@@ -5831,11 +5947,12 @@ static OskCombatant *cb_register(u32 ref, u32 npc_id) {
     c->other_damage = c->attack.weapon_damage, c->other_reach = c->reach;
     c->def.block_skill = (f32)st.skill[3];
     cb_held(c, npc_id, st.skill);
+    cb_worn_fx(c, npc_id, 0);
     c->speed_mult = have_n ? (f32)n.speed_mult : 100.f;
     cb_npc_regen(c);
     c->def.mass = have_r && r.mass > 0.f ? r.mass : 1.f;
     c->def.health_mult = 0.f; /* set with each blow: the difficulty can change */
-    cb_attack_data(c, have_s ? st.npc : npc_id, have_n ? n.race : 0u);
+    cb_attack_data(c, have_s ? st.npc : npc_id, have_n ? n.race : 0u, cb_arms_with(c, npc_id));
     /* Hostility toward the player: Skyrim's rule (osk_quest_actor_hostile, checked every 15 frames in the combat loop:
      * Aggressive = attacks ENEMIES only (an enemy faction reaction with a faction the player is in), Very Aggressive =
      * enemies and neutrals, plus script StartCombat and faction changes). It used to be "AIDT aggression >= 1" here,
@@ -5942,17 +6059,24 @@ static int cb_sees_fn(void *user) { const CbSees *s = (const CbSees *)user; retu
 /* A wall between two bodies: neither from middle to middle nor from head to head does one get to the other. */
 static int cb_walled(const f32 a[3], f32 ah, const f32 b[3], f32 bh) {
     if (!A.col) return 0;
+    const f32 far = fmaxf(hypotf(b[0] - a[0], b[1] - a[1]), 1.f);
     for (int i = 0; i < 2; i++) {
-        const f32 up = i ? 0.9f : 0.55f, o[3] = {a[0], a[1], a[2] + ah * up};
-        f32 d[3] = {b[0] - o[0], b[1] - o[1], b[2] + bh * up - o[2]};
-        const f32 l = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
-        OskRayHit hit;
-        if (l < 1.f) return 0;
-        for (int k = 0; k < 3; k++) d[k] /= l;
-        if (!osk_collision_raycast(A.col, o, d, l, &hit)) return 0;
+        const f32 up = i ? 0.9f : 0.55f;
+        int open = 1;
+        for (int side = 0; side < 2 && open; side++) { /* (on both sides: one line alone finds the slits beside a door's leaf and in it) */
+            const f32 k = (side ? 12.f : -12.f) / far, sx = k * (b[1] - a[1]), sy = -k * (b[0] - a[0]), o[3] = {a[0] + sx, a[1] + sy, a[2] + ah * up};
+            f32 d[3] = {b[0] - a[0], b[1] - a[1], b[2] + bh * up - o[2]};
+            const f32 l = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            OskRayHit hit;
+            if (l < 1.f) return 0;
+            for (int j = 0; j < 3; j++) d[j] /= l;
+            open = !osk_collision_raycast(A.col, o, d, l, &hit);
+        }
+        if (open) return 0;
     }
     return 1;
 }
+int osk_app_walled(const f32 a[3], f32 ah, const f32 b[3], f32 bh) { return cb_walled(a, ah, b, bh); }
 #define CB_DRAGON_WIDE 200.f /* a dragon's body, without its wings */
 #define CB_BOW_RANGE 1600.f
 #define CB_BOW_RANGE_UP 3000.f /* ... at a dragon in the air: nobody runs after one */
@@ -6453,7 +6577,7 @@ static int app_magic_impact(u32 ipds, const f32 at[3], const f32 dir[3], u32 who
     if (loud) osk_strike_hit(set, m, who == 0x14u ? NULL : h.point, 1.f);
     const OskCsndImpact *k = osk_strike_impact(set, m);
     if (k) fxe_impact(k, h.point, h.normal, k->orient == 1u ? back : f, lies);
-    const u32 hazd = lasts < 0.f ? 0u : osk_strike_hazard(k);
+    const u32 hazd = lasts < 0.f || who ? 0u : osk_strike_hazard(k); /* (the ground keeps the frost of an ice spike; who is struck by one has its 25 and no more: measured) */
     if (hazd) app_magic_hazard_left(hazd, by, h.point, h.normal, lasts);
     return 1;
 }
@@ -6675,10 +6799,25 @@ static void fxe_frame_update(f32 dt, const OskFrameView *v) {
 }
 
 static void cb_npc_strikes(OskCombatant *c, OskCombatant *t);
-/* Who shoots with a part of its body strikes with another when its target is near (a dwarven sphere). */
-static void cb_near(OskCombatant *c, const f32 *to, const f32 *at, f32 radius) {
-    const f32 dx = to[0] - at[0], dy = to[1] - at[1], r = ((c->close ? c->reach : c->other_reach) + radius) * (c->close ? 2.f : 1.2f);
-    const int near = osk_actors_by_hand(c->ref_id, dx * dx + dy * dy < r * r);
+/* Blows count from edge to edge (actor_front.inc.h): how far the body stands out of capsule i and of the player, and how far from
+ * middle to middle their blows go before the other's body is counted. */
+#define CB_FRONT 14.f /* of people */
+static f32 cb_front(u32 i) { return CB.caps[i].front > 0.f ? CB.caps[i].front : CB.caps[i].radius; }
+static f32 cb_my_size(void) { return A.player.height_scale > 0.f ? A.player.height_scale : 1.f; }
+static f32 cb_my_reach(void) { return (osk_pcombat_reach(&CB.pc, &CB.gmst) + CB_FRONT) * cb_my_size(); }
+static f32 cb_reach(const OskCombatant *c, u32 i) { return c->reach * CB.cap_scale[i] + cb_front(i); }
+/* Who shoots with a part of its body strikes with another when that suits how far its target is off, as who has a blade and a bow
+ * (a Dwarven sphere's blow is worth more than its bolt from as far as it can choose: it comes at him, and shoots at who is out of reach). */
+static void cb_near(OskCombatant *c, u32 npc, const f32 *to, const f32 *at, f32 radii) {
+    if (!(c->arm_score[0] > 0.f)) {
+        OskCombatStyle cs;
+        osk_actors_default_combat_style(&cs);
+        (void)app_person_combat_style(c->ref_id, npc, &cs);
+        for (int bow = 0; bow < 2; bow++) c->arm_score[bow] = osk_combat_arm_score(bow != c->close ? c->attack.weapon_damage : c->other_damage, c->attack.skill, 1.f, bow ? cs.ranged_mult : cs.melee_mult, bow, &CB.gmst);
+        c->arm_reach = c->close ? c->reach : c->other_reach;
+    }
+    const f32 dx = to[0] - at[0], dy = to[1] - at[1];
+    const int near = osk_actors_by_hand(c->ref_id, !osk_combat_arm_pick(c->arm_score, c->arm_reach, radii, sqrtf(dx * dx + dy * dy), !c->close));
     if (near == c->close) return;
     const f32 damage = c->attack.weapon_damage, reach = c->reach;
     c->attack.weapon_damage = c->other_damage, c->reach = c->other_reach;
@@ -6737,7 +6876,7 @@ static void cb_stand(const OskCombatant *c, u32 i, int at, const f32 to[3], OskC
     s->dist = sqrtf(dx * dx + dy * dy + dz * dz);
     const OskCombatant *o = at >= 0 ? osk_combatant_get(CB.cap_ref[at]) : NULL;
     const f32 shoots = at >= 0 ? (o && o->ranged ? 4000.f : 0.f) : CB.pc.ranged ? 4000.f : app_magic_hand_range();
-    s->foe_range = CB.caps[i].radius + (at >= 0 ? CB.caps[at].radius : 24.f) + fmaxf(shoots, at >= 0 ? (o ? o->reach : 0.f) : osk_pcombat_reach(&CB.pc, &CB.gmst));
+    s->foe_range = cb_front((u32)i) + fmaxf(shoots, at >= 0 ? (o ? cb_reach(o, (u32)at) : 0.f) : cb_my_reach());
 }
 /* One character's blow lands on another. */
 /* How far from a dragon's middle somebody stands who comes at it from there: its body is solid (osk_body_solid). */
@@ -6764,6 +6903,7 @@ static const OskCombatCapsule *cb_before_him(void) {
             const f32 d = hypotf(x, y) - c[k].radius + (off > 0.7f ? 60.f : 0.f); /* (what he looks at first) */
             if (d < best) best = d, caps[i].feet[0] = c[k].x, caps[i].feet[1] = c[k].y, caps[i].radius = c[k].radius;
         }
+        if (caps[i].front > 0.f) caps[i].front = fmaxf(caps[i].radius, hypotf(caps[i].feet[0] - p[0], caps[i].feet[1] - p[1]) - hypotf(dx, dy) + caps[i].front);
     }
     return caps;
 }
@@ -6775,7 +6915,7 @@ static void cb_npc_hit_npc(OskCombatant *c, u32 i) {
     const f32 *p = CB.caps[i].feet, *q = CB.caps[j].feet;
     const f32 dx = q[0] - p[0], dy = q[1] - p[1], d2 = dx * dx + dy * dy;
     if (c->ranged && osk_actors_has_bow(c->ref_id)) { cb_npc_looses(c, i, q, CB.caps[j].height * 0.6f); return; }
-    const f32 rr = c->reach + CB.caps[i].radius + (CB.cap_dragon[j] ? fmaxf(CB.caps[j].radius, cb_dragon_side((u32)j, p)) : CB.caps[j].radius);
+    const f32 rr = cb_reach(c, (u32)i) + (CB.cap_dragon[j] ? fmaxf(CB.caps[j].radius, cb_dragon_side((u32)j, p)) : cb_front((u32)j));
     if (d2 > rr * rr || fabsf(q[2] - p[2]) > 160.f || !cb_in_strike(c, q)) return;
     if (cb_walled(p, CB.caps[i].height, q, CB.caps[j].height)) return; /* (a door may have closed since it began to swing) */
     cb_npc_strikes(c, t);
@@ -6835,6 +6975,8 @@ static u32 cb_weapon_of(u32 actor) {
     OskActorHeard o;
     return osk_actors_heard(actor, &o) && o.armed ? o.weapon : 0;
 }
+/* What it strikes with now: a Dwarven sphere close by has put its crossbow away. */
+static u32 cb_strikes_with(const OskCombatant *c) { return c->close && !CB.by_arrow ? 0u : cb_weapon_of(c->ref_id); }
 static f32 cb_mass(u32 actor) { /* RACE base mass: what a blow has to move */
     OskActorHeard o;
     OskRecRace r;
@@ -6843,7 +6985,9 @@ static f32 cb_mass(u32 actor) { /* RACE base mass: what a blow has to move */
 /* One of them hits: the blow as it is dealt now, by its race's attack data. TESV.exe FUN_007987b0: a bash is not the
  * weapon's damage but a share of it (or of the shield's rating); a bigger one's blows count by its scale. */
 static const OskAttack *s_blow; /* the attack whose blow lands now, NULL an arrow */
+static int s_test_kind = -1; /* (osk_app_test_blow) */
 static int cb_attack_kind(u32 ref) {
+    if (s_test_kind >= 0) return s_test_kind;
     OskActorCombatInfo ci;
     const int tactic = osk_actors_combat_info(ref, &ci) ? ci.tactic : OSK_TACTIC_NONE;
     return tactic == OSK_TACTIC_BASH ? OSK_ATTACK_BASH : tactic == OSK_TACTIC_POWER_ATTACK ? OSK_ATTACK_POWER : OSK_ATTACK_LIGHT;
@@ -6852,6 +6996,8 @@ static OskHit cb_npc_blow(const OskCombatant *c, f32 mass, int at_player) {
     OskHit h = c->attack;
     OskRecWeap w;
     h.stagger = 0.f, h.power = 0;
+    if (c->close && !CB.by_arrow) h.unarmed = 1;
+    h.weapon_base = h.unarmed ? 0.f : c->def.weapon_base_dmg;
     const f32 scale = osk_actors_ref_scale(c->ref_id);
     h.weapon_damage *= scale;
     s_blow = NULL;
@@ -6870,7 +7016,7 @@ static OskHit cb_npc_blow(const OskCombatant *c, f32 mass, int at_player) {
         h.stagger = osk_combat_bash_stagger(&b, &CB.gmst);
         return h;
     }
-    const u32 form = cb_weapon_of(c->ref_id);
+    const u32 form = cb_strikes_with(c);
     const f32 ws = form && osk_rec_lookup_row(&CB.weap, form, &w, sizeof w) ? w.stagger : 1.f; /* (FUN_00599fd0: 1 without a weapon) */
     h.stagger = osk_combat_stagger(ws, a->stagger, mass, at_player, 0.f, &CB.gmst);
     h.weapon_damage *= a->damage; /* (the attack's own multiplier is in it: power_mult 1) */
@@ -6892,7 +7038,7 @@ static f32 cb_reflects(u32 actor) {
 /* What the perks of the two make of an NPC's blow; the keyword of a power attack is the one they close in with. */
 static OskBlow cb_npc_perks(const OskCombatant *c, u32 target, const OskHit *h) {
     s_blow_kind = !h->power || h->kind == OSK_HIT_ARROW ? 0u : h->kind == OSK_HIT_BASH ? KW_BASH_POWER : KW_ATTACK_FORWARD;
-    return app_blow(c->ref_id, target, h->unarmed ? 0u : osk_item_base(cb_weapon_of(c->ref_id)));
+    return app_blow(c->ref_id, target, h->unarmed ? 0u : osk_item_base(cb_strikes_with(c)));
 }
 /* The spell its perks put on whom it struck (an NPC's Bullseye, Paralyzing Strike...). */
 static void cb_npc_perk_spell(const OskBlow *b, const OskHit *h, const OskHitResult *r) {
@@ -6943,7 +7089,7 @@ static int app_catches(u32 spell, u32 from) {
 static int cb_npc_edge(const OskCombatant *c, u32 target, OskHitResult *r) {
     OskItemInfo it = {0};
     if (r->dodged || r->reflected || !(r->damage > 0.f || r->raw > 0.f)) return 0;
-    const u32 weapon = s_blow && s_blow->kind == OSK_ATTACK_BASH ? 0u : cb_weapon_of(c->ref_id);
+    const u32 weapon = s_blow && s_blow->kind == OSK_ATTACK_BASH ? 0u : cb_strikes_with(c);
     const u32 spell = s_blow ? s_blow->spell : 0u;
     memset(&s_edge, 0, sizeof s_edge);
     if (weapon && osk_items_get(weapon, &it) && it.kind == OSK_ITEM_WEAPON && it.enchantment && it.anim_type != 8) /* (a staff's is its spell) */
@@ -7071,7 +7217,7 @@ static void cb_uses_strikes(OskCombatant *c, u32 i) {
     OskCombatant *t = k >= 0 ? osk_combatant_get(c->uses) : NULL;
     cb_uses_one(c);
     if (c->ranged && osk_actors_has_bow(c->ref_id)) { cb_npc_looses(c, i, at, t ? CB.caps[k].height * 0.6f : 0.f); return; }
-    const f32 *p = CB.caps[i].feet, dx = at[0] - p[0], dy = at[1] - p[1], rr = c->reach + CB.caps[i].radius + radius;
+    const f32 *p = CB.caps[i].feet, dx = at[0] - p[0], dy = at[1] - p[1], rr = cb_reach(c, (u32)i) + radius;
     if (!(c->uses_how & OSK_QAI_FIRE_ALWAYS_HITS) && (dx * dx + dy * dy > rr * rr || fabsf(at[2] - p[2]) > 160.f || !cb_in_strike(c, at))) return;
     if (t) { cb_npc_strikes(c, t); return; }
     OskRayHit h;
@@ -7237,7 +7383,7 @@ static void cb_npc_hit_player(void *user, u32 ref) {
         if (CB.cap_ref[i] != ref) continue;
         const f32 *p = CB.caps[i].feet;
         f32 dx = A.player.pos[0] - p[0], dy = A.player.pos[1] - p[1];
-        f32 rr = c->reach + CB.caps[i].radius + (CB.cap_dragon[i] ? 60.f : 24.f); /* T-CHARS4: from the body surface (a dragon's root is mid-body); 24: the player's own */
+        f32 rr = cb_reach(c, i) + (CB.cap_dragon[i] ? 60.f : CB_FRONT * cb_my_size()); /* T-CHARS4: from the body surface (a dragon's root is mid-body) */
         if (c->ranged && osk_actors_has_bow(ref)) { cb_npc_looses(c, i, A.player.pos, 80.f); return; }
         if (dx * dx + dy * dy > rr * rr || fabsf(A.player.pos[2] - p[2]) > 160.f || !cb_in_strike(c, A.player.pos)) return;
         if (cb_walled(p, CB.caps[i].height, A.player.pos, 128.f)) return;
@@ -7450,6 +7596,7 @@ static void cb_gather(void) { /* A1: capsules come from engine/actor (osk_actors
         c->id = as[i].npc_id;
         CB.cap_dragon[CB.cap_n] = as[i].dragon != 0;
         CB.cap_flies[CB.cap_n] = as[i].flies;
+        c->front = as[i].front, CB.cap_scale[CB.cap_n] = as[i].dragon || !(as[i].scale > 0.f) ? 1.f : as[i].scale;
         OskCombatant *cb = cb_register(as[i].ref_id, as[i].npc_id);
         if (cb && as[i].dead) cb->flags |= OSK_CBT_F_DEAD; /* respawned dead */
         CB.cap_cbt[CB.cap_n] = cb;
@@ -7513,6 +7660,11 @@ static void crime_of_blow(OskCombatant *c, u32 npc, int dragon, int killed, int 
     c->wronged = 1;
     if (!killed && osk_quest_app_sys()) osk_quest_story_assault(osk_quest_app_sys(), c->ref_id, 0x14u, 1);
 }
+/* Whether the weapon in the left hand is the one that strikes. Where both hands strike together, plain or with power, the original
+ * takes the right one's damage for every blow (measured with an iron sword and an ebony axe: 7.7 twice, a power attack 11.55 twice). */
+static int cb_left_strikes(void) {
+    return CB.pc.dual_wield && CB.pc.offhand_swing && CB.offhand_form && !((CB.pc.both || CB.pc.dual_power) && CB.weapon_form);
+}
 /* A blow of the player's (or an arrow) lands on the one of that capsule. Returns 1 if it did. */
 static u32 s_bot_struck; /* whom the player hit last (for the test player) */
 static int cb_player_strikes(u32 i, OskHit h, int power) {
@@ -7522,8 +7674,9 @@ static int cb_player_strikes(u32 i, OskHit h, int power) {
     cb_essential(c); /* as it is now: a script may have changed it since the last look (Logrolf, DA10 stage 110) */
     const int was_hostile = (c->flags & OSK_CBT_F_HOSTILE) != 0;
     h.power = (u8)power;
-    const int offhand = !CB.by_arrow && CB.pc.offhand_swing && CB.offhand_form;
+    const int offhand = !CB.by_arrow && cb_left_strikes();
     const int w_skill_av = offhand ? CB.offhand_skill_av : CB.weapon_skill_av;
+    h.weapon_base = h.unarmed ? 0.f : offhand ? CB.offhand_xp : CB.weapon_xp;
     /* Unarmed must NEVER fall back to OSK_AV_ONE_HANDED (prevents Armsman perks from multiplying unarmed). */
     const int wav = CB.by_arrow ? OSK_AV_MARKSMAN : (h.unarmed ? -1 : w_skill_av);
     /* a sneak attack: on one who does not know where the player is, fighting or not */
@@ -7699,7 +7852,7 @@ static f32 cb_object_damage(OskHit h, int power, int offhand) {
     return osk_combat_resolve(&h, &none, &av, &CB.gmst).damage;
 }
 static f32 cb_swing_damage(int power) {
-    const int offhand = CB.pc.offhand_swing && CB.pc.dual_wield && CB.offhand_form;
+    const int offhand = cb_left_strikes();
     return cb_object_damage(offhand ? CB.pc.offhand_weapon : CB.pc.weapon, power, offhand);
 }
 /* A swing lands on one only, the one aimed at; with the Sweep perk a two-handed power attack lands on all it reaches. */
@@ -7771,20 +7924,10 @@ static void cb_apply_hits(const u8 *touched, int power) {
         if (dup) continue;
         if (CB.swing_n < 64) CB.swing_ref[CB.swing_n++] = ref;
         if (cb_blow_stops(&CB.caps[i], osk_item_base(CB.weapon_form), power ? OSK_QHIT_POWER : 0u)) continue;
-        if (CB.pc.both && CB.pc.dual_wield && CB.offhand_form) {
-            /* both weapons in the same moment (a flurry's blows are one hand's each: osk_pcombat_swing_done) */
-            const u8 prev_off = CB.pc.offhand_swing;
-            CB.pc.offhand_swing = 0;
-            n += (u32)cb_player_strikes(i, CB.pc.weapon, power);
-            if (!(c->flags & OSK_CBT_F_DEAD)) {
-                CB.pc.offhand_swing = 1;
-                n += (u32)cb_player_strikes(i, CB.pc.offhand_weapon, power);
-            }
-            CB.pc.offhand_swing = prev_off;
-        } else {
-            const OskHit strike_hit = (CB.pc.offhand_swing && CB.pc.dual_wield && CB.offhand_form) ? CB.pc.offhand_weapon : CB.pc.weapon;
-            n += (u32)cb_player_strikes(i, strike_hit, power);
-        }
+        const OskHit strike_hit = cb_left_strikes() ? CB.pc.offhand_weapon : CB.pc.weapon;
+        n += (u32)cb_player_strikes(i, strike_hit, power);
+        /* both weapons in the same moment (a flurry's blows are one hand's each: osk_pcombat_swing_done) */
+        if (CB.pc.both && CB.pc.dual_wield && CB.offhand_form && !(c->flags & OSK_CBT_F_DEAD)) n += (u32)cb_player_strikes(i, strike_hit, power);
     }
     if (n) osk_pcombat_swing_done(&CB.pc, n);
 }
@@ -8285,7 +8428,7 @@ static void cb_autoplay(OskInput *in, f32 dt) {
         return;
     }
     if (CB.cap_ref[best] != CB.auto_ref || d < CB.auto_best - 20.f) CB.auto_ref = CB.cap_ref[best], CB.auto_best = d, CB.auto_stuck = 0.f;
-    else if ((CB.auto_stuck += dt) > 4.f && d > osk_pcombat_reach(&CB.pc, &CB.gmst) + 60.f + CB.caps[best].radius &&
+    else if ((CB.auto_stuck += dt) > 4.f && d > cb_my_reach() + 60.f + CB.caps[best].radius &&
              !CB.cap_dragon[best]) { /* unreachable: next one (T-CHARS4: a circling dragon comes back down) */
         s_auto_far |= 1u << (CB.auto_skip_n % 8);
         CB.auto_skip[CB.auto_skip_n++ % 8] = CB.auto_ref;
@@ -8296,14 +8439,14 @@ static void cb_autoplay(OskInput *in, f32 dt) {
         OSK_LOGI("combat: autoplay target %08x at %.0f u (player %.0f %.0f %.0f)", (unsigned)CB.cap_ref[best], (double)d,
                  (double)A.player.pos[0], (double)A.player.pos[1], (double)A.player.pos[2]);
     const f32 rise = s_bot ? CB.caps[best].feet[2] - A.player.pos[2] : 0.f; /* (one further up the slope: nearer than on the level) */
-    if (d > osk_pcombat_reach(&CB.pc, &CB.gmst) * 0.8f + CB.caps[best].radius || (fabsf(rise) > 90.f && d > CB.caps[best].radius + 30.f)) {
+    if (d > cb_my_reach() * 0.8f + CB.caps[best].radius || (fabsf(rise) > 90.f && d > CB.caps[best].radius + 30.f)) {
         if (s_bot && bot_brink(want)) brink_t = fminf(brink_t + dt * 1.2f, 3.f);
         else in->ly = d > 600.f ? 1.f : 0.6f; /* (he does not walk off Kilkreath's bridges after an enemy below) */
         return;
     }
     if (s_bot) { /* the test player does not swing through a friend standing in front (MQ203 70: Esbern stepped between him
                   * and a skeever, took the blows, and fought him for 150 s): a step aside first */
-        const f32 reach = osk_pcombat_reach(&CB.pc, &CB.gmst) + 40.f;
+        const f32 reach = cb_my_reach() + 40.f;
         static f32 aside; /* (they stand all round, Boethiah's worshippers at the pillar: between them, then) */
         static int narrow; /* (for a while then, not for one frame: Drifa beside Bersi behind their counter, TG01) */
         aside = fmaxf(0.f, aside - dt * 0.5f);
@@ -8903,7 +9046,7 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) { /* dt: th
             if (bf.first_person) {
                 /* Immediate 3D pitch-aware 1st-person hit registration (eliminates +120 ms window-close latency). */
                 u8 hit[64] = {0};
-                if (osk_combat_arc_hits_3d(F->view.cam_pos, A.camera.yaw, A.camera.pitch, osk_pcombat_reach(&CB.pc, &CB.gmst),
+                if (osk_combat_arc_hits_3d(F->view.cam_pos, A.camera.yaw, A.camera.pitch, cb_my_reach(),
                                            0.70f, 0.45f, cb_before_him(), CB.cap_n, hit))
                     cb_apply_hits(hit, power);
             }
@@ -8917,16 +9060,16 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) { /* dt: th
         {
             const f32 qd[2] = {sinf(cb_strikes_to()), cosf(cb_strikes_to())};
             /* what lies loose there is knocked along the swing */
-            const f32 reach = osk_pcombat_reach(&CB.pc, &CB.gmst) * 0.75f;
+            const f32 reach = cb_my_reach() * 0.75f;
             const f32 at[3] = {A.player.pos[0] + qd[0] * reach, A.player.pos[1] + qd[1] * reach, A.player.pos[2] + 70.f};
             const f32 sv = CB.swing_power ? 420.f : 260.f, v[3] = {qd[0] * sv + qd[1] * sv * 0.5f, qd[1] * sv - qd[0] * sv * 0.5f, 60.f};
             app_phys_hit(at, v, reach * 0.6f);
         }
-        osk_combat_arc_hits(o, cb_strikes_to(), s_mount.active ? fmaxf(osk_pcombat_reach(&CB.pc, &CB.gmst), MOUNT_ATTACK_RANGE) : osk_pcombat_reach(&CB.pc, &CB.gmst),
+        osk_combat_arc_hits(o, cb_strikes_to(), s_mount.active ? fmaxf(cb_my_reach(), MOUNT_ATTACK_RANGE) : cb_my_reach(),
                             0.87f, cb_before_him(), CB.cap_n, hit);
         cb_apply_hits(hit, CB.swing_power);
         if (!CB.swing_n) /* it hit nobody: what is there hears it (OnHit), and may break */
-            cb_strikes_object(&F->view, osk_pcombat_reach(&CB.pc, &CB.gmst) + 60.f, osk_item_base(CB.weapon_form), CB.swing_power ? OSK_QHIT_POWER : 0u,
+            cb_strikes_object(&F->view, cb_my_reach() + 60.f, osk_item_base(CB.weapon_form), CB.swing_power ? OSK_QHIT_POWER : 0u,
                               cb_swing_damage(CB.swing_power));
         osk_pcombat_swing_done(&CB.pc, 0);
         CB.arc_tests++;
@@ -9129,16 +9272,16 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) { /* dt: th
         const int up = tg == 2 && CB.cap_flies[fk] && !dragon;
         if (up && (!(c->ranged && osk_actors_has_bow(c->ref_id)) || hypotf(to[0] - CB.caps[i].feet[0], to[1] - CB.caps[i].feet[1]) > CB_BOW_RANGE_UP)) tg = 3;
         if (tg) {
-            f32 reach = c->reach * 0.8f + CB.caps[i].radius;
+            f32 reach = CB.cap_dragon[i] ? c->reach * 0.8f + CB.caps[i].radius : cb_reach(c, i) + (tg == 2 ? cb_front((u32)fk) : CB_FRONT * cb_my_size());
             if (tg == 2 && CB.cap_dragon[fk]) reach = fminf(reach + cb_dragon_side((u32)fk, CB.caps[i].feet), OSK_ACTOR_REACH_FAR); /* (from where its body stops them) */
-            if (c->ranged) cb_near(c, to, CB.caps[i].feet, CB.caps[i].radius);
+            if (c->ranged) cb_near(c, CB.caps[i].id, to, CB.caps[i].feet, CB.caps[i].radius + (tg == 2 ? CB.caps[fk].radius : 24.f));
             if (tg == 5) reach = c->ranged && osk_actors_has_bow(c->ref_id) ? 1e5f : c->reach * 0.6f + CB.caps[i].radius + use_wide;
             else if (tg >= 3) reach = 1e5f;
             else if (c->ranged && osk_actors_has_bow(c->ref_id)) {
                 if (((CB.frame + i) % 20u) == 0) c->sees = (u8)cb_sees(CB.caps[i].feet, to);
                 if (c->sees || up) reach = up ? CB_BOW_RANGE_UP : CB_BOW_RANGE;
             } else if (!CB.cap_dragon[i]) { /* (a guard struck him through a fort's wall and never came round it) */
-                if (((CB.frame + i) % 20u) == 0)
+                if (((CB.frame + i) % (c->walled ? 3u : 20u)) == 0) /* (out from behind a rock it ran on into the player) */
                     c->walled = hypotf(to[0] - CB.caps[i].feet[0], to[1] - CB.caps[i].feet[1]) < reach + 80.f && cb_walled(CB.caps[i].feet, CB.caps[i].height, to, tg == 2 ? CB.caps[fk].height : 128.f);
                 if (c->walled) reach = fminf(reach, 24.f);
             }
@@ -14531,11 +14674,13 @@ static void dress_step(void) {
             if (as.dead || !has || !osk_actors_person(ref, &p)) { s_dress[i].ref = 0; continue; }
             for (u32 k = 0; k < OSK_ACTOR_HELD; k++) same &= has[k] == (k < p->held_n ? p->held[k][3] : 0u);
             const int does = same ? -1 : osk_actors_rearm(ref, p->held, p->held_n);
+            OskCombatant *c = does < 0 ? osk_combatant_get(ref) : NULL;
+            if (c) cb_wears(c, as.npc_id, 0);
             if (does < 0) s_dress[i].ref = 0;
             else if (does) s_dress[i].rearms = 2; /* (0: it swims, or is at the changing already: a little later) */
         } else if (!osk_actors_rearming(ref) || as.dead) { /* the old weapon is away, the new one at its side */
             OskCombatant *c = osk_combatant_get(ref);
-            if (c && !as.dead) c->def.shield = 0, c->def.shield_base_ar = 0.f, cb_arm(c, 1), c->arms = 0, c->sees = 0;
+            if (c && !as.dead) c->def.shield = 0, c->def.shield_base_ar = 0.f, cb_arm(c, 1), cb_worn_fx(c, as.npc_id, 0), c->arms = 0, c->sees = 0;
             s_dress[i].ref = 0;
         }
     }
@@ -15075,7 +15220,7 @@ static void items_apply_equipment(void) {
         pc->weapon_reach = es.weapon_reach;
     } else { /* unarmed: race unarmed damage / reach */
         pc->weapon.weapon_damage = IT.unarmed_damage;
-        pc->weapon_weight = 0.f;
+        pc->weapon_weight = 1.f; /* (of WEAP 0x1F4 Unarmed: a power attack with bare hands costs 42) */
         pc->weapon_reach = IT.unarmed_reach;
     }
     CB.weapon_anim = es.weapon ? es.weapon_anim : 0;
@@ -15114,7 +15259,7 @@ static void items_apply_equipment(void) {
         pc->offhand_speed = es.offhand_speed > 0.f ? es.offhand_speed : 1.f;
     } else {
         memset(&pc->offhand_weapon, 0, sizeof pc->offhand_weapon);
-        pc->offhand_weight = 0.f;
+        pc->offhand_weight = 1.f; /* (a fist's) */
         pc->offhand_reach = 0.f;
         pc->offhand_speed = 1.f;
     }
@@ -17285,6 +17430,43 @@ int osk_app_test_explode(u32 expl, f32 ahead, f32 up) {
     const f32 yaw = A.camera.yaw, at[3] = {A.player.pos[0] + sinf(yaw) * ahead, A.player.pos[1] + cosf(yaw) * ahead, A.player.pos[2] + up};
     return script_explode(expl, at, 0);
 }
+/* One blow lands as any does, without the swing: by the player (0x14) or somebody, with the attack of that behaviour event. What it
+ * takes from whom it strikes, who is given the health to stand it and gets his own back; -1: there is no such blow. */
+f32 osk_app_test_blow(u32 by, u32 at, const char *event, int left) {
+    static const struct { const char *end; OskPowerAttackDir mode; } k[] = {{"Start", OSK_PATK_NONE}, {"InPlace", OSK_PATK_STANDING}, {"Forward", OSK_PATK_FORWARD},
+        {"Backward", OSK_PATK_BACKWARD}, {"Left", OSK_PATK_SIDEWAYS}, {"Right", OSK_PATK_SIDEWAYS}, {"_Sprint", OSK_PATK_SPRINT}, {"DualWield", OSK_PATK_DUAL}};
+    const int pc = by == 0x14u, at_pc = at == 0x14u;
+    OskCombatant *c = pc ? NULL : osk_combatant_get(by), *t = at_pc ? NULL : osk_combatant_get(at);
+    OskActorValues *av = at_pc ? &CB.pc.av : t ? &t->av : NULL;
+    if (!av || (!pc && !c)) return -1.f;
+    const f32 was = av->cur[0], full = av->base[0];
+    av->cur[0] = av->base[0] = 1e4f;
+    if (pc) {
+        const int i = cb_cap(at);
+        u32 m = 0;
+        for (u32 n = 1; n < OSK_ARRAY_COUNT(k); n++) if (strlen(event) > strlen(k[n].end) && !strcasecmp(event + strlen(event) - strlen(k[n].end), k[n].end)) m = n;
+        const OskPlayerCombat now = CB.pc;
+        CB.pc.power_dir = (u8)(k[m].mode == OSK_PATK_DUAL ? OSK_PATK_NONE : k[m].mode), CB.pc.dual_power = k[m].mode == OSK_PATK_DUAL, CB.pc.offhand_swing = (u8)(left != 0);
+        CB.pc.weapon.power_mult = CB.pc.offhand_weapon.power_mult = osk_pcombat_power_damage_mult(k[m].mode);
+        const int bash = strncasecmp(event, "bash", 4) ? 0 : strstr(event, "Power") ? 2 : 1;
+        if (i >= 0) cb_player_strikes((u32)i, bash ? osk_pcombat_make_bash_hit(&CB.pc, bash == 2, &CB.gmst) : cb_left_strikes() ? CB.pc.offhand_weapon : CB.pc.weapon, bash ? bash == 2 : m != 0);
+        CB.pc.power_dir = now.power_dir, CB.pc.dual_power = now.dual_power, CB.pc.offhand_swing = now.offhand_swing;
+        CB.pc.weapon.power_mult = now.weapon.power_mult, CB.pc.offhand_weapon.power_mult = now.offhand_weapon.power_mult;
+    } else {
+        const f32 from[3] = {A.player.pos[0] + 80.f * sinf(A.player.heading), A.player.pos[1] + 80.f * cosf(A.player.heading), A.player.pos[2]}; /* (before him) */
+        const u32 id = osk_attack_event_id(event);
+        s_test_kind = OSK_ATTACK_LIGHT, c->atk.now = OSK_ATTACKS_MAX;
+        for (u32 i = 0; i < c->atk.n; i++) if (c->atk.a[i].event == id) c->atk.now = (u8)i, s_test_kind = c->atk.a[i].kind;
+        if (strcmp(event, "-") && c->atk.now == OSK_ATTACKS_MAX) { av->cur[0] = was, av->base[0] = full, s_test_kind = -1; return -1.f; }
+        if (at_pc) cb_npc_strikes_player(c, from);
+        else cb_npc_strikes(c, t);
+        s_test_kind = -1;
+    }
+    const f32 took = 1e4f - av->cur[0];
+    av->cur[0] = was, av->base[0] = full;
+    return took;
+}
+u32 osk_app_test_weapon(u32 ref) { return cb_weapon_of(ref); }
 #define WATCH_FRAMES 45u
 void osk_app_watch(u32 ref, f32 every) { memset(&WATCH, 0, sizeof WATCH), WATCH.ref = ref, WATCH.every = every; }
 static int mq_shot_due(void);
@@ -20715,6 +20897,7 @@ static void combatants_load(const u8 *cp, u32 sz, u32 ver) {
         if (!d) continue;
         t.seen = d->seen;
         *d = t;
+        d->loaded = 1;
         d->flags &= ~(u32)OSK_CBT_F_IN_COMBAT; /* fights do not resume across a load */
     }
 }
@@ -20822,9 +21005,11 @@ static f32 live_av_extra(u32 actor, int av, int base) {
         asks = 0;
         return is - was;
     }
-    if (!pc && av >= OSK_AV_POISON_RESIST && av <= OSK_AV_DISEASE_RESIST) return app_magic_npc_resists(actor, av) + app_magic_av_bonus(actor, av);
+    if (!pc && av >= OSK_AV_POISON_RESIST && av <= OSK_AV_DISEASE_RESIST) return app_magic_npc_resists(actor, av) + cb_worn_av(c, av) + app_magic_av_bonus(actor, av);
     switch (av) { /* (on top of osk_quest_av_born) */
     case OSK_AV_DAMAGE_RESIST: return def->armor_rating;
+    case OSK_AV_COMBAT_HEALTH_REGEN_MULT: return pc ? app_player_av_bonus(av) : a->combat_health_regen_mult;
+    case OSK_AV_UNARMED_DAMAGE: return pc ? app_player_av_bonus(av) : (c->attack.unarmed || c->close ? c->attack.weapon_damage : c->other_damage) - 4.f; /* (4: osk_quest_av_born's) */
     case OSK_AV_FIRE_RESIST: return def->fire_resist;
     case OSK_AV_ELECTRIC_RESIST: return def->shock_resist;
     case OSK_AV_FROST_RESIST: return def->frost_resist;
@@ -20845,7 +21030,7 @@ static f32 live_av_extra(u32 actor, int av, int base) {
         osk_inv_total_bonuses(&eb);
         return -fminf(1.f, eb.muffle + app_player_av_bonus(av));
     }
-    default: return pc ? app_player_av_bonus(av) : app_magic_av_bonus(actor, av);
+    default: return pc ? app_player_av_bonus(av) : cb_worn_av(c, av) + app_magic_av_bonus(actor, av);
     }
 }
 u32 osk_app_player_race(void) {

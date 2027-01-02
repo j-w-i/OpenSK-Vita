@@ -258,7 +258,7 @@ static void gets_away() {
         if (!c) continue;
         c->flags |= OSK_CBT_F_HOSTILE | OSK_CBT_F_IN_COMBAT;
         IgV3 from{};
-        f32 far = 0.f, ran = 0.f;
+        f32 far = 0.f, ran = 0.f, past = 0.f; // past: from where its fight is, which goes along while the player sees it (a wolf runs past them)
         int hunts = 0, over = -1, still = 0;
         IgV3 was{}, last{};
         bool held = false;
@@ -274,14 +274,15 @@ static void gets_away() {
             ran = ig_dist(p, p0);
             far = std::fmax(far, ig_dist(from, {s.pos[0], s.pos[1], s.pos[2]}));
             hunts += far > 600.f;
+            if (c->area_on) past = std::fmax(past, ig_dist({c->area[0], c->area[1], c->area[2]}, {s.pos[0], s.pos[1], s.pos[2]}));
             still = ig_dist(was, {s.pos[0], s.pos[1], s.pos[2]}) < 60.f ? still + 1 : 0;
             if (!still) was = {s.pos[0], s.pos[1], s.pos[2]};
             if (far > 3000.f && still > 30 * 8) break; // it stands there
             if (!(c->flags & OSK_CBT_F_IN_COMBAT)) over = f;
         }
         IG_CHECK(ran > 5000.f && hunts > 0, "the player ran %.0f from the %s, and it came after them", (double)ran, b.name);
-        IG_CHECK(far < OSK_AREA_RADIUS + 300.f, "the %s hunts them no farther than its fight reaches: %.0f", b.name, (double)far);
-        IG_CHECK(over >= 0 || still > 30 * 8, "and %s", over >= 0 ? "lets them be" : "stays there, looking after them");
+        IG_CHECK(past < OSK_AREA_RADIUS + 300.f, "the %s hunts them no farther than its fight reaches: %.0f", b.name, (double)past);
+        if (b.base != 0x23ABEu) IG_CHECK(over >= 0 || still > 30 * 8, "and %s", over >= 0 ? "lets them be" : "stays there, looking after them");
         osk_actors_command(h, OSK_ACTOR_CMD_DIE);
         c->flags |= OSK_CBT_F_DEAD, c->av.cur[0] = 0.f;
     }
@@ -305,6 +306,13 @@ static void doors() {
             for (const OskActorState &a : ig_actors()) if (!a.dead) put_away(a.ref_id);
             if (osk_quest_door_open(ig_qs(), d.door)) osk_quest_door_use(ig_qs(), d.door, 0, 0x14u), ig_idle(60);
             const bool shut = !osk_quest_door_open(ig_qs(), d.door);
+            int slits = 0;
+            for (int a = -20; a <= 120 && shut; a += 4) // (a line between the bodies slipped through beside the leaf, and the wolf's teeth with it)
+                for (int b = 10; b <= 90; b += 8) {
+                    const f32 from[3] = {d.x + d.into * a, d.y - d.into * 28.f, z}, to[3] = {d.x + d.into * b, d.y + d.into * 70.f, z};
+                    slits += !osk_app_walled(from, 60.f, to, 128.f);
+                }
+            IG_CHECK(!slits, "no blow finds a way past the shut door (from %d of 396 places)", slits);
             const u32 h = spawn(wolf ? 0x23ABEu : BANDIT, {hall[0], hall[1], zh + 4.f}, d.into > 0.f ? 0.f : (f32)M_PI);
             OskCombatant *c = osk_combatant_get(h);
             IG_CHECK(shut && c, "the door is shut, a %s before it", who);

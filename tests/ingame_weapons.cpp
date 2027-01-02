@@ -154,7 +154,7 @@ void ig_attack_buttons(const std::string &data) { // 81
     constexpr u32 SHIELD = 0x12EB6, GREATSWORD = 0x1359D, WARHAMMER = 0x13981;
     for (u32 f : {SWORD, DAGGER, SHIELD, GREATSWORD, WARHAMMER}) osk_inv_add(inv, f, 2, 0);
     // opens: when the swing lets the next thing follow, in frames of 1/30 s: AttackWinStart of its clip at the weapon's speed
-    const struct { u32 right, left; int opens; const char *what; } kinds[] = {{SWORD, SHIELD, 26, "sword and shield"}, {DAGGER, 0, 20, "a dagger"}, {GREATSWORD, 0, 22, "a greatsword"},
+    const struct { u32 right, left; int opens; const char *what; } kinds[] = {{SWORD, SHIELD, 26, "sword and shield"}, {DAGGER, 0, 20, "a dagger"}, {GREATSWORD, 0, 33, "a greatsword"},
         {WARHAMMER, 0, 38, "a warhammer"}, {SWORD, SWORD, 26, "two swords"}, {0, 0, 21, "fists"}};
     for (const auto &k : kinds) {
         ig_lower(), osk_inv_empty_hands();

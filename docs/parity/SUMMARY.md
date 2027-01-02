@@ -10,7 +10,7 @@
   - **`110` verified (`71.9%`)**, **`114` implemented+ (`74.5%`)**, `34` partial, `0` stub, `5` missing
 - **Grand Total across all 17 Ledgers (`5,364` rows):**
   - **`2,601` verified (`48.5%`)**, **`2,782` implemented+ (`51.9%`)**, `116` partial, `158` stub, `2,308` missing
-- **Five ledgers at 100% verified:** Magic Effect Archetypes (`47/47`), Story Manager Events (`31/31`), Combat & AI Formulas (`56/56`), Save/Load Completeness (`14/14`), and Audio/Voice Converter (`10/10`).
+- **Ledgers at or next to 100% verified:** Magic Effect Archetypes (`47/47`), Story Manager Events (`31/31`), Combat & AI Formulas (`55/56`, measured in the original game in January 2027), Save/Load Completeness (`14/14`), and Audio/Voice Converter (`10/10`).
 - **100% of active `TESV.exe` Perk Entry Points verified:** `85/92` (`92.4%` overall; the remaining 7 — EPs 11, 12, 13, 44, 45, 62, 64 — are Fallout 3/NV leftovers never queried by `TESV.exe`).
 
 ## 2. Per-Ledger Breakdown (Original 12 Ledgers: Baseline → Post-Wave 5)
@@ -26,7 +26,7 @@
 | [Story Manager Events](story_events.csv) | 31 | 0 | 0 | 0 | 0 | 31 | 20 → **31** | **31** (100.0%) |
 | [AI Package Procedures](package_procedures.csv) | 33 | 1 | 0 | 1 | 0 | 31 | 12 → **31** | **31** (93.9%) |
 | [Menus & SWFs](menus.csv) | 37 | 9 | 0 | 2 | 1 | 25 | 12 → **25** | **26** (70.3%) |
-| [Combat & AI Formulas](combat_and_ai_formulas.csv) | 56 | 0 | 0 | 0 | 0 | 56 | 42 → **56** | **56** (100.0%) |
+| [Combat & AI Formulas](combat_and_ai_formulas.csv) | 56 | 0 | 0 | 1 | 0 | 55 | 42 → **56** | **55** (98.2%) |
 | [Console Commands](console_commands.csv) | 314 | 282 | 0 | 6 | 0 | 26 | 0 → **26** | **26** (8.3%) |
 | [Actor Values](actor_values.csv) | 164 | 0 | 0 | 50 | 12 | 102 | 57 → **102** | **114** (69.5%) |
 | **Total (12 ledgers)** | **5211** | **2303** | **158** | **82** | **177** | **2491** | **434 → 2491 (47.8%)** | **2668** (51.2%) |
