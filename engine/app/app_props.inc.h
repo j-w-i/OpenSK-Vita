@@ -191,6 +191,7 @@ static const void *app_prop_clip(void *user, u64 mesh, u32 base, u32 *size) {
         /* what only a Havok graph moves: its own motion (the NIF of one of them has clips too, of the dust it raises) */
         const char *project = row ? prop_clip_str(&s, s.model->behavior) : NULL;
         if (!row && !has_door) project = osk_prop_hang_project(mesh);
+        if (project && strstr(project, "@hang/bones")) s.passable = 1;
         u32 n = !has_door || osk_prop_havok_over(project) ? osk_prop_havok_build(project, s.passable, NULL, 0) : 0;
         const int havok = n != 0;
         if (row && !n) n = prop_clip_build(&s, NULL, 0);
@@ -316,12 +317,72 @@ static int prop_broken(u32 ref) {
     for (u32 i = 0; i < s_breaks.n; i++) if (s_breaks.e[i].ref == ref) return s_breaks.e[i].shown >= 0;
     return 0;
 }
+/* An explosion strikes the things about it too (TESV.exe 0x7928d0: OnHit with the explosion as the weapon, and its damage by
+ * how near they are): so a falling lamp lights the oil beneath it, a pool of oil the next, a ball of fire either. A frame later,
+ * as what they do may be to go off themselves. */
+static struct { struct { u32 expl, by; f32 at[3], radius, damage; } e[16]; u32 n; } s_blasts;
+static f32 prop_blast_share(const f32 at[3], f32 radius, const f32 p[3]) {
+    const f32 d[3] = {p[0] - at[0], p[1] - at[1], p[2] - at[2]};
+    return 1.f - (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]) / fmaxf(radius * radius, 1.f);
+}
+static void prop_blast(u32 expl, u32 by, const f32 at[3], f32 radius, f32 damage) {
+    if (s_blasts.n >= OSK_ARRAY_COUNT(s_blasts.e) || radius <= 0.f) return;
+    s_blasts.e[s_blasts.n].expl = expl, s_blasts.e[s_blasts.n].by = by, s_blasts.e[s_blasts.n].radius = radius, s_blasts.e[s_blasts.n].damage = damage;
+    memcpy(s_blasts.e[s_blasts.n++].at, at, 12);
+}
+static void prop_blasts_strike(void) {
+    OskQuestSys *qs = osk_quest_app_sys();
+    const u32 n = s_blasts.n;
+    for (u32 b = 0; qs && b < n; b++) {
+        struct { u32 ref, base; f32 share; } hit[48];
+        u32 hits = 0;
+        for (u32 k = 0; k < SCOL_CELLS; k++) {
+            const OskWorldCell *c = SC.cell[k].id ? SC.cell[k].c : NULL;
+            for (u32 i = 0; c && i < c->ref_count && hits < OSK_ARRAY_COUNT(hit); i++) {
+                const OskCellRef *r = &c->refs[i];
+                f32 m[12], p[3] = {r->pos[0], r->pos[1], r->pos[2]};
+                if (!r->form_id || !r->base_form_id || r->form_id == s_blasts.e[b].by || prop_blast_share(s_blasts.e[b].at, s_blasts.e[b].radius + 600.f, p) <= 0.f) continue;
+                if (!osk_quest_hears_hit(qs, r->form_id, r->base_form_id) || app_thing_gone(r->form_id)) continue;
+                if (app_phys_pose(r->form_id, m) || osk_world_ref_matrix(r->form_id, m)) p[0] = m[3], p[1] = m[7], p[2] = m[11];
+                const f32 share = prop_blast_share(s_blasts.e[b].at, s_blasts.e[b].radius, p);
+                if (share > 0.f) hit[hits].ref = r->form_id, hit[hits].base = r->base_form_id, hit[hits++].share = share;
+            }
+        }
+        for (u32 i = 0; i < hits; i++) {
+            osk_quest_hit_damage(qs, s_blasts.e[b].damage * hit[i].share);
+            osk_quest_object_hit(qs, hit[i].ref, hit[i].base, s_blasts.e[b].by, s_blasts.e[b].expl, 0, 0);
+        }
+        osk_quest_hit_damage(qs, 0.f);
+    }
+    s_blasts.n -= n;
+    memmove(s_blasts.e, s_blasts.e + n, s_blasts.n * sizeof s_blasts.e[0]);
+}
+/* An oil lamp that is struck comes down (its broken model is a Havok body) and bursts where it lies, as soon as its destruction
+ * stage has run out. */
+static void prop_lamp_falls(u32 ref, u32 base) {
+    OskRecDestModel d;
+    OskRayHit h;
+    f32 m[12];
+    if (!A.col || !prop_dmdl_find(base, 0, &d) || (((u64)d.mesh[1] << 32) | d.mesh[0]) != osk_path_key("meshes/traps/oiltrap/oiltrapdestroyed.nif") || !osk_world_ref_matrix(ref, m)) return;
+    f32 from[3] = {m[3], m[7], m[11]};
+    static const f32 down[3] = {0.f, 0.f, -1.f};
+    for (int i = 0; i < 4; i++) { /* (its own shape, others that hang there) */
+        if (!osk_collision_raycast(A.col, from, down, 4096.f, &h)) return;
+        if (m[11] - h.point[2] > 40.f && hit_ref(&h, NULL) != ref) break;
+        from[2] = h.point[2] - 2.f;
+    }
+    const f32 far = m[11] - h.point[2] - 14.f; /* (the pot's radius) */
+    if (far <= 1.f) return;
+    osk_world_ref_translate_to(ref, (f32[3]){m[3], m[7], m[11] - far}, NULL, sqrtf(far * 0.5f * 686.f), 0.f); /* (as long as the fall takes) */
+}
 static void prop_breaks_frame(void) {
+    if (s_blasts.n) prop_blasts_strike();
     for (u32 k = 0; k < 4u && k < s_breaks.n; k++) {
         const u32 i = s_breaks.at++ % s_breaks.n;
         const int at = prop_break_stage(s_breaks.e[i].ref, s_breaks.e[i].base);
         if (s_breaks.e[i].dmdl) { /* the stage's own model (a stage without one keeps what is shown) */
             if (at != s_breaks.e[i].shown) prop_break_set_mesh(s_breaks.e[i].ref, s_breaks.e[i].base, at);
+            if (at == 0 && s_breaks.e[i].shown < 0) prop_lamp_falls(s_breaks.e[i].ref, s_breaks.e[i].base);
             s_breaks.e[i].shown = at;
             continue;
         }
@@ -335,11 +396,66 @@ static void prop_breaks_frame(void) {
         osk_world_prop_play(s_breaks.e[i].ref, seq, NULL, 1.f, OSK_PROP_PLAYF_INSTANT);
     }
 }
+/* A thing goes from one destruction stage to the next: the explosion of each stage it passes (DSTD: the strips that fly off a torn
+ * web and its sound, the blast of a gas or oil trap, the dust of a column). TESV.exe 0x449b40: at the model's blast nodes for that
+ * stage (0x448b00), else somewhere in the lower half of its bounds. Its debris only one thing nobody placed has. */
+static const struct { const char *model; u8 stage; f32 at[3]; } kBlastNode[] = { /* BSBlastNode of the vanilla models with explosions */
+    {"meshes/furniture/fxspiderwebkitdoorspecial.nif", 1, {0.f, 13.6f, 99.9f}},
+    {"meshes/furniture/fxspiderwebkitdoorspecial.nif", 1, {6.3f, 0.4f, 97.f}},
+    {"meshes/furniture/fxspiderwebkitdoorspecial.nif", 2, {0.f, 20.3f, 99.9f}},
+    {"meshes/effects/fxspiderwebhitstrip01.nif", 1, {-8.8f, 0.4f, 127.8f}},
+    {"meshes/clutter/dwemer/tg01/tg01dwemerurn.nif", 1, {0.f, 0.f, 38.4f}},
+    {"meshes/architecture/sovengarde/sovngardestatue01.nif", 1, {0.f, 0.f, 804.3f}},
+    {"meshes/traps/oiltrappuddle01/oiltrappuddle01.nif", 2, {0.f, 0.f, 3.7f}},
+    {"meshes/traps/oiltrappuddle01/oiltrappuddle01light.nif", 2, {0.f, 0.f, 3.7f}},
+    {"meshes/effects/fxgastrap01.nif", 2, {0.f, 0.f, 0.f}},
+};
+static int script_explode(u32 expl, const f32 pos[3], u32 by);
+static int prop_breaks_burst(u32 ref, u32 base, u32 from, u32 to) {
+    const OskRecLookup *tab = ui_tab("DSTR");
+    OskRecDstr d;
+    OskRecDstrStage st[8];
+    f32 m[12], mid[3] = {0.f, 0.f, 0.f}, r = 0.f;
+    OskRecObnd b;
+    u64 model = 0;
+    int n = 0;
+    if (!tab || !osk_rec_lookup_row(tab, base, &d, sizeof d) || !osk_world_ref_matrix(ref, m)) return 0;
+    const u32 stages = osk_rec_lookup_list(tab, d.stages, sizeof st[0] / 4u, (u32 *)st, OSK_ARRAY_COUNT(st));
+    if (ui_row("OBND", base, &b, sizeof b)) {
+        for (int k = 0; k < 3; k++) mid[k] = 0.5f * (f32)(b.min[k] + b.max[k]), r += (f32)(b.max[k] - b.min[k]) * (f32)(b.max[k] - b.min[k]);
+        r = 0.5f * sqrtf(r);
+    }
+    for (u32 k = 0; k < SCOL_CELLS && !model; k++) {
+        const OskWorldCell *c = SC.cell[k].id ? SC.cell[k].c : NULL;
+        for (u32 i = 0; c && i < c->ref_count && !model; i++)
+            if (c->refs[i].form_id == ref && c->refs[i].mesh_index < c->mesh_count) model = c->mesh_keys[c->refs[i].mesh_index];
+    }
+    for (u32 i = from; i <= to && i < stages; i++) {
+        if (!st[i].explosion) continue;
+        int nodes = 0;
+        for (u32 k = 0; k <= OSK_ARRAY_COUNT(kBlastNode); k++) {
+            f32 o[3], at[3];
+            if (k < OSK_ARRAY_COUNT(kBlastNode)) {
+                if (st[i].model_damage_stage != kBlastNode[k].stage || model != osk_path_key(kBlastNode[k].model)) continue;
+                memcpy(o, kBlastNode[k].at, 12), nodes++;
+            } else if (nodes) break;
+            else o[0] = mid[0] + r * mark_rand(-1.f, 1.f), o[1] = mid[1] + r * mark_rand(-1.f, 1.f), o[2] = mid[2] + r * mark_rand(-1.f, 0.f);
+            for (int c = 0; c < 3; c++) at[c] = m[c * 4] * o[0] + m[c * 4 + 1] * o[1] + m[c * 4 + 2] * o[2] + m[c * 4 + 3];
+            const int off = script_explode(st[i].explosion, at, ref);
+#ifdef OSK_HOST
+            if (getenv("OSK_QUEST_TRACE")) OSK_LOGI("TRACE %08X stage %u: explosion %08X at %.0f %.0f %.0f%s", (unsigned)ref, (unsigned)i, (unsigned)st[i].explosion, (double)at[0], (double)at[1], (double)at[2], off ? "" : " (none)");
+#endif
+            n += off;
+        }
+    }
+    return n;
+}
 /* How a model stands before anything was played on it, when that is not how its NIF has it. */
+static void prop_start_state(const OskWorldCell *c, u32 i);
 static void prop_rests(const OskWorldCell *c) {
     const OskQuestSys *qs = osk_quest_app_sys();
     u32 size, last_base = 0;
-    int last_has = 0;
+    int last_has = 0, starts = 0;
     const char *unseen = NULL;
     for (u32 i = 0; i < c->ref_count; i++) {
         const u32 base = c->refs[i].base_form_id;
@@ -351,7 +467,9 @@ static void prop_rests(const OskWorldCell *c) {
             last_has = prop_own(base, &size) ? 1 : prop_clip_src(base, &s) &&
                        osk_prop_havok_seq(osk_prop_havok_find(prop_clip_str(&s, s.model->behavior)), OSK_PROP_HAVOK_REST);
             unseen = prop_graph_src(base, &g) ? prop_graph_unseen(&g) : NULL;
+            starts = prop_clip_src(base, &s) && osk_prop_havok_seq(osk_prop_havok_find(prop_clip_str(&s, s.model->behavior)), "StartState02");
         }
+        if (starts) prop_start_state(c, i);
         if (unseen) {
             OskWorldPropState st;
             if (!osk_world_prop_state(c->refs[i].form_id, &st)) osk_world_prop_play(c->refs[i].form_id, unseen, NULL, 1.f, OSK_PROP_PLAYF_INSTANT);
@@ -365,6 +483,68 @@ static void prop_rests(const OskWorldCell *c) {
             osk_world_prop_play(c->refs[i].form_id, OSK_PROP_HAVOK_REST, NULL, 1.f, OSK_PROP_PLAYF_INSTANT);
     }
 }
+/* Tripwires (asset/tripwire.h): whose script has gone off ("Active", then "DoNothing") is torn. It falls when that happens before
+ * one's eyes, and lies there at once when the cell comes with it. The poses wait in memory while a wire is near. */
+static struct { struct { u32 ref, cell; u8 pose, seen, floor; f32 t; } e[16]; u32 n, had; OskResMesh mesh[OSK_WIRE_FLOORS][OSK_WIRE_POSES]; } s_wires;
+static void prop_wires_evict(u32 cell) {
+    for (u32 i = s_wires.n; i-- > 0;)
+        if (s_wires.e[i].cell == cell) s_wires.e[i] = s_wires.e[--s_wires.n];
+}
+static void prop_wires_scan_cell(u32 cell, const OskWorldCell *c) {
+    for (u32 i = 0; c && i < c->ref_count && s_wires.n < OSK_ARRAY_COUNT(s_wires.e); i++) {
+        const OskCellRef *r = &c->refs[i];
+        if (!r->form_id || r->mesh_index >= c->mesh_count || c->mesh_keys[r->mesh_index] != osk_wire_mesh()) continue;
+        memset(&s_wires.e[s_wires.n], 0, sizeof s_wires.e[0]);
+        s_wires.e[s_wires.n].ref = r->form_id, s_wires.e[s_wires.n++].cell = cell;
+    }
+}
+static u8 prop_wire_floor(u32 ref) { /* 1 + which of the floors is next to the one under its two halves, 0 = there is none (yet) */
+    f32 m[12], deep = 0.f;
+    u32 n = 0;
+    if (!A.col || !osk_world_ref_matrix(ref, m)) return 0;
+    for (int i = -1; i <= 1; i += 2) {
+        static const f32 down[3] = {0.f, 0.f, -1.f};
+        f32 at[3];
+        OskRayHit h;
+        osk_m34_point(m, (f32[3]){(f32)i * 45.f, 0.f, 12.f}, at);
+        if (osk_collision_raycast(A.col, at, down, 60.f, &h)) deep += h.point[2] - m[11], n++;
+    }
+    if (!n) return 0;
+    const f32 f = (osk_wire_floor(0) - deep / (f32)n) / (osk_wire_floor(0) - osk_wire_floor(1)) + .5f;
+    return (u8)(1.f + (f < 0.f ? 0.f : f >= (f32)OSK_WIRE_FLOORS ? (f32)(OSK_WIRE_FLOORS - 1u) : f));
+}
+static void prop_wires_frame(f32 dt) {
+    u32 use = 0;
+    if (!s_wires.n && !s_wires.had) return;
+    for (u32 i = 0; i < s_wires.n; i++) {
+        if (!s_wires.e[i].floor) s_wires.e[i].floor = s_wires.e[i].t > 1.f ? 1 : prop_wire_floor(s_wires.e[i].ref);
+        if (s_wires.e[i].floor) use |= 1u << (s_wires.e[i].floor - 1u);
+    }
+    for (u32 k = 0; use != s_wires.had && k < OSK_WIRE_FLOORS * OSK_WIRE_POSES; k++) {
+        const u32 f = k / OSK_WIRE_POSES, p = k % OSK_WIRE_POSES;
+        if (use >> f & 1u && !s_wires.mesh[f][p]) s_wires.mesh[f][p] = osk_res_mesh_acquire(osk_wire_key(f, p + 1u), 0.5f);
+        else if (!(use >> f & 1u) && s_wires.mesh[f][p]) osk_res_release(s_wires.mesh[f][p]), s_wires.mesh[f][p] = 0;
+    }
+    s_wires.had = use;
+    OskScriptVM *vm = s_wires.n ? osk_quest_app_vm() : NULL;
+    if (!vm) return;
+    const u32 active = osk_script_name(vm, "active"), done = osk_script_name(vm, "donothing");
+    for (u32 i = 0; i < s_wires.n; i++) {
+        const u32 ref = s_wires.e[i].ref;
+        const int torn = osk_script_form_in_state(vm, ref, 0, done) || osk_script_form_in_state(vm, ref, 0, active);
+        if (!torn) {
+            if (s_wires.e[i].pose) osk_world_ref_restore_mesh(ref);
+            s_wires.e[i].pose = 0, s_wires.e[i].t = 0.f, s_wires.e[i].seen = 1;
+            continue;
+        }
+        if (s_wires.e[i].pose == OSK_WIRE_POSES) continue;
+        s_wires.e[i].t += dt;
+        u32 pose = s_wires.e[i].seen ? 1u + (u32)(s_wires.e[i].t / OSK_WIRE_STEP) : OSK_WIRE_POSES;
+        if (pose > OSK_WIRE_POSES) pose = OSK_WIRE_POSES;
+        if (pose == s_wires.e[i].pose || !s_wires.e[i].floor || !osk_res_mesh_gpu(s_wires.mesh[s_wires.e[i].floor - 1u][pose - 1u])) continue; /* (what is shown stays until it is there) */
+        if (osk_world_ref_set_mesh(ref, osk_wire_key(s_wires.e[i].floor - 1u, pose), 0)) s_wires.e[i].pose = (u8)pose;
+    }
+}
 static struct { u32 id[SCOL_CELLS]; const OskWorldCell *c[SCOL_CELLS]; } s_prop_scan;
 static void prop_pads_evict(u32 cell);
 static void prop_pads_scan_cell(u32 cell, const OskWorldCell *c);
@@ -375,6 +555,7 @@ static void prop_rests_frame(void) {
     for (u32 k = 0; k < SCOL_CELLS; k++) {
         if (s_prop_scan.id[k] && (SC.cell[k].id != s_prop_scan.id[k] || SC.cell[k].c != s_prop_scan.c[k])) {
             prop_breaks_evict(s_prop_scan.id[k]);
+            prop_wires_evict(s_prop_scan.id[k]);
             prop_pads_evict(s_prop_scan.id[k]);
             s_prop_scan.id[k] = 0;
             s_prop_scan.c[k] = NULL;
@@ -390,6 +571,7 @@ static void prop_rests_frame(void) {
         s_prop_scan.id[k] = id;
         s_prop_scan.c[k] = c;
         prop_breaks_scan_cell(id, c);
+        prop_wires_scan_cell(id, c);
         prop_pads_scan_cell(id, c);
         prop_rests(c);
         more = 1;
@@ -886,7 +1068,8 @@ enum { WPROP_ANIM = 1u << 0, WPROP_HELD = 1u << 1 /* a translation left it at (o
        WPROP_PENDING = 1u << 3 /* of a save: its cell has not come in yet */, WPROP_QUIET = 1u << 4 /* shown as it was: nothing new for the scripts */,
        WPROP_GLIDES = 1u << 5 /* saved on its way */, WPROP_SWUNG = 1u << 6 /* by a DRAN row: the quests know the side it is on */,
        WPROP_STEPPED = 1u << 7 /* a pillar: `value` is the step it stands at (or turns to) */, WPROP_HOME = 1u << 8 /* its animation took it back to its place */,
-       WPROP_HUSH = 1u << 9 /* what a script's OnLoad sets makes no sound */, WPROP_FORGETS = 1u << 10 /* as it was placed, when it comes in again */ };
+       WPROP_HUSH = 1u << 9 /* what a script's OnLoad sets makes no sound */, WPROP_FORGETS = 1u << 10 /* as it was placed, when it comes in again */,
+       WPROP_LATE = 1u << 11 /* in a save only: not played yet (s_late) */ };
 typedef struct WProp {
     u32 ref, flags;
     char anim[OSK_PROP_NAME];
@@ -915,6 +1098,7 @@ static void wprops_reset(void) {
     osk_world_prop_clear_all();
     memset(&s_prop_scan, 0, sizeof s_prop_scan);
     s_breaks.n = s_breaks.at = 0;
+    s_wires.n = 0;
     s_pads.n = s_pads.nin = 0;
     s_prop_came = 1; /* (how the things rest, and what is broken, is looked at again) */
     memset(&s_wp, 0, sizeof s_wp);
@@ -1028,7 +1212,7 @@ static const char *prop_swing_anim(u32 ref, u32 base, const OskRecDoorAnim *a, c
         const OskPropWord *last = osk_world_prop_state(ref, &st) && st.anim[0] ? osk_prop_word(prop_clip_str(&src, src.model->behavior), st.anim) : NULL;
         const Swing *sw = NULL;
         for (u32 i = 0; i < SW.n && !sw; i++) if (SW.d[i].form == ref) sw = &SW.d[i];
-        const int reversed = (a->flags & OSK_DOORF_REVERSED) != 0, back = last ? last->back : (sw && sw->open) == reversed;
+        const int reversed = (a->flags & OSK_DOORF_REVERSED) != 0, back = last ? last->back != 0 : (sw && sw->open) == reversed;
         if (back == w->back) return NULL; /* it is there: the graph does not hear it */
     }
     if (q && !strcasecmp(osk_prop_anim_name(h, q->name), anim)) return anim;
@@ -1120,6 +1304,21 @@ static void prop_late_play(void) {
         const u32 base = c->refs[k].base_form_id;
         if (s_prop_fns.play == app_prop_world_play || !ui_row("DRAN", base, &da, sizeof da)) s_prop_fns.play(s_prop_fns.user, ref, base, c->id, k, anim);
     }
+}
+/* A pillar or ring whose script knows the side it is on (its state) and that stands as it was placed: it was turned there once,
+ * and that was lost (a save of 1.4 and before, or one written before its cell was there). It jumped on its first use (#287). */
+static void prop_start_state(const OskWorldCell *c, u32 i) {
+    static const char *const kAt[2] = {"position02", "position03"}, *const kStart[2] = {"StartState02", "StartState03"};
+    const u32 ref = c->refs[i].form_id;
+    OskScriptVM *vm = osk_quest_app_vm();
+    OskWorldPropState st;
+    if (!vm || !ref || osk_world_prop_state(ref, &st) || wprop_get(ref, 0)) return;
+    for (u32 k = 0; k < s_late.n; k++) if (s_late.e[k].ref == ref) return;
+    for (u32 k = 0; k < 2u; k++)
+        if (osk_script_form_in_state(vm, ref, 0, osk_script_name(vm, kAt[k]))) {
+            app_prop_world_play(NULL, ref, c->refs[i].base_form_id, c->id, i, kStart[k]);
+            return;
+        }
 }
 static int prop_anim_play(u32 ref, f32 known, const char *s);
 /* ApplyHavokImpulse on what hangs held back: it falls, once. 0 = it is not such a thing. */
@@ -1280,7 +1479,10 @@ static int place_native(OskScriptCall *c, void *user) {
     const u32 made = r == OSK_SCRIPT_DONE && c->ret.type == OSK_SCR_T_OBJECT ? c->ret.v.u : 0;
     f32 at[3];
     u32 world = 0, cell = 0;
-    if (made && base && !osk_quest_ref_disabled(qs, made) && script_ref_place(by, at, &world, &cell) && space_is_here(world, cell) && !script_explode(base, at, 0)) hazard_made(made, base, at);
+    if (!made || !base || osk_quest_ref_disabled(qs, made) || !script_ref_place(by, at, &world, &cell) || !space_is_here(world, cell)) return r;
+    f32 m[12];
+    if (app_phys_pose(by, m) || osk_world_ref_matrix(by, m)) at[0] = m[3], at[1] = m[7], at[2] = m[11]; /* (it has fallen or rolled) */
+    if (!script_explode(base, at, 0)) hazard_made(made, base, at);
     return r;
 }
 static void prop_scripts_bind(OskQuestSys *qs) { /* on a new quest system: what its own functions do, and what is seen of it */
@@ -1345,7 +1547,7 @@ static u32 wprop_fill(SaveWProp *o, const WProp *p) { /* 0 = it is as it was pla
 static void wsta_save(OskSaveWriter *w) {
     u32 room = 0, off = (u32)sizeof(SaveWsta);
     u8 *dst = osk_save_begin(w, OSK_SAVE_CHUNK_WSTA, WSTA_VERSION + 1u, &room); /* (1 was osk_save_put_wsta's) */
-    if (!dst || room < sizeof(SaveWsta) + s_wp.n * sizeof(SaveWProp) + sizeof(SaveSummon) + sizeof(SaveSit)) {
+    if (!dst || room < sizeof(SaveWsta) + (s_wp.n + s_late.n) * sizeof(SaveWProp) + sizeof(SaveSummon) + sizeof(SaveSit)) {
         if (dst) osk_save_end(w, 0);
         w->overflow = 1;
         return;
@@ -1357,6 +1559,15 @@ static void wsta_save(OskSaveWriter *w) {
     for (u32 i = 0; i < s_wp.n; i++) {
         SaveWProp o;
         if (!wprop_fill(&o, &s_wp.e[i])) continue;
+        memcpy(dst + off, &o, sizeof o);
+        off += (u32)sizeof o, h.prop_count++;
+    }
+    for (u32 i = 0; i < s_late.n && h.prop_count < OSK_WORLD_PROPS; i++) { /* its script has done with it: nobody would say it again */
+        SaveWProp o;
+        if (wprop_get(s_late.e[i].ref, 0)) continue;
+        memset(&o, 0, sizeof o);
+        o.ref = s_late.e[i].ref, o.flags = WPROP_ANIM | WPROP_LATE;
+        snprintf(o.anim, sizeof o.anim, "%s", s_late.e[i].anim);
         memcpy(dst + off, &o, sizeof o);
         off += (u32)sizeof o, h.prop_count++;
     }
@@ -1412,6 +1623,8 @@ static void wsta_load(const OskSaveImage *img) {
         SaveWProp o;
         memset(&o, 0, sizeof o);
         memcpy(&o, p, h.prop_size < sizeof o ? h.prop_size : sizeof o);
+        o.anim[sizeof o.anim - 1] = 0;
+        if (o.ref && o.flags & WPROP_LATE) { prop_late_add(o.ref, o.anim); continue; }
         if (!o.ref || s_wp.n == OSK_WORLD_PROPS || !finite_n(&o.value, 15)) continue;
         WProp *d = &s_wp.e[s_wp.n++];
         memset(d, 0, sizeof *d);
@@ -1620,6 +1833,7 @@ static void app_props_frame(f32 dt) { /* after osk_world_update */
     wprops_restore();
     clip_sounds_frame(), cb_dragon_streams_end(0);
     prop_breaks_frame();
+    prop_wires_frame(dt);
     prop_pads_frame();
     prop_wake_frame();
     wprops_forget();
@@ -1629,6 +1843,9 @@ static void app_props_frame(f32 dt) { /* after osk_world_update */
 static void app_props_shutdown(void) { /* after the world's */
     osk_world_prop_set_collider(NULL);
     for (u32 i = 0; i < OSK_WORLD_PROPS; i++) if (s_solid[i]) prop_solid_drop(i);
+    for (u32 k = 0; k < OSK_WIRE_FLOORS * OSK_WIRE_POSES; k++)
+        if (s_wires.mesh[k / OSK_WIRE_POSES][k % OSK_WIRE_POSES]) osk_res_release(s_wires.mesh[k / OSK_WIRE_POSES][k % OSK_WIRE_POSES]);
+    memset(&s_wires, 0, sizeof s_wires);
     memset(&s_wp, 0, sizeof s_wp);
     prop_clips_free();
 }

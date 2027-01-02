@@ -39,6 +39,7 @@
 #include "asset/pak.h"
 #include "asset/resource.h"
 #include "asset/stream.h"
+#include "asset/tripwire.h"
 #include "core/frame.h"
 #include "core/heap.h"
 #include "core/log.h"
@@ -11524,8 +11525,8 @@ static int ride_player(f32 dt) {
  * the linked furniture their package goes to. They leave it when the package's conditions or hours end, when one above it in
  * their list may run, when a quest takes them, and for a fight. */
 static struct Seated { u32 ref, npc, pack; const OskPropAmbush *amb; u64 clip, out; f32 pos[3], rot[3], t, look_t, to[3], turn, scale, floor, end[3], slip[3], was[2], halted; u8 leaves, there, out_at; } s_seated[48];
-static u32 s_seated_n, s_seated_slot, s_seated_met[128]; /* met: whom the look round found in each of the loaded actors' places */
-static void seated_reset(void) { s_seated_n = 0; memset(s_seated_met, 0, sizeof s_seated_met); }
+static u32 s_seated_n, s_seated_slot, s_seated_met[128], s_seated_none[128]; /* met: whom the look round found in each of the loaded actors' places; none: has no such seat */
+static void seated_reset(void) { s_seated_n = 0; memset(s_seated_met, 0, sizeof s_seated_met), memset(s_seated_none, 0, sizeof s_seated_none); }
 static u32 seated_link(const OskQuestTables *t, u32 ref) {
     const OskRecRefLoc *l = t->refl ? (const OskRecRefLoc *)osk_rec_find(t->refl, ref) : NULL;
     const OskRecAiRef *a = t->aref ? (const OskRecAiRef *)osk_rec_find(t->aref, ref) : NULL;
@@ -11569,44 +11570,81 @@ static u32 seated_pack(OskQuestSys *qs, u32 npc, u32 ref) {
     }
     return 0;
 }
-static void seated_look(OskQuestSys *qs, const u32 *now, u32 nnow) { /* one of the loaded actors */
-    OskActorInfo a;
+/* The seat it has: the furniture it is linked to, else the one a package of its own names, if one is held there (the captives of
+ * the abandoned shack, those shackled in the Dawnstar sanctuary stood about free). */
+static u32 seated_furniture(OskQuestSys *qs, const OskActorInfo *a) {
     const OskQuestTables *t = osk_quest_tables(qs);
-    if (s_seated_n >= OSK_ARRAY_COUNT(s_seated)) return;
-    s_seated_slot = (s_seated_slot + 1u) % 128u;
-    const int known = osk_actors_debug_info(s_seated_slot, &a);
-    const int fresh = known && s_seated_met[s_seated_slot] != a.ref_id; /* loaded within the last half second */
-    s_seated_met[s_seated_slot] = known ? a.ref_id : 0;
-    if (!known || a.dead || a.combat || a.furn_state || !a.skeleton) return;
+    const u32 linked = seated_link(t, a->ref_id);
+    if (linked || !strstr(a->skeleton, "actors/character/")) return linked;
+    const OskRecRefLoc *rl = t->refl ? (const OskRecRefLoc *)osk_rec_find(t->refl, a->ref_id) : NULL;
+    const u32 ids[2] = {rl ? rl->base : 0, a->npc_id};
+    for (int k = 0; k < 2 && t->npkg; k++) {
+        const OskRecList *l = ids[k] && (!k || ids[1] != ids[0]) ? (const OskRecList *)osk_rec_find(t->npkg, ids[k]) : NULL;
+        const u32 *e = l ? osk_rec_list(t->npkg, *l, 1) : NULL;
+        for (u32 i = 0; e && i < l->count; i++) {
+            const u32 furn = osk_quest_package_seat(qs, e[i], a->ref_id);
+            if (furn && osk_quest_furniture_floor_clip(qs, furn)) return furn;
+        }
+    }
+    return 0;
+}
+/* 0 = it has none, whatever its packages come to */
+static int seated_take(OskQuestSys *qs, const OskActorInfo *a, int fresh, const u32 *now, u32 nnow) {
+    const OskQuestTables *t = osk_quest_tables(qs);
+    if (s_seated_n >= OSK_ARRAY_COUNT(s_seated) || a->dead || a->combat || !a->skeleton) return 1;
     int walks = 0; /* the quest's packages have it */
-    for (u32 i = 0; i < nnow; i++) walks |= now[i] == a.ref_id;
-    for (u32 i = 0; i < s_seated_n; i++) if (s_seated[i].ref == a.ref_id) return;
-    const u32 furn = seated_link(t, a.ref_id);
+    for (u32 i = 0; i < nnow; i++) walks |= now[i] == a->ref_id;
+    for (u32 i = 0; i < s_seated_n; i++) if (s_seated[i].ref == a->ref_id) return 1;
+    const u32 furn = seated_furniture(qs, a);
     struct Seated s;
     u32 base, w, c;
     f32 to[3];
     memset(&s, 0, sizeof s);
-    if (!furn || !seated_place(t, furn, &base, s.pos, s.rot)) return;
-    s.amb = osk_prop_ambush_find(a.skeleton, base, a.scale);
+    if (!furn || !seated_place(t, furn, &base, s.pos, s.rot)) return 0;
+    s.amb = osk_prop_ambush_find(a->skeleton, base, a->scale);
+    if (a->furn_state && !(s.amb && a->furn_ref == furn)) return 1; /* (who was sat on a web as on a chair hangs in it from now on) */
     if (s.amb) {
         s.clip = osk_prop_ambush_clip(s.amb, s.amb->in), s.out = osk_prop_ambush_clip(s.amb, s.amb->out);
         if (s.clip && !osk_assets_find(s.clip, NULL)) s.clip = 0;
         if (!osk_assets_find(s.out, NULL)) s.out = 0;
-        if (!s.clip && !s.out) return;
-    } else if (base == 0x00105D4Du && strstr(a.skeleton, "actors/horse/")) { /* CartFurnitureHorse: in a carriage's shafts */
+        if (!s.clip && !s.out) return 1;
+    } else if (base == 0x00105D4Du && strstr(a->skeleton, "actors/horse/")) { /* CartFurnitureHorse: in a carriage's shafts */
         s.clip = osk_path_key("meshes/actors/horse/animations/idle.hkx");
-    } else if (!strstr(a.skeleton, "actors/character/") || !(s.clip = osk_quest_furniture_floor_clip(qs, furn))) return; /* (those idles are people's) */
-    s.scale = a.scale;
-    s.ref = a.ref_id, s.npc = a.npc_id, s.pack = seated_pack(qs, a.npc_id, a.ref_id);
-    if (walks && !(s.amb && s.pack && osk_quest_ai_current_package(qs, s.ref) == s.pack)) return;
+    } else if (!strstr(a->skeleton, "actors/character/") || !(s.clip = osk_quest_furniture_floor_clip(qs, furn))) return 0; /* (those idles are people's) */
+    s.scale = a->scale;
+    s.ref = a->ref_id, s.npc = a->npc_id, s.pack = seated_pack(qs, a->npc_id, a->ref_id);
+    if (walks && !(s.amb && s.pack && osk_quest_ai_current_package(qs, s.ref) == s.pack)) return 1;
     const OskRecPkai *p = s.pack ? (const OskRecPkai *)osk_rec_find(t->pkai, s.pack) : NULL;
-    if (!p || p->proc == OSK_AIPROC_SANDBOX || p->proc == OSK_AIPROC_WANDER) return;
-    if (!osk_quest_package_target(qs, s.pack, a.ref_id, &w, &c, to)) return;
-    if (fabsf(to[0] - s.pos[0]) + fabsf(to[1] - s.pos[1]) + fabsf(to[2] - s.pos[2]) > 8.f) return;
+    if (!p || p->proc == OSK_AIPROC_SANDBOX || p->proc == OSK_AIPROC_WANDER) return 1;
+    if (!osk_quest_package_target(qs, s.pack, a->ref_id, &w, &c, to)) return 1;
+    if (fabsf(to[0] - s.pos[0]) + fabsf(to[1] - s.pos[1]) + fabsf(to[2] - s.pos[2]) > 8.f) return 1;
     OskActorState as;
     s.there = s.amb || fresh || !osk_actors_get_loaded(s.ref, &as) || !as.visible; /* not seen yet: has been there all along */
     s_seated[s_seated_n++] = s;
     if (getenv("OSK_QG_TRACE")) OSK_LOGI("QG %08x is in furniture %08x by package %08x", (unsigned)s.ref, (unsigned)furn, (unsigned)s.pack);
+    return 1;
+}
+static void seated_look(OskQuestSys *qs, const u32 *now, u32 nnow) { /* one of the loaded actors */
+    OskActorInfo a;
+    s_seated_slot = (s_seated_slot + 1u) % 128u;
+    const int known = osk_actors_debug_info(s_seated_slot, &a);
+    const int fresh = known && s_seated_met[s_seated_slot] != a.ref_id; /* loaded within the last half second */
+    s_seated_met[s_seated_slot] = known ? a.ref_id : 0;
+    if (known && s_seated_none[s_seated_slot] != a.ref_id && !seated_take(qs, &a, fresh, now, nnow)) s_seated_none[s_seated_slot] = a.ref_id;
+}
+/* What the package sends it to is a web or the like, no seat: in it at once, not when its turn to be looked at comes. (Arvel
+ * was sat on his web like on a chair by then, and stayed so.) 1 = no seat. */
+static int seated_held(OskQuestSys *qs, u32 ref, u32 furn) {
+    const u32 base = furn ? osk_quest_ref_base(qs, furn) : 0;
+    int held = 0;
+    for (u32 i = 0; base && i < OSK_PROP_AMBUSH_ROWS && !held; i++) held = kOskPropAmbush[i].furniture == base;
+    OskActorInfo a;
+    for (u32 i = 0; held && i < 128u && (A.frame_index & 7u) == 0; i++)
+        if (osk_actors_debug_info(i, &a) && a.ref_id == ref) {
+            (void)seated_take(qs, &a, 1, &ref, 1);
+            break;
+        }
+    return held;
 }
 /* Who hangs or lies in its ambush by the very package the quest has it follow stays there: that is what the package has it
  * do (Arvel, tracked for his scenes, was let out of his web, came through it to greet the player and was cut down in place
@@ -11847,6 +11885,8 @@ static void qg_directives(f32 dt) {
                          known ? (double)ap[0] : 0.0, known ? (double)ap[1] : 0.0);
         }
         if (!known) continue;
+        const int held = d[i].proc >= 8 && d[i].proc <= 11 && seated_held(qs, d[i].ref, d[i].target);
+        if (held && seated_keeps(d[i].ref, d[i].package)) continue;
         OskActorDirective ad;
         memset(&ad, 0, sizeof ad);
         ad.kind = 1;
@@ -11859,11 +11899,11 @@ static void qg_directives(f32 dt) {
         ad.sneaks = d[i].sneaks != 0;
         ad.tied = d[i].tied != 0;
         ad.frozen = d[i].frozen != 0;
-        if (d[i].proc >= 8 && d[i].proc <= 10 && !ad.tied) { /* sit, sleep, eat: there, or where there is room */
+        if (d[i].proc >= 8 && d[i].proc <= 10 && !ad.tied && !held) { /* sit, sleep, eat: there, or where there is room */
             ad.seat = d[i].target;
             if (!ad.seat) ad.rests = d[i].proc == 9 ? OSK_ACTOR_REST_SLEEP : d[i].proc == 8 ? OSK_ACTOR_REST_SIT : OSK_ACTOR_REST_EAT;
         }
-        if (d[i].proc == 11 && !ad.tied) ad.seat = d[i].target; /* uses an idle marker: what it is for is done there */
+        if (d[i].proc == 11 && !ad.tied && !held) ad.seat = d[i].target; /* uses an idle marker: what it is for is done there */
         { /* walk to where the quest has it (its logical position follows the package), else the package goal */
             f32 lp[3], lr[3];
             u32 lw = 0, lc = 0;
@@ -13365,6 +13405,7 @@ static void app_on_explosion(u32 expl, const f32 pos[3], u32 by) { /* a spell's:
         if (falls && share[i] > 0.15f) cb_throw(hit[i], pos, fminf(1200.f, e.force * 20.f) * share[i] / 69.99125f); /* (fExplosionForceKnockdownMinimum) */
     }
     app_phys_blast(pos, e.radius, e.force);
+    prop_blast(expl, by, pos, e.radius, e.damage);
     if (e.placed_object) hazard_made(0, e.placed_object, pos);
 }
 static int script_explode(u32 expl, const f32 pos[3], u32 by) {
@@ -13448,6 +13489,7 @@ static int script_do_world(int what, u32 ref, u32 a, u32 b, const f32 *f, u32 nf
         s_sun_on = 0;
         s_sun_imad = a;
         return 1;
+    case OSK_QDO_BREAKS: return prop_breaks_burst(ref, a, b & 0xFFu, b >> 8);
     case OSK_QDO_RESPAWN: { /* its cell was reset, or itself (Reset): whole again, with what it had */
         OskCombatant *c = osk_combatant_get(ref);
         app_stand_up(ref, 0);
@@ -16574,7 +16616,8 @@ OskResult osk_app_init(const OskAppConfig *cfg) {
                                             "ITDS", "PERK", "PTRE", "COBJ", "ENCH", "MGEF", "SPEL", "SHOU", "WOOP",
                                             "SCRL", "WEAP", "ARMO", "AMMO", "ALCH", "INGR", "MISC", "SLGM", "KEYM",
                                             "RACE", "CLAS", "GMST", "GLOB", "AVIF", "FLST", "INVM", "LKCL", "LSCR",
-                                            "ARTO", "PROJ", "EXPL", "HAZD", "EFCD", "IPDS", "LIGH", "PLCD", "PRKE", "CSND", "STRL"};
+                                            "ARTO", "PROJ", "EXPL", "HAZD", "EFCD", "IPDS", "LIGH", "PLCD", "PRKE", "CSND", "STRL",
+                                            "DSTR", "OBND"};
         for (u32 i = 0; i < OSK_ARRAY_COUNT(k_prewarm); i++) (void)ui_tab(k_prewarm[i]);
         prop_clips_open();
     }

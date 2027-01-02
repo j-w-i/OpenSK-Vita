@@ -3032,7 +3032,7 @@ static void prep_a_outside(const PrepCtx *c, u32 i, u32 pass, PrepWorldCache *wc
         s_pi[i].k = it->lod ? prep_wc_lod_k_block(wc, it, m, c) : k;
         s_pi[i].pf |= PF_WANT_LOD;
     }
-    if (elig && osk_gov_far(k, c->proj_scale)) s_pi[i].rpx = m->sphere[3] * k * osk_gov_weight(m->sphere[3], m->plant);
+    if (elig && osk_gov_far(k, c->proj_scale)) s_pi[i].rpx = m->sphere[3] * k * osk_gov_weight(m->sphere[3], m->plant, osk_draw_shuts(it));
 }
 
 /* Pass A, order-independent part. guess = also guess the per-mesh LOD level (read-only cache lookup). Returns 0 when the
@@ -3332,7 +3332,7 @@ static int prep_a_item(const PrepCtx *c, u32 i, int lazy, int guess, PrepWorldCa
             }
         }
         if (elig && gov_far) {
-            s_pi[i].rpx = m->sphere[3] * k * osk_gov_weight(m->sphere[3], m->plant);
+            s_pi[i].rpx = m->sphere[3] * k * osk_gov_weight(m->sphere[3], m->plant, osk_draw_shuts(it));
         }
     }
     if (s_pi[i].pl && !c->ls && !osk_gov_pl_keep(&s_gov, s_pi[i].rpx >= 0.0f, s_pi[i].rpx)) { /* T-GOVPL third lever */
@@ -4051,7 +4051,8 @@ void osk_gfx_submit(const OskFrameView *view, OskDrawList *list) {
     OskRenderStats *st = &g_gfx.stats_building;
     const int localmap = g_gfx.in_localmap; /* a local map picture (gfx_localmap_render): no main-scene state changes */
     s_fp_lo = s_fp_hi = NULL;
-    const int fp_mine = s_fp_items && s_fp_items == list->items && s_fp_count && s_fp_first < list->count;
+    /* a map's list can lie where the game's last one did (the frame memory is used in turn): nobody's hands are on it */
+    const int fp_mine = s_fp_items && s_fp_items == list->items && s_fp_count && s_fp_first < list->count && !view->local_map && !view->world_map;
     if (fp_mine) {
         s_fp_lo = list->items + s_fp_first;
         s_fp_hi = list->items + (s_fp_first + s_fp_count < list->count ? s_fp_first + s_fp_count : list->count);

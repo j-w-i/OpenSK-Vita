@@ -198,6 +198,24 @@ static int mock_gov_on(void) {
     return v;
 }
 const OskGovStats *mock_submit_governor(void) { return &g_gov.last; }
+static int mock_plant(const OskMeshHeader *h) { /* gfx_resource.c: all of it alpha-tested foliage */
+    const u8 *b = (const u8 *)h;
+    for (u32 k = 0; k < h->submesh_count; k++) {
+        const OskSubmesh *sm = (const OskSubmesh *)(b + h->submesh_offset) + k;
+        const OskMaterial *mt = sm->material < h->material_count ? (const OskMaterial *)(b + h->material_offset) + sm->material : NULL;
+        if (!mt || !(mt->flags & OSK_MAT_ALPHA_TEST) || (mt->shader_class != OSK_SHADER_FOLIAGE && !(mt->flags & OSK_MAT_TREE_ANIM))) return 0;
+    }
+    return h->submesh_count > 0;
+}
+static f32 mock_gov_px(const OskDrawItem *it, const OskMeshHeader *h, f32 k) { return h->sphere[3] * k * osk_gov_weight(h->sphere[3], mock_plant(h), osk_draw_shuts(it)); }
+f32 mock_submit_gov_px(const OskDrawItem *it, const OskFrameView *v) { /* -1: the governor leaves it alone */
+    u32 kind;
+    const OskMeshHeader *h = (const OskMeshHeader *)mock_submit_payload(it->mesh, &kind);
+    const u32 pass = (u32)(it->sort_key >> OSK_SORT_PASS_SHIFT);
+    if (kind != 1 || !h || it->lod || it->bones || (pass != OSK_PASS_OPAQUE && pass != OSK_PASS_ALPHA_TEST)) return -1.f;
+    const f32 scale = 272.0f / tanf(0.5f * (v->fov_y > 0.01f ? v->fov_y : 1.134f)), k = osk_meshlod_k(it->world, h->sphere, v->cam_pos, scale);
+    return osk_gov_far(k, scale) ? mock_gov_px(it, h, k) : -1.f;
+}
 
 /* T-M2 static instancing, mirror of gfx_submit.c: OSK_INST = max triangles per instance (default 256 = the Vita default,
  * 0 = off). Candidates: opaque / alpha-test mesh items, not skinned, <= max triangles after LOD, whose program has an
@@ -868,7 +886,7 @@ void mock_submit_frame(const OskDrawList *list, MockSubmitStats *out) {
             u32 pass = (u32)(it->sort_key >> OSK_SORT_PASS_SHIFT);
             s_at[i] = pass == OSK_PASS_ALPHA_TEST ? 1u : 0u;
             if (g_view && (pass == OSK_PASS_OPAQUE || pass == OSK_PASS_ALPHA_TEST) && !it->lod && !it->bones && gov_far)
-                s_r[i] = h->sphere[3] * mk;
+                s_r[i] = mock_gov_px(it, h, mk);
             if (s_pl[i] && !lsets && !osk_gov_pl_keep(&g_gov, s_r[i] >= 0.f, s_r[i])) { /* T-GOVPL third lever */
                 s_pl[i] = 0;
                 pl_shed++;

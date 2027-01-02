@@ -7,6 +7,8 @@
 Every eye looks 18 ways, once as the game draws the room and once with nothing hidden (engine/app/host/holes.h); a wall, a roof
 or a floor that only the second has is a hole the player sees. --voids lists the places too where Skyrim itself has nothing.
 Exit 1 when something is hidden wrongly.
+OSK_HOLES_BY=8 in the environment: what the renderer leaves out in a heavy place instead (gfx_governor.h, at its harshest): shrubs, lamps and
+banners far off are meant to go, a door, a gate or a wall is not.
 """
 import argparse, collections, csv, mmap, os, struct, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor

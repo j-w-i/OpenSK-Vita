@@ -164,6 +164,9 @@ static const OskPropHavokSeq kPhCatapultSeq[] = {
 static const OskPropHavokCurve kPhFall = {17, 0, {0.f, 100.f, 185.f, 100.f, 30.f, 100.f, 158.f, 100.f, 55.f, 100.f, 136.f, 100.f, 75.f, 100.f, 117.f, 100.f, 100.f}};
 static const OskPropHavokSeq kPhMaceSeq[] = {{"Fall", 13.6f, 0.f, -1.f, &kPhFall, NULL, NULL, {{0.f, NULL}}, 0}};
 static const OskPropHavokSeq kPhSkullSeq[] = {{"Fall", 16.f, 0.f, .9f, &kPhFall, NULL, NULL, {{0.f, NULL}}, 0}};
+/* Strings of bones somebody has brushed against: they clatter and swing until they hang still again. */
+static const OskPropHavokCurve kPhSway = {17, 0, {0.f, 1.f, -.82f, .67f, -.54f, .43f, -.34f, .27f, -.2f, .15f, -.11f, .08f, -.05f, .03f, -.02f, .01f, 0.f}};
+static const OskPropHavokSeq kPhStringSeq[] = {{"Fall", 8.8f, 0.f, 28.f, &kPhSway, NULL, NULL, {{0.f, NULL}}, 0}}, kPhStrandSeq[] = {{"Fall", 12.f, 0.f, 16.f, &kPhSway, NULL, NULL, {{0.f, NULL}}, 0}};
 /* The floor of the well at the end of the Pilgrim's Path (TG09): it fades (its NIF's clips), and what one stands on sinks. */
 static const OskPropHavokCurve kPhMelt = {9, 0, {0.f, -.1f, -1.9f, -11.9f, -44.f, -121.3f, -277.f, -558.f, -1024.f}}, kPhMelted = {2, 1, {-1024.f, -1024.f}};
 static const OskPropHavokSeq kPhMeltSeq[] = {
@@ -269,12 +272,18 @@ static const OskPropHavok kPropHavok[] = { /* the first whose word is in the pat
     PH_ROW("observatory/armillary/", 2, 0.f, 0.f, 0.f, kPhArmillarySeq), PH_ROW("observatory/dome0", 2, 0.f, 0.f, 0.f, kPhDomeSeq),
     PH_ROW("astrolabe/armillary/", 2, 0.f, 0.f, 0.f, kPhRingsSeq), PH_ROW("astrolabe/hub/", 2, 0.f, 0.f, 0.f, kPhHubSeq),
     PH_ROW("traps/dwefirepillar/", 2, 0.f, 0.f, 0.f, kPhFireSeq), PH_ROW("traps/hingetrap/", 2, 0.f, 0.f, 0.f, kPhHingeSeq),
-    PH_ROW("@hang/mace", 1, 0.f, 0.f, 0.f, kPhMaceSeq), PH_ROW("@hang/skull", 0, 0.f, 218.f, 335.f, kPhSkullSeq)};
+    PH_ROW("@hang/mace", 1, 0.f, 0.f, 0.f, kPhMaceSeq), PH_ROW("@hang/skull", 0, 0.f, 218.f, 335.f, kPhSkullSeq),
+    PH_ROW("@hang/bones1", 0, 0.f, 0.f, 36.f, kPhStringSeq), PH_ROW("@hang/bones2", 0, 0.f, 0.f, 0.f, kPhStrandSeq)};
 
 static inline const char *osk_prop_hang_project(u64 mesh) {
-    static u64 key[2];
-    if (!key[1]) key[0] = osk_path_key("meshes/traps/macetrap/trapmace01.nif"), key[1] = osk_path_key("meshes/traps/skullram/trapskullram01.nif");
-    return !mesh ? NULL : mesh == key[0] ? "@hang/mace" : mesh == key[1] ? "@hang/skull" : NULL;
+    static const struct { const char *mesh, *project; } k[4] = {{"meshes/traps/macetrap/trapmace01.nif", "@hang/mace"}, {"meshes/traps/skullram/trapskullram01.nif", "@hang/skull"},
+        {"meshes/traps/bonealarm01/trapbonealarmhavok01.nif", "@hang/bones1"}, {"meshes/traps/bonealarm02/trapbonealarmbhavok.nif", "@hang/bones2"}};
+    static u64 key[4];
+    for (u32 i = 0; mesh && i < 4; i++) {
+        if (!key[i]) key[i] = osk_path_key(k[i].mesh);
+        if (mesh == key[i]) return k[i].project;
+    }
+    return NULL;
 }
 
 /* These have a 'DRAN' row too (their NIF has an old curve in it), which knows only one way, and not what is hidden. */

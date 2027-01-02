@@ -114,6 +114,8 @@ typedef struct OskDrawItem {
                            * OSK_DRAW_BODY = not snow: a body, on which OskDrawList.shadow does not fall */
 } OskDrawItem;            /* 40 B on Vita (v1.9); all producers initialize every field. */
 #define OSK_DRAW_BODY 255u
+/* tint = {1, 0, 0, 0}: it closes an opening (a door, a gate, a part of a puzzle door): the renderer leaves it out no sooner than a building */
+#define osk_draw_shuts(it) ((it)->tint[3] == 0 && (it)->tint[0] == 1)
 #define OSK_DRAW_MANY 254u
 /* The tint is the colour of a placement's external emittance (not a body's or a sky model's fade): Skyrim then leaves the
  * room's light and every lamp off the effect (TESV.exe 0xc75700 clears Effect_Lighting). */
