@@ -28,7 +28,7 @@ typedef struct CraftMode {
     void (*show)(const CraftRow *r); /* the highlighted row, NULL = none: the panels around the list */
     void (*choose)(CraftRow *r);
     void (*craft)(void);       /* optional: the craft button */
-    void (*clear)(void);       /* optional: nothing picked any more */
+    void (*clear)(void);       /* optional: nothing picked any more; at the enchanting table: a name for it */
 } CraftMode;
 extern const CraftMode craft_mode_make, craft_mode_improve, craft_mode_alchemy, craft_mode_enchant;
 
@@ -62,6 +62,8 @@ int craft_perk(u32 perk);
 void craft_done(f32 xp, u32 form, s32 count);
 int craft_enchant_request(const char *n, int argc, const SwfVal *argv); /* the power slider; 1 = it was that */
 int craft_enchant_busy(void);                                            /* it is up */
-void craft_enchant_set_name(const char *name);
+int craft_enchant_typing(u32 pressed);                                   /* a name is being typed: these go to the keyboard */
+void craft_enchant_type(f32 dt);
+void craft_enchant_close(void);
 
 #endif

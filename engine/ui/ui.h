@@ -232,7 +232,6 @@ typedef struct OskUiContext {
     void (*barter_refresh)(u32 chest, u32 base, f32 game_hours); /* 48h merchant gold/stock refresh */
     int (*lock_has_key)(u32 ref, u32 *key_form); /* Wax Key: 1 + key form if lock has a key */
     void (*lock_quick_hands)(u32 ref, int has_perk); /* Quick Hands lockpicking hook */
-    int (*rename_item)(char *buf, u32 cap); /* Enchanting custom item rename hook (1 = renamed) */
     /* the player as a werewolf or vampire lord (osk_app_form_menus; Dawnguard) */
     u32 form_tree;                    /* AVIF of the form's own perks, 0 = none: the skills menu shows that tree alone */
     s32 form_points;                  /* and its unspent points */

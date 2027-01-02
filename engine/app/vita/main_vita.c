@@ -1611,8 +1611,8 @@ static void swf_quad(int image, const SwfQuad *q) { osk_gfx_ui_poly(image, q->x,
 static int s_under_local; /* UI image: the world map under the open local map */
 
 static int menu_art_draw(const OskUiContext *ctx) {
-    if (osk_ui_swf_draw()) return 1;
-    if (!osk_ui_build_art(&s_menu_list, ctx)) return 0;
+    const int movie = osk_ui_swf_draw();
+    if (movie ? !osk_ui_over_build(&s_menu_list) : !osk_ui_build_art(&s_menu_list, ctx)) return movie;
     for (u32 i = 0; i < s_menu_list.rect_count; i++) {
         const OskHudRect *r = &s_menu_list.rects[i];
         osk_gfx_rect(r->x, r->y, r->w, r->h, r->rgba);

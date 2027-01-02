@@ -127,8 +127,10 @@ static f32 listener_dist2(u32 speaker) { /* -1: elsewhere, or not there at all *
     u32 w = 0, c = 0;
     if (!speaker) return -1.f;
     if (D.cfg.actor_position) {
-        if (!D.cfg.actor_position(D.cfg.user, speaker, p)) return -1.f; /* neither loaded nor scheduled */
+        const int there = D.cfg.actor_position(D.cfg.user, speaker, p);
+        if (!there && osk_quest_ref_is_actor(D.qs, speaker)) return -1.f; /* neither loaded nor scheduled */
         if (!osk_quest_ref_position(D.qs, speaker, at, &w, &c)) return -1.f;
+        if (!there) memcpy(p, at, sizeof p); /* a voice out of a marker or a thing: Meridia's from her beacon */
     } else if (!osk_quest_ref_position(D.qs, speaker, p, &w, &c)) {
         return -1.f;
     }
