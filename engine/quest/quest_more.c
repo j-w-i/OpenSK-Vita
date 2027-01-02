@@ -883,7 +883,7 @@ static int a_set_race(OskScriptCall *c, void *u) { /* SetRace(race): None = back
     if (name != OSK_SCR_NONE) osk_q_ref_event(qs, a, name, NULL, 0);
     return done(c);
 }
-/* ---- what the Special Edition's scripts use as well (Survival Mode: docs/game/SURVIVAL.md) ---- */
+/* ---- what the Special Edition's scripts use as well (Survival Mode: docs/survival/README.md) ---- */
 static void send_ref_event(OskQuestSys *qs, u32 ref, const char *event, const OskScriptValue *arg) {
     const u32 name = osk_script_name(qs->vm, event);
     if (ref && name != OSK_SCR_NONE) osk_q_ref_event(qs, ref, name, arg, 1);

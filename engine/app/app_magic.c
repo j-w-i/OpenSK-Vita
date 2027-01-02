@@ -219,7 +219,7 @@ static struct {
     struct { u32 spell, mgef; f32 mag; } ab_fx[256];
     u32 ab_fx_n, ab_kw[256], ab_kw_n;
     int ab_gated;           /* an ability goes by what is worn or had (app_magic_abilities_refresh) */
-    struct { u32 spell, mgef; u8 effect, on, own; } ab_asked[48]; /* effects of abilities whose conditions the data has: asked every second (app_magic_abilities_tick) */
+    struct { u32 spell, mgef; u8 effect, on, own; } ab_asked[128]; /* effects of abilities whose conditions the data has: asked every second (app_magic_abilities_tick) */
     u32 ab_asked_n;
     f32 ab_hurts[3];        /* health, magicka, stamina an ability eats a second (Apocrypha's water) */
     int (*cond_fn)(const OskRecCond *c, u32 n, u32 subject, u32 target);
@@ -709,14 +709,7 @@ static void h_special(void *user, u32 id, const OskMagicSpecialEvent *e) {
                     app_magic_unlearn(M.abilities[i]);
             }
         } else if (e->archetype == OSK_MGEF_ARCH_CURE_DISEASE) {
-            u32 cured = 0;
-            for (u32 i = M.ability_n; i-- > 0;) {
-                OskRecSpel sp;
-                if (M.data.ok && osk_rec_lookup_row(&M.data.spel, M.abilities[i], &sp, sizeof sp) && sp.type == OSK_SPEL_DISEASE) {
-                    app_magic_unlearn(M.abilities[i]);
-                    cured++;
-                }
-            }
+            const u32 cured = app_magic_cure_diseases();
             OSK_LOGI("magic: Cure Disease on %08x (%u diseases cured)", (unsigned)id, (unsigned)cured);
         } else if (e->archetype == OSK_MGEF_ARCH_CURE_POISON) {
             OSK_LOGI("magic: Cure Poison on %08x", (unsigned)id);
@@ -996,6 +989,26 @@ static int ability_asks(u32 spell, u32 effect, u32 mgef) {
     const u32 own = osk_magic_conditions(&M.data, mgef, 0u, c, OSK_ARRAY_COUNT(c));
     for (u32 i = 0; i < own; i++) if (c[i].func != 77u /* GetRandomPercent */) c[k++] = c[i];
     return !k || M.cond_fn(c, k, 0x14u, 0x14u) != 0;
+}
+u32 app_magic_cure_diseases(void) {
+    u32 cured = 0;
+    for (u32 i = M.ability_n; i-- > 0;) {
+        OskRecSpel sp;
+        if (i < M.ability_n && M.data.ok && osk_rec_lookup_row(&M.data.spel, M.abilities[i], &sp, sizeof sp) && sp.type == OSK_SPEL_DISEASE)
+            cured += app_magic_unlearn(M.abilities[i]) != 0;
+    }
+    return cured;
+}
+f32 app_magic_disease_chance(u32 spell) {
+    OskRecSpel s;
+    OskRecMgef m;
+    u32 e[4];
+    if (!M.ok || !spell || !osk_rec_lookup_row(&M.data.spel, spell, &s, sizeof s) || s.type != OSK_SPEL_DISEASE) return -1.f;
+    if (!osk_rec_lookup_list(&M.data.spel, s.effects, 4, e, 1) || !osk_rec_lookup_row(&M.data.mgef, e[0], &m, sizeof m)) return -1.f;
+    OskRecCond c[16];
+    const u32 n = m.conditions && M.data.efcd.ok ? osk_magic_conditions(&M.data, e[0], 0u, c, OSK_ARRAY_COUNT(c)) : 0u;
+    for (u32 i = 0; i < n; i++) if (c[i].func == 77u /* GetRandomPercent, below or equal */) return c[i].value.f;
+    return 100.f;
 }
 static int ability_effect_holds(u32 spell, u32 effect) {
     const int asks = ability_asks(spell, effect, 0u);

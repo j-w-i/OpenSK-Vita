@@ -1,4 +1,4 @@
-/* Survival Mode of the Special Edition (docs/game/SURVIVAL.md). Its plugin does the work in scripts; what SkyrimSE.exe has of its own
+/* Survival Mode of the Special Edition (docs/survival/README.md). Its plugin does the work in scripts; what SkyrimSE.exe has of its own
  * for it is here and in the menus: the HUD's numbers, how warm the player's clothes are, and that a level waits for a bed.
  * Included by app.c. */
 #define GLOB_SURVIVAL_ON 0x05000828u       /* Survival_ModeToggle */
@@ -64,7 +64,7 @@ static void survival_woke(void) {
 }
 static void survival_frame(void) {
     osk_items_set_survival(survival_on());
-    if (s_survival.rested == 1 && !osk_ui_active()) osk_ui_open(OSK_UI_SKILLS), s_survival.rested = 2;
+    if (s_survival.rested == 1 && !osk_ui_active()) osk_ui_open(OSK_UI_SKILLS), osk_app_pause(1), s_survival.rested = 2;
     else if (s_survival.rested == 2 && osk_ui_screen() != OSK_UI_SKILLS) s_survival.rested = 0;
 }
 static void survival_menus(OskUiContext *c) {
@@ -81,12 +81,13 @@ void osk_app_survival_says(int set, char *out, u32 cap) {
     if (!qs) { snprintf(out, cap, "no quests"); return; }
     if (set >= 0) survival_set(set);
     for (int k = 0; k < 3; k++) (void)osk_quest_actor_value(qs, 0x14u, 69 + k, 0, &v[k]); /* Variable02.. */
-    snprintf(out, cap, "%s, allowed %d, temperature %d, needs: cold %.0f, exhaustion %.0f, hunger %.0f; lost: cold %.0f%% %.1f, exhaustion %.0f%% %.1f, hunger %.0f%% %.1f; health %.0f of %.0f, "
-             "magicka %.0f of %.0f, stamina %.0f of %.0f; warmth %.0f, lockpick %.1f, carries %.0f of %.0f; %s",
-             survival_on() ? "on" : "off", (int)osk_quest_global(qs, GLOB_SURVIVAL_ALLOWED), (int)osk_quest_global(qs, GLOB_SURVIVAL_TEMPERATURE),
+    snprintf(out, cap, "%s, menu %d, allowed %d, temperature %d, needs: cold %.0f, exhaustion %.0f, hunger %.0f; lost: cold %.0f%% %.1f, exhaustion %.0f%% %.1f, hunger %.0f%% %.1f; health %.0f of %.0f, "
+             "magicka %.0f of %.0f, stamina %.0f of %.0f; warmth %.0f, lockpick %.1f, carries %.0f of %.0f, swings %.2f %.2f (perk %d); %s",
+             survival_on() ? "on" : "off", osk_ui_active() ? (int)osk_ui_screen() : 0, (int)osk_quest_global(qs, GLOB_SURVIVAL_ALLOWED), (int)osk_quest_global(qs, GLOB_SURVIVAL_TEMPERATURE),
              (double)osk_quest_global(qs, 0x0500081Bu), (double)osk_quest_global(qs, 0x05000816u), (double)osk_quest_global(qs, 0x0500081Au),
              (double)osk_quest_global(qs, GLOB_SURVIVAL_COLD), (double)v[2], (double)osk_quest_global(qs, GLOB_SURVIVAL_EXHAUSTION), (double)v[1],
              (double)osk_quest_global(qs, GLOB_SURVIVAL_HUNGER), (double)v[0], (double)CB.pc.av.cur[0], (double)CB.pc.av.base[0], (double)CB.pc.av.cur[1],
              (double)CB.pc.av.base[1], (double)CB.pc.av.cur[2], (double)CB.pc.av.base[2], (double)survival_warmth(0x14u), (double)osk_items_weight(0xAu, NULL, NULL),
-             (double)player_carries(), (double)player_carry_cap(), osk_app_no_travel() ? osk_app_no_travel() : "can travel");
+             (double)player_carries(), (double)player_carry_cap(), (double)CB.pc.speed_mult, (double)CB.pc.left_speed_mult,
+             CB.pc.dual_wield ? CB.pc.perk_dual_flurry : 0, osk_app_no_travel() ? osk_app_no_travel() : "can travel");
 }

@@ -922,7 +922,7 @@ int app_script_frame(const OskAppFrame *F, f32 dt) {
                        (double)it.weight, osk_items_is_list(inv->s[i].form) ? " A LIST" : "");
             }
         } else if (!strcmp(cmd, "press")) SC.press = buttons(a);
-        else if (!strcmp(cmd, "close")) osk_ui_open(OSK_UI_NONE); /* every menu */
+        else if (!strcmp(cmd, "close")) osk_ui_open(OSK_UI_NONE), osk_app_pause(0); /* every menu */
         else if (!strcmp(cmd, "stick")) {
             sscanf(a, "%f %f %f", &v[0], &v[1], &v[2]);
             const int on = SC.waited < v[2];

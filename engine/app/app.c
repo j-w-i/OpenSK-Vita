@@ -5332,6 +5332,7 @@ static u8 cb_armor_foot_weight(void) {
 #include "app/app_perks.inc.h"
 #include "app/app_detect.inc.h"
 
+static f32 s_weapon_speed_av[2]; /* his actor values WeaponSpeedMult and LeftWeaponSpeedMult (0 = 1) */
 /* Regen (TESV.exe): per second = max * Rate% * RateMult%. Rate = the race's (RACE DATA) + abilities / effects on
  * HealRate.. (AV 27-29); RateMult = 100 + enchantments, potions, abilities (AV 155-157: also those of Recovery and Wind
  * Walker), stones and blessings, all added. In combat health also
@@ -5452,7 +5453,8 @@ static void cb_apply_skills(void) {
     CB.pc.def.shock_resist = eb.av_mod[42] + app_magic_av_bonus_own(42) + bbon.shock_resist_pct;
     CB.pc.def.frost_resist = eb.av_mod[43] + app_magic_av_bonus_own(43) + bbon.frost_resist_pct;
     CB.pc.def.reflect_damage = eb.av_mod[OSK_AV_REFLECT_DAMAGE] + app_magic_av_bonus_own(OSK_AV_REFLECT_DAMAGE);
-    CB.pc.left_speed_mult = eb.av_mod[OSK_AV_LEFT_WEAPON_SPEED_MULT] + app_magic_av_bonus_own(OSK_AV_LEFT_WEAPON_SPEED_MULT);
+    s_weapon_speed_av[0] = eb.av_mod[85] + app_magic_av_bonus_own(85); /* WeaponSpeedMult: Dual Flurry, Quick Shot, hunger in Survival Mode */
+    s_weapon_speed_av[1] = eb.av_mod[OSK_AV_LEFT_WEAPON_SPEED_MULT] + app_magic_av_bonus_own(OSK_AV_LEFT_WEAPON_SPEED_MULT);
     CB.pc.bow_speed_bonus = eb.av_mod[OSK_AV_BOW_SPEED_BONUS] + app_magic_av_bonus_own(OSK_AV_BOW_SPEED_BONUS);
     CB.pc.crossbow = (u8)(CB.weapon_anim == 9 || CB.weapon_anim == 12);
     CB.pc.bow_zoom = s_perk_engine_ready ? osk_cperk_bow_zoom(&s_player_perks, osk_item_base(CB.weapon_form)) : 0.f;
@@ -6898,20 +6900,27 @@ static void edge_hit(u32 ref, u32 npc, const OskMagicHitEvent *e) {
  * then his resistance). 0: it is no disease. */
 static int app_catches(u32 spell, u32 from) {
     const OskDisease dis = osk_blessings_disease_from_form(spell);
-    if (dis == OSK_DISEASE_COUNT) return 0;
-    if ((f32)(app_prng_next() % 1000u) * 0.1f >= osk_blessings_disease_chance(dis)) return 1;
+    f32 chance = app_magic_disease_chance(spell);
+    if (chance < 0.f) chance = osk_blessings_disease_chance(dis); /* (data without these records) */
+    if (dis == OSK_DISEASE_COUNT && !(chance > 0.f)) return 0;
+    if ((f32)(app_prng_next() % 1000u) * 0.1f >= chance) return 1;
     OskInvEnchBonuses eb;
     osk_inv_total_bonuses(&eb);
     OskBlessingBonuses bbon;
     osk_blessings_compute(&s_bless, 0, &bbon);
     const f32 dres = eb.av_mod[OSK_AV_DISEASE_RESIST] + app_magic_av_bonus_own(OSK_AV_DISEASE_RESIST) + bbon.disease_resist_pct;
-    if (!osk_blessings_contract_disease(&s_bless, dis, dres, (f32)(app_prng_next() % 1000u) * 0.001f)) return 1;
-    const OskDiseaseInfo *di = osk_blessings_disease_info(dis);
+    const f32 roll = (f32)(app_prng_next() % 1000u) * 0.001f;
+    u32 form = spell;
+    if (dis != OSK_DISEASE_COUNT) {
+        if (!osk_blessings_contract_disease(&s_bless, dis, dres, roll)) return 1;
+        const OskDiseaseInfo *di = osk_blessings_disease_info(dis);
+        form = di ? di->spell_form : spell;
+    } else if (roll < dres * 0.01f || !app_magic_learn(spell)) return 1; /* (Droops, Black Heart Blight: nothing but the records') */
     OskQuestSys *qs = osk_quest_app_sys();
-    if (qs && di) osk_quest_story_infection(qs, from, di->spell_form);
+    if (qs) osk_quest_story_infection(qs, from, form);
     char msg[96];
     char nm[64] = "";
-    if (di) app_magic_spell_name(di->spell_form, nm, sizeof nm);
+    app_magic_spell_name(form, nm, sizeof nm);
     snprintf(msg, sizeof msg, "%s %s.", osk_say("You have contracted"), nm);
     osk_ui_notice(msg);
     cb_apply_skills();
@@ -6927,7 +6936,7 @@ static int cb_npc_edge(const OskCombatant *c, u32 target, OskHitResult *r) {
     memset(&s_edge, 0, sizeof s_edge);
     if (weapon && osk_items_get(weapon, &it) && it.kind == OSK_ITEM_WEAPON && it.enchantment && it.anim_type != 8) /* (a staff's is its spell) */
         app_magic_enchant_strike(c->ref_id, it.enchantment, target, edge_hit);
-    if (spell && !s_edge.killed && !(osk_blessings_disease_from_form(spell) != OSK_DISEASE_COUNT && (target != 0x14u || app_catches(spell, c->ref_id))))
+    if (spell && !s_edge.killed && !(target == 0x14u ? app_catches(spell, c->ref_id) : osk_blessings_disease_from_form(spell) != OSK_DISEASE_COUNT))
         app_magic_spell_reaches(c->ref_id, spell, target, edge_hit);
     if ((weapon && it.enchantment) || spell)
         if (getenv("OSK_FIGHT_TRACE")) OSK_LOGI("combat: %08x's blow carries %08x and %08x: %.1f more", (unsigned)c->ref_id, weapon ? (unsigned)it.enchantment : 0u, (unsigned)spell, (double)s_edge.damage);
@@ -8725,7 +8734,7 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) { /* dt: th
         osk_inv_total_bonuses(&eb);
         u32 cd = 0, cp = 0;
         osk_inv_consume_cures(&cd, &cp);
-        if (cd > 0 && osk_blessings_cure_diseases(&s_bless) > 0) {
+        if (cd > 0 && (osk_blessings_cure_diseases(&s_bless) > 0) + app_magic_cure_diseases() > 0) { /* (the potion cures also what only the records know) */
             cb_apply_skills();
             osk_blessings_compute(&s_bless, app_in_sun(), &frame_bbon);
         }
@@ -8854,6 +8863,12 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) { /* dt: th
     app_shout_tick(mf.dt); /* T-QUEST6: Clear Skies duration */
     /* Elemental Fury (from the next swing on); a brawl under way. */
     CB.pc.speed_mult = app_magic_weapon_speed_mult(0, CB.pc.ranged, CB.weapon_ench != 0);
+    { /* The two perks are abilities of that value too, and osk_pcombat applies them by their rank: what is left is the others'. */
+        const int q = CB.pc.ranged && CB.weapon_anim != 9 && CB.weapon_anim != 12 && CB.pc.perk_quick_shot;
+        const f32 perk = q ? 1.3f : CB.pc.dual_wield && CB.pc.perk_dual_flurry ? (CB.pc.perk_dual_flurry >= 2 ? 1.35f : 1.2f) : 1.f;
+        if (s_weapon_speed_av[0] > 0.f) CB.pc.speed_mult = (CB.pc.speed_mult > 0.f ? CB.pc.speed_mult : 1.f) * s_weapon_speed_av[0] / perk;
+        CB.pc.left_speed_mult = s_weapon_speed_av[1] > 0.f ? s_weapon_speed_av[1] / perk : 0.f;
+    }
     if (osk_combat_brawl_active(&s_brawl) && !frozen) {
         const int bcap = cb_cap(s_brawl.opponent);
         f32 bdist = 0.f;

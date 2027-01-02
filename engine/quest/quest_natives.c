@@ -1995,7 +1995,7 @@ void osk_quest_add_spell(OskQuestSys *qs, u32 actor, u32 spell, int add) {
 }
 void osk_quest_player_ability_changed(OskQuestSys *qs, u32 spell, int added) {
     u32 *v = qs && spell ? osk_q_kv(qs, KV_SPELL, OSK_PLAYER_REF, spell, 0) : NULL;
-    if (v) *v = added != 0;
+    if (v && (*v != 0) != (added != 0)) *v = added != 0; /* (a loaded game says it of all he has: whose gift it is stays known) */
     if (qs && spell) osk_q_actor_ability(qs, OSK_PLAYER_REF, spell, added);
 }
 u32 osk_quest_equipped_shout(OskQuestSys *qs, u32 actor) {

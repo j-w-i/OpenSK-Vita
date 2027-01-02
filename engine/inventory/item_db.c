@@ -208,7 +208,7 @@ static int in_list(const u32 *l, u32 n, u32 form) {
     }
     return a < n && l[a] == form;
 }
-/* ---- Survival Mode (docs/game/SURVIVAL.md): arrows, bolts and lockpicks weigh something only while it is on, and clothes keep one warm. */
+/* ---- Survival Mode (docs/survival/README.md): arrows, bolts and lockpicks weigh something only while it is on, and clothes keep one warm. */
 static int s_survival;
 #define SURVIVAL_LIGHT_WEIGHT 0.1f /* what every one of them weighs in the Special Edition's records */
 #define FORM_LOCKPICK 0xAu

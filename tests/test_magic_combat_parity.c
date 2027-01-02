@@ -2016,6 +2016,7 @@ static void test_records(void) {
     CHECK(osk_magic_load_spell(&D, 0x7A82Bu, &s) && s.expl_own && s.expl && s.art_expl && s.delivery == OSK_DELIVERY_SELF);
     CHECK(osk_magic_load_spell(&D, 0x104D43u, &s) && s.expl_own && s.expl == 0x104D46u && s.delivery == OSK_DELIVERY_CONTACT);
     CHECK(osk_magic_load_spell(&D, 0x12FCDu, &s) && !s.expl_own);
+    const int survival = osk_magic_load_spell(&D, 0x05000990u, &s);
     osk_magic_data_close(&D);
     static const u32 ills[] = {OSK_DISEASE_SPEL_ROCKJOINT, OSK_DISEASE_SPEL_WITBANE, OSK_DISEASE_SPEL_ATAXIA, OSK_DISEASE_SPEL_BONE_BREAK_FEVER,
                                OSK_DISEASE_SPEL_BRAIN_ROT, OSK_DISEASE_SPEL_RATTLES, OSK_DISEASE_SPEL_SANGUINARE};
@@ -2025,7 +2026,8 @@ static void test_records(void) {
         OskBlessings b;
         osk_blessings_init(&b);
         osk_blessings_contract_form(&b, ills[i], 0.f, 0.f);
-        for (u32 k = 0; k < def.payload_count; k++) NEAR(osk_blessings_disease_av(&b, def.payload[k].av), def.payload[k].delta, 1e-3f);
+        /* (Survival Mode's plugin gives each a second effect, for when the mode is off or on) */
+        for (u32 k = 0; k < (survival ? 1u : def.payload_count); k++) NEAR(osk_blessings_disease_av(&b, def.payload[k].av), def.payload[k].delta, 1e-3f);
         CHECK(def.becomes_vampire == (ills[i] == OSK_DISEASE_SPEL_SANGUINARE));
     }
     osk_pak_unmount(pak);

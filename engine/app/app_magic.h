@@ -139,6 +139,8 @@ int app_magic_npc_shout(u32 ref, u32 shout, const f32 from[3], const f32 dir[3])
 void app_magic_init(const AppMagicInit *init);
 void app_magic_shutdown(void);
 int app_magic_cast_now(u32 spell, const f32 pos[3]); /* the player's spell takes effect at pos (tests, console): effects applied */
+f32 app_magic_disease_chance(u32 spell); /* percent, as its records say; below 0: it is no disease */
+u32 app_magic_cure_diseases(void);       /* all he has; how many */
 int app_magic_learn(u32 spell);   /* T-QUEST8: a script taught the player a spell: it joins the magic menu */
 int app_magic_unlearn(u32 spell); /* Actor.RemoveSpell / chargen race change: removes a known spell */
 int app_magic_equip_spell(int hand, u32 spell); /* a spell he knows into a hand (0 left, 1 right); 0: the weapon again (tests: the side-quest run) */
