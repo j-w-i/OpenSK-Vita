@@ -295,8 +295,11 @@ static void alchemy_craft(void) {
             memcpy(found + f, "</font>", 8);
             osk_ui_box(found, NULL, 0, NULL, NULL);
         }
-    } else
+    } else { /* TESV.exe: something is learned from a failure too */
+        if (W.ctx && W.ctx->crafted) W.ctx->crafted(craft.f.skill, ui_gmst_f("fWortFailSkillUseMagnitude", 5.f), 0, 0);
+        ui_swf_sound("UIAlchemyFail");
         osk_ui_notice("Potion creation failed");
+    }
     find_effects();
     alchemy_categories();
     craft_refresh();

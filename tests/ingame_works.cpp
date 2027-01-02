@@ -4,7 +4,7 @@
 #include <cstring>
 
 namespace {
-constexpr u32 PICKAXE = 0xE3C16, WOODAXE = 0x2F2F4, IRON = 0x71CF3, WOOD = 0x6F993;
+constexpr u32 PICKAXE = 0xE3C16, NORDIC = 0x40398E6 /* mines Stalhrim */, WOODAXE = 0x2F2F4, IRON = 0x71CF3, WOOD = 0x6F993;
 constexpr u32 MINE = 0xB6BE6, VEIN = 0xDEAD8, MARKER = 0xDEAD9, VEIN2 = 0xDEAD6, BLOCK = 0xB6E46;
 bool wanted(const char *n) { const char *o = std::getenv("IG_ONLY"); return !o || std::strstr(n, o); }
 bool s_old;
@@ -84,6 +84,56 @@ void block() {
     IG_CHECK(got == 6, "one press, and six pieces of firewood are chopped: %d", got);
     IG_CHECK(ig_until(300, [] { return !osk_quest_player_seat(ig_qs()); }), "then the player stands again");
 }
+// Broken off at it, whichever way, the rest of its ore is still to be had: a save made while he digs and loaded again, somebody taking
+// him elsewhere, he himself leaving. (Saved at it, he dug for ever after and never got anything: the place counted as taken.)
+void broken_off() {
+    enum { LEAVES, SAVES, TAKEN };
+    for (int how : {LEAVES, TAKEN, SAVES}) {
+        static const char *const what[] = {"he leaves it", "he saves and loads", "he is taken elsewhere"};
+        /* (the other parts empty VEIN and VEIN2) */ static const struct { u32 vein; IgV3 at; } k[] = {{0xDEADC, {-1026.f, 957.f, 8423.f}}, {0xDEAE5, {-4267.f, 2526.f, 8454.f}}, {0xDEADB, {-35.f, 771.f, 8290.f}}};
+        const u32 ref = k[how].vein;
+        IG_CHECK(ig_travel(0, MINE, k[how].at, 0.f), "%s: in Embershard Mine", what[how]), ig_console("killall"), ig_idle(300);
+        if (!at(ref)) { IG_CHECK(false, "%s: the vein is offered (\"%s\", at %.0f %.0f %.0f, fight %d)", what[how], ig_prompt().c_str(), (double)ig_player().x, (double)ig_player().y, (double)ig_player().z, (int)osk_app_combat_info()->in_combat); continue; }
+        const int first = ig_var(ref, "ResourceCountCurrent");
+        ig_press(OSK_BTN_CROSS, 6);
+        IG_CHECK(ig_until(1800, [&] { return ig_var(ref, "ResourceCountCurrent") == 2; }), "%s: the first ore comes (%d before)", what[how], first);
+        ig_idle(20);
+        if (how == LEAVES) stand_up();
+        else if (how == TAKEN) ig_travel(IG_TAMRIEL, 0, {19700.f, -44700.f, 0.f}, 0.f), ig_idle(60), ig_travel(0, MINE, k[how].at, 0.f), ig_idle(120);
+        else {
+            const std::vector<u8> save = ig_save();
+            stand_up(); // (the game is started again and nobody digs when it is loaded)
+            const u32 done = ig_frame()->transitions_done;
+            IG_CHECK(osk_app_load_state(save.data(), (u32)save.size()) == OSK_OK && ig_settle(done), "%s", what[how]), ig_idle(120);
+        }
+        IG_CHECK(!osk_quest_player_seat(ig_qs()), "%s: he stands (%x)", what[how], (unsigned)osk_quest_player_seat(ig_qs()));
+        for (int k = 0; k < 2 && ig_var(ref, "ResourceCountCurrent") == 2; k++) { // (the second try is the player's, who thinks he has not pressed it)
+            IgV3 q;
+            for (f32 up : {10.f, 30.f, -10.f, 50.f}) if (ig_ref(ref, &q), ig_aim({q.x, q.y, q.z + up}, 40) == ref) break; // (from where he is)
+            if (ig_offered() != ref && !at(ref)) { IG_CHECK(false, "%s: offered again (\"%s\")", what[how], ig_prompt().c_str()); break; }
+            const s32 had = have(IRON);
+            ig_press(OSK_BTN_CROSS, 6);
+            ig_until(900, [&] { return ig_var(ref, "ResourceCountCurrent") == 0; });
+            IG_CHECK(have(IRON) - had == 2 && ig_var(ref, "ResourceCountCurrent") == 0, "%s: and then mines the rest (%d, %d left, try %d)", what[how], (int)(have(IRON) - had), ig_var(ref, "ResourceCountCurrent"), k + 1);
+            stand_up();
+        }
+    }
+}
+// Bitten while he digs he leaves off by himself, as in the original (1.5 had him dig on, and who bites him had it easy).
+void bitten() {
+    const u32 ref = 0xDEACE;
+    IG_CHECK(ig_travel(0, MINE, {-516.f, 4731.f, 8426.f}, 0.f), "bitten: in Embershard Mine"), ig_console("killall"), ig_idle(300);
+    if (!at(ref)) { IG_CHECK(false, "bitten: the vein is offered (\"%s\")", ig_prompt().c_str()); return; }
+    ig_press(OSK_BTN_CROSS, 6);
+    IG_CHECK(ig_until(600, [] { return osk_app_player_works(nullptr) != 0; }), "bitten: he digs");
+    const IgV3 p = ig_player();
+    const f32 by[3] = {p.x + 130.f, p.y - 130.f, p.z + 10.f};
+    const u32 wolf = osk_quest_spawn(ig_qs(), 0x23ABEu, by, 5.5f, 0), hits = osk_app_combat_info()->hits_taken;
+    IG_CHECK(ig_until(900, [&] { return osk_app_combat_info()->hits_taken != hits; }), "a wolf bites him");
+    IG_CHECK(ig_until(150, [] { return !osk_app_player_works(nullptr) && !osk_quest_player_seat(ig_qs()); }), "and he stands, free to fight");
+    char line[40];
+    std::snprintf(line, sizeof line, "%08x.kill", (unsigned)wolf), ig_console(line), ig_idle(60);
+}
 // Outdoors the miner's place is up to 370 units from the vein, and on a slope as far below it.
 void slopes() {
     static const struct { u32 vein, world, cell; IgV3 at; } kFar[] = {
@@ -120,18 +170,43 @@ void plants(const std::string &data) {
     IG_CHECK(osk_app_load_state(save.data(), (u32)save.size()) == OSK_OK && ig_settle(done), "loaded again"), ig_idle(60);
     for (const auto &p : k) IG_CHECK(looks(p.ref), "%s: picked after loading", p.what);
 }
-// OSK dev aid: IG_LIST=file of "vein world cell x y z" (hex, hex, hex, where its worker stands): is each one worked?
+// OSK dev aid: IG_LIST=file of "vein world cell x y z ore count ..." (hex, hex, hex, where its worker stands, hex; of more than
+// 30 the first six): does each one give what it should, and is it empty then? IG_LIVE=1 leaves the people of the place alive,
+// IG_STRUCK=1 strikes it instead.
+s32 all_things() {
+    s32 n = 0;
+    for (u32 i = 0; i < osk_inv_player()->n; i++) n += osk_inv_player()->s[i].count;
+    return n;
+}
 void listed(const char *path) {
     FILE *f = std::fopen(path, "r");
-    unsigned vein, world, cell;
-    IgV3 p;
-    while (f && std::fscanf(f, "%x %x %x %f %f %f", &vein, &world, &cell, &p.x, &p.y, &p.z) == 6) {
-        if (!ig_travel(world, world ? 0 : cell, {p.x, p.y, p.z + 20.f}, 0.f)) { IG_CHECK(false, "%x: gets there", vein); continue; }
-        ig_console("killall"), ig_idle(60);
-        if (!at(vein)) { IG_CHECK(false, "%x: is offered (\"%s\")", vein, ig_prompt().c_str()); continue; }
-        ig_press(OSK_BTN_CROSS, 6);
-        const bool sits = ig_until(300, [] { return osk_quest_player_seat(ig_qs()) != 0; });
-        IG_CHECK(sits, "%x: is worked", vein);
+    char line[256];
+    const bool live = std::getenv("IG_LIVE"), struck = std::getenv("IG_STRUCK");
+    while (f && std::fgets(line, sizeof line, f)) {
+        unsigned vein, world, cell, ore;
+        int count;
+        IgV3 p;
+        if (std::sscanf(line, "%x %x %x %f %f %f %x %d", &vein, &world, &cell, &p.x, &p.y, &p.z, &ore, &count) != 8) continue;
+        line[std::strcspn(line, "\n")] = 0;
+        if (!ig_travel(world, world ? 0 : cell, {p.x, p.y, p.z + 20.f}, 0.f)) { IG_CHECK(false, "gets there: %s", line); continue; }
+        if (live) ig_idle(300); else ig_console("killall"), ig_idle(60);
+        ig_lower(), ig_idle(20);
+        if (!at(vein)) { IG_CHECK(false, "is offered (\"%s\"): %s", ig_prompt().c_str(), line); continue; }
+        ig_notices_clear();
+        const s32 had = have(ore), all = all_things();
+        const int left = count > 30 ? count - 6 : 0;
+        if (struck) ig_arm(IG_SWORD, PICKAXE), ig_idle(30);
+        else ig_press(OSK_BTN_CROSS, 6);
+        for (int i = 0; i < (struck ? 30 : 70) && ig_var(vein, "ResourceCountCurrent") != left; i++) {
+            if (!struck) { ig_idle(30); continue; }
+            IgV3 q;
+            ig_ref(vein, &q), ig_aim({q.x, q.y, q.z + 10.f}, 15), ig_press(OSK_BTN_R, 30);
+        }
+        ig_idle(15);
+        const int got = (int)(all_things() - all), its = (int)(have(ore) - had), is = ig_var(vein, "ResourceCountCurrent");
+        if (!left && !struck) ig_until(300, [] { return !osk_quest_player_seat(ig_qs()); });
+        const bool sat = osk_quest_player_seat(ig_qs()) != 0;
+        IG_CHECK(is == left && got >= (left ? 6 : count) && sat == (left && !struck), "%d (%d of them its ore), %d left, %s, \"%s\": %s", got, its, is, sat ? "still at it" : "stands", ig_notices().c_str(), line);
         stand_up();
     }
     if (f) std::fclose(f);
@@ -151,10 +226,12 @@ void ig_works(const std::string &data) {
     if (!ig_boot(data, IG_TAMRIEL, {19700.f, -44700.f, 0.f}, 0.f, 13.f)) { IG_CHECK(false, "the game starts"); return; }
     ig_until(900, ig_arrived), ig_idle(30), ig_hurry(true);
     ig_console("tgm");
-    if (const char *list = std::getenv("IG_LIST")) { tool(PICKAXE, true), listed(list), ig_shutdown(); return; }
+    if (const char *list = std::getenv("IG_LIST")) { tool(PICKAXE, true), tool(NORDIC, true), listed(list), ig_shutdown(); return; }
     if (wanted("vein")) vein();
     if (wanted("slopes")) tool(PICKAXE, true), slopes();
     if (wanted("struck")) struck();
+    if (wanted("broken")) tool(PICKAXE, true), broken_off();
+    if (wanted("bitten")) tool(PICKAXE, true), bitten();
     if (wanted("block")) block();
     if (wanted("plants")) plants(data);
     ig_shutdown();

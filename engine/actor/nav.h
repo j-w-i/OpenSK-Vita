@@ -72,8 +72,10 @@ int osk_nav_footing(const f32 p[3], f32 radius, int (*solid)(void *user, const f
 /* Path tickets. request returns 0 when there is no navmesh at either end (caller falls back to a straight walk). */
 u32 osk_nav_request(const f32 from[3], const f32 to[3]);
 /* The same for who is sent to a marker, which may hang well above its floor (up to 512; Dragonsreach's upper hall, 176):
- * without a path he went straight at it and up and down along the first wall. */
+ * without a path he went straight at it and up and down along the first wall. His way is the original's: straight there if one can
+ * walk so, else by the roads (the other requests only lean towards them). _leg: `to` is only a place on a longer way, never straight. */
 u32 osk_nav_request_marker(const f32 from[3], const f32 to[3]);
+void osk_nav_ticket_leg(u32 ticket);
 /* The same for who hunts somebody: not through the shut doors found by osk_nav_shut_door. opens: it can open those that
  * are only closed. */
 u32 osk_nav_request_hunt(const f32 from[3], const f32 to[3], int opens);
@@ -107,9 +109,11 @@ typedef struct OskNavCut { f32 c[3], half[3], axis[2]; } OskNavCut;
 void osk_nav_set_cuts(const OskNavCut *cuts, u32 n);
 u32 osk_nav_cut_count(void);
 
-/* The way to somewhere far off in the current exterior world, over its whole navmesh (navroute.osk): up to `max` places
+/* The way to somewhere far off in the exterior world the player is or was last in, over its whole navmesh (navroute.osk): up to `max` places
  * to walk to one after another, the last of them `to` when all fit. 0 = none known. */
 u32 osk_nav_route(const f32 from[3], const f32 to[3], f32 pts[][3], u32 max);
+/* Whether that one is known for `world`: indoors the last exterior's is. */
+int osk_nav_route_held(u32 world);
 
 /* Furniture of the resident cells within radius of p (kind_mask: bit per OSK_FURN_*; 0 = all but idle markers). Returns count. */
 u32 osk_nav_furniture(const f32 p[3], f32 radius, u32 kind_mask, OskNavFurnView *out, u32 max);

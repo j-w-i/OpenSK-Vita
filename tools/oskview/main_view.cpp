@@ -8,6 +8,7 @@
 //   osk-view [--data DIR] [--x X --y Y --z Z | --cell CX CY] [--yaw DEG --pitch DEG --fov DEG]
 //            [--radius N] [--terrain-radius N] [--w 960 --h 544] [--out file.png]
 //            [--weather EDID] [--hour H] [--sun X,Y,Z] [--no-grade] [--hdr | --no-hdr] [--flat-ambient]
+//            [--brightness B]   (the settings' slider, 0..1, 0.5 = as it is)
 //            (W2: defaults follow engine/env: DALC opposite-axis ambient, no IMGS sun scale, env's contrast pivot)
 //            [--terrain-uv R] [--near-radius U] [--no-lod] [--lod-dist D0,D1,D2] [--no-nm] [--no-blend]
 //            [--foliage-wrap W] [--grade-mid M] [--no-tex] [--stats] [--eye H] [--pick X Y]... [--no-heuristic-skips]
@@ -28,6 +29,7 @@
 #include "shade.h"
 #include "tex_decode.h"
 #include "weather.h"
+#include "gfx/gfx_gamma.h"
 #include "gfx/gfx_meshlod.h" /* T-E6 per-mesh LOD selection, shared with the renderer */
 
 #include <osk/hash.h>
@@ -1436,7 +1438,7 @@ int main(int argc, char **argv) {
     bool have_pos = false, have_cell = false, have_sun = false, have_hour = false, no_weather = false;
     int cell_x = 0, cell_y = 0, radius = 2, mt_x = 0, mt_y = 0, terrain_radius = -1;
     bool measure = false, snow = true;
-    float eye = -1.f;
+    float eye = -1.f, gamma = 1.f;
     std::vector<std::pair<int, int>> picks;
     u32 world_form = 0x3C;
     V3 sun = v3(0, 0, 1);
@@ -1498,6 +1500,7 @@ int main(int argc, char **argv) {
         else if (a == "--hour") { ws.hour = (float)atof(next()); have_hour = true; }
         else if (a == "--sun") { std::sscanf(next(), "%f,%f,%f", &sun.x, &sun.y, &sun.z); have_sun = true; }
         else if (a == "--no-grade") ws.grade = false;
+        else if (a == "--brightness") gamma = 1.4f - 0.8f * (float)atof(next()); // the settings' slider, 0..1 (ui.c osk_ui_gamma)
         else if (a == "--no-hdr") ws.hdr_scale = false;  // pre-T-LIGHT model (engine/env light_off)
         else if (a == "--hdr") ws.hdr_scale = true;      // default since T-LIGHT (engine/env parity)
         else if (a == "--flat-ambient") ws.use_dalc = false;
@@ -1757,7 +1760,7 @@ int main(int argc, char **argv) {
     double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 
     std::vector<u8> px((size_t)fb.w * fb.h * 3);
-    for (size_t i = 0; i < px.size(); i++) { float v = sat(fb.rgb[i]); px[i] = (u8)(v * 255.f + 0.5f); }
+    for (size_t i = 0; i < px.size(); i++) { float v = sat(fb.rgb[i]); px[i] = (u8)(osk_gamma(v, gamma) * 255.f + 0.5f); }
     if (vw.opt.stats) { /* T-LIGHT: frame luminance before the 8-bit clip (with --no-grade: Skyrim's adapted scene
                            luminance, the contrast pivot; engine/env estimates it on the CPU) */
         double sum = 0;

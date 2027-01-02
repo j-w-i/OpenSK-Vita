@@ -184,6 +184,12 @@ int osk_ui_controls_remap(int action, u32 vita_btn) {
     return 1;
 }
 
+int osk_ui_controls_clear(int action) {
+    if (action < 0 || action >= OSK_ACT_ALL || action == OSK_ACT_JOURNAL) return 0;
+    *bind_of(&U.settings, action) = 0;
+    return 1;
+}
+
 void osk_ui_controls_reset(void) { default_binds(&U.settings), U.settings.swap_sticks = 0; }
 
 u32 osk_ui_controls_touch(int playing) {
@@ -380,7 +386,7 @@ void osk_ui_init(void) {
     U.settings.hud = 0; /* T-HUD: the original has no debug overlay (Settings > DEBUG HUD turns it on) */
     U.settings.invert_y = 0;
     U.settings.music_volume = 0.8f;
-    U.settings.look = 0.5f;
+    U.settings.look = U.settings.brightness = 0.5f;
     U.settings.difficulty = 2;
     U.settings.floating_markers = U.settings.crosshair = 1;
     /* general subtitles are off until turned on, as in the original (bGeneralSubtitles=0); a conversation shows its lines
@@ -401,6 +407,7 @@ void osk_ui_init(void) {
 
 
 OskUiSettings *osk_ui_settings(void) { return &U.settings; }
+f32 osk_ui_gamma(void) { return 1.4f + U.settings.brightness * (0.6f - 1.4f); }
 static f32 dialogue_scale(f32 v) {
     if (!isfinite(v)) return OSK_DIALOGUE_FONT_SCALE_DEFAULT;
     return v < OSK_DIALOGUE_FONT_SCALE_MIN ? OSK_DIALOGUE_FONT_SCALE_MIN : v > OSK_DIALOGUE_FONT_SCALE_MAX ? OSK_DIALOGUE_FONT_SCALE_MAX : v;
@@ -419,6 +426,8 @@ int osk_ui_over_world(void) {
     }
 }
 int osk_ui_active(void) { return U.screen != OSK_UI_NONE || osk_ui_box_active() || U.qty.active; }
+int osk_ui_live(void) { return U.screen == OSK_UI_CRAFT; }
+int osk_ui_pauses(void) { return (U.screen != OSK_UI_NONE && !osk_ui_live()) || osk_ui_box_active() || U.qty.active; }
 
 static void (*s_notice)(const char *);
 void osk_ui_set_notice(void (*fn)(const char *)) { s_notice = fn; }
@@ -1180,6 +1189,7 @@ int osk_ui_settings_from_image(const void *data, u32 size) {
     if (!(s.fade_item >= 0.f && s.fade_item <= 1.f)) s.fade_item = 1.f;
     if (!(s.fade_object >= 0.f && s.fade_object <= 1.f)) s.fade_object = 1.f;
     if (!(s.look >= 0.f && s.look <= 1.f)) s.look = 0.5f;
+    if (!(s.brightness >= 0.f && s.brightness <= 1.f)) s.brightness = 0.5f;
     if (s.difficulty < 0 || s.difficulty > 5) s.difficulty = 2;
     if (!(s.hud_opacity >= 0.f && s.hud_opacity <= 1.f)) s.hud_opacity = 1.f;
     if (!(s.master_volume >= 0.f && s.master_volume <= 1.f)) s.master_volume = 1.f;

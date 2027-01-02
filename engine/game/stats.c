@@ -71,6 +71,10 @@ void osk_stat_max(const char *name, s32 v) {
     int i = find(name);
     if (i >= 0 && v > g_v[i]) g_v[i] = v;
 }
+void osk_stat_lower(const char *name, s32 v) {
+    int i = find(name);
+    if (i >= 0 && v < g_v[i]) g_v[i] = v;
+}
 s32 osk_stat_get(const char *name) {
     int i = find(name);
     return i >= 0 ? g_v[i] : 0;

@@ -11,6 +11,7 @@
 #include "core/jobs.h"
 #include "gfx/gfx_drawblock.h"
 #include "gfx/gfx_luma.h"
+#include "gfx/gfx_gamma.h"
 #include "gfx/gfx_actorshade.h"
 #include "gfx/gfx_cpuskin.h"
 #include "gfx/gfx_merge.h"
@@ -883,9 +884,9 @@ void osk_gfx_overlay(const f32 rgba[4]) {
     for (int i = 0; i < 4; i++) g_gfx.overlay[i] = rgba ? (rgba[i] < 0.0f ? 0.0f : rgba[i] > 1.0f ? 1.0f : rgba[i]) : 0.0f;
 }
 
-static void overlay_quad(const float col[4]) {
-    GfxProgram *p = gfx_program(g_gfx.prog_fade);
-    gfx_set_program(g_gfx.prog_fade);
+static void full_screen(int prog, const float col[4]) {
+    GfxProgram *p = gfx_program(prog);
+    gfx_set_program(prog);
     set_state(GFX_ST_TWO_SIDED | GFX_ST_NO_ZWRITE | GFX_ST_NO_ZTEST);
     void *fb;
     sceGxmReserveFragmentDefaultUniformBuffer(g_gfx.ctx, &fb);
@@ -899,11 +900,23 @@ static void overlay_quad(const float col[4]) {
  * debug text). Alpha blended full-screen triangles: one each, only when on. */
 void gfx_fade_screen(void) {
     if (g_gfx.prog_fade < 0) return;
-    if (g_gfx.overlay[3] > 0.0f) overlay_quad(g_gfx.overlay);
+    if (g_gfx.overlay[3] > 0.0f) full_screen(g_gfx.prog_fade, g_gfx.overlay);
     if (g_gfx.fade > 0.0f) {
         const float col[4] = {0.0f, 0.0f, 0.0f, g_gfx.fade};
-        overlay_quad(col);
+        full_screen(g_gfx.prog_fade, col);
     }
+}
+
+void osk_gfx_set_gamma(f32 gamma) { g_gfx.gamma = gamma; }
+
+/* All that is on the screen so far ^ gamma (gfx/gfx_gamma.h); back: takes that out of it again. */
+void gfx_gamma_screen(f32 gamma, int back) {
+    if (g_gfx.prog_gamma < 0 || !osk_gamma_on(gamma)) return;
+    static float s_k[2][4], s_of[2];
+    float *const k = s_k[back != 0];
+    if (s_of[back != 0] != gamma) (back ? osk_gamma_back_k : osk_gamma_k)(gamma, k), s_of[back != 0] = gamma;
+    gfx_state_reset(); /* (the text before it sets its state by itself) */
+    full_screen(g_gfx.prog_gamma, k);
 }
 
 /* ---- sort ------------------------------------------------------------------------------------- */
@@ -2210,6 +2223,7 @@ u32 gfx_decal_lights(const f32 at[3], f32 r, u8 *set) {
     return *set != 0;
 }
 static void draw_decals(const OskFrameView *view, const OskShFrame *frame_ub) {
+    if (g_gfx.in_over) return;
     const GfxSubDraw *d;
     const u8 *sets;
     u32 n = gfx_decal_draws(view, &d, &sets);
@@ -2459,6 +2473,7 @@ static void draw_lichen(const OskDrawList *list, const u16 *order, u32 n, const 
 
 /* Rain / snow (gfx_weather.c), after everything else of the scene. */
 static void draw_weather(const OskFrameView *view, const OskShFrame *frame_ub) {
+    if (g_gfx.in_over) return;
     const GfxSubDraw *d;
     const u32 n = gfx_weather_precip_draw(view, &d);
     if (!n) return;
@@ -4895,6 +4910,14 @@ void osk_gfx_submit(const OskFrameView *view, OskDrawList *list) {
         else if (took < 10500u || gpu_late || ++off >= 120u) s_cut_off = slow = 0;
     }
     if (lbox_pending) osk_jobs_par_end_r(1);
+}
+
+void osk_gfx_submit_over(const OskFrameView *view, OskDrawList *list) {
+    if (!list || !list->count) return;
+    osk_gfx_set_first_person(list, 0, list->count);
+    g_gfx.in_over = g_gfx.in_localmap = 1;
+    osk_gfx_submit(view, list);
+    g_gfx.in_over = g_gfx.in_localmap = 0;
 }
 
 /* The particles that are seen through everything, into the scene that is open (gfx_post.c gfx_glow_render). */

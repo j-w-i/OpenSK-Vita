@@ -41,7 +41,9 @@ extern "C" {
 #include <osk/records_ui.h>
 #include <chrono>
 #include <cstdarg>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <thread>
 #include <unistd.h>
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "menus: %s:%d: %s\n", __FILE__, __LINE__, #x); return 1; } } while (0)
@@ -65,13 +67,14 @@ static int s_checks, s_fails;
 
 enum : u32 {
     KW_FLOWER = 0x900, FLST_FLOWERS = 0x901, FLST_LONG = 0x902, ROSE = 0x910, LILY = 0x911, ROCK = 0x912, RELIC = 0x913, PICK = 0xA, GOLD = 0xF, SKELETON_KEY = 0x3A070,
-    SWORD = 0x920, INGOT = 0x921, GEM_GRAND = 0x922, GEM_PETTY = 0x923, HERB_A = 0x924, HERB_B = 0x925,
+    SWORD = 0x920, INGOT = 0x921, GEM_GRAND = 0x922, GEM_PETTY = 0x923, HERB_A = 0x924, HERB_B = 0x925, HERB_C = 0x926, HERB_D = 0x927,
     BOOK = 0x930, NOTE = 0x931, TOME = 0x932, BLANK = 0x933, SCROLL = 0x934,
     FX_HEAL = 0x940, FX_FIRE = 0x941, FX_WARD = 0x942, ENCH_FIRE = 0x943, FX_SUN = 0x944, FX_FEAR = 0x945, FX_HIDDEN = 0x946,
     SP_BOLT = 0x950, SP_WARD = 0x951, SHOUT = 0x952, POWER = 0x953,
     PERK_A1 = 0x960, PERK_A2 = 0x961, PERK_B = 0x962,
     LAB = 0x970, STONE = 0x971, TABLE = 0x972, KW_STONE = 0x88108, KW_LAB = 0x979,
     LOAD_QUEST = 0x980, LOAD_NEVER = 0x981, LOAD_PLAIN = 0x982,
+    FIRE_SWORD = 0x990, FOUND_BLADE = 0x991,
 };
 
 // ---- record tables
@@ -149,15 +152,19 @@ static void write_records(const std::string &path) {
     OskRecWeap sword{};
     sword.item = item("WEAP", "Test Sword", 100, 9), sword.damage = 10, sword.anim_type = 1, sword.speed = sword.reach = 1, sword.skill = OSK_AV_ONE_HANDED;
     t["WEAP"].put(SWORD, sword);
+    sword.item = item("WEAP", "Test Sword of Embers", 300, 9), sword.template_form = SWORD, sword.enchantment = ENCH_FIRE; // (found; no recipe of its own)
+    t["WEAP"].put(FIRE_SWORD, sword);
+    sword.item = item("WEAP", "Old Blade", 300, 9), sword.template_form = 0, sword.enchantment = 0; // nobody can improve it
+    t["WEAP"].put(FOUND_BLADE, sword);
     OskRecSlgm gem{};
     gem.item = item("SLGM", "Grand Gem", 200, 1), gem.soul = gem.capacity = 5;
     t["SLGM"].put(GEM_GRAND, gem);
     gem.item = item("SLGM", "Petty Gem", 10, 1), gem.soul = gem.capacity = 1;
     t["SLGM"].put(GEM_PETTY, gem);
-    for (u32 k = 0; k < 2; k++) {
+    for (u32 k = 0; k < 4; k++) {
         OskRecIngr g{};
-        g.item = item("INGR", k ? "Herb B" : "Herb A", 3, .1f);
-        g.effects = t["INGR"].list({FX_HEAL, bits(10.f), 0, 0}, 4);
+        g.item = item("INGR", k == 3 ? "Herb D" : k == 2 ? "Herb C" : k ? "Herb B" : "Herb A", 3, .1f);
+        g.effects = t["INGR"].list({k >= 2 ? (u32)FX_FIRE : (u32)FX_HEAL, bits(10.f), 0, 0}, 4); // (C and D make a poison)
         t["INGR"].put(HERB_A + k, g);
     }
     auto book = [&](u32 form, const char *name, const char *text, u8 flags) {
@@ -254,7 +261,7 @@ static void write_records(const std::string &path) {
     PakWriter w;
     w.open(path);
     for (auto &kv : t) add_table(w, kv.first, kv.second);
-    add_pool(w, "STRP", strp), add_pool(w, "STRU", stru), add_pool(w, "STRL", strl);
+    add_pool(w, "STRP", strp), add_pool(w, "STRU", stru), strl.add(std::string(1600u << 10, ' ').c_str()), add_pool(w, "STRL", strl); // (as large as the game's: read from the card, not kept)
     const u8 mesh[16] = {};
     w.add(k_model, OSK_ASSET_MESH, mesh, sizeof mesh);
     w.finish();
@@ -632,6 +639,20 @@ static void effect_texts() {
 static void long_lists() {
     EXPECT(ui_item_in_list(ROCK, "MISC", FLST_LONG) && !ui_item_in_list(ROSE, "MISC", FLST_LONG) && ui_item_in_list(ROSE, "MISC", FLST_FLOWERS));
 }
+static std::string s_pak; // records.osk
+// The card cannot be read as a book is opened: it opens, and its text is there as soon as the card is.
+static void book_when_the_card_is_away() {
+    std::ifstream in(s_pak, std::ios::binary);
+    const std::string whole((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::ofstream(s_pak, std::ios::binary | std::ios::trunc).close();
+    EXPECT(osk_ui_open_book(NOTE, 0, 0, 0) && up(OSK_UI_BOOK));
+    for (int i = 0; i < 5; i++) step(0, .3f);
+    EXPECT(!*osk_ui_book_text(nullptr));
+    std::ofstream(s_pak, std::ios::binary | std::ios::trunc) << whole;
+    for (int i = 0; i < 5; i++) step(0, .3f);
+    EXPECT(*osk_ui_book_text(nullptr));
+    leave();
+}
 static void book_menu() {
     EXPECT(osk_ui_open_book(BLANK, 0, 0, 0) && up(OSK_UI_BOOK) && !strcmp(osk_ui_book_text(nullptr), "")); // nothing written: empty pages (a map is one)
     leave();
@@ -936,6 +957,22 @@ static void crafting_menu() {
     EXPECT(s_made_skill == OSK_AV_ALCHEMY && m && s_made_xp == (f32)m->value && (osk_ingr_known(HERB_A) & 1) && (osk_ingr_known(HERB_B) & 1));
     EXPECT(osk_ui_box_active() && answer_box(0)); // what was discovered
     leave();
+    // what makes nothing is used up, and still teaches a little
+    osk_inv_add(inv, HERB_C, 1, 0);
+    EXPECT(osk_ui_open_craft(LAB) && up(OSK_UI_CRAFT) && craft.n == 2);
+    for (u32 f : {(u32)HERB_A, (u32)HERB_C}) ask("ChooseItem", {(double)row_of(f)});
+    s_made_skill = 0, s_made_xp = 0, s_made_form = ~0u, s_sounds.clear();
+    step(OSK_BTN_SQUARE);
+    EXPECT(!s_made_form && s_made_skill == OSK_AV_ALCHEMY && s_made_xp == 5 && osk_inv_count(inv, HERB_A) == 0 && osk_inv_count(inv, HERB_C) == 0);
+    EXPECT(count(s_sounds, "UIAlchemyFail") == 1 && count(s_sounds, "UIAlchemyCreatePotion") == 0);
+    leave();
+    osk_inv_add(inv, HERB_C, 1, 0), osk_inv_add(inv, HERB_D, 1, 0);
+    EXPECT(osk_ui_open_craft(LAB) && up(OSK_UI_CRAFT));
+    for (u32 f : {(u32)HERB_C, (u32)HERB_D}) ask("ChooseItem", {(double)row_of(f)});
+    s_sounds.clear(), step(OSK_BTN_SQUARE);
+    EXPECT(osk_items_kind(s_made_form) == OSK_ITEM_POISON && count(s_sounds, "UIAlchemyCreatePoison") == 1 && count(s_sounds, "UIAlchemyCreatePotion") == 0);
+    EXPECT(osk_ui_box_active() && answer_box(0));
+    leave();
     // the grindstone: Smithing 50 without a perk makes it Superior (2), from its value of 100
     osk_inv_clear(inv);
     osk_inv_add(inv, SWORD, 1, 0);
@@ -950,7 +987,27 @@ static void crafting_menu() {
     EXPECT(m && m->quality == 2 && osk_inv_find(inv, SWORD) < 0 && osk_inv_count(inv, SWORD) == 1 && osk_inv_count(inv, INGOT) == 0 && s_made_skill == OSK_AV_SMITHING);
     EXPECT_NEAR(s_made_xp, .2 * (8 * std::pow(100., .6) + 25), .05);
     step();
-    EXPECT(craft.n == 0); // no better at this skill
+    EXPECT(craft.n == 1 && !craft.row[0].ok); // no better at this skill, and it says so, parts or not
+    osk_inv_add(inv, INGOT, 3, 0), step();
+    ask("ChooseItem", {0});
+    EXPECT(said("lack the required skill") && !osk_ui_box_active());
+    leave();
+    // a better smith improves it again, as often as he gets better (issue #297); what was found enchanted as what it was made after
+    for (const auto &[skill, quality] : {std::pair{70, 3u}, std::pair{100, 4u}}) {
+        osk_skills_set_base(&s_sk, OSK_AV_SMITHING - OSK_AV_FIRST_SKILL, skill);
+        EXPECT(osk_ui_open_craft(STONE) && up(OSK_UI_CRAFT) && craft.n == 1 && craft.row[0].ok);
+        ask("ChooseItem", {0}), step(OSK_BTN_SQUARE);
+        EXPECT(osk_ui_box_active() && answer_box(0));
+        m = osk_item_made(made_of(SWORD));
+        EXPECT(m && m->quality == quality && osk_inv_count(inv, SWORD) == 1);
+        leave();
+    }
+    osk_inv_add(inv, FOUND_BLADE, 1, 0), osk_inv_add(inv, FIRE_SWORD, 1, 0);
+    EXPECT(osk_ui_open_craft(STONE) && up(OSK_UI_CRAFT) && craft.n == 2);
+    ask("ChooseItem", {(double)row_of(FIRE_SWORD)}), step(OSK_BTN_SQUARE);
+    EXPECT(osk_ui_box_active() && answer_box(0));
+    m = osk_item_made(made_of(FIRE_SWORD));
+    EXPECT(m && m->quality == 4 && ui_item_ench(made_of(FIRE_SWORD)) == ENCH_FIRE);
     leave();
     // the enchanter: the gem gives the charge, the skill the magnitude, at its most unless the slider is moved
     osk_ench_learn(ENCH_FIRE);
@@ -1188,13 +1245,13 @@ static void making_keeps() {
     EXPECT(at >= 0 && osk_inv_stack_extra(&inv->s[at], &y) == OSK_XD_NAME && !strcmp(y.name, "Widowmaker"));
     EXPECT(at >= 0 && (inv->s[at].flags & (OSK_INVF_EQUIPPED | OSK_INVF_EQUIP_L | OSK_INVF_EQUIP_R | OSK_INVF_STOLEN)) == (OSK_INVF_EQUIPPED | OSK_INVF_EQUIP_L | OSK_INVF_STOLEN));
     leave();
-    // found already better than this smith can make it: not on the list; worse: it is
+    // found already better than this smith can make it: he cannot improve it; worse: he can
     for (u32 q : {1u, 2u, 5u}) {
         x = sword();
         x.has = OSK_XD_HEALTH, x.health = osk_item_quality_health(q);
         EXPECT(osk_inv_set_extra(inv, 0, &x) == 0);
         osk_inv_add(inv, INGOT, 1, 0);
-        EXPECT(osk_ui_open_craft(STONE) && up(OSK_UI_CRAFT) && craft.n == (q < 2));
+        EXPECT(osk_ui_open_craft(STONE) && up(OSK_UI_CRAFT) && craft.n == 1 && craft.row[0].ok == (q < 2));
         if (q < 2) {
             ask("ChooseItem", {0}), step(OSK_BTN_SQUARE);
             EXPECT(osk_ui_box_active() && answer_box(0));
@@ -1446,11 +1503,23 @@ static void settings_page() {
     };
     OskUiSettings *s = osk_ui_settings();
     const OskUiSettings before = *s;
+    auto bright = [&](double v) { // the movie's own first row of the page: what it shows, and (v >= 0) the slider moved to v
+        put("Shown", swf_array(ui_swf.p));
+        SwfVal a = swf_path(ui_swf.p, "Shown"), e = swf_object(ui_swf.p);
+        swf_set(ui_swf.p, e, "text", swf_string(ui_swf.p, "$Brightness"));
+        swf_push(ui_swf.p, a, e);
+        ui_swf.menu->request("RequestDisplayOptions", swf_num(1), 1, &a);
+        if (v >= 0) ask("OptionChange", {swf_tonum(ui_swf.p, swf_path(ui_swf.p, "Shown.0.ID")), v});
+        return swf_tonum(ui_swf.p, swf_path(ui_swf.p, "Shown.0.value"));
+    };
     write_movie(s_dir, "quest_journal"); // one without such a page: all rows are with Display
     osk_ui_open(OSK_UI_PAUSE);
     EXPECT(up(OSK_UI_PAUSE));
     display();
     for (const char *t : {"FPS Counter", "Graphics Mode", "Shadows", "Distant Mountains", "Mountain Clouds", "Field of View"}) EXPECT(count(s_rows, t) == 1);
+    EXPECT(bright(1) == 0.5 && s->brightness == 1.f && std::fabs(osk_ui_gamma() - 0.6f) < 1e-6f); // as it is; to the right end: brighter
+    EXPECT(bright(0) == 1 && s->brightness == 0.f && std::fabs(osk_ui_gamma() - 1.4f) < 1e-6f);
+    EXPECT(bright(0.5) == 0 && bright(-1) == 0.5 && osk_ui_gamma() == 1.f);
     leave();
     write_journal_movie(s_dir);
     osk_ui_open(OSK_UI_PAUSE);
@@ -1522,6 +1591,32 @@ static void controls_list() {
     EXPECT(osk_ui_controls_button(OSK_ACT_TWEEN) == OSK_BTN_EXT_L2 && shown((row + ".ButtonArt._visible").c_str()) == "true");
     for (int i = 0; i < 12; i++) press(OSK_BTN_DOWN);
     EXPECT(shown(KEYS ".Entry7.ButtonArt._visible") == "false"); // Quick Stats has none
+    // SQUARE takes a button away and the bar at the bottom says so; TRIANGLE, after the movie's question, sets all of them back
+    const bool three = shown(SYS ".BottomBar_mc.GamePadButton3_mc._visible") != "undefined"; // (the Special Edition)
+    const std::string clear = three ? SYS ".BottomBar_mc.GamePadButton3_mc" : SYS ".BottomBar_mc.Button2_mc";
+    EXPECT(shown((clear + "._visible").c_str()) == "true" && shown((clear + ".label").c_str()) == "Clear");
+    EXPECT(shown((three ? SYS ".BottomBar_mc.GamePadButton1_mc._visible" : SYS ".BottomBar_mc.Button1_mc._visible")) == "true");
+    osk_ui_controls_remap(OSK_ACT_INVENTORY, OSK_BTN_LEFT), osk_ui_controls_remap(OSK_ACT_MAGIC, OSK_BTN_RIGHT);
+    for (int i = 0; i < 3; i++) press(OSK_BTN_UP); // Quick Magic .. Quick Stats: up to Quick Inventory
+    EXPECT(shown(KEYS ".selectedEntry.text") == "Quick Inventory");
+    press(OSK_BTN_SQUARE, 40);
+    EXPECT(!osk_ui_controls_button(OSK_ACT_INVENTORY) && osk_ui_controls_button(OSK_ACT_MAGIC) == OSK_BTN_RIGHT && !ui_journal_remapping());
+    EXPECT(shown(KEYS ".selectedEntry.buttonName") == "UnknownKey");
+    press(OSK_BTN_DOWN), press(OSK_BTN_CROSS, 40), press(OSK_BTN_LEFT, 40); // Quick Magic gets the button that is free now
+    EXPECT(osk_ui_controls_button(OSK_ACT_MAGIC) == OSK_BTN_LEFT && !osk_ui_controls_button(OSK_ACT_INVENTORY));
+    for (int i = 0; i < 20 && shown(KEYS ".selectedEntry.text") != "Journal"; i++) press(OSK_BTN_UP);
+    press(OSK_BTN_SQUARE, 60);
+    EXPECT(osk_ui_controls_button(OSK_ACT_JOURNAL) == OSK_BTN_START); // the way to this list stays
+    press(OSK_BTN_TRIANGLE, 40);
+    EXPECT(shown(SYS ".iCurrentState") == "5" && shown((clear + "._visible").c_str()) != "true");
+    press(OSK_BTN_CROSS, 40);
+    u32 plain[OSK_ACT_ALL];
+    osk_ui_controls_defaults(plain);
+    for (int i = 0; i < OSK_ACT_ALL; i++) EXPECT(osk_ui_controls_button(i) == plain[i]);
+    EXPECT(shown(SYS ".iCurrentState") == "6" && shown(KEYS ".entryList.length") == std::to_string(OSK_ACT_ALL + 2));
+    EXPECT(shown((clear + "._visible").c_str()) == "true");
+    press(OSK_BTN_CIRCLE, 40);
+    EXPECT(shown((clear + "._visible").c_str()) == "false");
     osk_ui_controls_reset();
     osk_ui_open(OSK_UI_NONE);
     step();
@@ -1647,6 +1742,7 @@ static int run() {
     if (fd < 0) return 1;
     close(fd);
     const std::string dir = std::string(tmp) + "-", pak = dir + "records.osk";
+    s_pak = pak;
     s_dir = dir;
     write_records(pak);
     write_movies(dir);
@@ -1679,7 +1775,7 @@ static int run() {
     s_ctx.pick_broke = [] { s_broken++; };
     s_ctx.take_book = [](u32 ref) { s_take_book = ref; };
     const std::pair<const char *, void (*)()> all[] = {
-        {"magic", magic_menu}, {"favorites", favorites_menu}, {"gift", gift_menu}, {"book", book_menu}, {"effect texts", effect_texts}, {"long lists", long_lists}, {"wait", wait_menu}, {"training", training_menu},
+        {"magic", magic_menu}, {"favorites", favorites_menu}, {"gift", gift_menu}, {"book", book_menu}, {"a book when the card is away", book_when_the_card_is_away}, {"effect texts", effect_texts}, {"long lists", long_lists}, {"wait", wait_menu}, {"training", training_menu},
         {"skills and level up", skills_menu}, {"lockpicking", lock_menu}, {"crafting", crafting_menu}, {"loading", loading_menu}, {"titles", titles},
         {"credits and help", credits_and_help}, {"console help", console_help}, {"barter", barter_menu}, {"pickpocket", pickpocket_menu}, {"trade", trade_menu}, {"making keeps", making_keeps}, {"talk", talk_sizes},
         {"the page Performance", settings_page}, {"the frame counter", frame_counter}};
@@ -1857,6 +1953,15 @@ int main(int argc, char **argv) {
     CHECK(pad(OSK_BTN_SELECT | OSK_BTN_START) == OSK_MENU_SHORTCUT_NONE);
     CHECK(pad(0) == OSK_MENU_SHORTCUT_NONE);
     CHECK(pad(OSK_BTN_DO_WAIT) == OSK_MENU_SHORTCUT_WAIT); CHECK(pad(OSK_BTN_DO_WAIT) == OSK_MENU_SHORTCUT_NONE); // a button of its own
+    pad(0); CHECK(pad(OSK_BTN_DO_KEY1) == OSK_MENU_SHORTCUT_KEY1); CHECK(pad(OSK_BTN_DO_KEY1) == OSK_MENU_SHORTCUT_NONE); pad(0);
+    pad(OSK_BTN_SELECT); CHECK(pad(OSK_BTN_SELECT | OSK_BTN_DO_KEY2) == OSK_MENU_SHORTCUT_KEY2); CHECK(pad(0) == OSK_MENU_SHORTCUT_NONE); // (no character menu after it)
+    { // the button that closes a menu is the game's again once it was let go (issue #297)
+        u32 held = 0;
+        auto game = [&](u32 buttons, u32 pressed, int playing) { OskInput p{}; p.buttons = buttons, p.pressed = pressed; osk_menu_let_go(&held, &p, playing); return p; };
+        CHECK(game(OSK_BTN_CIRCLE, OSK_BTN_CIRCLE, 0).buttons == OSK_BTN_CIRCLE); // the menu's
+        CHECK(!game(OSK_BTN_CIRCLE, 0, 1).buttons && game(OSK_BTN_CIRCLE | OSK_BTN_R, OSK_BTN_R, 1).buttons == OSK_BTN_R);
+        CHECK(!game(0, 0, 1).buttons && game(OSK_BTN_CIRCLE, OSK_BTN_CIRCLE, 1).buttons == OSK_BTN_CIRCLE);
+    }
     CHECK(pad(OSK_BTN_DO_MAP) == OSK_MENU_SHORTCUT_MAP); CHECK(pad(OSK_BTN_DO_SKILLS) == OSK_MENU_SHORTCUT_SKILLS); pad(0);
     CHECK(pad(OSK_BTN_DO_INVENTORY) == OSK_MENU_SHORTCUT_INVENTORY); CHECK(pad(0, .05f) == OSK_MENU_SHORTCUT_NONE);
     CHECK(pad(OSK_BTN_DO_MAGIC, .05f, 0) == OSK_MENU_SHORTCUT_NONE); CHECK(pad(0) == OSK_MENU_SHORTCUT_NONE); // not in a menu

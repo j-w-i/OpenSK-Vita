@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "gfx/gfx_gamma.h"
 #include "gfx/gfx_luma.h"
 
 static int s_bad;
@@ -84,6 +85,30 @@ int main(void) {
         CHECK(fabsf(osk_light_mean(px, 4.0f, &shown) - 4.0f * 64.0f / 255.0f) < 1e-4f && fabsf(shown - 0.2f) < 1e-4f);
         memset(px, 0, sizeof px);
         CHECK(osk_light_mean(px, 4.0f, &shown) < 0.0f && shown < 0.0f);
+    }
+    for (int step = 0; step <= 8; step++) { /* the settings' brightness: the original's gamma ramp, by way of gamma_f.cg's curve */
+        const f32 g = 1.4f + (f32)step / 8.0f * (0.6f - 1.4f);
+        f32 k[4], last = -1.0f, near_last = -1.0f;
+        osk_gamma_k(g, k);
+        CHECK(osk_gamma_on(g) == (step != 4)); /* in the middle nothing is drawn for it */
+        for (int i = 0; i < 256; i++) {
+            const f32 ramp = roundf(65535.0f * powf((f32)i / 255.0f, g)) / 257.0f, x = (f32)i / 255.0f;
+            const f32 shader = osk_gamma_near((f32)i, k), y = osk_gamma(x, g);
+            CHECK(fabsf(y * 255.0f - ramp) < 0.02f && y >= last);
+            CHECK(fabsf(shader - ramp) < (g < 0.65f ? 16.0f : g < 0.75f ? 9.0f : g < 0.85f ? 5.0f : 2.0f) && shader > near_last); /* never darker for a lighter colour */
+            near_last = shader;
+            CHECK(fabsf(osk_gamma(y, 1.0f / g) - x) < 1e-3f); /* taken out again: the eye's measure, the picture behind a menu */
+            last = y;
+        }
+    }
+    for (int step = 0; step < 4; step++) { /* the picture behind a menu: taken out by the same curve the other way, then put over it again */
+        const f32 g = 0.6f + (f32)step * 0.1f;
+        f32 k[4], back[4];
+        osk_gamma_k(g, k), osk_gamma_back_k(g, back);
+        for (int i = 0; i < 256; i++) {
+            const f32 shown = osk_gamma_near((f32)i, k);
+            CHECK(fabsf(osk_gamma_near(osk_gamma_near(shown, back), k) - shown) < 12.0f);
+        }
     }
     printf("%s\n", s_bad ? "FAILED" : "ok");
     return s_bad != 0;

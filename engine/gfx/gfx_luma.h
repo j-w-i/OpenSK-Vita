@@ -21,6 +21,7 @@
 
 /* What a picture was drawn with: out = gain * light + add (lumas), covered by the fades: picture = out * keep + veil. */
 typedef struct OskLightNote { f32 range, gain, add, keep, veil; } OskLightNote;
+/* (The settings' brightness comes after all that, gfx_gamma.h: light_f takes it out first, colour ^ (1 / gamma).) */
 
 /* The most light the next picture's alpha holds: enough for what is lit by the sun where it is bright, fine steps where it is dark.
  * scene = the light measured last (< 0: none yet). */

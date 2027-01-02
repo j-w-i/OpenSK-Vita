@@ -10,6 +10,7 @@
 void osk_stat_add(const char *name, s32 n); /* unknown names are ignored */
 s32 osk_stat_get(const char *name);
 void osk_stat_max(const char *name, s32 v);
+void osk_stat_lower(const char *name, s32 v); /* no more than that (what an older version counted twice) */
 /* In the page's order. category 0 general, 1 quest, 2 combat, 3 magic, 4 crafting, 5 crime; -1 past the last listed one */
 int osk_stat_at(u32 i, const char **name, s32 *value);
 void osk_stats_reset(void);

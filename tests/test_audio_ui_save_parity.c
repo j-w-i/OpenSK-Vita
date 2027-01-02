@@ -973,6 +973,32 @@ static void test_menus_controls_speech(void) {
     CHECK(!s->swap_sticks);
     CHECK(osk_ui_settings_from_image(img, n) == 1 && s->swap_sticks == 1 && osk_ui_controls_button(OSK_ACT_WAIT) == OSK_BTN_EXT_R2);
     osk_ui_controls_reset();
+    /* the direction pad's left and right are the favorites' quick keys while no action has them (issue #297); any action but the journal
+     * can be without a button */
+    pad = (OskInput){OSK_BTN_LEFT, OSK_BTN_LEFT, 0, 0, 0, 0};
+    osk_ui_controls_apply(&pad);
+    CHECK(pad.buttons == OSK_BTN_LEFT && pad.pressed == OSK_BTN_LEFT); /* the view's */
+    CHECK(osk_ui_controls_clear(OSK_ACT_POV) == 1 && osk_ui_controls_clear(OSK_ACT_SHOUT) == 1 && !osk_ui_controls_button(OSK_ACT_POV));
+    pad = (OskInput){OSK_BTN_LEFT | OSK_BTN_RIGHT, OSK_BTN_RIGHT, 0, 0, 0, 0};
+    osk_ui_controls_apply(&pad);
+    CHECK(pad.buttons == (OSK_BTN_DO_KEY1 | OSK_BTN_DO_KEY2) && pad.pressed == OSK_BTN_DO_KEY2);
+    CHECK(osk_ui_controls_remap(OSK_ACT_MAGIC, OSK_BTN_LEFT) == 1);
+    pad = (OskInput){OSK_BTN_LEFT, OSK_BTN_LEFT, 0, 0, 0, 0};
+    osk_ui_controls_apply(&pad);
+    CHECK(pad.buttons == OSK_BTN_DO_MAGIC);
+    CHECK(osk_ui_controls_clear(OSK_ACT_JOURNAL) == 0 && osk_ui_controls_button(OSK_ACT_JOURNAL) == OSK_BTN_START);
+    osk_ui_controls_reset();
+
+    /* the original's brightness slider: fGamma:Display 1.4 to 0.6, in the middle 1; kept with the settings */
+    CHECK(s->brightness == 0.5f);
+    CHECK_NEAR(osk_ui_gamma(), 1.0f, 1e-6f);
+    s->brightness = 1.f;
+    CHECK_NEAR(osk_ui_gamma(), 0.6f, 1e-6f);
+    n = osk_ui_settings_image(img, sizeof img);
+    s->brightness = 0.f;
+    CHECK_NEAR(osk_ui_gamma(), 1.4f, 1e-6f);
+    CHECK(osk_ui_settings_from_image(img, n) == 1 && s->brightness == 1.f);
+    s->brightness = 0.5f;
 
     /* Speech check tags & Skyrim.esm GMST formulas */
     char fmt[128];

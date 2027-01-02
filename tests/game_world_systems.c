@@ -209,9 +209,9 @@ static void test_shrines_diseases_vampirism_lycanthropy_sleep(void) {
     CHECK_NEAR(b.beast_form_time_left_s, OSK_BEAST_FORM_BASE_S + OSK_BEAST_FORM_FEED_S, 1e-3);
     osk_blessings_compute(&b, 0, &bon);
     CHECK(bon.beast_form_active == 1);
-    CHECK_NEAR(bon.health_bonus, 100.f, 1e-5);
+    CHECK_NEAR(bon.health_bonus, 50.f, 1e-5); /* AbWerewolf, as seen in the original */
     CHECK_NEAR(bon.stamina_bonus, 100.f, 1e-5);
-    CHECK_NEAR(bon.carry_weight_bonus, 100.f, 1e-5);
+    CHECK_NEAR(bon.carry_weight_bonus, 2000.f, 1e-5);
     osk_blessings_update_real_time(&b, 200.f);
     CHECK(b.beast_form_active == 0);
 

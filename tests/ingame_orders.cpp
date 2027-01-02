@@ -136,7 +136,9 @@ void ig_orders(const std::string &data) { // 20
         IG_CHECK(!said.empty(), "what she says has a subtitle: \"%s\"", said.c_str());
     }
     const IgV3 her = whereabouts(LYDIA), him = ig_player();
-    const f32 side = std::atan2(her.x - him.x, her.y - him.y) + 1.4f; // not through her
+    f32 side = std::atan2(her.x - him.x, her.y - him.y) + 1.4f; // not through her
+    for (int k = 0; k < 6; k++, side += 0.15f) // (and where one can walk: a few steps to the side it is a rock, and nothing is offered)
+        if (ig_aim(from_him(side, 450.f), 60), ig_prompt().find("Wait") != std::string::npos) break;
     const IgV3 spot = from_him(side, 450.f);
     const std::string go = tell(spot);
     IG_CHECK(go.find("Wait") != std::string::npos, "the ground is offered (\"%s\")", go.c_str());

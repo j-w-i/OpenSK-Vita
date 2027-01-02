@@ -34,12 +34,16 @@ give them something: choose an action in Controls, press CROSS, then touch the h
 Inventory, Quick Magic, Quick Map and Quick Stats, most of them without a button at first. For Wait on SELECT, for example, first
 give Character Menu a touch half, then give Wait the SELECT button.
 
-- The screen works like a button: held as long as the finger lies on it. A touch that begins at the edge is ignored, so thumbs
-  sliding off the sticks do nothing.
-- The rear pad answers only to a short tap, because fingers rest on it all the time. Put actions that are held (sprint, block) on
-  the screen.
-- Two actions never share a button: they swap. Choosing the same button again for one of the added actions takes it away. TRIANGLE
-  sets everything back.
+- A half is held as long as the finger lies on it, also when the finger drifts or a second one comes. So both pads can sprint, block and
+  strike power attacks.
+- On the screen a touch that begins on the very edge is ignored, so thumbs sliding off the sticks do nothing.
+- Fingers rest on the rear pad all the time: those that were there before do nothing, nor do several put down together (a new grip). So
+  its buttons go down a tenth of a second after the touch.
+
+**Changing and clearing.** Two actions never share a button: they swap. SQUARE takes the button away from the chosen action (the Journal
+keeps one, this list is in it). TRIANGLE sets everything back, after a question. The bottom line names both.
+
+**D-pad left and right without an action** are the two quick keys of the favorites menu, as on the original's controllers.
 
 **A controller's L2, R2, L3 and R3** (PlayStation TV, or a DualShock 3 or 4 on the Vita). They sprint, shout, sneak and change the view
 beside the Vita's own buttons. Give one an action in Controls and it does only that.
