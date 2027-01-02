@@ -114,7 +114,7 @@ bool first_crossing(const char *what, std::initializer_list<const char *> ways, 
 }
 }
 
-void ig_sailing(const std::string &data) { // 66
+void ig_sailing(const std::string &data) { // 77
     ig_quality("m3");
     if (!ig_boot(data, IG_TAMRIEL, BY_SHIP, 0.f, 13.f)) { IG_CHECK(false, "the game starts at Windhelm's docks"); return; }
     ig_console("tgm"), ig_console("player.additem F 5000");
@@ -257,7 +257,7 @@ void each_place(u32 system, std::initializer_list<Place> places) {
 }
 }
 
-void ig_landings(const std::string &data) { // 67
+void ig_landings(const std::string &data) { // 78
     ig_quality("m3");
     if (!ig_boot(data, IG_TAMRIEL, BY_SHIP, 0.f, 13.f)) { IG_CHECK(false, "the game starts at Windhelm's docks"); return; }
     ig_console("tgm"), ig_console("tcai"), ig_console("player.additem F 9000");

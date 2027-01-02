@@ -29,7 +29,7 @@ Distant distant_city() { // the distant buildings of cells -16..-13, 24..27: the
 }
 }
 
-// 62: with 3x3 detailed cells (Performance) the ground of half of Solitude belongs to a cell outside them while the player
+// 76: with 3x3 detailed cells (Performance) the ground of half of Solitude belongs to a cell outside them while the player
 // stands on it. Its distant version lay over the real lawn from the gate's arch on.
 void ig_far_ground(const std::string &data) {
     ig_quality("m3");
