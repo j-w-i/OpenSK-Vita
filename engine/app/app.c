@@ -6706,10 +6706,18 @@ static f32 cb_front(u32 i) { return CB.caps[i].front > 0.f ? CB.caps[i].front : 
 static f32 cb_my_size(void) { return A.player.height_scale > 0.f ? A.player.height_scale : 1.f; }
 static f32 cb_my_reach(void) { return (osk_pcombat_reach(&CB.pc, &CB.gmst) + CB_FRONT) * cb_my_size(); }
 static f32 cb_reach(const OskCombatant *c, u32 i) { return c->reach * CB.cap_scale[i] + cb_front(i); }
-/* Who shoots with a part of its body strikes with another when its target is near (a dwarven sphere). */
-static void cb_near(OskCombatant *c, const f32 *to, const f32 *at, f32 radius) {
-    const f32 dx = to[0] - at[0], dy = to[1] - at[1], r = ((c->close ? c->reach : c->other_reach) + radius) * (c->close ? 2.f : 1.2f);
-    const int near = osk_actors_by_hand(c->ref_id, dx * dx + dy * dy < r * r);
+/* Who shoots with a part of its body strikes with another when that suits how far its target is off, as who has a blade and a bow
+ * (a Dwarven sphere's blow is worth more than its bolt from as far as it can choose: it comes at him, and shoots at who is out of reach). */
+static void cb_near(OskCombatant *c, u32 npc, const f32 *to, const f32 *at, f32 radii) {
+    if (!(c->arm_score[0] > 0.f)) {
+        OskCombatStyle cs;
+        osk_actors_default_combat_style(&cs);
+        (void)app_person_combat_style(c->ref_id, npc, &cs);
+        for (int bow = 0; bow < 2; bow++) c->arm_score[bow] = osk_combat_arm_score(bow != c->close ? c->attack.weapon_damage : c->other_damage, c->attack.skill, 1.f, bow ? cs.ranged_mult : cs.melee_mult, bow, &CB.gmst);
+        c->arm_reach = c->close ? c->reach : c->other_reach;
+    }
+    const f32 dx = to[0] - at[0], dy = to[1] - at[1];
+    const int near = osk_actors_by_hand(c->ref_id, !osk_combat_arm_pick(c->arm_score, c->arm_reach, radii, sqrtf(dx * dx + dy * dy), !c->close));
     if (near == c->close) return;
     const f32 damage = c->attack.weapon_damage, reach = c->reach;
     c->attack.weapon_damage = c->other_damage, c->reach = c->other_reach;
@@ -9153,7 +9161,7 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) { /* dt: th
         if (tg) {
             f32 reach = CB.cap_dragon[i] ? c->reach * 0.8f + CB.caps[i].radius : cb_reach(c, i) + (tg == 2 ? cb_front((u32)fk) : CB_FRONT * cb_my_size());
             if (tg == 2 && CB.cap_dragon[fk]) reach = fminf(reach + cb_dragon_side((u32)fk, CB.caps[i].feet), OSK_ACTOR_REACH_FAR); /* (from where its body stops them) */
-            if (c->ranged) cb_near(c, to, CB.caps[i].feet, CB.caps[i].radius);
+            if (c->ranged) cb_near(c, CB.caps[i].id, to, CB.caps[i].feet, CB.caps[i].radius + (tg == 2 ? CB.caps[fk].radius : 24.f));
             if (tg == 5) reach = c->ranged && osk_actors_has_bow(c->ref_id) ? 1e5f : c->reach * 0.6f + CB.caps[i].radius + use_wide;
             else if (tg >= 3) reach = 1e5f;
             else if (c->ranged && osk_actors_has_bow(c->ref_id)) {
