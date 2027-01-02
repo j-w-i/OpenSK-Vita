@@ -2463,9 +2463,11 @@ int main(void) {
                                       {seen->weather_spgd[5], seen->weather_spgd[6]}, {seen->weather_spgd[7], seen->weather_spgd[8]}, seen->weather_spgd[9], seen->weather_roof};
             osk_gfx_set_weather(&gw);
         }
-        if (F->decal_clear) osk_gfx_decal_clear();
-        for (u32 di = 0; di < F->decal_add_count; di++) osk_gfx_decal_add(&F->decal_adds[di]);
-        osk_gfx_set_first_person(&F->draws, F->fp_first, F->fp_count);
+        if (!map) { /* under the map F is the last frame of the game, drawn already */
+            if (F->decal_clear) osk_gfx_decal_clear();
+            for (u32 di = 0; di < F->decal_add_count; di++) osk_gfx_decal_add(&F->decal_adds[di]);
+        }
+        osk_gfx_set_first_person(&F->draws, F->fp_first, map ? 0u : F->fp_count); /* (the map's own list lies at the same address) */
         osk_art_flush_anim_times(); /* RT-safe: flush deferred fx_art mesh anim times after osk_gfx_rt_record/sync */
         const OskFrameView *mvw;
         OskDrawList *ml;

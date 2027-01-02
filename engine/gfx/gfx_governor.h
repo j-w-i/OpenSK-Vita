@@ -225,7 +225,8 @@ static inline int osk_gov_far(f32 k, f32 proj_scale) { return k * OSK_GOV_NEAR_U
  * submesh of a model gets the same size and so is kept or dropped with the others. (By material, the alpha-tested leaves
  * of Whiterun's doors went long before the black panel behind them, hanging signs lost their boards and trees their
  * crowns.) plant = undergrowth: nothing but alpha-tested foliage, whose every pixel is shaded whether it is kept or not. */
-static inline f32 osk_gov_weight(f32 r, int plant) {
+static inline f32 osk_gov_weight(f32 r, int plant, int shuts) {
+    if (shuts) return 4.50f; /* what closes an opening: without it one looks through the wall (the rings of a claw door, #291) */
     if (plant) return r >= 200.0f ? 1.50f : r < 140.0f ? 0.24f : 0.34f;
     return r >= 200.0f ? 4.50f : r >= 50.0f ? 1.80f : 0.72f;
 }

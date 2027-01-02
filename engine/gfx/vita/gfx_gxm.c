@@ -1005,14 +1005,16 @@ void osk_gfx_begin_frame(void) {
     if (!(g_gfx.cfg.flags & OSK_GFX_F_NO_CLEAR)) gfx_clear_screen();
 }
 
-void gfx_viewport_depth(f32 zscale) {
-    const f32 k = (g_gfx.dbg & OSK_GFX_DBG_QUARTER_VIEWPORT) ? 0.25f : 0.5f;
-    sceGxmSetViewport(g_gfx.ctx, g_gfx.rw * k, g_gfx.rw * k, g_gfx.rh * k, -(f32)g_gfx.rh * k, 0.0f, zscale);
+static void viewport_z(f32 zoff, f32 zscale) { /* of the picture being drawn: the screen's, or the local map's */
+    const int map = g_gfx.in_localmap && !g_gfx.in_over; /* (in_over: an item over the screen's own picture) */
+    const f32 k = (g_gfx.dbg & OSK_GFX_DBG_QUARTER_VIEWPORT) && !map ? 0.25f : 0.5f;
+    const f32 x = (f32)(map ? GFX_LOCALMAP_W : g_gfx.rw) * k, y = (f32)(map ? GFX_LOCALMAP_H : g_gfx.rh) * k;
+    sceGxmSetViewport(g_gfx.ctx, x, x, y, -y, zoff, zscale);
 }
+void gfx_viewport_depth(f32 zscale) { viewport_z(0.0f, zscale); }
 
 void gfx_viewport_far(void) { /* every fragment at depth 0.99999: behind all geometry, in front of the cleared 1.0 */
-    const f32 k = (g_gfx.dbg & OSK_GFX_DBG_QUARTER_VIEWPORT) ? 0.25f : 0.5f;
-    sceGxmSetViewport(g_gfx.ctx, g_gfx.rw * k, g_gfx.rw * k, g_gfx.rh * k, -(f32)g_gfx.rh * k, 0.99999f, 0.0f);
+    viewport_z(0.99999f, 0.0f);
 }
 
 void osk_gfx_end_frame(void) {

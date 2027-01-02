@@ -295,7 +295,10 @@ static void clean_run(void) {
             s_list.shadow_has_static = 1;
         }
         s_list.items = s_items, s_list.capacity = 512;
-        const int local = f >= 320u && f < 330u ? osk_gfx_local_map(&v, &s_list, fog) : 0;
+        /* the player's hands in the game's list; the local map's own list can come to lie in the same memory */
+        osk_gfx_set_first_person(&s_list, 20, 6);
+        v.local_map = f >= 320u && f < 330u;
+        const int local = v.local_map ? osk_gfx_local_map(&v, &s_list, fog) : 0;
         if (f == 330u) osk_gfx_local_map_close();
         const int backdrop = f >= 340u && f < 345u && osk_gfx_backdrop_grab(10.f, 131072.f) == 0;
         /* a save's picture: alone, with a screen effect in the same frame, from the frame whose depth the menu keeps, at a

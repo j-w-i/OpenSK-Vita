@@ -544,6 +544,11 @@ static void check_state(const SceGxmContext *c, const Geometry *geo, u32 count) 
         why = "the viewport lies outside the picture", id = 5;
     else if (c->clip_mode == 1u) why = "the region clip takes everything", id = 6;
     if (why) GXC_FAULT(DRAWS_NOTHING, id, "%s (%u indices)", why, count);
+    /* one picture's viewport in another's scene: a part of it, blown up. (Square ones: a shadow map drawn tile by tile.) */
+    if ((c->set & GXC_ST_VIEWPORT) && c->target && c->colour_bytes && fabsf(c->vp_scale[0]) != fabsf(c->vp_scale[1]) &&
+        (fabsf(c->vp_scale[0]) * 2.0f > (f32)c->colour_w + 0.5f || fabsf(c->vp_scale[1]) * 2.0f > (f32)c->colour_h + 0.5f))
+        GXC_FAULT(BAD_VALUE, 55, "a viewport of %g x %g in a picture of %u x %u", (double)fabsf(c->vp_scale[0]) * 2.0, (double)fabsf(c->vp_scale[1]) * 2.0,
+                  (unsigned)c->colour_w, (unsigned)c->colour_h);
 }
 
 /* Seen again now and then: a mesh whose bytes changed after it was checked is checked again. */
