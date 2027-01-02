@@ -561,11 +561,14 @@ bool convert_records(const esm::LoadOrder &lo, const esm::StringTables *st, cons
         ammo.add(r.form_id, a);
         note(r, edid);
     });
-    Table<OskRecItem> misc(fourcc("MISC")), keym(fourcc("KEYM"));
+    Table<OskRecMisc> misc(fourcc("MISC"));
+    Table<OskRecItem> keym(fourcc("KEYM"));
     each("MISC", [&](const Record &r, const RecordData &d, const std::string &edid) {
-        OskRecItem it{};
-        c.item_common(r, d, it);
-        it.keywords = misc.list(c.keywords(r, d), 1);
+        OskRecMisc it{};
+        c.item_common(r, d, it.item);
+        it.item.keywords = misc.list(c.keywords(r, d), 1);
+        // Not for the player by the record's own flag: the 539 parts of Hearthfire's houses, which its recipes count in the bag.
+        if (r.flags & 0x4) it.flags = OSK_RMISC_NOT_PLAYABLE;
         misc.add(r.form_id, it);
         note(r, edid);
     });

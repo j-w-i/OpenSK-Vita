@@ -147,7 +147,7 @@ static const std::map<u32, std::vector<Field>> &fields() {
                              FU(OskRecArmo, armor_type), FX(OskRecArmo, race), FX(OskRecArmo, enchantment), FX(OskRecArmo, template_form),
                              FE(OskRecArmo, addons, 1)}},
         {fourcc_of("AMMO"), {ITEM(OskRecAmmo), FX(OskRecAmmo, projectile), FX(OskRecAmmo, flags), FF(OskRecAmmo, damage)}},
-        {fourcc_of("MISC"), {ITEM(Wrap)}},
+        {fourcc_of("MISC"), {ITEM(OskRecMisc), FX(OskRecMisc, flags)}},
         {fourcc_of("KEYM"), {ITEM(Wrap)}},
         {fourcc_of("BOOK"), {ITEM(OskRecBook), FB(OskRecBook, flags), FB(OskRecBook, type), FX(OskRecBook, teaches), {"text", (u32)offsetof(OskRecBook, text), 'L', 0}}},
         {fourcc_of("ALCH"), {ITEM(OskRecAlch), FX(OskRecAlch, flags), FX(OskRecAlch, addiction), FF(OskRecAlch, addiction_chance),
