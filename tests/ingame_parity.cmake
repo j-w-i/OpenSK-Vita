@@ -11,7 +11,7 @@ if(TARGET osk_ui AND TARGET osk_quest AND TARGET osk_dialogue AND TARGET osk_act
     target_link_libraries(test_ingame_quests_parity PRIVATE m)
   endif()
   find_package(Python3 COMPONENTS Interpreter)
-  foreach(scenario 1_barrow 2_riverwood 3_whiterun 4_lines 5_mages 6_combat 7_character 8_guild 9_menus 10_placed 11_voices 12_gate 13_ranged 14_grab 15_water 16_horses 17_stables 18_own_horse 19_carriage 20_orders 21_werewolf 22_disarm 23_steps 24_effects 27_vampire 28_ways 29_brawl 30_finish 33_alike 34_rest 35_gates 36_visions 37_more_visions 38_arrival 39_lessons 40_gear 41_pickup 42_fines 43_works 44_eating 45_falls 46_cries 47_bodies 48_bucket 49_strays 50_restoration 51_roars 52_letgo 53_doors 54_markers 55_grown 60_home 61_addons 70_two_weapons) # (numbers may be missing)
+  foreach(scenario 1_barrow 2_riverwood 3_whiterun 4_lines 5_mages 6_combat 7_character 8_guild 9_menus 10_placed 11_voices 12_gate 13_ranged 14_grab 15_water 16_horses 17_stables 18_own_horse 19_carriage 20_orders 21_werewolf 22_disarm 23_steps 24_effects 27_vampire 28_ways 29_brawl 30_finish 33_alike 34_rest 35_gates 36_visions 37_more_visions 38_arrival 39_lessons 40_gear 41_pickup 42_fines 43_works 44_eating 45_falls 46_cries 47_bodies 48_bucket 49_strays 50_restoration 51_roars 52_letgo 53_doors 54_markers 55_grown 60_home 61_addons 70_two_weapons 71_attack_buttons) # (numbers may be missing)
     string(REGEX REPLACE "_.*" "" n ${scenario})
     if(Python3_Interpreter_FOUND) # (it also brings the record tables up to this checkout's version)
       add_test(NAME test_ingame_${scenario} COMMAND ${Python3_EXECUTABLE} ${OSK_ROOT}/scripts/ingame_parity_test.py --exe $<TARGET_FILE:test_ingame_quests_parity> --scenario ${n})

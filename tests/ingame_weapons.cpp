@@ -1,6 +1,8 @@
 // tests/ingame_weapons.cpp: what the hands hold and how.
 //   70  a weapon in each hand: both stay in view while he walks and runs in the first person, and the left one points the way it
 //       does at rest whatever he does (1HMLeftHand_1stP_WalkBlend, DW_ShieldAdjustment), in both views
+//   71  when the attack and block buttons count (AttackBlockHandler, 1HM_AttackBehavior): the press strikes, held on it is a power
+//       attack that cuts into the swing, and a block comes as the swing lets go
 #include "ingame_harness.h"
 
 extern "C" {
@@ -97,5 +99,65 @@ void ig_two_weapons(const std::string &data) { // 70
             IG_CHECK(top > 20.f && a.turn < 3.f && b.turn < 3.f && c.turn < 3.f && d.turn < 3.f, "%s, %s: the left one turns in its hand by %.0f degrees walking, %.0f running, %.0f jumping (%.0f high), %.0f at a blow",
                      p.what, eyes, (double)a.turn, (double)b.turn, (double)c.turn, (double)top, (double)d.turn);
         }
+    }
+}
+
+namespace {
+// What he does, frame by frame, for a row of presses: {frame, buttons from then on}.
+struct Did { int attack = -1, power = -1, block = -1, blows = 0; };
+Did play(std::initializer_list<std::pair<int, u32>> row, int frames) {
+    Did d;
+    OskInput in{};
+    u32 was = osk_app_combat_info()->action;
+    for (int i = 0; i < frames; i++) {
+        in.pressed = 0;
+        for (const auto &r : row)
+            if (r.first == i) in.pressed = r.second & ~in.buttons, in.buttons = r.second;
+        ig_step(in);
+        const u32 a = osk_app_combat_info()->action;
+        if (a != was) {
+            d.blows += a == OSK_BODY_ACT_ATTACK_R || a == OSK_BODY_ACT_ATTACK_L || a == OSK_BODY_ACT_POWER;
+            if (d.attack < 0 && (a == OSK_BODY_ACT_ATTACK_R || a == OSK_BODY_ACT_ATTACK_L)) d.attack = i;
+            if (d.power < 0 && a == OSK_BODY_ACT_POWER) d.power = i;
+            if (d.block < 0 && a == OSK_BODY_ACT_BLOCK) d.block = i;
+        }
+        was = a;
+    }
+    ig_idle(150);
+    ig_console("player.restoreav stamina 1000");
+    return d;
+}
+} // namespace
+
+void ig_attack_buttons(const std::string &data) { // 71
+    if (!ig_boot(data, IG_TAMRIEL, AT, 0.f, 13.f)) { IG_CHECK(false, "the game starts in the hills"); return; }
+    ig_until(900, ig_arrived), ig_idle(60);
+    ig_console("tgm"), ig_console("killall"), ig_console("tai"), ig_read_boxes(true);
+    OskInventory *inv = osk_inv_player();
+    constexpr u32 SHIELD = 0x12EB6, GREATSWORD = 0x1359D, WARHAMMER = 0x13981;
+    for (u32 f : {SWORD, DAGGER, SHIELD, GREATSWORD, WARHAMMER}) osk_inv_add(inv, f, 2, 0);
+    // opens: when the swing lets the next thing follow, in frames of 1/30 s: AttackWinStart of its clip at the weapon's speed
+    const struct { u32 right, left; int opens; const char *what; } kinds[] = {{SWORD, SHIELD, 26, "sword and shield"}, {DAGGER, 0, 20, "a dagger"}, {GREATSWORD, 0, 22, "a greatsword"},
+        {WARHAMMER, 0, 38, "a warhammer"}, {SWORD, SWORD, 26, "two swords"}, {0, 0, 21, "fists"}};
+    for (const auto &k : kinds) {
+        ig_lower(), osk_inv_empty_hands();
+        if (k.right) osk_inv_equip_hand(k.right, 0, 1);
+        if (k.left == SHIELD) osk_inv_equip(k.left, 1);
+        else if (k.left) osk_inv_equip_hand(k.left, 1, 1);
+        ig_stand(AT, 1.571f), ig_idle(10);
+        for (int i = 0; i < 3 && !osk_app_combat_info()->weapon_drawn; i++) ig_press(OSK_BTN_SQUARE, 60);
+        ig_idle(60);
+        const bool each = k.left == SWORD || !k.right; // (a button for each hand: no block)
+        const int late = each ? 2 : 0;                 // (... which waits 0.05 s for the other button)
+        const Did held = play({{0, OSK_BTN_R}, {20, 0}}, 30);
+        IG_CHECK(held.attack >= 0 && held.attack <= late && held.power >= 9 && held.power <= 11, "%s, held: the swing begins after %d frames, the power attack takes over after %d", k.what, held.attack, held.power);
+        // tapped twice early, then held: a swing, and the power attack out of it, not after it
+        const Did then = play({{0, OSK_BTN_R}, {3, 0}, {5, OSK_BTN_R}, {25, 0}}, 35);
+        IG_CHECK(then.attack <= late && then.power >= 14 && then.power <= 16 && then.blows == 2, "%s, a tap and then held from frame 5 on: a power attack at %d, %d blows in all", k.what, then.power, then.blows);
+        if (each) continue;
+        const Did guard = play({{0, OSK_BTN_R}, {3, 0}, {8, OSK_BTN_L}}, 75);
+        IG_CHECK(abs(guard.block - k.opens) <= 2 && guard.blows == 1, "%s, a tap and then the block: it is up at frame %d (the swing lets go at %d), %d blows", k.what, guard.block, k.opens, guard.blows);
+        const Did mash = play({{0, OSK_BTN_R}, {3, 0}, {k.opens - 6, OSK_BTN_R}, {k.opens - 4, 0}, {k.opens - 2, OSK_BTN_L}}, 75);
+        IG_CHECK(abs(mash.block - k.opens) <= 2 && mash.blows == 1, "%s, two taps and then the block: it is up at frame %d, %d blows", k.what, mash.block, mash.blows);
     }
 }

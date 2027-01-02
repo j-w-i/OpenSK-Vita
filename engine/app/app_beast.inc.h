@@ -298,12 +298,12 @@ static void beast_input(OskInput *in, f32 dt) {
     const int may = !CB.pc.dead && !osk_dialogue_active() && !KM.plays && dt > 0.f;
     u32 w = osk_beast_hands(&BF.hands, may && (in->buttons & s->btn_block), may && (in->buttons & s->btn_attack), CB.pc.power_hold_s, dt);
     if (may && (in->pressed & s->btn_ready)) BF.ready ^= 1;
-    else if (w && !BF.ready) BF.ready = 1, w = 0; /* the claws first */
+    else if (w && !BF.ready) BF.ready = 1, w = 0, BF.hands.hold = 0; /* the claws first */
     if ((w == OSK_BEAST_W_LEFT_POWER || w == OSK_BEAST_W_RIGHT_POWER) && CB.pc.av.cur[OSK_AV_STAMINA] <= 0.f)
-        w -= OSK_BEAST_W_LEFT_POWER - OSK_BEAST_W_LEFT, CB.stamina_flash = 1;
+        w = 0, CB.stamina_flash = 1;
     if (w == OSK_BEAST_W_BOTH && CB.pc.av.cur[OSK_AV_STAMINA] <= 0.f && !A.player.sprinting) w = OSK_BEAST_W_RIGHT, CB.stamina_flash = 1;
     if (w) BF.wish = (u8)w, BF.wish_t = BEAST_WISH_S;
-    else if (BF.wish && (BF.wish_t -= dt) <= 0.f) BF.wish = 0;
+    else if (BF.wish && !(BF.wish <= OSK_BEAST_W_RIGHT && beast_b()->state == OSK_BEAST_ST_ATTACK) && (BF.wish_t -= dt) <= 0.f) BF.wish = 0; /* (a swing waits for the one before it: InitiateStart) */
     f32 way[2];
     u32 no = s->btn_block | s->btn_attack | s->btn_ready | s->btn_sneak | s->btn_view;
     if (may && BF.kind == OSK_BEAST_VLORD && (in->pressed & s->btn_sneak)) BF.toggles = 1;

@@ -48,10 +48,10 @@ static void two_hands(void) {
         pc.av.base[OSK_AV_STAMINA] = pc.av.cur[OSK_AV_STAMINA] = 300.f;
         const u32 both = S.btn_attack | S.btn_block;
         /* the left button: the left hand, never a block */
+        hold(&pc, &pl, S.btn_block, 0.04f);
+        CHECK(!pc.def.blocking && pc.action == OSK_BODY_ACT_NONE); /* (it waits for the other button: fDualCastChordTime) */
         hold(&pc, &pl, S.btn_block, 0.1f);
-        CHECK(!pc.def.blocking && pc.action == OSK_BODY_ACT_NONE);
-        idle(&pc, &pl, DT);
-        CHECK(pc.action == OSK_BODY_ACT_ATTACK_L && pc.offhand_swing);
+        CHECK(!pc.def.blocking && pc.action == OSK_BODY_ACT_ATTACK_L && pc.offhand_swing);
         idle(&pc, &pl, 2.f);
         hold(&pc, &pl, S.btn_attack, 0.1f);
         idle(&pc, &pl, DT);
@@ -109,6 +109,78 @@ static void power_moves(void) {
     }
 }
 
+/* When a press counts (#297; TESV.exe's AttackBlockHandler and 1HM_AttackBehavior): a swing took until the button was let go to
+ * begin, and a power attack or a block waited for the swings before it. */
+static void buttons(void) {
+    OskPlayer pl;
+    OskPlayerCombat pc;
+    memset(&pl, 0, sizeof pl);
+    pl.grounded = 1;
+    osk_pcombat_init(&pc);
+    pc.weapon_drawn = 1;
+    /* the press is the swing, and held on for 0.3 s the power attack takes over from it */
+    step(&pc, &pl, S.btn_attack, S.btn_attack);
+    CHECK(pc.action == OSK_BODY_ACT_ATTACK_R && pc.attacks == 1);
+    for (f32 t = DT; t < 0.28f; t += DT) step(&pc, &pl, S.btn_attack, 0);
+    CHECK(pc.action == OSK_BODY_ACT_ATTACK_R);
+    for (int i = 0; i < 3; i++) step(&pc, &pl, S.btn_attack, 0);
+    CHECK(pc.action == OSK_BODY_ACT_POWER && pc.attacks == 2);
+    /* nothing follows a power attack but what is pressed once it is over; held on, the next one two seconds after the first */
+    for (f32 t = 0.f; t < 1.2f; t += DT) step(&pc, &pl, S.btn_attack, 0);
+    hold(&pc, &pl, S.btn_attack, 0.1f);
+    CHECK(pc.action == OSK_BODY_ACT_POWER && pc.attacks == 2);
+    idle(&pc, &pl, 1.f);
+    CHECK(pc.action == OSK_BODY_ACT_NONE && pc.attacks == 2);
+    pc.av.cur[OSK_AV_STAMINA] = 100.f;
+    hold(&pc, &pl, S.btn_attack, 2.2f);
+    CHECK(pc.attacks == 4 && pc.action == OSK_BODY_ACT_NONE);
+    for (int i = 0; i < 10; i++) step(&pc, &pl, S.btn_attack, 0);
+    CHECK(pc.attacks == 5 && pc.action == OSK_BODY_ACT_POWER);
+    idle(&pc, &pl, 2.f);
+    /* pressed before the weapon swings (0.26 s here) a second press is none; after it, the swing follows; a third is no more */
+    u32 a0 = pc.attacks;
+    hold(&pc, &pl, S.btn_attack, 0.05f);
+    idle(&pc, &pl, 0.05f);
+    hold(&pc, &pl, S.btn_attack, 0.05f);
+    idle(&pc, &pl, 2.f);
+    CHECK(pc.attacks == a0 + 1);
+    hold(&pc, &pl, S.btn_attack, 0.05f);
+    idle(&pc, &pl, 0.3f);
+    for (int i = 0; i < 3; i++) hold(&pc, &pl, S.btn_attack, 0.03f), idle(&pc, &pl, 0.03f);
+    idle(&pc, &pl, 3.f);
+    CHECK(pc.attacks == a0 + 3);
+    /* a power attack cuts into a swing, also with the next one already asked for */
+    pc.av.cur[OSK_AV_STAMINA] = 100.f;
+    hold(&pc, &pl, S.btn_attack, 0.05f);
+    step(&pc, &pl, 0, 0);
+    hold(&pc, &pl, S.btn_attack, 0.35f);
+    CHECK(pc.action == OSK_BODY_ACT_POWER && !pc.attack_queued);
+    idle(&pc, &pl, 2.f);
+    /* a block comes as the swing lets go (0.6 s here), instead of the swing that was to follow */
+    a0 = pc.attacks;
+    hold(&pc, &pl, S.btn_attack, 0.05f);
+    idle(&pc, &pl, 0.3f);
+    hold(&pc, &pl, S.btn_attack, 0.05f);
+    CHECK(pc.attack_queued);
+    step(&pc, &pl, S.btn_block, S.btn_block);
+    for (f32 t = 0.f; t < 0.22f; t += DT) step(&pc, &pl, S.btn_block, 0);
+    CHECK(pc.action == OSK_BODY_ACT_BLOCK && pc.def.blocking && pc.attacks == a0 + 1);
+    idle(&pc, &pl, 1.f);
+    CHECK(pc.action == OSK_BODY_ACT_NONE && pc.attacks == a0 + 1);
+    /* two blades: a hand's power attack takes over from its own swing, not from the other's; both hands' waits its turn */
+    pc.dual_wield = 1, pc.offhand_speed = 1.f, pc.av.cur[OSK_AV_STAMINA] = 100.f;
+    hold(&pc, &pl, S.btn_attack, 0.08f);
+    CHECK(pc.action == OSK_BODY_ACT_ATTACK_R);
+    hold(&pc, &pl, S.btn_block, 0.4f);
+    CHECK(pc.action == OSK_BODY_ACT_ATTACK_R);
+    idle(&pc, &pl, 2.f);
+    hold(&pc, &pl, S.btn_attack, 0.08f);
+    hold(&pc, &pl, S.btn_attack | S.btn_block, 0.35f);
+    CHECK(pc.action == OSK_BODY_ACT_ATTACK_R && pc.attack_queued == (OSK_PRESS_BOTH | OSK_PRESS_POWER));
+    idle(&pc, &pl, 0.3f);
+    CHECK(pc.action == OSK_BODY_ACT_POWER && pc.dual_power);
+}
+
 int main(void) {
     osk_game_settings_defaults(&S);
     osk_combat_gmst_defaults(&G);
@@ -164,7 +236,7 @@ int main(void) {
     CHECK(osk_pcombat_swing_window(&pc, &power) == 0 || power == 1);
     idle(&pc, &pl, 1.6f);
     CHECK(pc.action == OSK_BODY_ACT_NONE);
-    CHECK(pc.attacks == 3);
+    CHECK(pc.attacks == 4); /* (the press of the last was a swing first) */
 
     /* chained attack: tap during the swing after the hit frame queues the next one */
     hold(&pc, &pl, S.btn_attack, 0.05f);
@@ -194,12 +266,7 @@ int main(void) {
     CHECK(pc.attacks - a0 >= 15 && pc.attacks - a0 <= 17);
     pc.dual_wield = 0;
     idle(&pc, &pl, 2.0f);
-    pc.av.cur[OSK_AV_STAMINA] = 100.f; /* held on through a swing: the power attack follows it */
-    hold(&pc, &pl, S.btn_attack, 0.05f);
-    step(&pc, &pl, 0, 0);
-    hold(&pc, &pl, S.btn_attack, 0.8f);
-    CHECK(pc.action == OSK_BODY_ACT_POWER);
-    idle(&pc, &pl, 2.0f);
+    buttons();
 
     /* block: held L with weapon drawn; incoming hit from the front is blocked, from behind it is not */
     pl.pos[0] = pl.pos[1] = pl.pos[2] = 0.f;
@@ -245,7 +312,7 @@ int main(void) {
     osk_pcombat_filter_input(&pc, &S, &in);
     CHECK(!(in.buttons & S.btn_sprint));
     pl.sprinting = 0;
-    /* no power attack (stamina 0): becomes a light attack */
+    /* no power attack (stamina 0): it stays the light one */
     hold(&pc, &pl, S.btn_attack, 0.4f);
     CHECK(pc.action == OSK_BODY_ACT_ATTACK_R || pc.action == OSK_BODY_ACT_ATTACK_L);
     idle(&pc, &pl, 70.f);

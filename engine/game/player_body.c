@@ -1439,6 +1439,18 @@ u32 osk_body_action_hits(u32 a, f32 *t, u32 max) {
     if (!h.n) t[h.n++] = osk_body_action_hit_time(a);
     return h.n;
 }
+static void heard_event(void *user, const OskAnimEvent *ev, const char *text) {
+    f32 *t = (f32 *)user;
+    if (!text) return;
+    if (t[0] < 0.f && (!strcmp(text, "weaponSwing") || !strcmp(text, "weaponLeftSwing"))) t[0] = ev->time;
+    if (t[1] < 0.f && !strcmp(text, "preHitFrame")) t[1] = ev->time;
+}
+void osk_body_action_heard(u32 a, f32 t[2]) {
+    t[0] = t[1] = -1.f;
+    osk_body_action_events(a, 0.f, 60.f, heard_event, t);
+    for (int i = 0; i < 2; i++)
+        if (t[i] < 0.f) t[i] = fmaxf(0.f, osk_body_action_hit_time(a) - 0.1f * (f32)(i + 1)); /* (as most clips have it) */
+}
 int osk_body_action_move(u32 a, f32 t0, f32 t1, f32 out[2]) {
     out[0] = out[1] = 0.f;
     const f32 *hit, *end;
