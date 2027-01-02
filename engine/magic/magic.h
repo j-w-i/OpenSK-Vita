@@ -199,7 +199,7 @@ typedef struct OskMagicSpell {
     f32 charge_time;
     f32 range;               /* SPIT, feet: how far away a rune or a summon goes (0: 5000 units) */
     f32 base_cost;           /* cost (concentration: per second): the sum of the effects' costs, or SPIT's when it is set by hand */
-    s16 skill;               /* governing skill actor value of the first applied effect (-1 none) */
+    s16 skill;               /* skill actor value of its costliest effect (-1 none) */
     u16 effect_count;
     u32 min_skill;           /* MGEF minimum skill tier (0 Novice, 25 Apprentice, 50 Adept, 75 Expert, 100 Master) */
     OskMagicEffect effects[OSK_MAGIC_MAX_EFFECTS];
@@ -340,7 +340,7 @@ typedef enum OskMagicSpecialKind {
     OSK_MSPEC_ENHANCE_WEAPON,/* magnitude = weapon speed multiplier */
     OSK_MSPEC_SPAWN_REF,     /* assoc = the base object to place at pos */
     OSK_MSPEC_DISGUISE,      /* assoc = the faction shown */
-    OSK_MSPEC_GRAB_ACTOR,    /* active 1 = held (osk_magic_grip); 0 = thrown along dir at speed, damage on impact */
+    OSK_MSPEC_GRAB_ACTOR,    /* active 1 = held (osk_magic_grip); 0 = thrown along dir at speed */
     OSK_MSPEC_VAMPIRE_LORD,  /* as WEREWOLF */
     OSK_MSPEC_DISINTEGRATE   /* the hit killed and turns the body to ash */
 } OskMagicSpecialKind;
@@ -605,6 +605,7 @@ typedef struct OskMagic {
     u32 cap_ids[OSK_MAGIC_MAX_TARGETS], cap_n;
     f32 light_pos[3];        /* Candlelight orb position (valid while a LIGHT effect is active on the player) */
     /* Functional Ward state (Accumulate Magnitude) */
+    u32 voice_poor;          /* 1 = the lesser power in the voice slot was asked for without the magicka it costs (whoever tells of it clears it) */
     f32 ward_power;          /* current accumulated ward pool (absorbs incoming spell dmg + grants ward armor) */
     f32 ward_max;            /* max pool of active ward */
     u8 ward_active, ward_broken, in_combat, underwater;
@@ -633,6 +634,7 @@ typedef struct OskMagic {
     u32 event_caster;        /* caster of the spell being applied */
     u8 interior, form_beast, form_lord, links; /* links: telekinesis / grip / guide / concussion / night eye need an update */
     f32 aim_origin[3], aim_dir[3], dt; /* this frame's camera aim (Telekinesis, Vampiric Grip, unlock spells) */
+    f32 aim_past;            /* how far along it the player himself stands (the camera is behind him) */
     f32 night_eye;           /* 0..1, faded over OSK_MAGIC_NIGHT_EYE_FADE_S */
     struct { u32 ref, spell, mgef; f32 dist, damage, speed, pos[3], dir[3]; u8 held, fresh, dual, pad; } tk;
     struct { u32 target, spell, mgef; f32 dist, pos[3], dir[3]; u8 held, fresh, pad[2]; } grip;

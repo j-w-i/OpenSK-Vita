@@ -26,7 +26,9 @@ static const char *const k_own[][OWN_LANGS] = {
     {"HUD Size", "HUD-Größe", "Taille du HUD", "Dimensioni HUD", "Tamaño del HUD", "Rozmiar HUD", "Размер HUD", "Velikost HUD", "HUDサイズ", "HUD大小"},
     {"Subtitle Size", "Untertitelgröße", "Taille des sous-titres", "Dim. sottotitoli", "Tamaño de subtítulos", "Rozmiar napisów", "Размер субтитров", "Velikost titulků", "字幕サイズ", "字幕大小"},
     {"Dialogue Text Size", "Dialoggröße", "Taille des dialogues", "Dim. dialoghi", "Tamaño de diálogos", "Rozmiar dialogów", "Размер диалогов", "Velikost dialogů", "会話の文字サイズ", "对话文字大小"},
-    /* the touch halves in the controls' list */
+    /* the controls' list: an action gives its button back */
+    {"Clear", "Löschen", "Effacer", "Cancella", "Borrar", "Wyczyść", "Очистить", "Vymazat", "消去", "清除"},
+    /* the touch halves there */
     {"Screen: left", "Bildschirm: links", "Écran : gauche", "Schermo: sinistra", "Pantalla: izquierda", "Ekran: lewa strona", "Экран: слева", "Obrazovka: vlevo", "画面：左", "屏幕：左侧"},
     {"Screen: right", "Bildschirm: rechts", "Écran : droite", "Schermo: destra", "Pantalla: derecha", "Ekran: prawa strona", "Экран: справа", "Obrazovka: vpravo", "画面：右", "屏幕：右侧"},
     {"Rear pad: left", "Rückseite: links", "Pavé arrière : gauche", "Retro: sinistra", "Panel trasero: izquierda", "Tył: lewa strona", "Задняя панель: слева", "Zadní panel: vlevo", "背面：左", "背面：左侧"},

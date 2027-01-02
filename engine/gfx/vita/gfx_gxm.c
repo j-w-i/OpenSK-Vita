@@ -25,6 +25,7 @@
 #include <psp2/io/stat.h>
 
 #include "gfx_internal.h"
+#include "gfx/gfx_gamma.h"
 #include "gfx/gfx_meshlod.h"
 #include "core/log.h" /* g_osk_stats_period */
 
@@ -1034,6 +1035,8 @@ void osk_gfx_end_frame(void) {
     gfx_blood_draw();
     gfx_fade_screen();
     gfx_text_flush();
+    g_gfx.gamma_shown = osk_gamma_on(g_gfx.gamma) && g_gfx.prog_gamma >= 0 ? g_gfx.gamma : 1.0f;
+    gfx_gamma_screen(g_gfx.gamma_shown, 0);
 
     SceGxmNotification n;
     n.address = &g_gfx.notify[g_gfx.frame % GFX_NOTIFY_SLOTS];

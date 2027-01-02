@@ -135,6 +135,10 @@ static f32 path_len(const f32 from[3], f32 (*p)[3], u32 n) {
     return L;
 }
 
+// A road along x = 1 and then y = 18; the same with a wall across its inner corner.
+static u16 bent_road(int x, int y) { return x == 1 || y == 18 ? OSK_NAVT_PREFERRED : 0; }
+static u16 road_or_pond(int x, int y) { return x >= 8 && x <= 11 && y < 13 ? OSK_NAVT_WATER : 0; }
+static bool hut(int x, int y) { return x >= 8 && x <= 11 && y >= 8 && y <= 11; }
 static bool wall_whole_x5(int x, int) { return x == 5; }
 static int all_clear(void *, const f32 *, const f32 *) { return 1; }
 static int nothing_clear(void *, const f32 *, const f32 *) { return 0; }
@@ -342,6 +346,43 @@ static void synthetic() {
         const f32 far_up[3] = {850, 150, 900};
         CHECK(!osk_nav_request_marker(a, far_up)); // (two storeys up is another place)
     }
+    {   // people keep to the road (the original: next to nothing for it, fPreferredTriangleMultiplier): not across the bend, but straight
+        // to where one can walk straight, and never straight to a place that is only on the way (osk_nav_ticket_leg)
+        auto ask = [](const f32 *from, const f32 *to, int leg, f32 out[][3], u32 *m) {
+            const u32 tk = osk_nav_request_marker(from, to);
+            if (leg) osk_nav_ticket_leg(tk);
+            int r = 0;
+            for (int f = 0; tk && f < 100 && !r; f++) osk_nav_update(nullptr), r = osk_nav_poll(tk, out, OSK_NAV_MAX_PATH, m);
+            return r;
+        };
+        auto on_road = [](const f32 *from, f32 out[][3], u32 m) { // the share of the way that is
+            int on = 0, all = 0;
+            f32 p[2] = {from[0], from[1]};
+            for (u32 i = 0; i < m; i++) {
+                for (int k = 0; k < 20; k++, all++) {
+                    const f32 x = p[0] + (out[i][0] - p[0]) * (f32)k / 20.f, y = p[1] + (out[i][1] - p[1]) * (f32)k / 20.f;
+                    on += bent_road((int)(x / 100.f), (int)(y / 100.f)) != 0;
+                }
+                p[0] = out[i][0], p[1] = out[i][1];
+            }
+            return (f32)on / (f32)(all ? all : 1);
+        };
+        const f32 a[3] = {150, 150, 0}, b[3] = {1850, 1830, 0};
+        f32 out[OSK_NAV_MAX_PATH][3];
+        u32 m = 0;
+        std::vector<u8> open = build_grid_ex(20, 20, no_wall, nullptr, bent_road), built = build_grid_ex(20, 20, hut, nullptr, bent_road);
+        CHECK(osk_nav_load_memory(open.data(), (u32)open.size()) == OSK_OK);
+        CHECK(ask(a, b, 0, out, &m) == 1 && m == 1);
+        CHECK(ask(a, b, 1, out, &m) == 1 && m >= 2 && on_road(a, out, m) > 0.95f);
+        CHECK(osk_nav_load_memory(built.data(), (u32)built.size()) == OSK_OK); // (a house in the straight line)
+        CHECK(ask(a, b, 0, out, &m) == 1 && m >= 2 && on_road(a, out, m) > 0.95f);
+        CHECK(osk_nav_find_path(a, b, out, OSK_NAV_MAX_PATH) >= 2); // (the player's own way may cut the corner)
+        // round a pond where that is no four times as far
+        std::vector<u8> pond = build_grid_ex(20, 20, no_wall, nullptr, road_or_pond);
+        CHECK(osk_nav_load_memory(pond.data(), (u32)pond.size()) == OSK_OK);
+        const f32 c[3] = {550, 850, 0}, d[3] = {1450, 850, 0};
+        CHECK(ask(c, d, 0, out, &m) == 1 && m >= 2 && path_len(c, out, m) > 1200.f);
+    }
     {   // wall: path bends around (550, 800) corner, roughly the optimal length
         std::vector<u8> pl = build_grid(10, 10, wall_x5);
         CHECK(osk_nav_load_memory(pl.data(), (u32)pl.size()) == OSK_OK);
@@ -452,6 +493,48 @@ static void synthetic() {
 }
 
 static std::string g_data;
+
+// Hadvar's and Ralof's way down to Riverwood, by the Guardian Stones: the road goes round there by the lake, and they left it
+// (recorded in the original: x is 3126 at the most westerly).
+static void guardian_stones() {
+    const f32 from[3] = {5429.f, -59585.f, 2278.f}, to[3] = {6749.f, -55490.f, 620.f};
+    const OskNavStats *st = osk_nav_stats();
+    osk_nav_set_location(0x3C, 0);
+    for (int f = 0; f < 4000 && (f < 60 || st->cells_loaded < 9 || st->cells_pending); f++) { osk_stream_pump(20000); osk_nav_update(from); usleep(1000); }
+    f32 pts[OSK_NAV_MAX_PATH][3], west = 1e9f;
+    u32 n = 0, looked = 0;
+    const u32 tk = osk_nav_request_marker(from, to);
+    osk_nav_ticket_leg(tk);
+    int r = 0;
+    for (int f = 0; tk && f < 400 && !r; f++) osk_nav_update(from), looked += st->expansions_last, r = osk_nav_poll(tk, pts, OSK_NAV_MAX_PATH, &n);
+    for (u32 i = 0; i < n; i++) west = std::min(west, pts[i][0]);
+    std::printf("guardian stones: %u points, by x %.0f, %u places looked at\n", n, (double)west, looked);
+    CHECK(r == 1 && west < 3800.f);
+    CHECK(looked < 800); // (196; 783 before, when he went across)
+}
+// The long way from Riverwood to Whiterun's gate with the route file built anew: by the road past the meadery, not over the fields.
+static void by_the_road() {
+#ifdef OSK_NAVROUTE_EXE
+    const std::string out = "nav_test_route.osk";
+    CHECK(std::system(("\"" + std::string(OSK_NAVROUTE_EXE) + "\" \"" + g_data + "navmesh.osk\" " + out + " > /dev/null").c_str()) == 0);
+    CHECK(osk_pak_mount(out.c_str()) != nullptr);
+    osk_nav_set_location(0x1A26F, 0);
+    osk_nav_set_location(0x3C, 0);
+    const f32 from[3] = {19157.f, -46588.f, -144.f}, to[3] = {22345.f, -14143.f, -4300.f};
+    static f32 pts[64][3];
+    const u32 n = osk_nav_route(from, to, pts, 64);
+    f32 east = -1e9f;
+    for (u32 i = 0; i < n; i++) east = std::max(east, pts[i][0]);
+    std::printf("riverwood to whiterun: %u places, by x %.0f\n", n, (double)east);
+    CHECK(n > 10 && east > 32000.f);
+    // in a house on the way: who walks on outside keeps to the same road, and not to the straight line over the mountains
+    osk_nav_set_location(0, 0x133C6);
+    static f32 in[64][3];
+    CHECK(osk_nav_route_held(0x3C) && !osk_nav_route_held(0x1A26F));
+    CHECK(osk_nav_route(from, to, in, 64) == n && !std::memcmp(in, pts, n * sizeof pts[0]));
+    std::remove(out.c_str());
+#endif
+}
 
 static void real_data() {
     struct stat sb;
@@ -584,6 +667,8 @@ static void real_data() {
         }
         CHECK(r == 1 && tn >= 2 && pts[0][2] < 0.f);
     }
+    guardian_stones();
+    by_the_road();
     osk_nav_shutdown();
 }
 

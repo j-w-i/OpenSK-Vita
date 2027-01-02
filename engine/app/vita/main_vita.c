@@ -633,6 +633,7 @@ static struct {
     int pending_slot;     /* slot of an in-flight READ (-1 none) */
     OskSaveReload death;  /* the player died: which saves were tried */
     OskMenuInput menu_input;
+    u32 menu_held;       /* buttons that went down in a menu (osk_menu_let_go) */
 } S;
 
 static void map_extra(void *user, OskSaveWriter *w) {
@@ -727,6 +728,7 @@ static void apply_settings(void) {
         osk_quality_log(&Q, "settings");
     }
     osk_gfx_set_shadows(!st->no_shadows, Q.shadows_live != 0);
+    osk_gfx_set_gamma(osk_ui_gamma());
     g_osk_world_clouds = st->mountain_clouds != 0;
 }
 
@@ -908,7 +910,7 @@ static void use_furniture(u32 base) {
     if (!ui_row("UFRN", base, &f, sizeof f)) return;
     if (!f.sleep) {
         if (osk_app_combat_info()->in_combat) osk_app_message("You cannot use this while in combat.");
-        else if (osk_ui_open_craft(base)) osk_app_pause(1);
+        else (void)osk_ui_open_craft(base); /* (the game goes on) */
         return;
     }
     open_rest(1);
@@ -1034,6 +1036,11 @@ static int script_other(const char *cmd, const char *arg, const OskAppFrame *F, 
     if (!strcmp(cmd, "load")) return load_test_save(arg), 1;
     if (!strcmp(cmd, "mode")) { /* 0 Performance, 1 Visuals, 2 Battery: as from the settings menu */
         ((OskUiSettings *)(uintptr_t)osk_ui_settings())->mode = atoi(arg);
+        apply_settings();
+        return 1;
+    }
+    if (!strcmp(cmd, "brightness")) { /* 0..1, 0.5 = as it is: as from the settings menu */
+        ((OskUiSettings *)(uintptr_t)osk_ui_settings())->brightness = strtof(arg, NULL);
         apply_settings();
         return 1;
     }
@@ -2069,7 +2076,7 @@ int main(void) {
 
         /* T-RT: menus, loading and captures use gfx / the world outside osk_app_frame: serial frames
          * (RaceMenu only reads/writes CPU UI state in rm_frame and syncs via osk_gfx_rt_record before rm_draw). */
-        if (osk_gfx_rt_on() && (osk_ui_active() || osk_app_magic_menu_open() || gm ||
+        if (osk_gfx_rt_on() && ((osk_ui_active() && !osk_ui_live()) || osk_app_magic_menu_open() || gm ||
                                 CAP.on || S.pending_slot >= 0 || (F && F->transition != OSK_APP_TRANSITION_NONE)))
             osk_gfx_rt_sync();
 
@@ -2230,6 +2237,7 @@ int main(void) {
         }
         /* the player's own buttons (settings, Controls), where the game listens and not a menu */
         const int playing = !route_owns_input && !osk_ui_active() && !osk_app_magic_menu_open() && !osk_app_race_menu_open() && !osk_dialogue_active();
+        osk_menu_let_go(&S.menu_held, &in, playing && !(F && F->transition == OSK_APP_TRANSITION_LOADING));
         if (playing) osk_ui_controls_apply(&in);
         const u32 touch = osk_ui_controls_touch(playing);
         osk_input_touch(touch);
@@ -2338,8 +2346,9 @@ int main(void) {
         osk_app_lock_ui(!route_owns_input && !quiet && !intro_test && !osk_app_combat_info()->autoplay);
         osk_ui_box_enable(!route_owns_input && !quiet && !intro_test && !osk_app_combat_info()->autoplay); /* nobody to answer */
         if (osk_ui_box_active() && !osk_app_is_paused()) osk_app_pause(1);
-        if (!osk_ui_active() && osk_app_is_paused() && S.pending_slot < 0) osk_app_pause(0);
+        if (!osk_ui_pauses() && osk_app_is_paused() && S.pending_slot < 0) osk_app_pause(0);
         if (F && !osk_ui_loading_tick(gm || CAP.on || route_owns_input ? OSK_UI_LOAD_NONE : (int)F->transition, &in, &ctx, dt > 0.1f ? 0.1f : dt)) osk_ui_swf_overlay(OSK_UI_TALK, osk_dialogue_active(), &in, &ctx, dt > 0.1f ? 0.1f : dt);
+        if (!playing && !route_owns_input) in.buttons &= in.pressed; /* ... nor in the frame that closes it */
         if (in.buttons & OSK_BTN_SELECT) { /* a held shortcut cannot also block/descend or start a shout */
             in.buttons &= ~(u32)(OSK_BTN_L | OSK_BTN_SQUARE | OSK_BTN_LEFT | OSK_BTN_EXT_R2);
             in.pressed &= ~(u32)(OSK_BTN_L | OSK_BTN_SQUARE | OSK_BTN_LEFT | OSK_BTN_EXT_R2);
@@ -2424,8 +2433,9 @@ int main(void) {
 
         OSK_ZONE_BEGIN("gfx");
         osk_ui_swf_tick();
+        if (osk_ui_live()) osk_gfx_rt_sync(); /* (the item it shows is still being drawn) */
         osk_ui_model_tick(&in, &F->view, dt);
-        backdrop_tick(osk_ui_over_world() && !gm && !CAP.on, &F->view);
+        backdrop_tick(osk_ui_over_world() && !osk_ui_live() && !gm && !CAP.on, &F->view);
         const int rt_frame = osk_gfx_rt_on() && !gm && !CAP.on && s_backdrop != 2 && !osk_ui_model_alone() && !map && osk_gfx_rt_record(); /* T-RT */
         OskSunMapView smv;
         osk_sunmap_get_view(&smv);
@@ -2469,7 +2479,12 @@ int main(void) {
         } else if (osk_ui_model_alone() && osk_ui_model_draws(&mvw, &ml)) {
             osk_gfx_black();
             osk_gfx_submit(mvw, ml);
-        } else if (!rt_frame) osk_gfx_submit(&F->view, (OskDrawList *)&F->draws);
+        } else {
+            const int over = osk_ui_live() && osk_ui_model_draws(&mvw, &ml); /* the item, with the world going on behind it */
+            if (!rt_frame) osk_gfx_submit(&F->view, (OskDrawList *)&F->draws);
+            if (over && rt_frame) osk_gfx_rt_over(mvw, ml);
+            else if (over) osk_gfx_submit_over(mvw, ml);
+        }
         /* door / loading transitions: black overlay under the HUD; menus dim the paused world */
         extern f32 osk_ui_wait_fade(void);
         extern f32 osk_ui_map_loop_fade_s(void);
@@ -2479,11 +2494,11 @@ int main(void) {
             const f32 wf = osk_ui_wait_fade();
             if (wf > fade) fade = wf;
         }
-        if (osk_ui_screen() != OSK_UI_NONE && s_backdrop <= 0 && !map && fade < 0.45f) fade = 0.45f;
+        if (osk_ui_screen() != OSK_UI_NONE && !osk_ui_live() && s_backdrop <= 0 && !map && fade < 0.45f) fade = 0.45f;
         if (osk_ui_screen() == OSK_UI_TITLE) fade = 1.f; /* the title stands on black */
         if (osk_ui_model_alone()) fade = 0.f;
         osk_gfx_fade(fade);
-        const int world_only = osk_ui_screen() == OSK_UI_NONE && !osk_ui_model_alone();
+        const int world_only = (osk_ui_screen() == OSK_UI_NONE || osk_ui_live()) && !osk_ui_model_alone();
         osk_gfx_overlay(world_only ? F->overlay : NULL);
         osk_gfx_post(world_only ? &F->post : NULL);
         osk_gfx_blood(world_only ? &F->blood : NULL);

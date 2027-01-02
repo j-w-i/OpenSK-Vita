@@ -457,6 +457,9 @@ void ui_swf_item_sound(u32 form, int up) {
     if (L.host.item_sound) L.host.item_sound(form, up);
 }
 int ui_swf_image(const SwfImage *im) { return L.host.image(im); }
+void ui_swf_room(void) {
+    if (L.host.room) L.host.room();
+}
 void ui_swf_image_free(int id) { L.host.image_free(id); }
 void ui_swf_quad(int img, const SwfQuad *q) { L.host.poly(img, q); }
 void swfm_call(const char *path, int argc, const SwfVal *argv) { swf_call(W.p, path, argc, argv); }

@@ -1,0 +1,3 @@
+/* light_gamma_f.cg - light_f while the settings' brightness is not in the middle: it is in the picture, and comes out first. */
+#define LIGHT_GAMMA 1
+#include "light_f.cg"

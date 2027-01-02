@@ -223,7 +223,12 @@ static int a_to_package(OskScriptCall *c, void *u) {
     return done(c);
 }
 static int a_enable_ai(OskScriptCall *c, void *u) {
-    osk_q_set_restrained(QS(u), self_of(QS(u), c), !ab(c, 0, 1));
+    OskQuestSys *qs = QS(u);
+    const u32 a = self_of(qs, c);
+    const int off = !ab(c, 0, 1);
+    osk_q_set_restrained(qs, a, off);
+    RefState *r = osk_q_ref(qs, a, 0);
+    if (r) r->flags = off ? r->flags | RS_AI_OFF : r->flags & ~(u32)RS_AI_OFF;
     return done(c);
 }
 static int a_heal(OskScriptCall *c, void *u) {
@@ -322,7 +327,11 @@ static int r_furniture_busy(OskScriptCall *c, void *u) {
     OskQuestSys *qs = QS(u);
     const u32 f = self_of(qs, c);
     int busy = f && qs->player_seat == f;
-    for (u32 i = 0; f && i < OSK_Q_AI_MAX && !busy; i++) busy = qs->ai[i].ref && qs->ai[i].target == f && qs->ai[i].used;
+    /* Who stands there, not whose package once led there: a miner who was killed or got up kept his vein "in use", and its script
+     * then let the player dig for nothing (it listens for his blows only at a free one). */
+    const int seen = f && !busy && qs->wf.furniture_used ? qs->wf.furniture_used(qs->wf.user, f) : -1;
+    if (seen >= 0) return ret_b(c, seen);
+    for (u32 i = 0; f && i < OSK_Q_AI_MAX && !busy; i++) busy = qs->ai[i].ref && qs->ai[i].target == f && qs->ai[i].used && !osk_quest_ref_dead(qs, qs->ai[i].ref);
     return ret_b(c, busy);
 }
 static int r_to_map(OskScriptCall *c, void *u) {

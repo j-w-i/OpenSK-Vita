@@ -79,7 +79,7 @@ void ig_werewolf(const std::string &data) {
     IG_CHECK(ig_until(240, [] { return wolf(); }), "the race becomes the werewolf's");
     ig_idle(90);
     IG_CHECK(osk_app_beast_form() && stand_in(), "a werewolf stands there (%08X)", (unsigned)stand_in());
-    IG_CHECK(av(OSK_AV_HEALTH) > health + 90.f && av(OSK_AV_STAMINA) > stamina + 90.f, "health %.0f -> %.0f, stamina %.0f -> %.0f", (double)health,
+    IG_CHECK(std::fabs(av(OSK_AV_HEALTH) - health - 50.f) < 2.f && av(OSK_AV_STAMINA) > stamina + 90.f, "health %.0f -> %.0f, stamina %.0f -> %.0f", (double)health,
              (double)av(OSK_AV_HEALTH), (double)stamina, (double)av(OSK_AV_STAMINA));
 
     ig_note("stands at %.0f %.0f %.0f %s", (double)ig_player().x, (double)ig_player().y, (double)ig_player().z, ig_notices().c_str());
@@ -118,7 +118,7 @@ void ig_werewolf(const std::string &data) {
     IG_CHECK(offered && ig_prompt().find("Feed") != std::string::npos, "the body is offered as food (\"%s\")", ig_prompt().c_str());
     ig_press(OSK_BTN_CROSS, 60);
     IG_CHECK((osk_quest_actor_state(ig_qs(), foe) & OSK_QAS_EATEN) != 0, "it feeds");
-    IG_CHECK(av(OSK_AV_HEALTH) > hungry + 45.f, "health %.0f -> %.0f", (double)hungry, (double)av(OSK_AV_HEALTH));
+    IG_CHECK(std::fabs(av(OSK_AV_HEALTH) - hungry - 50.f) < 4.f, "health %.0f -> %.0f", (double)hungry, (double)av(OSK_AV_HEALTH));
     ig_idle(240);
     face(foe, 90.f);
     ig_idle(10);

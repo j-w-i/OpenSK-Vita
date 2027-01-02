@@ -654,6 +654,7 @@ typedef struct GfxState {
     u32 completed;       /* last frame the GPU finished */
     int in_scene;
     int frame_open;      /* osk_gfx_begin_frame .. osk_gfx_end_frame of g_gfx.frame (its pre-scenes included) */
+    int in_over;         /* osk_gfx_submit_over: in_localmap as well, and nothing of the world (decals, weather) is drawn a second time */
     int in_localmap;     /* gfx_localmap_render's osk_gfx_submit calls: no main-scene governor / decal / flip state */
     int shadow_wait;     /* this frame's shadow blur set a fragment dependency: the main scene's vertex work waits on it */
     /* frame ring */
@@ -678,12 +679,13 @@ typedef struct GfxState {
     const void *cur_fmat_ub;
 
     /* built-in programs */
-    int prog_clear, prog_text, prog_fade, prog_localmap;
+    int prog_clear, prog_text, prog_fade, prog_localmap, prog_gamma;
     void *clear_tri;     /* static clear triangle vertices */
     const u16 *zero_idx; /* T-D1: 3 zero indices (degenerate triangle of OSK_GFX_DBG_DRAW_DUP) */
     u32 split_measure_frame;            /* T-D1: frame whose DRAW_SPLIT draws count shared vertices (0 = none) */
     u32 split_unique_verts, split_extra_verts; /* T-D1: result of that frame (persistent) */
     f32 fade;            /* osk_gfx_fade: black overlay alpha, 0 = off */
+    f32 gamma, gamma_shown; /* osk_gfx_set_gamma; that of the last frame drawn (0 = none yet) */
     OskPostFx post;      /* osk_gfx_post */
     OskScreenBlood blood; /* osk_gfx_blood */
     f32 overlay[4];      /* osk_gfx_overlay: colour overlay (rgba) under the black one, 0 alpha = off */
@@ -784,6 +786,7 @@ void gfx_state_reset(void);
 void gfx_clear_screen(void);
 void gfx_unseen_begin(void);
 void gfx_fade_screen(void);
+void gfx_gamma_screen(f32 gamma, int back);
 int gfx_text_init(void);
 u32 gfx_ui_image_kb(void); /* T-VMEM: GPU memory of the UI images (osk_gfx_ui_image), KB */
 int gfx_ui_image_of(const GfxMem *m, u32 w, u32 h); /* RGBA8, w a multiple of 8; osk_gfx_ui_image_free frees m */
