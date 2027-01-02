@@ -457,6 +457,8 @@ void osk_blessings_set_werewolf(OskBlessings *b, int enabled);
 int osk_blessings_beast_form_start(OskBlessings *b); /* starts 150s Beast Form if werewolf; returns 1 on success */
 int osk_blessings_beast_form_feed(OskBlessings *b);  /* extends Beast Form by +30s; returns 1 if active */
 void osk_blessings_beast_form_end(OskBlessings *b);
+/* Every meal counted here so far (games of 1.5.1 and before: the script that counts them never heard of one), and forgets them. */
+u32 osk_blessings_old_meals(OskBlessings *b);
 /* A body eaten in Beast Form: people always, other creatures with Savage Feeding (half the time); undead, machines and
  * spirits never. Adds time, healing (50, Gorging 100; out, may be NULL) and one feeding towards the next perk. */
 int osk_blessings_beast_feed_corpse(OskBlessings *b, int is_person, int is_edible_creature, f32 *heal);

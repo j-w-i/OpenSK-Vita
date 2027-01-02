@@ -3504,6 +3504,7 @@ static void beast_forget(void);
 static int beast_on(void);
 static u32 beast_race(void);
 static f32 beast_unarmed(void);
+static f32 beast_carries(void);
 static int beast_shown(void);
 static u32 beast_ref(void);
 static void items_hands_swap(void);
@@ -3511,6 +3512,7 @@ static int beast_ref_state(u32 ref, OskActorRefState *out);
 static u32 beast_directive(OskActorDirective *ad);
 static int beast_barred(u32 ref);
 static int beast_feed(u32 body);
+static void beast_old_meals(OskQuestSys *qs);
 static int beast_idle(u32 idle);
 static const OskBeastBlow *s_beast_blow; /* the claw's blow that is being worked out */
 static OskSitState s_sit;
@@ -9482,10 +9484,8 @@ int osk_app_take_perk(u32 perk) {
     if (ui_perk_check(perk, s, osk_app_has_perk, NULL, NULL) == 0) return 0;
     if (!osk_skills_add_perk(s, perk)) return 0;
     if (qs) osk_quest_player_perk(qs, perk, 1);
-    if (form) {
-        osk_quest_set_global(qs, form, osk_quest_global(qs, form) - 1.f);
-        osk_stat_add(tree == UI_TREE_WEREWOLF ? "NumWerewolfPerks" : "NumVampirePerks", 1);
-    } else s->perk_points--;
+    if (form) osk_quest_set_global(qs, form, osk_quest_global(qs, form) - 1.f); /* (the stage the perk sets counts it in the statistics) */
+    else s->perk_points--;
     s->rev++;
     app_perk_engine_sync();
     cb_apply_skills();
@@ -20538,7 +20538,7 @@ static f32 player_carry_cap(void) {
     world_sys_ensure();
     OskBlessingBonuses bbon;
     osk_blessings_compute(&s_bless, 0, &bbon);
-    return 300.f + 5.f * (f32)(sk ? sk->attribute_ups[2] : 0) + eb.av_mod[32] +
+    return beast_carries() + 5.f * (f32)(sk ? sk->attribute_ups[2] : 0) + eb.av_mod[32] +
            bbon.carry_weight_bonus + app_magic_av_bonus_own(32); /* (potions; Extra Pockets is an ability) */
 }
 static f32 player_carries(void) {
@@ -20969,6 +20969,7 @@ OskResult osk_app_load_state(const void *data, u32 size) {
         app_perk_engine_restart();
         app_detect_restart();
         app_perk_engine_sync();
+        beast_old_meals(qs);
         if (CB.ok) vitals_load();
     }
     SV.pending_env = 0;

@@ -132,6 +132,7 @@ static void context() {
     c->in_faction = osk_app_player_in_faction;
     c->get_av = osk_app_player_get_av;
     c->perks = osk_app_player_perks();
+    osk_app_form_menus(c);
 }
 static bool actor_menu(int menu, u32 ref, u32 npc, const char *name) {
     if (menu == OSK_QMENU_CARRY) return osk_ui_open_trade(ref, npc, name) != 0;

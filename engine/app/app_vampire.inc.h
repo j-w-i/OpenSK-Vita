@@ -25,17 +25,23 @@ static void vampire_diseases(OskQuestSys *qs) {
         if (di && !(known >> d & 1u) && osk_blessings_has_disease(&s_bless, (OskDisease)d)) osk_quest_add_spell(qs, 0x14u, di->spell_form, 1);
     }
 }
+/* What his race gives him goes by the race he is of: turned, cured, or in the form of a beast (its race's Animal Vigor and
+ * Power of the Grave are abilities that ask for the perk). */
+static void race_follow(OskQuestSys *qs) {
+    const u32 is = osk_quest_player_race(qs), living = osk_cg_base_race_form(is), had = app_magic_race();
+    const int vampire = is != living, beast = is == BEAST_RACE || is == VLORD_RACE;
+    if (beast ? had == is : had != BEAST_RACE && had != VLORD_RACE && vampire == (osk_cg_base_race_form(had) != had)) return;
+    const OskCgLook *l = osk_app_player_look();
+    app_magic_set_race(beast || vampire ? is : l && l->race ? l->race : living);
+    if (CB.ok) cb_apply_skills();
+}
 static void vampire_tick(void) {
     OskQuestSys *qs = osk_quest_app_sys();
     osk_blessings_set_scripted(&s_bless, qs != NULL);
     if (!qs || BF.on) return;
     const u32 is = osk_quest_player_race(qs), living = osk_cg_base_race_form(is);
     const int vampire = is != living;
-    if (vampire != (osk_cg_base_race_form(app_magic_race()) != app_magic_race())) { /* turned, or cured */
-        const OskCgLook *l = osk_app_player_look();
-        app_magic_set_race(vampire ? is : l && l->race ? l->race : living);
-        if (CB.ok) cb_apply_skills();
-    }
+    race_follow(qs);
     app_chargen_set_creature_form(vampire ? OSK_CG_FORM_VAMPIRE : OSK_CG_FORM_NORMAL);
     u32 stage = 0;
     for (u32 k = 0; k < 4; k++) if (app_magic_has_ability(kSunWeakness[k])) stage = k + 1;
