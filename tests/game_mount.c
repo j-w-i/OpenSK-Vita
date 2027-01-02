@@ -113,13 +113,13 @@ static void test_ground(void) {
     const OskMountInput in = stick(0.f, 1.f, 0.f), none = stick(0.f, 0.f, 0.f);
     OskCollisionWorld *w = test_world();
     test_floor(w, -400.f, -400.f, 400.f, 100.f, 0.f);
-    { /* 58 degrees: nobody walks up there */
-        const f32 a[3] = {-200.f, 50.f, 0.f}, b[3] = {200.f, 50.f, 0.f}, c[3] = {200.f, 250.f, 320.f}, d[3] = {-200.f, 250.f, 320.f};
+    { /* 50 degrees: it stands before that, whoever rides it, and does not climb it (the original: not at 48 to 51 degrees) */
+        const f32 a[3] = {-200.f, 50.f, 0.f}, b[3] = {200.f, 50.f, 0.f}, c[3] = {200.f, 350.f, 357.5f}, d[3] = {-200.f, 350.f, 357.5f};
         test_quad(w, a, b, c, d, 300);
     }
     on(&m, 0.f, 0.f, 0.f, 0.f);
-    run(&m, &in, 1.f, w);
-    CHECK(m.pos[1] > 80.f && m.pos[2] > 30.f);
+    run(&m, &in, 2.f, w);
+    CHECK(m.pos[2] < 25.f && m.pos[1] < 90.f);
 
     /* up and down a hillside of 44 degrees it gallops as on the level, as fast along the slope */
     w = test_world();

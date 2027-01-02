@@ -180,7 +180,7 @@ static void nose_and_tail(OskMountState *m, const OskCollisionWorld *world) {
         const f32 o[3] = {b->pos[0], b->pos[1], b->pos[2] + OSK_HORSE_CHEST * m->scale}, d[3] = {(f32)e * sinf(m->heading), (f32)e * cosf(m->heading), 0.f};
         OskRayHit h;
         OskSweepHit sh;
-        if (!osk_collision_raycast(world, o, d, reach, &h) || fabsf(h.normal[2]) > cosf(GM_DEG(OSK_HORSE_MAX_SLOPE_DEG))) continue; /* (a slope: it climbs that) */
+        if (!osk_collision_raycast(world, o, d, reach, &h) || fabsf(h.normal[2]) > cosf(GM_DEG(70.f))) continue; /* (a slope, not a wall) */
         const f32 l = sqrtf(h.normal[0] * h.normal[0] + h.normal[1] * h.normal[1]);
         if (l < 1e-3f) continue;
         const f32 in = (h.normal[0] * d[0] + h.normal[1] * d[1]) / l, deep = (reach - h.distance) * fabsf(in), k = (in > 0.f ? -deep : deep) / l;

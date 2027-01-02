@@ -892,6 +892,8 @@ static void substep(OskPlayer *p, const OskInput *in, const OskCollisionWorld *w
             f32 move[3] = { p->vel[0] * dt, p->vel[1] * dt, 0 };
             if (p->blocker_count) blockers_clip(p, &cap, move);
             ground_move(p, w, move, walk_cos);
+            /* Over an edge's corner he comes off it going down already (the original at a run from Valtheim's bridge: 391 units in 0.73 s, 941 in 1.23). */
+            if (!p->grounded) p->vel[2] = gm_clampf((p->pos[2] - p->prev_pos[2]) / dt, -0.75f * sqrtf(p->vel[0] * p->vel[0] + p->vel[1] * p->vel[1]), 0.f);
         } else {
             air_move(p, w, dt, walk_cos);
         }
