@@ -1701,6 +1701,7 @@ static void test_mq101_triggers_and_scenes() {
         b[6] = speed;
         return b;
     };
+    auto paced = [&](u8 type, u8 speed) { Bytes b = pkdt(type, speed); b[1] = 0x20; return b; }; // "Preferred Speed"
     auto psdt = []() {
         Bytes b(12, 0);
         b[0] = (u8)-1; b[1] = (u8)-1; b[2] = (u8)-1; b[3] = (u8)-1;
@@ -1820,7 +1821,7 @@ static void test_mq101_triggers_and_scenes() {
 
     // Packages: Escort (wait=750, behind=500 -> MARK_ESCORT rad=150), Travel Hadvar->F, Travel Ralof->F, FlightGrab->BAIT
     Bytes p_escort = record("PACK", 0, PK_ESCORT,
-                            cat({sub("EDID", zs("TestHadvarEscort")), sub("PKDT", pkdt(18, 0)), sub("PSDT", psdt()),
+                            cat({sub("EDID", zs("TestHadvarEscort")), sub("PKDT", paced(18, 1)), sub("PSDT", psdt()),
                                  sub("PKCU", cat({pod((u32)6), pod((u32)0), pod((u32)0)})),
                                  sub("ANAM", zs("SingleRef")), sub("PTDA", ptda(0, OSK_PLAYER_REF)),
                                  sub("ANAM", zs("Location")), sub("PLDT", pldt(0, MARK_ESCORT, 150)),
@@ -2172,6 +2173,61 @@ static void test_mq101_triggers_and_scenes() {
         f32 hp[3];
         CHECK(osk_quest_ref_position(qs, REF_HADVAR, hp, nullptr, nullptr) && hp[0] > 18150.f);
         CHECK(!osk_quest_stage_done(qs, Q_DA, 192));
+        // The leader's pace (the original's 0x5bf8a0, 0x71b7a0): his package's, a jog of 268 a second; a walk once they fall back beyond two
+        // thirds of the 750 he waits at; a run only when he has more than 500 farther to go than they
+        {
+            const f32 far_back[3] = {24000.f, -78570.f, 8352.f}; // (well before the place that ends it)
+            auto lead = [&](f32 x, f32 y, f32 secs, u8 *speed) { // the player there: how far he goes
+                f32 p0[3], p1[3];
+                place_ref(REF_HADVAR, far_back, 0x3C, 0);
+                osk_quest_sys_set_player(qs, (const f32[3]){x, y, 8352.f}, 0x3C, 0);
+                step(75); // (he looks round for them once a second)
+                osk_quest_ref_position(qs, REF_HADVAR, p0, nullptr, nullptr);
+                osk_quest_sys_set_player(qs, (const f32[3]){p0[0] + x - far_back[0], y, 8352.f}, 0x3C, 0);
+                step((int)(60.f * secs));
+                osk_quest_ref_position(qs, REF_HADVAR, p1, nullptr, nullptr);
+                static OskQuestAiDirective d[64];
+                const u32 n = osk_quest_ai_directives(qs, d, 64);
+                for (u32 i = 0; i < n; i++) if (d[i].ref == REF_HADVAR) *speed = d[i].speed;
+                return std::hypotf(p1[0] - p0[0], p1[1] - p0[1]) / secs;
+            };
+            u8 at = 9;
+            const f32 close = lead(24300.f, -78570.f, 0.5f, &at);
+            CHECK(at == 1 && std::fabs(close - 268.f) < 15.f);
+            const f32 lag = lead(24650.f, -78570.f, 0.5f, &at);
+            CHECK(at == 0 && std::fabs(lag - 80.f) < 15.f);
+            (void)lead(23900.f, -79300.f, 0.25f, &at); // (737 to his side: not behind, not ahead by much either)
+            CHECK(at == 1);
+            // He is caught in a hole of the ground 5400 from the end: he goes on by reckoning, and his body after him once that is 512 ahead.
+            // At 5000 his way is no longer the one from place to place: that must not take him back into the hole (the heroes of Sovngarde, MQ305)
+            static f32 body[3];
+            static const f32 end[3] = {16897.f, -78566.f, 8352.f};
+            const f32 hole[3] = {22300.f, -78570.f, 8352.f};
+            std::memcpy(body, hole, sizeof body);
+            OskQuestWorldFns stuck = {};
+            stuck.user = qs;
+            stuck.path = [](void *, u32, const f32 *, const f32 *, u32, u32, f32 (*pts)[3], u32) -> u32 {
+                pts[0][0] = 19000.f, pts[0][1] = -78570.f, pts[0][2] = 8352.f;
+                std::memcpy(pts[1], end, sizeof end);
+                return 2;
+            };
+            stuck.walker = [](void *u, u32 ref, f32 *pos) -> int {
+                f32 p[3];
+                if (ref != REF_HADVAR || !osk_quest_ref_position((OskQuestSys *)u, ref, p, nullptr, nullptr)) return 0;
+                if (std::hypotf(p[0] - body[0], p[1] - body[1]) > 512.f) std::memcpy(body, p, sizeof p);
+                std::memcpy(pos, body, sizeof body);
+                return 1;
+            };
+            osk_quest_sys_set_world_fns(qs, &stuck);
+            place_ref(REF_HADVAR, hole, 0x3C, 0);
+            osk_quest_sys_set_player(qs, (const f32[3]){21000.f, -78570.f, 8352.f}, 0x3C, 0);
+            step(60 * 20);
+            CHECK(body[0] < 21850.f);
+            std::printf("  stuck at 22300: his body is at %.0f after 20 s\n", (double)body[0]);
+            osk_quest_sys_set_world_fns(qs, nullptr);
+            CHECK(!osk_quest_stage_done(qs, Q_DA, 192));
+            place_ref(REF_HADVAR, h_start, 0x3C, 0);
+        }
 
         // Player runs PAST the escort goal (16897, -78566) into Helgen Keep courtyard (15488, -79504):
         // (late in a game: the list of who stands in what is full of people nobody follows any more. They leave it, and
@@ -2471,6 +2527,10 @@ static void test_issue10_greeters_and_world_acti() {
     osk_quest_ai_greeters(qs, &known);
     CHECK(known == 1);
     CHECK(osk_quest_ai_current_package(qs, REF_GUARD) == PK_GATE);
+    osk_quest_player_busy(qs, 1);  // in a forge's menu, behind which the game goes on: he comes, and waits with it
+    step(60 * 20);
+    CHECK(log.greets.empty());
+    osk_quest_player_busy(qs, 0);
     step(60 * 20);  // he walks over (player > 256 away) and talks
     bool greeted = false;
     for (auto &g : log.greets) greeted |= g.first == REF_GUARD && g.second == D_GATE;

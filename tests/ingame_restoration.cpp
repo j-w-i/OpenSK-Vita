@@ -3,6 +3,7 @@
 #include "inventory/inventory.h"
 extern "C" {
 #include "game/perk_engine.h"
+#include "game/play_perks.h"
 }
 
 namespace {
@@ -75,6 +76,30 @@ void ig_restoration(const std::string &data) {
     IG_CHECK(kd > 1.f && near(asked(FIRE), kd), "a blow of fire is raised by it: %.2f of %.2f", (double)asked(FIRE), (double)kd);
     wear(RING, 0), wear(RING, 1);
     IG_CHECK(near(effect(RING), ring), "a ring of health is not (%.2f)", (double)effect(RING));
+    // brewed, drunk, the necklace put on again and brewed once more: each round is stronger, and nothing of ours ends it (#192)
+    sober(), ig_console("player.setav alchemy 100");
+    f32 last = 0.f, brewed = 0.f, enchants = 0.f;
+    int rounds = 0;
+    for (; rounds < 8; rounds++) {
+        wear(NECKLACE, 0), wear(NECKLACE, 1);
+        OskMadeItem m{};
+        m.base = POTION, m.kind = OSK_ITEM_POTION, m.n = 1;
+        brewed = 20.f * osk_pperk_alchemy_power(osk_app_player_perks(), 100.f);
+        m.fx[0] = {0x3EB28 /* AlchFortifyRestoration */, brewed, 60};
+        std::snprintf(m.name, sizeof m.name, "Round %d", rounds);
+        const u32 form = osk_items_make(&m);
+        have(form, 1);
+        if (osk_inv_use(form) != OSK_OK || !(effect(form) > last * 1.5f)) break;
+        ig_idle(3), last = effect(form);
+    }
+    wear(NECKLACE, 0), wear(NECKLACE, 1);
+    enchants = alchemy();
+    IG_CHECK(rounds == 8 && last > 2e6f && enchants > 2e5f, "round %d: the potion gives %.0f (%.0f as brewed), the necklace %.0f", rounds, (double)last, (double)brewed, (double)enchants);
+    const std::vector<u8> strong = ig_save();
+    const u32 then = ig_frame()->transitions_done;
+    IG_CHECK(osk_app_load_state(strong.data(), (u32)strong.size()) == OSK_OK && ig_settle(then), "a save with it loads");
+    ig_idle(30);
+    IG_CHECK(near(alchemy(), enchants), "loaded: %.0f", (double)alchemy());
     ig_budget("restoration");
     ig_shutdown();
 }

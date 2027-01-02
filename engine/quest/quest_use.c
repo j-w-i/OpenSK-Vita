@@ -220,6 +220,15 @@ u32 osk_quest_use_pick(OskQuestSys *qs, const OskQuestUseRay *ray, OskQuestUse *
     }
     return best->ref;
 }
+int osk_quest_activates(const OskQuestSys *qs, u32 parent, u32 child) {
+    const void *const tabs[2] = {qs ? qs->t.xapr : NULL, qs ? qs->t.dxap : NULL};
+    for (u32 t = 0; t < 2; t++) {
+        const OskRecXapr *x = tabs[t] ? (const OskRecXapr *)osk_rec_find(tabs[t], parent) : NULL;
+        const OskRecXaprChild *k = x ? (const OskRecXaprChild *)osk_rec_list(tabs[t], x->children, 3) : NULL;
+        for (u32 i = 0; k && i < x->children.count; i++) if (k[i].ref == child) return 1;
+    }
+    return 0;
+}
 int osk_quest_usable(const OskQuestSys *qs, u32 ref) {
     for (u32 i = 0; qs && ref && i < qs->nnear; i++)
         if (qs->near_use[i].ref == ref) return qs->near_use[i].use && !qs->near_use[i].gone && !osk_quest_ref_disabled(qs, ref) && !osk_q_destroyed(qs, ref) && !used_up(qs, ref);

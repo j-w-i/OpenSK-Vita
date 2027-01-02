@@ -107,14 +107,14 @@ static struct {
     SceGxmRenderTarget *rt;
     GfxMem mem;
     SceGxmColorSurface surf[LIGHT_N];
-    int prog;
+    int prog, prog_gamma;            /* (light_gamma_f: the settings' brightness is in the picture) */
     OskLightNote note;               /* the frame being drawn */
     u32 frame;                       /* ... which it is, 0 = none noted */
     struct { u32 frame; f32 range; } of[LIGHT_N];
     f32 scene, shown;                /* measured last */
     u32 px[OSK_LIGHT_POINTS], px_frame; /* ... from this */
     u32 asked;                       /* the frame in which somebody looked at the points, 0 = nobody */
-} L = {.prog = -1, .scene = -1.0f, .shown = -1.0f};
+} L = {.prog = -1, .prog_gamma = -1, .scene = -1.0f, .shown = -1.0f};
 #define LIGHT_BYTES OSK_ALIGN_UP(OSK_LIGHT_POINTS * 4u, 256u)
 
 static void light_init(void) {
@@ -128,6 +128,7 @@ static void light_init(void) {
     rp.multisampleMode = SCE_GXM_MULTISAMPLE_NONE;
     rp.driverMemBlock = -1;
     const int prog = gfx_program_get("light_v", "light_f", GFX_VL_CLEAR, GFX_BLEND_NONE);
+    L.prog_gamma = gfx_program_get("light_v", "light_gamma_f", GFX_VL_CLEAR, GFX_BLEND_NONE);
     if (prog < 0 || sceGxmCreateRenderTarget(&rp, &L.rt) < 0 ||
         gfx_mem_alloc(LIGHT_N * LIGHT_BYTES + sizeof tri + sizeof idx, 256, GFX_POOL_MAIN, &L.mem) < 0)
         return;
@@ -173,15 +174,17 @@ void gfx_light_pass(void) {
     if (sceGxmBeginScene(ctx, 0, L.rt, NULL, NULL, NULL, &L.surf[i], NULL) < 0) return;
     sceGxmSetViewport(ctx, OSK_LIGHT_W * 0.5f, OSK_LIGHT_W * 0.5f, OSK_LIGHT_H * 0.5f, -(f32)OSK_LIGHT_H * 0.5f, 0.0f, 1.0f);
     gfx_state_reset();
-    gfx_set_program(L.prog);
+    const int prog = g_gfx.gamma_shown != 1.0f && L.prog_gamma >= 0 ? L.prog_gamma : L.prog;
+    gfx_set_program(prog);
     sceGxmSetCullMode(ctx, SCE_GXM_CULL_NONE);
     sceGxmSetFrontDepthFunc(ctx, SCE_GXM_DEPTH_FUNC_ALWAYS);
     sceGxmSetFrontDepthWriteEnable(ctx, SCE_GXM_DEPTH_WRITE_DISABLED);
     void *vb = NULL;
-    const GfxProgram *p = gfx_program(L.prog);
+    const GfxProgram *p = gfx_program(prog);
     if (sceGxmReserveVertexDefaultUniformBuffer(ctx, &vb) >= 0 && vb && p->model.param) {
         f32 m[12] = {0.0f};
         osk_light_undo(&L.note, m);
+        m[3] = 1.0f / g_gfx.gamma_shown;
         memcpy((f32 *)vb + p->model.offset, m, sizeof m);
         const u8 *tri = (const u8 *)L.mem.ptr + LIGHT_N * LIGHT_BYTES;
         sceGxmSetFragmentTexture(ctx, 0, &t);
@@ -230,7 +233,7 @@ void gfx_post_shutdown(void) {
     if (L.rt) sceGxmDestroyRenderTarget(L.rt);
     if (L.mem.ptr) gfx_mem_free_now(&L.mem);
     memset(&L, 0, sizeof L);
-    L.prog = -1, L.scene = L.shown = -1.0f;
+    L.prog = L.prog_gamma = -1, L.scene = L.shown = -1.0f;
 }
 
 void gfx_glow_set(const OskFrameView *view, const OskDrawList *list) { G.view = view, G.list = list; }

@@ -3,6 +3,7 @@
  * werewolf's meal. The game asks "What would you like to do?" (0x7432b5). An entry that runs at once is never in that
  * list; it takes the place of the usual only when it says so: the werewolf's meal does, Dawnguard's word to its coffin
  * quest on whatever is touched (every player has that perk) and the Aetherial Crown's to a standing stone do not.
+ * An entry's spell goes onto what it is done to, and its script runs besides ("Turn into Vampire" has both).
  * Part of app.c. */
 #define PERK_CHOICES 6
 #define PERK_AT_ONCE 1 /* EPF3, "Run Immediately" */
@@ -18,8 +19,8 @@ static void perk_choice_run(u32 i) {
     s_pc.did = s_pc.ref;
     OskQuestSys *qs = osk_quest_app_sys();
     OSK_LOGI("items: \"%s\" on %08x (perk %08x)", s_pc.c[i].label, (unsigned)s_pc.ref, (unsigned)s_pc.c[i].perk);
-    if (s_pc.c[i].spell) app_magic_script_cast(0x14u, s_pc.c[i].spell, s_pc.ref, script_spell_hit);
-    else if (qs) osk_quest_perk_choice(qs, s_pc.c[i].perk, s_pc.c[i].fragment, s_pc.ref);
+    if (s_pc.c[i].spell) app_magic_spell_reaches(0x14u, s_pc.c[i].spell, s_pc.ref, script_spell_hit);
+    if (qs) osk_quest_perk_choice(qs, s_pc.c[i].perk, s_pc.c[i].fragment, s_pc.ref);
 }
 static void perk_choice_answer(void *user, int button) {
     (void)user;
@@ -40,8 +41,8 @@ static int perk_choice_now(u32 ref) {
         const u32 perk = a[i]->perk;
         if (!(e->stage_or_flags & PERK_AT_ONCE)) continue;
         if (e->stage_or_flags & PERK_INSTEAD) instead = 1, s_pc.did = ref;
-        if (e->form) app_magic_script_cast(0x14u, e->form, ref, script_spell_hit);
-        else if (osk_quest_app_sys()) osk_quest_perk_choice(osk_quest_app_sys(), perk, (u16)e->value[1], ref);
+        if (e->form) app_magic_spell_reaches(0x14u, e->form, ref, script_spell_hit);
+        if (osk_quest_app_sys()) osk_quest_perk_choice(osk_quest_app_sys(), perk, (u16)e->value[1], ref);
         if (instead) { OSK_LOGI("items: perk %08x has its way with %08x", (unsigned)perk, (unsigned)ref); break; }
     }
     return instead;

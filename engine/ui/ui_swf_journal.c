@@ -43,6 +43,7 @@ static struct {
     int remapping;
     int remap_action;
     int mapped; /* the controls' list has been filled */
+    int clearing; /* ... and is up: SQUARE takes a button away */
     int performance; /* the settings' row that opens the page Performance; 0 = this movie has no place for it */
 } J_ = {.show_misc = 1};
 
@@ -352,7 +353,7 @@ enum {
     OPT_HUD_SIZE = OPT_VOLUME + 4, OPT_SUB_SIZE,
     OPT_SAVE_REST, OPT_SAVE_WAIT, OPT_SAVE_TRAVEL, OPT_SAVE_CHAR,
     OPT_FADE_ACTOR, OPT_FADE_ITEM, OPT_FADE_OBJECT, OPT_TALK_SIZE, OPT_FOV,
-    OPT_SHADOWS, OPT_MODE, OPT_FPS, OPT_MOUNTAINS, OPT_CLOUDS
+    OPT_SHADOWS, OPT_MODE, OPT_FPS, OPT_MOUNTAINS, OPT_CLOUDS, OPT_BRIGHT
 };
 /* issue #4: HUD and subtitle size sliders (0..1 on the slider = 1 .. the largest size) */
 static f32 clamp01(f32 v) { return v < 0.f ? 0.f : v > 1.f ? 1.f : v; }
@@ -402,6 +403,7 @@ static double opt_get(int id) {
     case OPT_FPS: return s->fps_counter != 0;
     case OPT_MOUNTAINS: return s->fine_mountains;
     case OPT_CLOUDS: return s->mountain_clouds != 0;
+    case OPT_BRIGHT: return (double)s->brightness;
     default: return 0;
     }
 }
@@ -440,6 +442,7 @@ static void opt_set(int id, double v) {
     case OPT_FPS: s->fps_counter = v != 0; break;
     case OPT_MOUNTAINS: s->fine_mountains = v != 0; break;
     case OPT_CLOUDS: s->mountain_clouds = v != 0; break;
+    case OPT_BRIGHT: s->brightness = f; break;
     default: return;
     }
     if (W.out) W.out->ev.action = OSK_UI_ACT_OPTIONS_CHANGED;
@@ -487,6 +490,7 @@ static void options(SwfVal list) { /* the movie drops the rows that get no ID */
         {"$Invert Y", OPT_INVERT, 0}, {"$Look Sensitivity", OPT_LOOK, 0.5}, {"$Difficulty", OPT_DIFFICULTY, 2},
         {"$Show Floating Markers", OPT_FLOATING, 1}, {"$HUD Opacity", OPT_HUD, 1}, {"$Crosshair", OPT_CROSSHAIR, 1},
         {"$Dialogue Subtitles", OPT_SUB_DIALOGUE, 0}, {"$General Subtitles", OPT_SUB_GENERAL, 0},
+        {"$Brightness", OPT_BRIGHT, 0.5},
         {"$Master", OPT_VOLUME, 1}, {"$Music", OPT_VOLUME + 1, 0.8}, {"$Effects", OPT_VOLUME + 2, 1}, {"$Voice", OPT_VOLUME + 3, 1},
         {"$Save on Rest", OPT_SAVE_REST, 1}, {"$Save on Wait", OPT_SAVE_WAIT, 1},
         {"$Save on Travel", OPT_SAVE_TRAVEL, 1}, {"$Save on Pause", OPT_SAVE_CHAR, 2},
@@ -650,7 +654,7 @@ int ui_journal_remapping(void) { return J_.remapping && ui_swf.menu == &swf_menu
 
 /* ---- the menu ---- */
 static void journal_open(void) {
-    J_.mapped = 0;
+    J_.mapped = J_.clearing = 0;
     ui_swf_sound("UIJournalOpen");
     SwfVal plat[2] = {swf_num(3), swf_bool(0)};
     swfm_call(J ".SetPlatform", 2, plat);
@@ -783,14 +787,9 @@ static void journal_request(const char *n, SwfVal id, int argc, const SwfVal *ar
             SwfVal no = swf_bool(0);
             swf_delegate(W.p, "FinishRemapMode", 1, &no);
         }
-    } else if (!strcmp(n, "DefaultControls") || !strcmp(n, "ResetControls")) {
+    } else if (!strcmp(n, "ResetControlsToDefaults")) { /* the movie empties its list next and asks for the new one */
         osk_ui_controls_reset();
         if (W.out) W.out->ev.action = OSK_UI_ACT_OPTIONS_CHANGED;
-        if (argc > 0 && a0.t == SWF_OBJ) {
-            swf_set(W.p, a0, "length", swf_num(0));
-            mappings(a0);
-        }
-        swf_delegate(W.p, "SettingsSaved", 0, NULL);
     } else if (!strcmp(n, "PopulateHelpTopics")) {
         char title[OSK_NAME_LEN];
         for (u32 i = 0, k = osk_ui_help_count(); i < k; i++)
@@ -845,14 +844,39 @@ static int journal_buttons(u32 pressed) {
         swf_delegate(W.p, "FinishRemapMode", ok ? 2 : 1, a);
         return 1;
     }
+    if (J_.clearing && pressed & OSK_BTN_SQUARE) {
+        const SwfVal at = swf_get(W.p, swf_path(W.p, MAPPINGS ".selectedEntry"), "actionID");
+        const int ok = at.t == SWF_NUM && osk_ui_controls_clear((int)at.n);
+        if (ok && W.out) W.out->ev.action = OSK_UI_ACT_OPTIONS_CHANGED;
+        if (ok) mappings_changed();
+        const SwfVal a[2] = {swf_bool(ok), swfm_str("UnknownKey")}; /* (the sticks and the journal: "That button is reserved.") */
+        swf_delegate(W.p, "FinishRemapMode", ok ? 2 : 1, a);
+        return 1;
+    }
     if (pressed & OSK_BTN_START) {
         swf_delegate(W.p, "StartCloseMenu", 0, NULL);
         return 1;
     }
     return 0;
 }
+/* The movie's bottom bar says what TRIANGLE does in the controls' list; its last place is free there: the second, of the Special Edition's
+ * three (the second is $Cancel) the third. */
+static void clear_button(void) {
+    const SwfVal page = swf_path(W.p, SYSTEM), bar = swf_get(W.p, page, "BottomBar_mc");
+    const int up = bar.t == SWF_OBJ && (int)swfm_getn(SYSTEM ".iCurrentState") == 6; /* INPUT_MAPPING_STATE */
+    if (up == J_.clearing) return;
+    J_.clearing = up;
+    const SwfVal place = swf_num(swf_get(W.p, bar, "GamePadButton3_mc").t == SWF_OBJ ? 3 : 2);
+    if (up) {
+        const SwfVal art = swf_object(W.p), a[3] = {place, swfm_str(osk_say("Clear")), art};
+        swfm_sets(art, "PCArt", "PS3_X"), swfm_sets(art, "XBoxArt", "360_X"), swfm_sets(art, "PS3Art", "PS3_X");
+        swf_method(W.p, bar, "SetButtonInfo", 3, a);
+    }
+    const SwfVal v[3] = {place, swf_bool(up), swf_num(100)};
+    swf_method(W.p, bar, "SetButtonVisibility", 3, v);
+}
 static void journal_tick(f32 dt) {
-    if (J_.mapped) mapping_rows();
+    if (J_.mapped) mapping_rows(), clear_button();
     if (J_.characters) { /* the Special Edition's step of choosing whose saves: through it and back to all of them */
         const int at = (int)swfm_getn(SYSTEM ".iCurrentState");
         SwfVal yes = swf_bool(1);

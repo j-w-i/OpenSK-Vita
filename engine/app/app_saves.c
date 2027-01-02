@@ -146,6 +146,7 @@ void osk_app_saves_frame(const OskAppSavesFrame *f) {
     if (f->off || f->reading) { S.quick = 0; return; }
     /* a load door's and a journey's while the screen is still black: no hitch to see */
     if (f->transition != OSK_APP_TRANSITION_NONE && f->transition != OSK_APP_TRANSITION_FADE_IN) return;
+    if (osk_ui_live()) return; /* the crafting menu is one of those that do not allow it (TESV.exe 0x84eaf0: no kAllowSaving) */
     if (osk_dialogue_active()) return; /* nor in the middle of a conversation: what an answer sets off comes after its last line, and a load does not go on talking */
     const int quick = S.quick && f->transition == OSK_APP_TRANSITION_NONE;
     const int want = can_write() && (quick || osk_save_autosave_waiting());

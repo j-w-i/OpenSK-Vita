@@ -1,0 +1,9 @@
+/* gamma_f.cg - the settings' brightness over the finished picture, its menus and all (gfx_submit.c gfx_gamma_screen, gfx/gfx_gamma.h):
+ * colour ^ gamma, as the original's gamma ramp, by a curve of the third degree: 8 instructions, 4 of them only to read and write the
+ * tile memory, and each costs the whole screen. The colour is 0..255 there; the alpha goes the same way, which nobody reads. */
+__nativecolor __regformat unsigned char4 main(__regformat unsigned char4 uDst : FRAGCOLOR, uniform half4 uClearColor) : COLOR
+{
+    half4 c = (half4)uDst;
+    c = c * (uClearColor.x + c * (uClearColor.y + c * uClearColor.z));
+    return (unsigned char4)c;
+}

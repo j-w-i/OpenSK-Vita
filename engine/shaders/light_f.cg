@@ -1,11 +1,14 @@
 /* light_f.cg - the light of the finished picture before its grade, for the eye adaptation (gfx/gfx_luma.h). 16 places of four pixels
  * a point. r = light / range, g = luma as shown, b = 1 (the CPU sees that something was drawn). */
-half4 main(float2 vUV : TEXCOORD0, half3 vUndo : TEXCOORD1, uniform sampler2D uSrc : TEXUNIT0) : COLOR
+half4 main(float2 vUV : TEXCOORD0, half4 vUndo : TEXCOORD1, uniform sampler2D uSrc : TEXUNIT0) : COLOR
 {
     half2 sum = half2(0.0, 0.0);
     for (int j = 0; j < 4; j++)
         for (int i = 0; i < 4; i++) {
             half4 c = (half4)tex2D(uSrc, vUV + (float2(i, j) - 1.5) * float2(1.0 / 128.0, 1.0 / 72.0));
+#ifdef LIGHT_GAMMA
+            c.rgb = pow(c.rgb, vUndo.www);
+#endif
             half l = dot(c.rgb, half3(0.2125, 0.7154, 0.0721));
             half s = saturate(l * vUndo.x + vUndo.y);
             /* cut at white: at least s; at black: at most s */

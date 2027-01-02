@@ -187,6 +187,37 @@ static void perk_spells() {
 // Klimmek's supplies in the chest on High Hrothgar (a quest's item may go into a container of the same quest, 0x47d070).
 // Letters and notes: the pictures in them, and the names of their quest, also when that has ended.
 /* Whom a script has on the alert (Actor.SetAlert) keeps his weapon in hand, and puts it away after. */
+// Silent Roll: the sprint button while he sneaks (without the perk nothing happens then)
+static void roll() {
+    constexpr u32 ROLL = 0x00105F23;
+    const auto goes = [](f32 ly, int held) { // how far, and for how much stamina
+        ig_stand(AT, 0.f), ig_aim({AT.x, AT.y + 400.f, AT.z + 90.f}, 30);
+        int sneaks = 0, drawn = 0;
+        osk_app_test_stance(&sneaks, &drawn);
+        if (!sneaks) ig_press(OSK_BTN_DOWN, 1);
+        ig_idle(40);
+        const IgV3 a = ig_player();
+        ig_hold(OSK_BTN_CIRCLE, held, 0.f, ly), ig_idle(80 - held);
+        const IgV3 b = ig_player();
+        return std::hypot(b.x - a.x, b.y - a.y);
+    };
+    if (osk_app_has_perk(ROLL)) ig_console("player.removeperk 105f23"), ig_idle(5);
+    const f32 none = goes(1.f, 3);
+    ig_console("player.addperk 105f23"), ig_idle(5);
+    const f32 far = goes(1.f, 3), still = goes(0.f, 3);
+    IG_CHECK(none < 60.f && still < 5.f, "without Silent Roll he only creeps on (%.0f), and there is none from standing still (%.0f)", (double)none, (double)still);
+    ig_console("tgm"), ig_idle(2); // (on until now)
+    const auto stamina = [] { return osk_app_combat_info()->av[OSK_AV_STAMINA]; };
+    const f32 full = stamina();
+    f32 low = full;
+    goes(0.f, 1); // (to the same place)
+    ig_step([] { OskInput in{}; in.buttons = in.pressed = OSK_BTN_CIRCLE, in.ly = 1.f; return in; }());
+    for (int i = 0; i < 90; i++) ig_step([] { OskInput in{}; in.buttons = OSK_BTN_CIRCLE, in.ly = 1.f; return in; }()), low = std::min(low, stamina());
+    ig_console("tgm");
+    // the clip is 0.87 s, as sprinting for as long (7 a second and more with what he wears): once for a press, however long it is held
+    IG_CHECK(full - low > 5.f && full - low < 20.f, "one press held for 3 s costs %.1f of %.0f stamina", (double)(full - low), (double)full);
+    IG_CHECK(far > none + 150.f, "with it he rolls %.0f forward", (double)far);
+}
 static void alerted(u32 ref) {
     const auto out = [&] { OskActorHeard h{}; return osk_actors_heard(ref, &h) && h.ready; };
     IG_CHECK(!out(), "%08X has nothing in hand", ref);
@@ -479,7 +510,8 @@ void ig_effects(const std::string &data) { // 24
     if (only && !strcmp(only, "traps")) { burns_and_spikes(); return; }
     if (only && !strcmp(only, "posts")) { at_their_posts(); return; }
     if (only && !strcmp(only, "left")) { left_behind(); return; }
-    if (only && !strcmp(only, "perks")) { perks(), perk_spells(); return; }
+    if (only && !strcmp(only, "perks")) { perks(), perk_spells(), roll(); return; }
+    if (only && !strcmp(only, "roll")) { roll(); return; }
     OskInventory *inv = osk_inv_player();
 
     oculory(), mzark(), burns_and_spikes(), left_behind(), quest_things(), notes(), ig_travel(IG_TAMRIEL, 0, AT, 0.f), ig_idle(60);
@@ -553,6 +585,6 @@ void ig_effects(const std::string &data) { // 24
     IG_CHECK(!ig_until(150, [] { return osk_imod_live(LOW_HEALTH) > 0; }), "healed: no more");
     ig_console("tgm"); // (the bandits in the storm have killed him)
     storm();
-    perks(), perk_spells();
+    perks(), perk_spells(), roll();
     at_their_posts();
 }
