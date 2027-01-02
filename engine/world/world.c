@@ -41,6 +41,10 @@
 #define OSK_WORLD_MAX_PORTALS 512
 #define ROOM_NONE 0xFFu
 #define RANGE_OUT 0xFFFFFFFFu
+/* cell_reaches: how near a huge object has to come to the camera, in and out again; the smallest model drawn for it */
+#define REACH_IN 2048.f
+#define REACH_OUT 2560.f
+#define REACH_MIN_R 400.f
 /* range_in with this bit (and not RANGE_OUT): fading out since fade_clock value (low 31 bits) */
 #define RANGE_FO_BIT 0x80000000u
 #define FADE_MTX_MAX 512u /* T-S1: fading refs per build (more draw unscaled) */
@@ -48,6 +52,7 @@
 enum { C_NONE = 0, C_QUEUED, C_READY, C_MISSING, C_DYING, C_PARSING };
 enum { MODE_CLOSED = 0, MODE_EXTERIOR, MODE_INTERIOR };
 
+#define CELL_BIG_MAX 12u
 typedef struct CellSlot {
     u8 used;
     u8 cstate;
@@ -127,6 +132,9 @@ typedef struct CellSlot {
                             * keep region (see cell_drawn_update) */
     u16 drawn_out;         /* 1 while continuously outside the wanted squares (since drawn_out_t) before retiring s->drawn */
     double drawn_out_t;    /* W.lod_sim_time it left the wanted squares */
+    u8 drawn_far;          /* drawn only because a huge object of it reaches close to the camera (cell_reaches): its large models */
+    u8 nbig;
+    u16 big[CELL_BIG_MAX]; /* SoA entries of its largest objects */
 } CellSlot;
 
 typedef struct LodActive {
@@ -924,6 +932,19 @@ static int parse_cell(u32 idx) {
         if (!(refs[s->ref_src[j]].flags & (OSK_REFF_DISABLED | OSK_REFF_ENABLE_PARENT)) && s->sr[j] > s->mesh_max_r[mi])
             s->mesh_max_r[mi] = s->sr[j];
     }
+    s->nbig = 0;
+    for (u32 j = 0; j < ka; j++) { /* the ones that can reach over a whole cell (cell_reaches) */
+        if (s->sr[j] < OSK_CELL_SIZE - REACH_OUT) continue;
+        u32 k = s->nbig;
+        if (k < CELL_BIG_MAX) s->nbig++;
+        else {
+            k = 0;
+            for (u32 b = 1; b < CELL_BIG_MAX; b++)
+                if (s->sr[s->big[b]] < s->sr[s->big[k]]) k = b;
+            if (s->sr[j] <= s->sr[s->big[k]]) continue;
+        }
+        s->big[k] = (u16)j;
+    }
     for (u32 m = 0; m < nmesh; m++)
         if (best[m] >= 0 && slot_key(s, m)) s->mesh_res[m] = osk_res_mesh_acquire(slot_key(s, m), best[m]);
     memset(best, 0, nmesh * sizeof(f32));
@@ -1704,6 +1725,36 @@ static int cell_detail_drawn(const CellSlot *s) {
     return s->drawn;
 }
 
+/* A huge object belongs to one cell and reaches over several: the ground of half of Solitude, a mountain. With 3x3 detailed
+ * cells its own cell can be outside them while the player stands on it, and then he saw its distant version at his feet, over
+ * the real ground of the cells around him ("this spot in Solitude is always glitched"). Such a cell is drawn too, with its
+ * large models only (preload_halo has them in memory), so that its distant version goes away. */
+static int cell_reaches(const CellSlot *s) {
+    if (!s->nbig || s->cstate != C_READY) return 0;
+    const f32 reach = s->drawn_far ? REACH_OUT : REACH_IN;
+    const u8 *hid = we_mask((u32)(s - W.cells) + 1u);
+    for (u32 b = 0; b < s->nbig; b++) {
+        const u32 i = s->big[b];
+        const f32 dx = W.cam[0] - s->sx[i], dy = W.cam[1] - s->sy[i], dz = W.cam[2] - s->sz[i], r = s->sr[i] + reach;
+        if (dx * dx + dy * dy + dz * dz > r * r || (hid && hid[s->ref_src[i]])) continue;
+        f32 mn[3], mx[3], d2 = 0.f;
+        const OskResMesh m = s->mesh_res[s->ref_mesh[i]];
+        if (!m || !osk_res_mesh_gpu(m) || !osk_res_mesh_bounds(m, mn, mx)) continue;
+        /* the camera in the model's space, where its box is straight */
+        const f32 *w = s->refs[s->ref_src[i]].world;
+        const f32 p[3] = {W.cam[0] - w[3], W.cam[1] - w[7], W.cam[2] - w[11]};
+        const f32 s2 = w[0] * w[0] + w[4] * w[4] + w[8] * w[8];
+        if (s2 < 1e-6f) continue;
+        for (u32 k = 0; k < 3; k++) {
+            const f32 q = (w[k] * p[0] + w[4 + k] * p[1] + w[8 + k] * p[2]) / s2;
+            const f32 o = q < mn[k] ? mn[k] - q : q > mx[k] ? q - mx[k] : 0.f;
+            d2 += o * o;
+        }
+        if (d2 * s2 < reach * reach) return 1;
+    }
+    return 0;
+}
+
 /* T-FLICKER: enter the drawn set inside the wanted squares (camera + prediction), leave it only outside the keep region
  * (the same region that keeps the cell resident), so a cell is hidden when it would be unloaded anyway and never flips with
  * the velocity. Cells passed behind stay drawn while within detail_radius + hysteresis (mostly frustum-culled). */
@@ -1714,9 +1765,14 @@ static void cell_drawn_update(const Rect *wd_c, const Rect *wd_p, const Rect *kd
         if (in_rect(wd_c, s->gx, s->gy) || in_rect(wd_p, s->gx, s->gy)) {
             s->drawn = 1;
             s->drawn_out = 0;
-        } else if (!in_rect(kd_c, s->gx, s->gy)) {
+            s->drawn_far = 0;
+        } else if ((!s->drawn || s->drawn_far || s->drawn_out) && in_rect(kd_c, s->gx, s->gy) && cell_reaches(s)) {
+            s->drawn_far |= !s->drawn || W.lod_sim_time - s->drawn_out_t >= 3.0;
+            s->drawn = 1;
+        } else if (s->drawn_far || !in_rect(kd_c, s->gx, s->gy)) {
             s->drawn = 0;
             s->drawn_out = 0;
+            s->drawn_far = 0;
         } else if (s->drawn) {
             /* Retire stale outer-ring cells after 3 simulation seconds continuously outside active 3x3 + velocity draw
              * window (cell remains resident in RAM via kd_c hysteresis; prevents 15-21 cells staying drawn while idle).
@@ -4085,6 +4141,10 @@ u32 osk_world_build_draws(const OskFrameView *v, OskDrawList *out) {
                             continue;
                         }
                         const OskCellRef *ref = &s->refs[src_i];
+                        if (s->drawn_far && s->sr[i] < REACH_MIN_R) { /* fades in once the cell is drawn whole */
+                            s->range_in[i] = RANGE_OUT;
+                            continue;
+                        }
                         if (dw_hidden(ref)) continue;
                         if (wm_hidden(ref)) continue; /* T-INTROVIS: drawn where a script moved it */
                         if (ph_hidden(s, src_i)) continue; /* drawn where the physics put it (ph_emit) */
