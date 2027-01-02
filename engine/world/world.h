@@ -346,6 +346,7 @@ void osk_world_idle_update(void); /* T-RTIDLE: after osk_render_sync, once a fra
 /* Streaming decisions for this frame. cam_vel in units/second (may be NULL). */
 /* Simulation step for the next world update (default 1/30 for standalone callers). */
 void osk_world_set_frame_dt(f32 dt);
+void osk_world_cells_hurry(int on); /* behind a loading screen: what was read is unpacked at once, not a step per frame */
 void osk_world_update(const f32 cam_pos[3], const f32 cam_vel[3]);
 /* Visibility + LOD + sort keys. Appends to out (items[count..capacity)). Returns items appended. */
 u32 osk_world_build_draws(const OskFrameView *view, OskDrawList *out);
@@ -493,6 +494,10 @@ void osk_world_ref_state_changed(void);
  * (default OFF). When gated ON and a callback is installed, we_update skips the 30-frame periodic rescan while
  * the generation is unchanged and rescans immediately whenever it changes. */
 typedef u32 (*OskWorldRefGenFn)(void *user);
+/* The forms switched since this was asked last (0 = one that lies in no cell), at most max; more, or not known: a count above max
+ * (all are judged again). Asked once whenever the generation has changed. */
+typedef u32 (*OskWorldRefChangesFn)(void *user, u32 *forms, u32 max);
+void osk_world_set_ref_changes_fn(OskWorldRefChangesFn fn, void *user);
 /* References a script lets fade away: drawn as what leaves its fade range is (forms: kept by the caller, 0 = none). */
 void osk_world_set_vanishing(const u32 *forms, u32 n);
 void osk_world_set_ref_gen_fn(OskWorldRefGenFn fn, void *user);
@@ -502,6 +507,10 @@ u32 osk_world_enable_eval_count(void);
 /* The masks as of now, if the generation has moved on since they were made: for who asks osk_world_ref_enabled before the next
  * osk_world_update (the collision). */
 void osk_world_enable_catch_up(void);
+/* The refs of ready cells that appeared or went since this was asked last (the collision follows); 0xFFFFFFFF = too many to list. */
+typedef struct OskWorldSwitched { u32 cell, ref; } OskWorldSwitched;
+u32 osk_world_enable_switched(OskWorldSwitched *out, u32 max);
+u32 osk_world_enable_judged(void);
 /* 1 when the ref (cell id, OskCellRef index) is currently enabled (enable parents + state callback applied). */
 int osk_world_ref_enabled(u32 cell_id, u32 ref_index);
 void osk_world_late_trace_dump(void); /* OSK_LATE_TRACE (world.c): writes what it has and starts anew */

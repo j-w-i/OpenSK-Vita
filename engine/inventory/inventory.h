@@ -705,6 +705,8 @@ s32 osk_witems_take_to(const OskWorldItemTarget *t, OskInventory *inv); /* someb
 /* Marks a ref taken / not taken (scripts, tests). */
 void osk_witems_set_taken(u32 ref, int taken);
 u32 osk_witems_taken_count(void);
+/* The references taken or back since the revision `since` (0 = a change that touches none), a count above max = too many, or not known. */
+u32 osk_witems_changes(u32 since, u32 *refs, u32 max);
 u32 osk_witems_revision(void);            /* changes when the taken set changes (app re-evaluates world masks) */
 /* A script puts one of the player's `item` into the world as the reference `ref` (ObjectReference.DropObject: a weapon on its rack): the
  * one he holds, or any. What it was - improved, enchanted, named - it is again when somebody takes it, this one. 0 = he has none. */

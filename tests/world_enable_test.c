@@ -35,6 +35,134 @@ static int hidden(u32 cell_id, u32 ri) {
     return m ? m[ri] : 0;
 }
 
+/* Only what was switched is judged again: cells full of children of each other's and of unloaded parents come, go and are
+ * switched at random, and after every update each mask is what judging everything would give, and the list of what
+ * appeared or went is exact. */
+enum { FC = 6, FR = 60, FN = FC * FR, FFAR = 20 }; /* forms 0x1000 + k, the last FFAR of no cell */
+static union { OskCellHeader h; u8 b[4096]; } f_buf[FC];
+static OskCellRef f_refs[FC][FR];
+static OskWorldCell f_cell[FC];
+static u32 f_of[FN + FFAR]; /* form index -> cell * FR + ref */
+static int f_state[FN + FFAR], f_in[FC];
+static u32 f_log[64], f_nlog, f_seed = 12345;
+static u32 f_rnd(u32 n) { f_seed = f_seed * 1664525u + 1013904223u; return (f_seed >> 8) % n; }
+static int f_state_fn(void *u, u32 form) { (void)u; return form >= 0x1000u && form < 0x1000u + FN + FFAR ? f_state[form - 0x1000u] : -1; }
+static int f_parent_fn(void *u, u32 form) { (void)u; return form % 3u == 0 ? -1 : (int)(form % 3u) - 1; }
+static u32 f_changes(void *u, u32 *out, u32 max) {
+    (void)u;
+    const u32 n = f_nlog;
+    for (u32 i = 0; i < n && i < max; i++) out[i] = f_log[i];
+    f_nlog = 0;
+    return n;
+}
+static int f_want(u32 k, int depth) { /* the rule, by hand */
+    if (f_state[k] >= 0) return f_state[k];
+    const u32 c = f_of[k] / FR, i = f_of[k] % FR;
+    const OskCellRef *r = &f_refs[c][i];
+    if ((r->flags & OSK_REFF_ENABLE_PARENT) && depth < 8) {
+        const OskCellEnableParent *ep = (const OskCellEnableParent *)(f_buf[c].b + 512);
+        while (ep->ref_index != i) ep++;
+        const u32 p = ep->parent_form_id - 0x1000u;
+        int v;
+        if (p < FN && f_in[f_of[p] / FR]) v = f_want(p, depth + 1);
+        else if ((v = f_state[p]) < 0) v = f_parent_fn(NULL, ep->parent_form_id);
+        if (v >= 0) return v ^ ((ep->flags & OSK_ENABLE_PARENT_OPPOSITE) != 0);
+    }
+    return (r->flags & OSK_REFF_DISABLED) != 0;
+}
+static void test_only_what_was_switched(void) {
+    for (u32 k = 0; k < FN + FFAR; k++) f_state[k] = -1;
+    for (u32 c = 0; c < FC; c++) {
+        OskCellEnableParent *ep = (OskCellEnableParent *)(f_buf[c].b + 512);
+        u32 n = 0;
+        for (u32 i = 0; i < FR; i++) {
+            const u32 k = c & 1u ? c + (FR - 1u - i) * FC : c + i * FC; /* (not sorted in every other cell) */
+            OskCellRef *r = &f_refs[c][i];
+            f_of[k] = c * FR + i;
+            r->form_id = 0x1000u + k;
+            r->flags = (u16)((f_rnd(3) ? 0 : OSK_REFF_DISABLED) | (f_rnd(3) ? 0 : OSK_REFF_PERSISTENT));
+            if (k < FC || !f_rnd(2)) continue;
+            const u32 p = f_rnd(5) ? f_rnd(f_rnd(3) ? 12u : k) % k : FN + f_rnd(FFAR); /* (many children of a few) */
+            r->flags |= OSK_REFF_ENABLE_PARENT;
+            ep[n].ref_index = i, ep[n].parent_form_id = 0x1000u + p;
+            ep[n].flags = f_rnd(2) ? OSK_ENABLE_PARENT_OPPOSITE : 0;
+            ep[n].parent_ref_index = p < FN && p % FC == c ? (c & 1u ? FR - 1u - p / FC : p / FC) : 0xFFFFFFFFu;
+            n++;
+        }
+        f_buf[c].h.enable_parent_count = n, f_buf[c].h.enable_parent_offset = 512;
+        f_cell[c].id = c + 1u, f_cell[c].hdr = &f_buf[c].h, f_cell[c].refs = f_refs[c], f_cell[c].ref_count = FR;
+    }
+    osk_world_set_ref_state_fn(f_state_fn, NULL);
+    osk_world_set_ref_parent_fn(f_parent_fn, NULL);
+    osk_world_set_ref_gen_fn(gen_fn, NULL);
+    osk_world_set_ref_changes_fn(f_changes, NULL);
+    osk_world_enable_set_gen_gate(1);
+    static u8 was[FC][FR];
+    OskWorldSwitched sw[64];
+    (void)osk_world_enable_switched(sw, 64); /* (the tests before this one) */
+    u32 frame = 100000, wrong = 0, list_wrong = 0, seen = 0, judged = 0, cands = 0;
+    for (int round = 0; round < 6000; round++) {
+        u8 came[FC] = {0};
+        if (!f_rnd(4)) {
+            const u32 c = f_rnd(FC);
+            f_in[c] = !f_in[c], came[c] = 1;
+            we_cell_event(c + 1u, &f_cell[c], f_in[c], sizeof f_buf[c]);
+        }
+        const u32 many = f_rnd(20) ? f_rnd(3) : 20u; /* (now and then more than are looked up one by one) */
+        for (u32 i = 0; i < many; i++) {
+            const u32 k = f_rnd(2) ? f_rnd(12) : f_rnd(FN + FFAR);
+            f_state[k] = (int)f_rnd(3) - 1;
+            f_log[f_nlog++] = 0x1000u + k;
+        }
+        if (many) g_test_gen++;
+        const u32 j0 = osk_world_enable_judged(), e0 = osk_world_enable_eval_count();
+        if (f_rnd(2)) we_update(++frame);
+        else osk_world_enable_catch_up();
+        if (many && many < 20u && !memchr(came, 1, sizeof came) && osk_world_enable_eval_count() != e0) {
+            judged += osk_world_enable_judged() - j0;
+            for (u32 c = 0; c < FC; c++)
+                for (u32 i = 0; f_in[c] && i < FR; i++) cands += (f_refs[c][i].flags & (OSK_REFF_ENABLE_PARENT | OSK_REFF_PERSISTENT)) != 0;
+        }
+        const u32 nsw = osk_world_enable_switched(sw, 64);
+        u32 diff = 0;
+        for (u32 c = 0; c < FC; c++)
+            for (u32 i = 0; i < FR; i++) {
+                const u32 k = f_refs[c][i].form_id - 0x1000u;
+                const int cand = f_in[c] && f_refs[c][i].flags & (OSK_REFF_ENABLE_PARENT | OSK_REFF_PERSISTENT);
+                const int h = cand ? f_want(k, 0) : 0;
+                wrong += hidden(c + 1u, i) != h;
+                if (!came[c] && h != was[c][i]) {
+                    diff++;
+                    int listed = nsw == 0xFFFFFFFFu;
+                    for (u32 s = 0; s < nsw && !listed; s++) listed = sw[s].cell == c + 1u && sw[s].ref == i;
+                    list_wrong += !listed;
+                }
+                was[c][i] = (u8)h;
+            }
+        if (nsw != 0xFFFFFFFFu) list_wrong += nsw != diff;
+        seen += diff;
+    }
+    printf("switched at random: %u refs changed, %u masks wrong, %u listings wrong; %u of %u refs judged\n", seen, wrong, list_wrong, judged, cands);
+    CHECK(seen > 1000 && wrong == 0 && list_wrong == 0);
+    CHECK(judged * 4u < cands);
+    /* a change nobody reports is found within seconds */
+    for (u32 c = 0; c < FC; c++) if (!f_in[c]) f_in[c] = 1, we_cell_event(c + 1u, &f_cell[c], 1, sizeof f_buf[c]);
+    we_update(++frame);
+    for (u32 k = 0; k < FN; k++) f_state[k] = f_state[k] < 0 ? -1 : !f_state[k];
+    for (int i = 0; i < 300; i++) we_update(++frame);
+    for (u32 k = wrong = 0; k < FN; k++) {
+        const OskCellRef *r = &f_refs[f_of[k] / FR][f_of[k] % FR];
+        if (r->flags & (OSK_REFF_ENABLE_PARENT | OSK_REFF_PERSISTENT)) wrong += hidden(f_of[k] / FR + 1u, f_of[k] % FR) != f_want(k, 0);
+    }
+    CHECK(wrong == 0);
+    for (u32 c = 0; c < FC; c++) we_cell_event(c + 1u, &f_cell[c], 0, 0);
+    osk_world_enable_set_gen_gate(0);
+    osk_world_set_ref_changes_fn(NULL, NULL);
+    osk_world_set_ref_gen_fn(NULL, NULL);
+    osk_world_set_ref_parent_fn(NULL, NULL);
+    osk_world_set_ref_state_fn(NULL, NULL);
+}
+
 int main(void) {
     static union { OskCellHeader h; u8 b[4096]; } buf;
     memset(&buf, 0, sizeof buf);
@@ -250,6 +378,7 @@ int main(void) {
         osk_world_set_ref_state_fn(NULL, NULL);
         we_cell_event(1, &cell, 0, 0);
     }
+    test_only_what_was_switched();
     we_shutdown();
     printf("world enable tests ok\n");
     return 0;

@@ -10,7 +10,10 @@
  *
  * Per ready cell with candidate refs (refs with an enable parent; with a callback also persistent refs) a hidden
  * mask indexed by OskCellRef index is kept in a small heap. Masks are re-evaluated when the set of ready cells
- * changes, when osk_world_ref_state_changed() is called and, with a callback installed, every WE_REEVAL_FRAMES updates (quest scripts enable/disable refs). Refs that are
+ * changes, when osk_world_ref_state_changed() is called and, with a callback installed, every WE_REEVAL_FRAMES updates (quest scripts enable/disable refs).
+ * With a generation counter and osk_world_set_ref_changes_fn (the game) only what was switched is judged again: those refs
+ * themselves, and the children of parents whose state came out different. Judging all of them took the Vita 3 to 5 ms at Helgen
+ * (1600 refs), each time a script switched anything anywhere, and nearly always nothing in the loaded cells changed. Refs that are
  * initially disabled but have an enable parent are kept renderable by world.c's parse_cell so they can appear.
  */
 #include <string.h>
@@ -24,6 +27,9 @@
  * itself is one pass over candidate refs of the ready cells. */
 #define WE_REEVAL_FRAMES 8
 #define WE_MAX_DEPTH 8
+#define WE_FORMS 16      /* refs switched between two updates that are looked up one by one; more = all are judged */
+#define WE_SWITCHED 64
+#define WE_SWEEP 4       /* refs judged again per quiet update whatever happened (all within seconds) */
 
 typedef struct EnableCell {
     const OskWorldCell *cell;
@@ -54,10 +60,17 @@ static struct {
     OskWorldRefGenFn gen_fn;        /* T-NEON2: external enable-state generation counter */
     void *gen_user;
     u32 last_gen;
+    OskWorldRefChangesFn changes_fn;
+    void *changes_user;
     u32 local_gen;
     int has_gen;
     int dirty;
     int full_dirty;
+    int relocate;           /* parents_locate() anew */
+    u32 sweep_cell, sweep_k;
+    u32 judged;             /* refs judged so far (tests) */
+    u32 switched_n;         /* > WE_SWITCHED: too many to list */
+    OskWorldSwitched switched[WE_SWITCHED];
     u32 last_eval;
     u32 eval_count;
     u32 hidden_total;
@@ -80,7 +93,15 @@ void osk_world_set_ref_gen_fn(OskWorldRefGenFn fn, void *user) {
     E.dirty = E.full_dirty = 1;
 }
 
+void osk_world_set_ref_changes_fn(OskWorldRefChangesFn fn, void *user) {
+    E.changes_fn = fn;
+    E.changes_user = user;
+    E.dirty = E.full_dirty = 1;
+}
+
 static void cell_setup(EnableCell *ec);
+static void parents_cell(u32 id, int ready);
+static void parents_drop(void);
 
 static void setup_all(void) { /* candidate sets depend on the installed callbacks: rebuild for loaded cells */
     if (!E.init) return;
@@ -130,6 +151,8 @@ OskResult we_init(u32 max_cells) {
         return OSK_ERR_NOMEM;
     }
     E.init = 1;
+    parents_drop();
+    E.dirty = E.full_dirty = 1;
     return OSK_OK;
 }
 
@@ -220,6 +243,7 @@ void we_cell_event(u32 id, const OskWorldCell *c, int ready, u32 payload_size) {
     EnableCell *ec = &E.cells[id - 1];
     if (!ready) {
         if (ec->mask) oskshim_heap_free(E.heap, ec->mask);
+        parents_cell(id, 0);
         memset(ec, 0, sizeof *ec);
         E.dirty = 1;
         return;
@@ -227,6 +251,7 @@ void we_cell_event(u32 id, const OskWorldCell *c, int ready, u32 payload_size) {
     /* A cell can be reported ready again (reload / re-stream) while its previous mask is still allocated: free it
      * before the entry is cleared, or every reload leaks 2*ref_count bytes of the small enable heap until it fills. */
     if (ec->mask) oskshim_heap_free(E.heap, ec->mask);
+    if (ec->cell) parents_cell(id, 0);
     memset(ec, 0, sizeof *ec);
     ec->cell = c;
     const OskCellHeader *h = c->hdr;
@@ -236,6 +261,7 @@ void we_cell_event(u32 id, const OskWorldCell *c, int ready, u32 payload_size) {
         ec->ep_count = h->enable_parent_count;
     }
     cell_setup(ec);
+    parents_cell(id, 1);
     E.dirty = 1;
 }
 
@@ -253,7 +279,7 @@ static const OskCellEnableParent *find_ep(const EnableCell *ec, u32 ref_index) {
  * (O(EP.n * log(ref_count))) instead of scanning all ~40,000 loaded refs on every cell load/unload. */
 #define WE_PARENTS 1024u /* power of two; kept at most 3/4 full, the rest are looked up one by one */
 static struct {
-    u32 n;
+    u32 n, n0; /* n0: as many as the loaded cells needed when it was made */
     u16 slots[WE_PARENTS]; /* active indices into e[] */
     struct { u32 form; u32 ci, ri; } e[WE_PARENTS]; /* form 0 = free; ci 0xFFFFFFFF = not in a ready cell */
 } EP;
@@ -271,11 +297,49 @@ static u32 bsearch_ref(const OskCellRef *r, u32 n, u32 form) {
     }
     return lo < n && r[lo].form_id == form ? lo : 0xFFFFFFFFu;
 }
-static void parents_locate(void) {
-    if (EP.n) {
-        for (u32 k = 0; k < EP.n; k++) EP.e[EP.slots[k]].form = 0;
-        EP.n = 0;
+static u32 find_in(const EnableCell *ec, u32 form) {
+    const OskCellRef *r = ec->cell->refs;
+    const u32 n = ec->cell->ref_count;
+    if (ec->refs_sorted) return bsearch_ref(r, n, form);
+    for (u32 i = 0; i < n; i++)
+        if (r[i].form_id == form) return i;
+    return 0xFFFFFFFFu;
+}
+/* A cell came or went: only it is looked through, and only its own new parents in all of them. */
+static void parents_cell(u32 id, int ready) {
+    const EnableCell *c = &E.cells[id - 1u];
+    for (u32 k = 0; k < EP.n; k++) {
+        const u32 h = EP.slots[k];
+        if (!ready && EP.e[h].ci == id - 1u) EP.e[h].ci = 0xFFFFFFFFu;
+        if (!ready || EP.e[h].ci != 0xFFFFFFFFu) continue;
+        const u32 ri = find_in(c, EP.e[h].form);
+        if (ri != 0xFFFFFFFFu) EP.e[h].ci = id - 1u, EP.e[h].ri = ri;
     }
+    for (u32 k = 0; ready && c->has_ext_parent && k < c->ep_count; k++) {
+        const u32 f = c->ep[k].parent_form_id;
+        if (c->ep[k].parent_ref_index < c->cell->ref_count || !f) continue;
+        const u32 h = parent_slot(f);
+        if (EP.e[h].form) continue;
+        if (EP.n >= WE_PARENTS * 3u / 4u) { E.relocate = 1; return; }
+        EP.e[h].form = f, EP.e[h].ci = 0xFFFFFFFFu;
+        EP.slots[EP.n++] = (u16)h;
+        for (u32 ci = 0; ci < E.max_cells && EP.e[h].ci == 0xFFFFFFFFu; ci++) {
+            const u32 ri = E.cells[ci].cell ? find_in(&E.cells[ci], f) : 0xFFFFFFFFu;
+            if (ri != 0xFFFFFFFFu) EP.e[h].ci = ci, EP.e[h].ri = ri;
+        }
+    }
+}
+static void parents_drop(void) {
+    for (u32 k = 0; k < EP.n; k++) EP.e[EP.slots[k]].form = 0;
+    EP.n = 0;
+}
+static void parents_find_all(void);
+static void parents_locate(void) {
+    parents_drop();
+    parents_find_all();
+    EP.n0 = EP.n;
+}
+static void parents_find_all(void) {
     for (u32 ci = 0; ci < E.max_cells; ci++) {
         const EnableCell *ec = &E.cells[ci];
         if (!ec->cell || !ec->mask || !ec->has_ext_parent) continue;
@@ -372,6 +436,17 @@ int we_ref_state(u32 form) {
     return v == 0 || v == 1 ? v : -1;
 }
 
+static int ref_hidden(u32 ci, u32 ri, int depth);
+/* 0 enabled, 1 disabled, 2 unknown (the child keeps its initial state) */
+static int parent_state(u32 ci, const OskCellEnableParent *ep, int depth) {
+    u32 pci = ci, pri = ep->parent_ref_index;
+    int v;
+    if (pri < E.cells[ci].cell->ref_count || find_ref(ep->parent_form_id, &pci, &pri)) return ref_hidden(pci, pri, depth);
+    if ((v = ext_state(ep->parent_form_id)) >= 0) return v; /* unloaded parent with an explicit script state: enabled (0) wins over its ESM flag */
+    v = E.parent_fn ? E.parent_fn(E.parent_user, ep->parent_form_id) : -1;
+    return v < 0 ? 2 : v != 0;
+}
+
 static int ref_hidden(u32 ci, u32 ri, int depth) {
     const EnableCell *ec = &E.cells[ci];
     const OskCellRef *r = &ec->cell->refs[ri];
@@ -379,28 +454,102 @@ static int ref_hidden(u32 ci, u32 ri, int depth) {
     if (ext >= 0) return ext; /* Q3: explicit script state (enabled overrides the initial flag and parents) */
     if ((r->flags & OSK_REFF_ENABLE_PARENT) && depth < WE_MAX_DEPTH) {
         const OskCellEnableParent *ep = find_ep(ec, ri);
-        if (ep) {
-            int opposite = (ep->flags & OSK_ENABLE_PARENT_OPPOSITE) != 0, parent, pext;
-            u32 pci = ci, pri = ep->parent_ref_index;
-            if (pri < ec->cell->ref_count || find_ref(ep->parent_form_id, &pci, &pri))
-                parent = ref_hidden(pci, pri, depth + 1);
-            else if ((pext = ext_state(ep->parent_form_id)) >= 0)
-                parent = pext; /* unloaded parent with an explicit script state: enabled (0) wins over its ESM flag */
-            else if ((parent = E.parent_fn ? E.parent_fn(E.parent_user, ep->parent_form_id) : -1) < 0)
-                return (r->flags & OSK_REFF_DISABLED) != 0; /* parent unknown: initial state */
-            return parent ^ opposite;
-        }
+        const int parent = ep ? parent_state(ci, ep, depth + 1) : 2;
+        if (parent != 2) return parent ^ ((ep->flags & OSK_ENABLE_PARENT_OPPOSITE) != 0);
     }
     return (r->flags & OSK_REFF_DISABLED) != 0;
+}
+
+/* What each parent's state was when its children were judged last. */
+static struct {
+    u32 n, pass;
+    struct { u32 form, pass; u8 state, changed; } e[WE_PARENTS];
+} PT;
+static void parents_forget(void) { memset(&PT, 0, sizeof PT); }
+static u32 parent_form(u32 ci, const OskCellEnableParent *ep) {
+    const OskWorldCell *c = E.cells[ci].cell;
+    return ep->parent_ref_index < c->ref_count ? c->refs[ep->parent_ref_index].form_id : ep->parent_form_id;
+}
+static u32 pt_slot(u32 form) {
+    u32 h = (form * 0x9E3779B1u) >> 22;
+    while (PT.e[h].form && PT.e[h].form != form) h = (h + 1u) & (WE_PARENTS - 1u);
+    return h;
+}
+static int parent_changed(u32 ci, const OskCellEnableParent *ep) { /* judged once per update */
+    const u32 f = parent_form(ci, ep), h = f ? pt_slot(f) : 0;
+    if (!f) return 1;
+    if (!PT.e[h].form) {
+        if (PT.n >= WE_PARENTS * 3u / 4u) return 1;
+        PT.n++;
+        PT.e[h].form = f, PT.e[h].state = 3;
+    } else if (PT.e[h].pass == PT.pass) {
+        return PT.e[h].changed;
+    }
+    const u8 st = (u8)parent_state(ci, ep, 1);
+    PT.e[h].changed = st != PT.e[h].state;
+    PT.e[h].state = st, PT.e[h].pass = PT.pass;
+    return PT.e[h].changed;
+}
+
+static void judge(u32 ci, u32 i, int fresh) {
+    EnableCell *ec = &E.cells[ci];
+    const u8 was = ec->mask[i], h = (u8)ref_hidden(ci, i, 0);
+    E.judged++;
+    if (h == was) return;
+    ec->mask[i] = h;
+    ec->hidden = ec->hidden + h - was;
+    if (fresh) return;
+    if (E.switched_n < WE_SWITCHED) E.switched[E.switched_n].cell = ci + 1u, E.switched[E.switched_n].ref = i;
+    if (E.switched_n <= WE_SWITCHED) E.switched_n++;
+}
+static void judge_form(u32 form) {
+    const u32 h = pt_slot(form);
+    if (PT.e[h].form) PT.e[h].state = 3; /* its children too, whatever it is now */
+    for (u32 ci = 0; ci < E.max_cells; ci++) {
+        const EnableCell *ec = &E.cells[ci];
+        if (!ec->cell || !ec->mask || ec->dirty) continue;
+        const OskCellRef *r = ec->cell->refs;
+        const u32 n = ec->cell->ref_count;
+        if (ec->refs_sorted) {
+            const u32 i = bsearch_ref(r, n, form);
+            if (i != 0xFFFFFFFFu && ec->cand[i]) judge(ci, i, 0);
+        } else {
+            for (u32 i = 0; i < n; i++)
+                if (r[i].form_id == form && ec->cand[i]) judge(ci, i, 0);
+        }
+    }
+}
+/* Nothing was reported: a few are judged all the same, in turn, for a change nobody told of. */
+static void sweep(void) {
+    u32 left = WE_SWEEP;
+    for (u32 k = 0; k < E.max_cells && left; k++) {
+        if (E.sweep_cell >= E.max_cells) E.sweep_cell = 0;
+        const EnableCell *ec = &E.cells[E.sweep_cell];
+        const u32 n = ec->cell && ec->mask ? ec->cand_count : 0;
+        for (; E.sweep_k < n && left; left--) judge(E.sweep_cell, ec->cand_idx[E.sweep_k++], 0);
+        if (E.sweep_k < n) break;
+        E.sweep_cell++, E.sweep_k = 0;
+    }
+    if (left < WE_SWEEP) {
+        E.hidden_total = 0;
+        for (u32 ci = 0; ci < E.max_cells; ci++) E.hidden_total += E.cells[ci].cell ? E.cells[ci].hidden : 0u;
+    }
 }
 
 void we_update(u32 frame) {
     if (!E.init) return;
     int full = E.full_dirty;
+    u32 forms[WE_FORMS], nforms = 0;
     if (s_we_gen_gate && E.gen_fn) {
         u32 g = E.gen_fn(E.gen_user);
-        if (!E.dirty && E.has_gen && g == E.last_gen) return;
-        if (!E.has_gen || g != E.last_gen) full = 1;
+        if (!E.dirty && E.has_gen && g == E.last_gen) {
+            sweep();
+            return;
+        }
+        if (!E.has_gen || g != E.last_gen) {
+            nforms = E.changes_fn ? E.changes_fn(E.changes_user, forms, WE_FORMS) : WE_FORMS + 1u;
+            if (!E.has_gen || nforms > WE_FORMS) full = 1;
+        }
         E.last_gen = g;
         E.has_gen = 1;
     } else if (!E.dirty && !(E.fn && frame - E.last_eval >= WE_REEVAL_FRAMES)) {
@@ -408,50 +557,47 @@ void we_update(u32 frame) {
     } else if (E.fn && frame - E.last_eval >= WE_REEVAL_FRAMES) {
         full = 1;
     }
+    if (E.relocate || full || EP.n > 2u * EP.n0 + 64u) parents_locate(); /* (or most are those of cells long gone) */
     E.dirty = 0;
     E.full_dirty = 0;
+    E.relocate = 0;
     E.last_eval = frame;
     E.eval_count++;
     E.hidden_total = 0;
-    parents_locate();
+    if (full || PT.n >= WE_PARENTS * 3u / 4u) parents_forget();
+    PT.pass++;
+    for (u32 k = 0; k < nforms && !full; k++)
+        if (forms[k]) judge_form(forms[k]);
     for (u32 ci = 0; ci < E.max_cells; ci++) {
         EnableCell *ec = &E.cells[ci];
         if (!ec->cell || !ec->mask) continue;
-        if (full || ec->dirty) {
-            ec->hidden = 0;
-            const u32 *cidx = ec->cand_idx;
-            const u32 nc = ec->cand_count;
-            for (u32 k = 0; k < nc; k++) {
-                const u32 i = cidx[k];
-                u8 h = (u8)ref_hidden(ci, i, 0);
-                ec->mask[i] = h;
-                ec->hidden += h;
-            }
-            ec->dirty = 0;
-        } else if (ec->has_ext_parent) {
-            /* Cell load/unload without an external-state gen change can only affect refs that have an enable parent. */
-            const OskCellEnableParent *ep = ec->ep;
-            for (u32 k = 0; k < ec->ep_count; k++) {
-                const u32 i = ep[k].ref_index;
-                if (i >= ec->cell->ref_count || !ec->cand[i]) continue;
-                const u8 old_h = ec->mask[i];
-                const u8 new_h = (u8)ref_hidden(ci, i, 0);
-                if (new_h != old_h) {
-                    ec->mask[i] = new_h;
-                    ec->hidden = ec->hidden + new_h - old_h;
-                }
-            }
+        const int all = full || ec->dirty;
+        for (u32 k = 0; k < ec->cand_count && all; k++) judge(ci, ec->cand_idx[k], ec->dirty);
+        for (u32 k = 0; k < ec->ep_count; k++) {
+            const u32 i = ec->ep[k].ref_index;
+            if (parent_changed(ci, &ec->ep[k]) && !all && i < ec->cell->ref_count && ec->cand[i]) judge(ci, i, 0);
         }
+        ec->dirty = 0;
         E.hidden_total += ec->hidden;
     }
 }
 
 void osk_world_enable_catch_up(void) {
     if (!E.init || !E.gen_fn || (E.has_gen && E.gen_fn(E.gen_user) == E.last_gen && !E.dirty)) return;
-    E.dirty = E.full_dirty = 1;
+    E.dirty = 1;
+    if (!s_we_gen_gate) E.full_dirty = 1;
     we_update(E.last_eval);
     E.last_gen = E.gen_fn(E.gen_user), E.has_gen = 1;
 }
+
+u32 osk_world_enable_switched(OskWorldSwitched *out, u32 max) {
+    const u32 n = E.switched_n;
+    E.switched_n = 0;
+    if (n > WE_SWITCHED || n > max) return 0xFFFFFFFFu;
+    memcpy(out, E.switched, n * sizeof *out);
+    return n;
+}
+u32 osk_world_enable_judged(void) { return E.judged; }
 
 const u8 *we_mask(u32 id) {
     if (!E.init || !id || id > E.max_cells) return NULL;

@@ -1129,8 +1129,19 @@ static void scol_update(const f32 pos[3]) {
     if (cur_gen && cur_gen != s_last_col_gen) {
         s_last_col_gen = cur_gen;
         osk_world_enable_catch_up(); /* (else it is the state of the frame before that is asked for, and what a script just put there comes with the sweep) */
-        /* Instant 0-frame collision sync whenever a quest enables/disables barriers (e.g. Helgen towercollision,
-         * collisionbmarker/collisioncmarker/houseblockermarker) instead of waiting 2.6 s for scol_sweep(96)! */
+    }
+    /* Instant 0-frame collision sync whenever a quest enables/disables barriers (e.g. Helgen towercollision,
+     * collisionbmarker/collisioncmarker/houseblockermarker) instead of waiting 2.6 s for scol_sweep(96)! Only what
+     * appeared or went: all of them were 1700 refs at Helgen, whichever far-off thing a script had switched. */
+    OskWorldSwitched sw[64];
+    const u32 nsw = osk_world_enable_switched(sw, OSK_ARRAY_COUNT(sw));
+    for (u32 k = 0; k < nsw && nsw != 0xFFFFFFFFu; k++)
+        for (u32 ci = 0; ci < SCOL_CELLS; ci++) {
+            SColCell *cc = &SC.cell[ci];
+            if (cc->id != sw[k].cell || !cc->in || sw[k].ref >= cc->c->ref_count || sw[k].ref >= 0x10000u) continue;
+            if (cc->added || sw[k].ref < cc->next_ref) scol_ref_sync(cc, sw[k].ref); /* (else it comes with the rest of the cell) */
+        }
+    if (nsw == 0xFFFFFFFFu) {
         for (u32 ci = 0; ci < SCOL_CELLS; ci++) {
             SColCell *cc = &SC.cell[ci];
             if (!cc->id || !cc->added || !cc->in) continue;
@@ -9626,6 +9637,16 @@ static u32 app_ref_gen(void *user) { /* T-NEON2: enable-state generation (quest 
     u32 g = (qs ? osk_quest_enable_gen(qs) : 0u) ^ (osk_witems_revision() * 2654435761u);
     return g ? g : 1u;
 }
+static u32 app_ref_changes(void *user, u32 *forms, u32 max) { /* which those were */
+    static const OskQuestSys *of;
+    static u32 quest_gen, items_rev;
+    (void)user;
+    const OskQuestSys *qs = osk_quest_app_sys();
+    u32 n = qs == of ? osk_quest_enable_changes(qs, quest_gen, forms, max) : max + 1u;
+    if (n <= max) n += osk_witems_changes(items_rev, forms + n, max - n);
+    of = qs, quest_gen = osk_quest_enable_gen(qs), items_rev = osk_witems_revision();
+    return n;
+}
 /* ---- Q3: quest <-> world (positions, actor ref state, player location + CLOC, clock, kills, compass markers) */
 static struct {
     OskQuestTarget targets[OSK_HUD_MAX_QUESTS];
@@ -13884,6 +13905,7 @@ static void quest_step(f32 dt, const OskInput *in) {
         osk_world_set_ref_state_fn(app_ref_state, NULL);
         osk_world_set_ref_parent_fn(app_ref_parent_state, NULL);
         osk_world_set_ref_gen_fn(app_ref_gen, NULL);
+        osk_world_set_ref_changes_fn(app_ref_changes, NULL);
         OskQuestWorldFns wf = {0}; /* Q3 */
         wf.ref_position = q3_ref_position;
         wf.thing_position = q3_thing_position;
@@ -15105,6 +15127,7 @@ static void items_init(void) {
     }
     osk_world_set_ref_state_fn(app_ref_state, NULL); /* also without quests: taken refs must disappear */
     osk_world_set_ref_gen_fn(app_ref_gen, NULL);
+    osk_world_set_ref_changes_fn(app_ref_changes, NULL);
     osk_world_set_ref_candidate_fn(items_candidate, NULL);
     osk_stand_in_init(osk_quest_app_table(OSK_FOURCC('X', 'L', 'I', 'B')), stand_in_level);
     osk_world_set_stand_in_fns(cell_comes, stand_in_what, stand_in_bounds, NULL);
@@ -15725,7 +15748,7 @@ static const OskInput *items_frame(OskAppFrame *F, const OskInput *in, f32 dt) {
     if (d[0] < 0.f && CB.ok) flash_pain(1);
     if (osk_witems_revision() != IT.witems_rev) {
         IT.witems_rev = osk_witems_revision();
-        osk_world_ref_state_changed(); /* taken refs vanish on the next world update */
+        if (!osk_world_enable_gen_gate()) osk_world_ref_state_changed(); /* taken refs vanish on the next world update (else the generation tells of it) */
     }
     u32 world = DR.interior ? 0 : DR.cur_world, cell = DR.interior ? DR.interior_cell : 0;
     osk_witems_set_player(A.player.pos, A.player.heading, world, cell);
@@ -20062,6 +20085,7 @@ const OskAppFrame *osk_app_frame(const OskInput *in, f32 dt) {
     memcpy(A.last_cam, load_at, sizeof A.last_cam);
     A.have_last_cam = 1;
     osk_world_set_frame_dt(dt);
+    osk_world_cells_hurry(scol_hurry());
     {
         static u32 going[OSK_QUEST_FADING_MAX];
         osk_world_set_vanishing(going, osk_quest_refs_fading(osk_quest_app_sys(), going));

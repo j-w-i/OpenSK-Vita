@@ -442,6 +442,7 @@ struct OskQuestSys {
     u32 refl_hits, refl_misses;
     u32 door_gen;           /* a door opened or shut */
     u32 enable_gen;         /* T-NEON2: bumped on every RS_DISABLED_SET/RS_DISABLED/RS_DELETED mutation or load */
+    struct { u32 gen, ref; } enable_log[32]; /* which reference each of the last generations was about, 0 = not known */
     u32 lock_gen;           /* issue #21: bumped when a reference is locked or unlocked */
     u32 *lcrt;              /* HasRefType: (ref type, ref) pairs of every location, sorted (osk_q2_lcrt_build) */
     u32 nlcrt;
@@ -705,10 +706,12 @@ static inline void osk_q_refl_prime(OskQuestSys *qs, u32 form, const OskRecRefLo
     qs->refl_memo[k].form = form;
     qs->refl_memo[k].row = row;
 }
-static inline void osk_q_bump_enable_gen(OskQuestSys *qs) {
+static inline void osk_q_bump_enable_ref(OskQuestSys *qs, u32 ref) { /* ref: the one that was switched or moved; 0 = many */
     qs->enable_gen++;
     if (!qs->enable_gen) qs->enable_gen = 1u;
+    qs->enable_log[qs->enable_gen & 31u].gen = qs->enable_gen, qs->enable_log[qs->enable_gen & 31u].ref = ref;
 }
+static inline void osk_q_bump_enable_gen(OskQuestSys *qs) { osk_q_bump_enable_ref(qs, 0); }
 u32 osk_q_ref_base(const OskQuestSys *qs, u32 form);
 u32 osk_q_unique_ref(const OskQuestSys *qs, u32 npc); /* placed reference of a unique actor base (LCTN LCUN/ACUN), 0 none */
 int osk_q_ref_loc(const OskQuestSys *qs, u32 form, f32 pos[3], f32 rot[3], u32 *world, u32 *cell);

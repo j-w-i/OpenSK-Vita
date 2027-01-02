@@ -251,6 +251,19 @@ static u32 land_holes(const float pos[3]) {
     return n;
 }
 
+// What the game hears of the cells.
+static std::vector<std::pair<int, int>> g_heard;
+static std::set<u32> g_in;
+static int g_heard_bad;
+static void heard_of(void *, int event, const OskWorldCell *c) {
+    if (event == OSK_WORLD_CELL_READY) {
+        g_heard.push_back({c->grid_x, c->grid_y});
+        g_heard_bad += !g_in.insert(c->form_id).second;
+    } else {
+        g_heard_bad += !g_in.erase(c->form_id);
+    }
+}
+
 static int cheb(int ax, int ay, int bx, int by) { return std::max(std::abs(ax - bx), std::abs(ay - by)); }
 static int al4(int v) { return v & ~3; }
 
@@ -479,6 +492,49 @@ int main() {
         CHECK_EQ(kept, had);
         std::printf("terrain hysteresis: %d of %d terrain cells kept behind the step\n", kept, had);
     }
+
+    // 5c. in play (a render thread runs) what was read is taken in step by step: the game hears of one cell a frame at most,
+    //     the closest first; behind a loading screen of all at once. Every cell the game heard of, and no other, goes again.
+    {
+        const OskWorldCell *in[64];
+        for (u32 i = 0, n = osk_world_ready_cells(in, 64); i < n; i++) g_in.insert(in[i]->form_id);
+        osk_world_set_cell_listener(heard_of, nullptr);
+    }
+    for (int hurry = 0; hurry < 2; hurry++) {
+        const float still[3] = {0, 0, 0};
+        float a[3] = {5.5f * OSK_CELL_SIZE, 5.5f * OSK_CELL_SIZE, 300.f}, b[3] = {14.5f * OSK_CELL_SIZE, 6.5f * OSK_CELL_SIZE, 300.f};
+        settle(a, 0.f);
+        for (int i = 0; i < 64; i++) frame(a, still, 0.f); // ready cells unload one per update
+        g_osk_render_sync = [] {};
+        osk_world_cells_hurry(hurry);
+        g_heard.clear();
+        int most = 0, unpacked = 0;
+        for (int i = 0; i < 400; i++) {
+            const size_t n0 = g_heard.size();
+            osk_world_update(b, still);
+            most = std::max(most, (int)(g_heard.size() - n0));
+            unpacked += g_heard.size() != n0;
+            for (int k = 0; k < 2000 && !osk_stream_idle(); k++) osk_stream_pump(4000), osk_res_update(), oskshim_sleep_us(100);
+        }
+        int order = 0;
+        for (size_t i = 1; i < g_heard.size(); i++) order += cheb(g_heard[i].first, g_heard[i].second, 14, 6) < cheb(g_heard[i - 1].first, g_heard[i - 1].second, 14, 6);
+        std::printf("cells taken in (%s): %zu in %d frames, at most %d a frame, %d out of order\n", hurry ? "loading" : "in play",
+                    g_heard.size(), unpacked, most, order);
+        CHECK_EQ(g_heard.size(), 25u);
+        CHECK(hurry ? most > 1 : most == 1);
+        g_osk_render_sync = nullptr;
+        settle(b, 0.f);
+        check_regions(14, 6, "taken in");
+        // gone again before the game heard of all of them
+        g_osk_render_sync = [] {};
+        for (int i = 0; i < 4; i++) osk_world_update(a, still), oskshim_sleep_us(3000), osk_stream_pump(4000);
+        g_osk_render_sync = nullptr;
+        settle(b, 0.f);
+        for (int i = 0; i < 64; i++) frame(b, still, 0.f);
+        CHECK_EQ(g_heard_bad, 0);
+        osk_world_cells_hurry(0);
+    }
+    osk_world_set_cell_listener(nullptr, nullptr);
 
     // 6. fly across the world (diagonal + turn), checking regions at waypoints, with prefetch
     {

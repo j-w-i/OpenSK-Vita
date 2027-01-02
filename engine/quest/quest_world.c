@@ -71,7 +71,7 @@ static u32 scripted_ref(OskQuestSys *qs, u32 base) {
     RefState *r = ref ? osk_q_ref(qs, ref, 1) : NULL;
     if (!r) return 0;
     r->flags |= RS_DISABLED_SET | RS_DISABLED;
-    osk_q_bump_enable_gen(qs);
+    osk_q_bump_enable_ref(qs, ref);
     osk_q_ref_set_container(qs, ref, OSK_PLAYER_REF); /* T-QUEST4: GetInContainer(Player) */
     return ref;
 }
@@ -151,7 +151,7 @@ void osk_q_item_add(OskQuestSys *qs, u32 container, u32 item, s32 count) {
             RefState *r = osk_q_ref(qs, item, 1);
             if (r) {
                 r->flags |= RS_DISABLED_SET | RS_DISABLED; /* out of the world */
-                osk_q_bump_enable_gen(qs);
+                osk_q_bump_enable_ref(qs, item);
             }
         } else if (osk_q_ref_container(qs, item) == container) osk_q_ref_set_container(qs, item, 0);
         else return;
@@ -347,7 +347,7 @@ u32 osk_quest_item_taken(OskQuestSys *qs, u32 ref, u32 base, s32 count, u32 cont
         RefState *r = osk_q_ref(qs, ref, 1);
         if (r) {
             r->flags |= RS_DISABLED_SET | RS_DISABLED;
-            osk_q_bump_enable_gen(qs);
+            osk_q_bump_enable_ref(qs, ref);
         }
         osk_q_ref_set_container(qs, ref, OSK_PLAYER_REF); /* T-QUEST4: GetInContainer(Player) */
         a[0] = osk_script_obj(OSK_PLAYER_REF, 0); /* OnContainerChanged(akNewContainer, akOldContainer) */

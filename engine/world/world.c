@@ -81,6 +81,7 @@ typedef struct CellSlot {
     u8 *ext;
     u32 ext_size;
     u8 ext_reading;        /* the outstanding stream request is the OSKX read (OSKC already parsed) */
+    u8 parsed;             /* C_PARSING: unpacked, the rest of the game hears of it in the next step */
     OskWorldCell info;
     /* R1: interior room/portal culling, ref -> room (0xFF = not in any room: always drawn) */
     u64 *ref_room;         /* nren sets of rooms (bit = room), parallel to the SoA (cell heap), NULL when unused */
@@ -507,7 +508,7 @@ static void free_detail_memory(CellSlot *s) {
     s->ref_room = NULL;
     s->light_room = NULL;
     s->ext_size = 0;
-    s->ext_reading = 0;
+    s->ext_reading = s->parsed = 0;
     s->mesh_res = NULL;
     s->refs = NULL;
     s->nren = s->n4 = s->mesh_count = 0;
@@ -1174,9 +1175,14 @@ static void drop_partial(CellSlot *s) {
 
 static void on_cell_read(void *user, OskStreamId id, OskResult result, void *dst, u32 size);
 
-static void finish_cell_read(u32 idx) {
+static void finish_cell_read(u32 idx, int split) {
     CellSlot *s = &W.cells[idx];
     s->cstate = C_QUEUED;
+    if (s->parsed) {
+        s->parsed = 0;
+        cell_ready(idx);
+        return;
+    }
     if (s->ext_reading) {
         s->ext_reading = 0;
         if (!ext_valid(s)) {
@@ -1223,7 +1229,34 @@ static void finish_cell_read(u32 idx) {
         }
         if (h->flags & OSK_CELLF_HAS_EXT) W.stats.ext_failures++;
     }
-    cell_ready(idx);
+    if (split) s->parsed = 1, s->cstate = C_PARSING;
+    else cell_ready(idx);
+}
+
+/* The cells that were read since the last frame. Near a border up to seven arrive at once, and each costs the Vita
+ * milliseconds twice: to unpack it, and for the rest of the game to go through what lies in it. In play one of the two is
+ * done per frame, the cell closest to the camera first; they come from the ring outside the drawn cells, so nothing is seen
+ * later for it. Interiors and loading screens take everything at once. */
+static int s_cells_hurry, s_cells_came; /* (one was taken in this frame: none is let go in it) */
+void osk_world_cells_hurry(int on) { s_cells_hurry = on; }
+
+static void cells_take_in(void) {
+    const int all = s_cells_hurry || W.mode != MODE_EXTERIOR;
+    u32 next = NONE;
+    f32 near2 = 0.f;
+    s_cells_came = 0;
+    for (u32 i = 0; i < W.max_cells; i++) {
+        const CellSlot *s = &W.cells[i];
+        if (!s->used || s->cstate != C_PARSING) continue;
+        if (all) {
+            finish_cell_read(i, 0);
+            continue;
+        }
+        const f32 dx = ((f32)s->gx + 0.5f) * OSK_CELL_SIZE - W.cam[0], dy = ((f32)s->gy + 0.5f) * OSK_CELL_SIZE - W.cam[1];
+        const f32 d2 = dx * dx + dy * dy;
+        if (next == NONE || d2 < near2) next = i, near2 = d2;
+    }
+    if (next != NONE) finish_cell_read(next, 1), s_cells_came = 1;
 }
 
 static void on_cell_read(void *user, OskStreamId id, OskResult result, void *dst, u32 size) {
@@ -1246,7 +1279,7 @@ static void on_cell_read(void *user, OskStreamId id, OskResult result, void *dst
         s->cstate = C_PARSING;
         return;
     }
-    finish_cell_read(idx);
+    finish_cell_read(idx, 0);
 }
 
 static u64 cell_key(const CellSlot *s) {
@@ -1960,9 +1993,7 @@ void osk_world_update(const f32 cam_pos[3], const f32 cam_vel[3]) {
     W.frame++;
     W.dfade_ring[(W.frame + 1u) & 511u] = W.dfade_clock;
     memcpy(W.cam, cam_pos, sizeof W.cam);
-    for (u32 i = 0; i < W.max_cells; i++) {
-        if (W.cells[i].used && W.cells[i].cstate == C_PARSING) finish_cell_read(i);
-    }
+    cells_take_in();
     if (W.mode == MODE_INTERIOR) {
         CellSlot *s = &W.cells[W.interior_slot];
         if (s->used && s->cstate == C_NONE) request_detail(W.interior_slot, 1000.0f);
@@ -2116,7 +2147,7 @@ void osk_world_update(const f32 cam_pos[3], const f32 cam_vel[3]) {
         for (u32 i = 0; i < ncand && W.cell_inflight < W.cfg.max_cell_requests; i++) request_detail(cand[i], candp[i]);
 
         /* unload outside the keep regions (hysteresis) unless still wanted by the prediction/preload */
-        u32 unloaded = 0;
+        u32 unloaded = s_cells_came && oskshim_heap_used(W.cell_heap) < W.cfg.cell_heap_bytes / 8u * 7u;
         for (u32 i = 0; i < W.max_cells; i++) {
             CellSlot *s = &W.cells[i];
             if (!s->used) continue;
