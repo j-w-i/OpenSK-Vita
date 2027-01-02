@@ -387,6 +387,7 @@ void osk_ui_init(void) {
     U.settings.invert_y = 0;
     U.settings.music_volume = 0.8f;
     U.settings.look = U.settings.brightness = 0.5f;
+    U.settings.eye_swing = OSK_EYE_SWING_DEFAULT;
     U.settings.difficulty = 2;
     U.settings.floating_markers = U.settings.crosshair = 1;
     /* general subtitles are off until turned on, as in the original (bGeneralSubtitles=0); a conversation shows its lines
@@ -1190,6 +1191,7 @@ int osk_ui_settings_from_image(const void *data, u32 size) {
     if (!(s.fade_object >= 0.f && s.fade_object <= 1.f)) s.fade_object = 1.f;
     if (!(s.look >= 0.f && s.look <= 1.f)) s.look = 0.5f;
     if (!(s.brightness >= 0.f && s.brightness <= 1.f)) s.brightness = 0.5f;
+    if (!(s.eye_swing >= 0.f && s.eye_swing <= 1.f)) s.eye_swing = OSK_EYE_SWING_DEFAULT;
     if (s.difficulty < 0 || s.difficulty > 5) s.difficulty = 2;
     if (!(s.hud_opacity >= 0.f && s.hud_opacity <= 1.f)) s.hud_opacity = 1.f;
     if (!(s.master_volume >= 0.f && s.master_volume <= 1.f)) s.master_volume = 1.f;

@@ -34,7 +34,7 @@
  *   near @ [DISTANCE [DEGREES [HEIGHT]]]     the same by the nearest person, alive or dead
  *   look YAW PITCH   the camera turns there at once (degrees, up is positive)
  *   eye T            the measured light and the eye adaptation, every frame for T seconds
- *   turn YAW PITCH YAW2 PITCH2 T   the camera turns from there to there in T seconds, the eye in the log every frame
+ *   turn YAW PITCH YAW2 PITCH2 T   the camera turns from there to there in T seconds, the eye in the log every frame ; a sixth value 1: every picture measured
  *   pace T           Vita: a line a second for T seconds, how long the frames were and what the graphics chip took
  *   watch 0|1        the camera stays on the nearest dragon, through the steps after it
  *   work REF [ACTOR] the nearest person (or ACTOR) goes to that seat, workstation or marker and stays

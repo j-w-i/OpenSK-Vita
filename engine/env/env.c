@@ -89,6 +89,7 @@ int osk_env_init(OskEnv *env, const void *payload, u32 size)
     env->fresh = 1;
     env->transition = 1.0f;
     env->cloud_speed_scale = 1.0f;
+    env->eye_swing = 1.0f;
     env->region_dirty = 1;
     return OSK_OK;
 }
@@ -1059,6 +1060,9 @@ void osk_env_set_legacy_lighting(OskEnv *env, int legacy) { env->legacy_lighting
 /* adapt_from_raw calls that take the measured luminance at once after osk_env_adapt_reset: the Vita's measurement is
  * two frames late (gfx/vita/gfx_post.c osk_gfx_scene_luma) */
 #define OSK_EYE_ADAPT_SNAP_CALLS 8u
+/* The Vita measures one picture in eight (gfx_post.c LIGHT_EVERY), and the fast channel is there within as many frames: followed as it came in,
+ * the light went up and down in stairs, eight frames each, in every turn of the camera. So the way to a new value takes that long. */
+#define OSK_EYE_GLIDE 8u
 
 static f32 adapt_step(f32 at, f32 to, f32 rate)
 {
@@ -1073,15 +1077,24 @@ void osk_env_adapt_reset(OskEnv *env)
     if (env) env->adapt_snap = OSK_EYE_ADAPT_SNAP_CALLS;
 }
 
+void osk_env_set_eye_swing(OskEnv *env, f32 swing)
+{
+    if (env) env->eye_swing = swing < 0.0f ? 0.0f : swing > 1.0f ? 1.0f : swing;
+}
+
 static void adapt_from_raw(OskEnv *env, const OskEnvState *drawn, f32 raw_luma, f32 dt)
 {
     if (dt <= 0.0f || !drawn) return;
     if (raw_luma < OSK_EYE_ADAPT_MIN) raw_luma = OSK_EYE_ADAPT_MIN;
+    if (raw_luma != env->scene_luma) env->glide_left = OSK_EYE_GLIDE;
     env->scene_luma = raw_luma;
     if (env->adapt_luma <= 0.0f || env->adapt_snap) { /* a new place (Skyrim clears the adapted light on a load) */
-        env->adapt_luma = env->fast_luma = raw_luma;
+        env->adapt_luma = env->fast_luma = env->glide_luma = raw_luma;
+        env->glide_left = 0;
         if (env->adapt_snap) env->adapt_snap--;
     } else {
+        if (env->glide_left) raw_luma = env->glide_luma += (raw_luma - env->glide_luma) / (f32)env->glide_left, env->glide_left--;
+        else env->glide_luma = raw_luma;
         f32 ry = OSK_EYE_ADAPT_RATE * drawn->image.eye_adapt_speed * dt;
         if (ry > 1.0f) ry = 1.0f;
         if (ry < 0.0f) ry = 0.0f;
@@ -1091,7 +1104,7 @@ static void adapt_from_raw(OskEnv *env, const OskEnvState *drawn, f32 raw_luma, 
         env->fast_luma = fmaxf(adapt_step(env->fast_luma, raw_luma, ry), OSK_EYE_ADAPT_MIN);
         env->adapt_luma = fmaxf(adapt_step(env->adapt_luma, raw_luma, rx), OSK_EYE_ADAPT_MIN);
     }
-    env->exposure_scale = env->fast_luma / env->adapt_luma;
+    env->exposure_scale = powf(env->fast_luma / env->adapt_luma, env->eye_swing);
 }
 
 void osk_env_measured(OskEnv *env, const OskEnvState *drawn, f32 scene, f32 dt)

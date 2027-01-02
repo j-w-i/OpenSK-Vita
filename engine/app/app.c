@@ -20098,6 +20098,7 @@ const OskAppFrame *osk_app_frame(const OskInput *in, f32 dt) {
         static u32 s_menu; /* the pictures of a menu are not the scene's: wait until they are gone (LIGHT_EVERY and those under way) */
         s_menu = app_paused() ? 14u : s_menu ? s_menu - 1u : 0u;
         if (DR.phase == OSK_APP_TRANSITION_FADE_IN) osk_env_adapt_reset(&A.env);
+        osk_env_set_eye_swing(&A.env, osk_ui_settings()->eye_swing);
         if (adapting && dt > 0.f && fade_now < 0.9f && !s_menu) {
             f32 shown = -1.f, scene = -1.f;
 #ifdef __vita__

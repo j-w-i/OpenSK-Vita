@@ -304,9 +304,13 @@ int app_script_frame(const OskAppFrame *F, f32 dt) {
             const f32 at[3] = {F->view.cam_pos[0] + 4000.f * sinf(yaw) * cosf(pitch), F->view.cam_pos[1] + 4000.f * cosf(yaw) * cosf(pitch),
                                F->view.cam_pos[2] + 4000.f * sinf(pitch)};
             osk_app_test_aim(at);
-        } else if (!strcmp(cmd, "turn")) { /* YAW PITCH YAW2 PITCH2 T: from there to there in T seconds, the eye in the log as by `eye` */
-            f32 v5[5] = {0.f, 0.f, 0.f, 0.f, 1.f}, e[6];
-            sscanf(a, "%f %f %f %f %f", &v5[0], &v5[1], &v5[2], &v5[3], &v5[4]);
+        } else if (!strcmp(cmd, "turn")) { /* YAW PITCH YAW2 PITCH2 T [1]: from there to there in T seconds, the eye in the log as by `eye`; 1: every picture is measured */
+            f32 v5[6] = {0.f, 0.f, 0.f, 0.f, 1.f, 0.f}, e[6];
+            sscanf(a, "%f %f %f %f %f %f", &v5[0], &v5[1], &v5[2], &v5[3], &v5[4], &v5[5]);
+#ifdef __vita__
+            static u8 luma[32 * 18];
+            if (v5[5] > 0.f) (void)osk_gfx_luma_points(luma); /* (the light of every picture, not of one in eight) */
+#endif
             const f32 u = v5[4] > 0.f && SC.waited < v5[4] ? SC.waited / v5[4] : 1.f;
             const f32 yaw = (v5[0] + (v5[2] - v5[0]) * u) * 0.01745329f, pitch = (v5[1] + (v5[3] - v5[1]) * u) * 0.01745329f;
             const f32 at[3] = {F->view.cam_pos[0] + 4000.f * sinf(yaw) * cosf(pitch), F->view.cam_pos[1] + 4000.f * cosf(yaw) * cosf(pitch),

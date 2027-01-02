@@ -353,7 +353,7 @@ enum {
     OPT_HUD_SIZE = OPT_VOLUME + 4, OPT_SUB_SIZE,
     OPT_SAVE_REST, OPT_SAVE_WAIT, OPT_SAVE_TRAVEL, OPT_SAVE_CHAR,
     OPT_FADE_ACTOR, OPT_FADE_ITEM, OPT_FADE_OBJECT, OPT_TALK_SIZE, OPT_FOV,
-    OPT_SHADOWS, OPT_MODE, OPT_FPS, OPT_MOUNTAINS, OPT_CLOUDS, OPT_BRIGHT
+    OPT_SHADOWS, OPT_MODE, OPT_FPS, OPT_MOUNTAINS, OPT_CLOUDS, OPT_BRIGHT, OPT_EYE
 };
 /* issue #4: HUD and subtitle size sliders (0..1 on the slider = 1 .. the largest size) */
 static f32 clamp01(f32 v) { return v < 0.f ? 0.f : v > 1.f ? 1.f : v; }
@@ -404,6 +404,7 @@ static double opt_get(int id) {
     case OPT_MOUNTAINS: return s->fine_mountains;
     case OPT_CLOUDS: return s->mountain_clouds != 0;
     case OPT_BRIGHT: return (double)s->brightness;
+    case OPT_EYE: return (double)s->eye_swing;
     default: return 0;
     }
 }
@@ -443,6 +444,7 @@ static void opt_set(int id, double v) {
     case OPT_MOUNTAINS: s->fine_mountains = v != 0; break;
     case OPT_CLOUDS: s->mountain_clouds = v != 0; break;
     case OPT_BRIGHT: s->brightness = f; break;
+    case OPT_EYE: s->eye_swing = f; break;
     default: return;
     }
     if (W.out) W.out->ev.action = OSK_UI_ACT_OPTIONS_CHANGED;
@@ -568,6 +570,7 @@ static void display_options(SwfVal list) {
     ensure_opt(list, "$Actor Fade", 0, OPT_FADE_ACTOR, 1);
     ensure_opt(list, "$Item Fade", 0, OPT_FADE_ITEM, 1);
     ensure_opt(list, "$Object Fade", 0, OPT_FADE_OBJECT, 1);
+    ensure_opt(list, "Eye Adaptation", 0, OPT_EYE, (double)OSK_EYE_SWING_DEFAULT);
     ensure_opt(list, "Field of View", 0, OPT_FOV, 0);
     if (!J_.performance) performance_options(list);
     ensure_opt(list, "HUD Size", 0, OPT_HUD_SIZE, 0);

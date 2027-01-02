@@ -2812,6 +2812,8 @@ are shown without the word; a few bodies (spriggan matron, Wrathman, magic anoma
 - MQ102 by console: stage 20 of MQ102A or MQ102B must be done, or the guide does not get the package for the road.
 - **Touches** go by finger (`touch_areas.c`), on both pads, until it is lifted. `osk_menu_let_go` comes before `osk_ui_controls_apply`: the button that
   closes a menu stays out of the game.
+- **Eye adaptation** glides and swings less than the original's, as the player asked (docs/env/LIGHTING.md section 1.4): `OSK_EYE_GLIDE`, the setting
+  "Eye Adaptation" (`OskUiSettings.eye_swing`, default 0.35, 1 = the original). Don't put the original's full swing back as the default.
 - **Brightness** (docs/env/LIGHTING.md section 10): gamma 1.4 - 0.8 x slider over everything, by the frame's last triangle. Full-screen steps that read
   the tile memory are paid by the instruction: `c ^ gamma` itself took 1.9 ms of GPU a frame, so it is a fitted curve. Vita3K cannot read frames back.
 - **The crafting menu is live** (0x84eaf0: flags 0x6488, no pause and no saving): `osk_ui_live()`, `osk_ui_pauses()`; its item is drawn by
