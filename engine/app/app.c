@@ -19537,6 +19537,9 @@ static void bot_frame(f32 dt) {
         }
         was[0] = A.player.pos[0], was[1] = A.player.pos[1], was_t = 0.f;
     }
+    static f32 steep_t; /* on a face too steep to walk up, with no way from there (a thatched roof under Helgen's tower): down it */
+    steep_t = A.player.steep && !BOT.n ? steep_t + dt : 0.f;
+    if (steep_t > 1.f && BOT.out_t <= 0.f) BOT.out_t = 1.5f, BOT.out_yaw = atan2f(A.player.ground_n[0], A.player.ground_n[1]), steep_t = 0.f;
     if (BOT.stuck_t > 6.f) BOT.out_t = 2.5f + longer, BOT.out_yaw = fmodf(BOT.out_yaw + 2.4f, 6.2831853f), BOT.stuck_t = 0.f; /* wedged: another way */
     if (BOT.out_t > 0.f && (BOT.out_t -= dt, QG.walk_yaw = BOT.out_yaw, BOT.out_t <= 0.f)) BOT.n = 0;
     if (BOT.out_t > 0.f && side_on() && bot_brink(BOT.out_yaw)) { /* (not over an edge) */
