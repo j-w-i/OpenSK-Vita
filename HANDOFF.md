@@ -2838,3 +2838,10 @@ are shown without the word; a few bodies (spriggan matron, Wrathman, magic anoma
 - Tripwires: `asset/tripwire.h`, poses made in memory while a wire is near. In-game test 62 has all of these.
 - `OSK_SHOT_LOCAL=0` makes osk-sim's `shot` take the local map (osk-sim's pictures leave out the land); `OSK_HOLES_BY=8` makes `holes_sweep.py` list what
   the governor leaves out. Brittleshin Pass has a left-over second half of navmesh in empty space: a test eye there sees nothing.
+- **Attack buttons** follow AttackBlockHandler (0x774cb0): the press is the swing; held for `fInitialPowerAttackDelay` 0.3 s, then every 2.0 s, a power
+  attack takes over from it; a wanted block starts at `AttackWinStart` (test 81).
+- **Armour without a first-person model** uses the ordinary one (0x4a1bb0); never make up a "1stperson" name (test 82).
+- **`inventory/hands.c`** keeps what the other hand held while something takes both; 12 bytes 'HAND' behind WORN in the save, absent in 1.5's (test 83).
+- **A sound record with the loop flag goes on until stopped**: give it an owner, or use `osk_audio_play_desc_once`. `osk_audio_loops` lists what runs (test 84).
+- **Charges**: no EAMT means no charge. ENIT's cost counts only with flag 1, else it is the sum of the effects' costs (`osk_ench_cost`). A strike works
+  while charge >= floor(cost) (0x6ecc90, test 85).
