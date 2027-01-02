@@ -4,6 +4,8 @@ osk_add_test(test_world_stream world_stream_test.cpp LIBS osk_world osk_asset)
 osk_add_test(test_world_rooms world_rooms_test.cpp LIBS osk_world osk_asset)
 # Q3: three-state external ref enable state (world_enable.c) on a synthetic cell
 osk_add_test(test_world_enable world_enable_test.c LIBS osk_world osk_asset)
+# The seams between quadrants of land where the converter left a texture out (land_seams.h)
+osk_add_test(test_land_seams land_seams_test.c LIBS osk_world)
 # T-L1: distant LOD selection invariants (world/lod_select.h): exact tiling, nothing above L4 over loaded cells
 osk_add_test(test_world_lod_select world_lod_select_test.c LIBS osk_world)
 # T-O1: occlusion buffer exactness + offline occluder box builder (synthetic meshes)

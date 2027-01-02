@@ -45,6 +45,7 @@
 #define OSK_ASSET_RESOURCE_H
 
 #include "common/gpu_api.h"
+#include <osk/world.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -241,6 +242,9 @@ u32 osk_res_occluders_waiting(void);
 int osk_res_mesh_occ(OskResMesh h, OskResMeshOcc *out);
 /* 1: the shapes handed out stay where they are, also when their meshes go, until 0 (a thread is reading them). */
 void osk_res_keep_shapes(int keep);
+/* A resident terrain's payload, NULL if it is not there: its weights may be changed in place (world/land_seams.h). *met is
+ * 0 when it was loaded, and the caller's from then on. */
+OskTerrainHeader *osk_res_terrain_land(OskResTerrain h, u8 **met);
 /* Conservative 5x5 coarse occlusion heightfield built from the terrain payload when resident (NULL if unavailable). */
 const f32 *osk_res_terrain_occ(OskResTerrain h, f32 *z_min, f32 *z_max);
 /* Draw info for a resident mesh: returns the gpu handle (0 if not resident) and its submeshes.

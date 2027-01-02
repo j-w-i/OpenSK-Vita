@@ -4370,7 +4370,10 @@ static void test_issue18_dragon_flight() {
                 if (done_at && f > done_at + 180) slow_done = std::min(slow_done, v);
             }
             if (k == 2) {
+                // somebody speaks with it on its way down: it lands all the same (Sahloknir hung in the air for the length of his line)
+                if (d.fly == OSK_QAI_FLY_LANDS) osk_quest_set_talking(qs, REF_L);
                 if (d.fly == OSK_QAI_FLY_SITS) {
+                    osk_quest_set_talking(qs, 0);
                     on_ground++, landed_z = p[2], hung = std::hypot(p[0] - 2000.f, p[1] - 2000.f);
                     CHECK(d.perch == OSK_QAI_PERCH_GROUND);
                 }

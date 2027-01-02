@@ -8593,6 +8593,15 @@ static void cb_console_modes(void) {
     if (s_god_mode) memcpy(CB.pc.av.cur, CB.pc.av.base, sizeof CB.pc.av.cur);
     else if (CB.pc.av.cur[0] < 1.f) CB.pc.av.cur[0] = 1.f;
 }
+/* The red dot of a foe `dx`, `dy` from the player, the compass's marker `nm`: how many it has, 0 or 1. */
+static u32 cb_marker(u32 nm, OskCombatant *c, f32 dx, f32 dy, int notices) {
+    const f32 d2 = dx * dx + dy * dy;
+    const int his = c->foe && app_with_player(c->foe) && !app_with_player(c->ref_id);
+    if (!osk_combat_on_compass(c, his, notices) || nm >= 16u || d2 <= 1.f) return 0;
+    CB.markers[nm] = (OskHudMarker){.bearing = atan2f(dx, dy), .kind = OSK_HUD_MARK_ENEMY};
+    osk_hud_marker_far(&CB.markers[nm], d2);
+    return 1;
+}
 #include "app/app_chase.inc.h"
 static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) { /* dt: the world's */
     if (!CB.ok) return;
@@ -8903,6 +8912,7 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) { /* dt: th
         if (alive && (osk_combatant_paralyzed(c) || osk_actors_is_getting_up(c->ref_id))) {
             if (c->target) { osk_actors_set_combat_target(c->ref_id, NULL, 0.f); c->target = 0; }
             if (c->flags & OSK_CBT_F_IN_COMBAT) engaged_count++, engaged = c->ref_id;
+            nm += cb_marker(nm, c, dx, dy, 0); /* (thrown down it is a foe as before) */
             continue;
         }
         if (c->foe && cb_dragon_let_off(c->foe)) cb_foe_end(c);
@@ -9109,10 +9119,7 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) { /* dt: th
                 if (alive) quest_on_combat(c->ref_id, 0);
             }
         }
-        if (alive && (c->flags & OSK_CBT_F_IN_COMBAT) && nm < 16u && d > 1.f) {
-            CB.markers[nm] = (OskHudMarker){.bearing = atan2f(dx, dy), .kind = OSK_HUD_MARK_ENEMY};
-            osk_hud_marker_far(&CB.markers[nm++], d * d);
-        }
+        nm += cb_marker(nm, c, dx, dy, notices);
     }
     CB.pc.hostiles_engaged = engaged_count;
     osk_quest_player_fights(osk_quest_app_sys(), engaged);

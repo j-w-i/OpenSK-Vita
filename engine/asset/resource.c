@@ -76,6 +76,8 @@ typedef struct ResMeta {
     u32 *deps; /* texture handles: mesh = material_count*RES_MAT_DEPS (diffuse, normal, glow, env, extra); terrain = 20 */
     f32 *terr_occ; /* terrain: 25 coarse conservative 5x5 heights + [25]=z_min, [26]=z_max (NULL if unavailable) */
     void *mesh_occ; /* mesh: OskMeshOccluder* conservative triangle occluder on main heap (NULL if ineligible) */
+    OskTerrainHeader *land; /* terrain: the payload */
+    u8 land_met;            /* ... its seams are done (osk_res_terrain_land) */
 } ResMeta;
 
 typedef struct ResSlot {
@@ -918,6 +920,12 @@ static u32 gpu_if_resident(OskResHandle h, u32 type) {
 OskGpuMesh osk_res_mesh_gpu(OskResMesh h) { return gpu_if_resident(h, OSK_RES_MESH); }
 OskGpuTexture osk_res_texture_gpu(OskResTexture h) { return gpu_if_resident(h, OSK_RES_TEXTURE); }
 OskGpuMesh osk_res_terrain_gpu(OskResTerrain h) { return gpu_if_resident(h, OSK_RES_TERRAIN); }
+OskTerrainHeader *osk_res_terrain_land(OskResTerrain h, u8 **met) {
+    const ResSlot *s = slot_of(h, NULL);
+    if (!s || s->type != OSK_RES_TERRAIN || s->state != OSK_RES_RESIDENT || !s->meta) return NULL;
+    *met = &s->meta->land_met;
+    return s->meta->land;
+}
 int osk_res_mesh_occ(OskResMesh h, OskResMeshOcc *out) {
     const ResSlot *s = slot_of(h, NULL);
     if (!s || s->type != OSK_RES_MESH || s->state != OSK_RES_RESIDENT || !s->meta || !s->meta->mesh_occ) return 0;
@@ -1794,6 +1802,7 @@ static int on_terrain_payload(u32 idx) {
         if (s->io_occ) { oskshim_free(s->io_occ); s->io_occ = NULL; }
         s->io_occ_done = 0;
     }
+    m->land = (OskTerrainHeader *)s->dst;
     s->meta = m;
     for (u32 q = 0; q < 4; q++)
         for (u32 l = 0; l < 5; l++) {

@@ -673,7 +673,7 @@ typedef struct Actor {
     u8 q_perch, q_act, q_act_n, q_act_fire, d_fire, act_seen, perched, act_phase; /* quest flight: perch, what to do there (OskActorDirective); on the perch */
     u8 q_act_aim, d_aim; f32 q_act_at[3], d_aim_at[3]; /* issue #4: where the shout goes (its ShoutTarget), for this shout */
     f32 d_beat, q_retry_t;
-    f32 d_ang, d_lap, d_cool, d_bcool, d_tick, d_vz, d_z0, d_gt, d_ground_dur; /* d_gt / d_ground_dur: ground stay */
+    f32 d_ang, d_lap, d_cool, d_bcool, d_tick, d_vz, d_z0, d_down, d_gt, d_ground_dur; /* d_down: since it comes down to land, s; d_gt / d_ground_dur: ground stay */
     f32 d_ahead[5];      /* on the wing: how far off something built is, from one wing's end to the other's (0 = nothing) */
     f32 d_off[2];        /* on the wing: how fast it keeps off what is built beside it */
     f32 d_rend;          /* T-QUEST6: Dragonrend: seconds it stays on the ground */
@@ -4806,7 +4806,7 @@ static void d_state(Actor *a, u8 st) {
                  (double)a->pos[0], (double)a->pos[1], (double)a->pos[2], (double)a->combat_target[0], (double)a->combat_target[1],
                  (double)a->combat_target[2], (double)a->combat_reach);
     a->dstate = st;
-    a->d_t = 0.f;
+    a->d_t = a->d_down = 0.f;
     a->d_sub = 0;
     a->combat_hit_fired = 0;
 }
@@ -4960,6 +4960,26 @@ static void d_ground_pose(Actor *a, f32 dt) {
     a->run_w = approach(a->run_w, 0.f, dt * 6.f);
     a->turn_w = 0.f;
     a->speed = 0.f;
+}
+/* It still plays `clip`, once. */
+static int d_plays(const Actor *a, const AnimSet *S, int clip) { return a->d_on && a->d_clip == clip && a->d_clip_t < d_dur(S, clip, 0.f); }
+/* From a->d_z0 down on `at`, beating its wings, and then the clip of touching down, `touch`: that one begins with the wings up and
+ * has them folded 0.2 s later. Played on the way down, it dropped out of the sky with folded wings. 1: it stands on it. */
+#define DRAGON_DOWN_S 0.9f
+#define DRAGON_STANDS 170.f /* so high its middle is over its feet where `touch` begins; in flight it is where the dragon is */
+static int d_comes_down(Actor *a, const f32 at[3], int touch, f32 dt) {
+    const f32 top = a->d_z0 - at[2], over = fminf(DRAGON_STANDS * a->scale, top);
+    a->d_down = top > over ? a->d_down + dt : fmaxf(a->d_down, DRAGON_DOWN_S) + dt; /* (hardly above it: only the touch) */
+    const f32 k = a->d_down / DRAGON_DOWN_S;
+    if (k < 1.f) {
+        d_stop(a);
+        a->pos[2] = at[2] + over + (top - over) * (1.f - k) * (1.f - k);
+        return 0;
+    }
+    d_play(a, touch, 0);
+    if (a->d_down < DRAGON_DOWN_S + 0.15f) a->d_clip_t = 0.f;
+    a->pos[2] = at[2] + over * (1.f - a->d_clip_w);
+    return a->d_down >= DRAGON_DOWN_S + 0.35f;
 }
 /* Mouth (breath origin) and direction towards the target chest (uses live dragon mouth/head bone when animated). */
 static void d_breath_ray(const Actor *a, int air, f32 o[3], f32 dir[3]) {
@@ -5171,6 +5191,7 @@ static int dragon_behave(Actor *a, const AnimSet *S, const f32 player[3], const 
         const f32 fx = sinf(a->heading), fy = cosf(a->heading);
         if (a->d_sub == 0) { /* falling forward */
             d_play(a, CLIP_D_LAND, 0);
+            a->d_clip_t = 0.f; /* (its wings up; they fold when it is down) */
             a->d_vz -= 900.f * dt;
             { const f32 o[3] = {a->pos[0], a->pos[1], a->pos[2] + 150.f}, to[3] = {o[0] + fx * (a->speed * dt + 300.f), o[1] + fy * (a->speed * dt + 300.f), o[2]};
               if (d_wall(col, o, to, 0.f)) a->speed = 0.f; } /* against a tower: straight down */
@@ -5187,7 +5208,7 @@ static int dragon_behave(Actor *a, const AnimSet *S, const f32 player[3], const 
             return 1;
         }
         /* the skid: slides on, slowing, ploughing the ground, until stopped (or by something in the way) */
-        d_play(a, CLIP_D_GIDLE, 1);
+        if (!d_plays(a, S, CLIP_D_LAND)) d_play(a, CLIP_D_GIDLE, 1);
         a->speed -= 450.f * dt;
         OskRayHit hit;
         const f32 o[3] = {a->pos[0], a->pos[1], a->pos[2] + 150.f}, dir[3] = {fx, fy, 0.f};
@@ -5258,14 +5279,13 @@ static int dragon_behave(Actor *a, const AnimSet *S, const f32 player[3], const 
         const int pidle = kind == 4 ? CLIP_D_WIDLE : kind == 3 ? CLIP_D_RIDLE : CLIP_D_PERCH;
         const int pleave = kind == 4 ? CLIP_D_WLEAVE : kind == 3 ? CLIP_D_RLEAVE : CLIP_D_PLEAVE;
         const f32 *pp = s_perch[pi].pos;
+        const int touch = S->have[pland] ? pland : CLIP_D_LAND;
         if (a->d_sub == 0) { /* coming down onto it */
-            const int c = S->have[pland] ? pland : CLIP_D_LAND;
-            d_play(a, c, 0);
-            const f32 dur = d_dur(S, c, 2.5f), k = a->d_clip_t / dur > 1.f ? 1.f : a->d_clip_t / dur;
+            const int down = d_comes_down(a, pp, touch, dt);
+            d_ground_pose(a, dt);
             a->pos[0] = approach(a->pos[0], pp[0], dt * 3.f), a->pos[1] = approach(a->pos[1], pp[1], dt * 3.f);
-            a->pos[2] = a->d_z0 + (pp[2] - a->d_z0) * (1.f - (1.f - k) * (1.f - k));
             d_face(a, T[0], T[1], 1.f, dt);
-            if (k >= 1.f) { a->d_sub = 1; a->d_gt = 0.f; G.stats.dragon_perches++; d_event_at(a, OSK_DRAGON_EV_PERCH, pp, NULL); }
+            if (down) { a->d_sub = 1; a->d_gt = 0.f; G.stats.dragon_perches++; d_event_at(a, OSK_DRAGON_EV_PERCH, pp, NULL); }
             return 1;
         }
         if (a->d_sub == 1) { /* on it: watches, and breathes at the target now and then */
@@ -5276,7 +5296,7 @@ static int dragon_behave(Actor *a, const AnimSet *S, const f32 player[3], const 
                 if (d_breath(a, S, col, 1, dt)) a->d_bcool = 6.f;
                 return 1;
             }
-            d_play(a, S->have[pidle] ? pidle : CLIP_D_GIDLE, 1);
+            if (!d_plays(a, S, touch)) d_play(a, S->have[pidle] ? pidle : CLIP_D_GIDLE, 1);
             if (a->d_gt > 14.f || td > 4000.f) { a->d_sub = 2; a->d_clip_t = 0.f; d_stop(a); }
             return 1;
         }
@@ -5366,8 +5386,8 @@ static int dragon_behave(Actor *a, const AnimSet *S, const f32 player[3], const 
         return 1;
     }
     case DS_LAND: {
-        if (!(a->d_on && a->d_clip == CLIP_D_LAND)) { /* high over the place or far from it: there first. The landing takes as long from
-                                                       * anywhere, and from over a tower it was on the ground at once. */
+        if (a->d_down <= 0.f) { /* high over the place or far from it: there first. The landing takes as long from anywhere, and from
+                                 * over a tower it was on the ground at once. */
             const f32 lx = a->d_land[0] - a->pos[0], ly = a->d_land[1] - a->pos[1];
             if (a->d_t < 12.f && (a->pos[2] - a->d_land[2] > DRAGON_LAND_FROM || lx * lx + ly * ly > 400.f * 400.f)) {
                 const f32 p[3] = {a->d_land[0], a->d_land[1], a->d_land[2] + DRAGON_LAND_FROM - 150.f};
@@ -5378,15 +5398,11 @@ static int dragon_behave(Actor *a, const AnimSet *S, const f32 player[3], const 
                 return 1;
             }
         }
-        d_play(a, CLIP_D_LAND, 0);
         d_ground_pose(a, dt);
         d_face(a, T[0], T[1], 1.0f, dt);
-        f32 dur = d_dur(S, CLIP_D_LAND, 2.5f), k = a->d_clip_t / (0.7f * dur); /* touches down at 70% */
-        if (k > 1.f) k = 1.f;
         a->pos[0] = approach(a->pos[0], a->d_land[0], dt * 3.f), a->pos[1] = approach(a->pos[1], a->d_land[1], dt * 3.f);
-        a->pos[2] = a->d_z0 + (a->d_land[2] - a->d_z0) * (1.f - (1.f - k) * (1.f - k));
-        if (k >= 1.f && a->d_sub == 0) { a->d_sub = 1; G.stats.dragon_landings++; d_event(a, OSK_DRAGON_EV_LAND, NULL); }
-        if (a->d_clip_t >= dur) { d_state(a, DS_GROUND); a->d_cool = 1.f; a->d_gt = 0.f; a->d_ground_dur = d_roll_ground_dur(a); }
+        if (d_comes_down(a, a->d_land, CLIP_D_LAND, dt) && a->d_sub == 0) { a->d_sub = 1; G.stats.dragon_landings++; d_event(a, OSK_DRAGON_EV_LAND, NULL); }
+        if (a->d_sub && !d_plays(a, S, CLIP_D_LAND)) { d_state(a, DS_GROUND); a->d_cool = 1.f; a->d_gt = 0.f; a->d_ground_dur = d_roll_ground_dur(a); }
         return 1;
     }
     case DS_GROUND: {
@@ -5447,6 +5463,7 @@ static void perch_behave(Actor *a, const AnimSet *S, f32 dt) {
     /* rock / word wall perches: their own five clips (pc = the first), on the perch they were for */
     /* issue #18: on the ground (5) it lands, stands, shouts and takes off with the clips it fights there with */
     const int hole = a->q_perch == 2, ground = a->q_perch == 5, rock = a->q_perch == 3 || a->q_perch == 4;
+    const int comes = !hole && (!ground || S->have[CLIP_D_COMES]); /* down through the air with this, then the clip of touching down */
     const int pc = a->q_perch == 4 ? CLIP_D_WIDLE : CLIP_D_RIDLE;
     const int idle = hole ? CLIP_D_HOLE : rock ? pc : ground ? CLIP_D_GIDLE : CLIP_D_PERCH;
     const int was = a->perched, wpc = was == 4 ? CLIP_D_WIDLE : CLIP_D_RIDLE;
@@ -5454,7 +5471,7 @@ static void perch_behave(Actor *a, const AnimSet *S, f32 dt) {
     if (a->perched && !was && a->q_fly_t < 1.f) d_event(a, OSK_DRAGON_EV_PERCH, NULL); /* touches down (not: was there all along) */
     if (a->d_on || a->d_clip_w > 0.01f) a->d_clip_t += dt;
     if (a->q_fly == 2) {
-        const int lc = hole ? CLIP_D_HOLELAND : ground ? CLIP_D_LAND : CLIP_D_COMES;
+        const int lc = hole ? CLIP_D_HOLELAND : comes ? CLIP_D_COMES : CLIP_D_LAND; /* (the last folds its wings at once) */
         const f32 len = hole ? 1.33f : 3.33f, dur = d_dur(S, lc, len);
         d_play(a, lc, 0);
         a->d_clip_t = a->q_fly_t * (dur / len);
@@ -5465,12 +5482,15 @@ static void perch_behave(Actor *a, const AnimSet *S, f32 dt) {
         const f32 len = tc == CLIP_D_HOLELEAVE ? 1.67f : 4.f, dur = d_dur(S, tc, len);
         d_play(a, tc, 0);
         a->d_clip_t = a->q_fly_t * (dur / len);
-    } else if (a->perched && !was && a->q_fly_t < 1.f && !hole && !ground) {
-        d_play(a, rock ? pc + 1 : CLIP_D_PLAND, 0); /* touches down */
+    } else if (a->perched && !was && a->q_fly_t < 1.f && comes) {
+        d_play(a, ground ? CLIP_D_LAND : rock ? pc + 1 : CLIP_D_PLAND, 0); /* touches down */
+    } else if (a->perched && ground && d_plays(a, S, CLIP_D_LAND)) { /* ... and stands */
     } else if (a->d_clip == CLIP_D_COMES || a->d_clip == CLIP_D_HOLELAND || a->d_clip == CLIP_D_PLEAVE || a->d_clip == CLIP_D_HOLELEAVE ||
                a->d_clip == CLIP_D_RLEAVE || a->d_clip == CLIP_D_WLEAVE || a->d_clip == CLIP_D_LAND || a->d_clip == CLIP_D_TAKEOFF) {
         if (a->d_on) { if (a->perched) d_play(a, idle, 1); else d_stop(a); }
-    } else if (a->perched && !a->d_on) d_play(a, idle, 1);
+    } else if (a->perched) {
+        if (!a->d_on || (a->d_loop && a->d_clip != idle)) d_play(a, idle, 1);
+    } else if (a->d_on && a->d_loop) d_stop(a); /* in the air nothing it stood or sat with is left: Alduin came to Kynesgrove with the ground's idle, its wings folded */
     /* issue #4: a shout from a tower perch is the graph's ST_Perch_Tower_Shout (inhale, exhale), as on the rock and word
      * wall perches; it used to be the Alduin tower roar, so Helgen's keep top and scene C's wall roared where the game
      * draws breath and shouts (scene C: fire down into the street). The roar is kept for data without the two clips. */

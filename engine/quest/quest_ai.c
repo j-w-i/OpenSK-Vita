@@ -2566,7 +2566,10 @@ static void leaf_step(OskQuestSys *qs, AiActor *a, f32 dt) {
     if (!a->pkg || a->done) { if (a->pkg) fly_on(qs, a, dt); return; }
     /* Issue #33: pause AI package movement while the player is actively talking to this actor
      * so they never walk away or transition through a load door mid-conversation. */
-    if (qs->talking && a->ref == qs->talking) return;
+    if (qs->talking && a->ref == qs->talking) {
+        if (a->fly == OSK_QAI_FLY_LANDS || a->fly == OSK_QAI_FLY_LEAVES) fly_on(qs, a, dt); /* one that speaks as it comes down does not stop in the air */
+        return;
+    }
     a->t += dt;
     /* T-QUEST8: after the wind-up: the package's begin fragment has run by then */
     if ((a->proc == OSK_AIPROC_SHOUT || a->proc == OSK_AIPROC_USE_MAGIC) && a->used < casts_of(qs, a) && a->t >= 0.5f + CAST_EVERY * (f32)a->used) { a->used++; ai_cast(qs, a, a->leaf); }

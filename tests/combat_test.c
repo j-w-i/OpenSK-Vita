@@ -843,6 +843,26 @@ static void test_stands_off(void) { /* who has a spell and a blade, or claws */
     const OskCombatStand both = {10.f, 18.f, 2000.f, 300.f, 141.f, 0.5f, 0.5f, 1, 0};
     CHECK(!osk_combat_stands_off(&both)); /* a sword in one hand, the spell in the other */
 }
+static void test_on_compass(void) {
+    OskCombatant c;
+    memset(&c, 0, sizeof c);
+    c.flags = OSK_CBT_F_HOSTILE;
+    CHECK(!osk_combat_on_compass(&c, 0, 1)); /* an enemy, but not in a fight */
+    c.flags |= OSK_CBT_F_IN_COMBAT;
+    CHECK(osk_combat_on_compass(&c, 0, 0)); /* fights the player; searches for him */
+    c.flags = OSK_CBT_F_HOSTILE, c.foe = 0xa2c94u;
+    CHECK(osk_combat_on_compass(&c, 1, 0)); /* fights his follower */
+    CHECK(!osk_combat_on_compass(&c, 0, 0)); /* bandits and a bear: none of his business until they know of him */
+    CHECK(osk_combat_on_compass(&c, 0, 1) && osk_combat_on_compass(&c, 0, 0)); /* ... from then on, without a flicker */
+    c.foe = 0;
+    CHECK(!osk_combat_on_compass(&c, 0, 0));
+    c.foe = 0x1234u;
+    CHECK(!osk_combat_on_compass(&c, 0, 0)); /* (another fight) */
+    c.flags = 0;
+    CHECK(!osk_combat_on_compass(&c, 0, 1)); /* a guard who fights a wolf */
+    c.flags = OSK_CBT_F_HOSTILE | OSK_CBT_F_IN_COMBAT | OSK_CBT_F_DEAD;
+    CHECK(!osk_combat_on_compass(&c, 1, 1));
+}
 static void test_threat(void) { /* a giant: 1024, 750, 375 */
     OskCombatant c;
     int looks = 0;
@@ -909,6 +929,7 @@ static void test_area(void) {
 int main(void) {
     test_area();
     test_threat();
+    test_on_compass();
     test_friend_slips();
     test_ghost_unhurt();
     test_deferred_kill();
