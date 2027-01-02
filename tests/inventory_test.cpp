@@ -99,7 +99,7 @@ enum : u32 {
     DAGGER = 0x100, GREATSWORD = 0x101, BOW = 0x102, STAFF = 0x103, BLANK_STAFF = 0x104, SEER = 0x734, IRON_SWORD = 0x12EB7,
     HELMET = 0x200, CUIRASS = 0x201, IRON_SHIELD = 0x12EB6, IRON_HELMET = 0x12E4D,
     POTION = 0x300, FOOD = 0x301, STAMINA_FX = 0x302, POISON = 0x303,
-    GEM = 0x400, INGR = 0x410, BOOK = 0x420, KEY = 0x430, SOULGEM = 0x440, ARROW = 0x450, UNNAMED = 0x460,
+    GEM = 0x400, INGR = 0x410, BOOK = 0x420, KEY = 0x430, SOULGEM = 0x440, ARROW = 0x450, UNNAMED = 0x460, HOUSE_PART = 0x461,
     LVL_PICK = 0x500, LVL_ALL = 0x501, LVL_NONE = 0x502, LVL_EACH = 0x503,
     CHEST = 0x600, HOME_CHEST = 0x601, URN = 0x602, BANDIT = 0x700, BANDIT_T = 0x701, OUTFIT = 0x800, ARMA_HELM = 0x900, MISSING = 0x999,
     SOLDIER_T = 0x710, SOLDIER_M = 0x711, SOLDIER = 0x712, SOLDIER_LVL = 0x713, SOLDIER_TRAITS = 0x714, NAMELESS = 0x715,
@@ -121,7 +121,7 @@ static const OskRecNpcLook *test_look(u32 npc) {
 static std::string build_pak() {
     Pool strp, astr;
     Table weap(F("WEAP"), sizeof(OskRecWeap)), armo(F("ARMO"), sizeof(OskRecArmo)), ammo(F("AMMO"), sizeof(OskRecAmmo)),
-        misc(F("MISC"), sizeof(OskRecItem)), keym(F("KEYM"), sizeof(OskRecItem)), book(F("BOOK"), sizeof(OskRecBook)),
+        misc(F("MISC"), sizeof(OskRecMisc)), keym(F("KEYM"), sizeof(OskRecItem)), book(F("BOOK"), sizeof(OskRecBook)),
         alch(F("ALCH"), sizeof(OskRecAlch)), ingr(F("INGR"), sizeof(OskRecIngr)), slgm(F("SLGM"), sizeof(OskRecSlgm)),
         cont(F("CONT"), sizeof(OskRecCont)), lvli(F("LVLI"), sizeof(OskRecLvl)), otft(F("OTFT"), sizeof(OskRecOtft)),
         npc(F("NPC_"), sizeof(OskRecNpc)), arma(F("ARMA"), sizeof(OskRecArma)), invm(F("INVM"), sizeof(OskRecInvm));
@@ -197,9 +197,11 @@ static std::string build_pak() {
     al(FOOD, "Sweet Roll", 2, {0xF33CB, fbits(5.f), 0, 0});
     al(STAMINA_FX, "Stamina Draught", 0, {0x3EB16, fbits(2.f), 0, 10, 0x12345, fbits(9.f), 0, 0});
     al(POISON, "Poison", 0x20000, {0x3EB15, fbits(10.f), 0, 0});
-    misc.put(GEM, item("Gem", 100, 0.1f, "meshes/clutter/gem.nif"));
-    misc.put(0xF, item("Gold", 1, 0.f));
-    misc.put(UNNAMED, item(nullptr, 0, 0.f));
+    auto ms = [&](u32 f, const OskRecItem &i, u32 flags = 0) { OskRecMisc r{}; r.item = i, r.flags = flags; misc.put(f, r); };
+    ms(GEM, item("Gem", 100, 0.1f, "meshes/clutter/gem.nif"));
+    ms(0xF, item("Gold", 1, 0.f));
+    ms(UNNAMED, item(nullptr, 0, 0.f));
+    ms(HOUSE_PART, item("Main Hall", 0, 0.f), OSK_RMISC_NOT_PLAYABLE);
     keym.put(KEY, item("Key", 0, 0.f));
     { OskRecIngr r{}; r.item = item("Wheat", 2, 0.1f); r.effects = ingr.list({0x3EB15, fbits(3.f), 0, 0}, 4); ingr.put(INGR, r); }
     { OskRecBook r{}; r.item = item("Book", 25, 1.f); book.put(BOOK, r); }
@@ -349,7 +351,7 @@ static void test_issue29() {
 }
 // what enemies fight with and wear but nobody may have: a giant's club, a draugr's helmet
 static void test_not_playable() {
-    for (u32 f : {(u32)CLUB, (u32)DRAUGR_HELM, (u32)DART, (u32)CUFFS, (u32)NEW_SKIN, (u32)UNNAMED}) CHECK(!osk_item_shown(f));
+    for (u32 f : {(u32)CLUB, (u32)DRAUGR_HELM, (u32)DART, (u32)CUFFS, (u32)NEW_SKIN, (u32)UNNAMED, (u32)HOUSE_PART}) CHECK(!osk_item_shown(f));
     for (u32 f : {(u32)GREATSWORD, (u32)HELMET, (u32)ARROW, (u32)GEM, 0xFu, (u32)MISSING}) CHECK(osk_item_shown(f));
     // no list gives one, no menu shows one
     OskInvStack st[16];
@@ -357,7 +359,7 @@ static void test_not_playable() {
     u32 seed = 1;
     osk_inv_init(&inv, st, 16);
     CHECK(osk_loot_add_entry(CLUB, 1, &seed, 1, &inv) == 0 && osk_loot_add_entry(DRAUGR_HELM, 1, &seed, 1, &inv) == 0 && inv.n == 0);
-    osk_inv_add(&inv, CLUB, 1, 0), osk_inv_add(&inv, GREATSWORD, 1, 0);
+    osk_inv_add(&inv, CLUB, 1, 0), osk_inv_add(&inv, GREATSWORD, 1, 0), osk_inv_add(&inv, HOUSE_PART, 1, 0);
     u16 idx[16];
     CHECK(osk_inv_list(&inv, OSK_ICAT_ALL, idx, 16) == 1 && inv.s[idx[0]].form == GREATSWORD);
     // nor can it be picked up where it fell
@@ -374,7 +376,14 @@ static void test_not_playable() {
     CHECK(osk_inv_is_equipped(DRAUGR_HELM) && osk_inv_is_equipped(CLUB));
     OskInventory *c = osk_loot_open(0x777, CHEST, OSK_CONT_KIND_CONTAINER);
     osk_inv_add(c, CLUB, 1, 0);
+    // a part of a Hearthfire house is no gear: it stays in the bag unseen, where its recipes count it
+    {
+        u32 seed = 1;
+        CHECK_EQ(osk_loot_add_entry(HOUSE_PART, 1, &seed, 1, p), 1u); // (a planter's harvest: unseen, but it comes)
+    }
     CHECK_EQ(osk_loot_drop_hidden(), 3u);
+    CHECK_EQ(osk_inv_count(p, HOUSE_PART), 1);
+    osk_inv_remove(p, HOUSE_PART, 1);
     CHECK(!osk_inv_count(p, CLUB) && !osk_inv_count(p, DRAUGR_HELM) && !osk_inv_count(osk_loot_open(0x777, CHEST, OSK_CONT_KIND_CONTAINER), CLUB));
     CHECK(osk_inv_count(p, CUFFS) == 1 && osk_inv_count(p, GREATSWORD) == 1 && !osk_inv_is_equipped(DRAUGR_HELM));
     CHECK_EQ(osk_loot_drop_hidden(), 0u);
@@ -581,6 +590,11 @@ static void test_dress() {
     CHECK(c && osk_inv_count(c, HELMET) == 1 && osk_inv_count(c, 0xF) == 5);
     osk_loot_set_person_fn(nullptr);
 }
+static u32 test_added(u32 list, u32 i, u32 *form, s32 *level, s32 *count) {
+    if (list != LVL_EACH) return 0;
+    if (i < 2) *form = i ? GREATSWORD : DAGGER, *level = i ? 5 : 1, *count = i ? 2 : 1;
+    return 2;
+}
 static void test_loot() {
     OskInvStack a[48], b[48];
     OskInventory ia, ib;
@@ -620,6 +634,19 @@ static void test_loot() {
     osk_loot_resolve_lvli(LVL_PICK, 4, &seed, 1, &ia);
     CHECK_EQ(osk_inv_count(&ia, GEM) + osk_inv_count(&ia, POTION), 4);
     CHECK_EQ(ia.n, 1);
+    // what a script added to a list (LeveledItem.AddForm: Hearthfire's straw at the merchants) is rolled like its own entries
+    osk_loot_set_added_fn(test_added);
+    osk_inv_init(&ia, a, 48);
+    for (int i = 0; i < 10; i++) osk_loot_resolve_lvli(LVL_EACH, 30, &seed, 1, &ia);
+    CHECK(osk_inv_count(&ia, DAGGER) > 50 && osk_inv_count(&ia, GEM) > 50 && osk_inv_count(&ia, POTION) > 50);
+    CHECK_EQ(osk_inv_count(&ia, GREATSWORD), 0); // added for level 5: not at level 1
+    osk_inv_init(&ia, a, 48);
+    for (int i = 0; i < 10; i++) osk_loot_resolve_lvli(LVL_EACH, 30, &seed, 5, &ia);
+    CHECK(osk_inv_count(&ia, GREATSWORD) > 30 * 2); // two at a time
+    osk_loot_set_added_fn(nullptr);
+    osk_inv_init(&ia, a, 48);
+    for (int i = 0; i < 10; i++) osk_loot_resolve_lvli(LVL_EACH, 30, &seed, 5, &ia);
+    CHECK_EQ(osk_inv_count(&ia, DAGGER) + osk_inv_count(&ia, GREATSWORD), 0);
     // NPC: inventory + outfit + death item; template with "use inventory"
     osk_inv_init(&ia, a, 48);
     osk_loot_resolve_npc(BANDIT, 3, 1, &ia);
@@ -1352,7 +1379,7 @@ static void test_real_data() {
                 osk_inv_add(&g, lv.keys[i], 1, 0);
                 for (u32 j = 0; j < g.n; j++, given++) {
                     const int known = osk_items_get(gs[j].form, &it);
-                    if (known && it.playable && !osk_items_is_list(gs[j].form) && it.value >= 0 && it.weight >= 0.f) continue;
+                    if (known && (it.playable || it.flags & OSK_RMISC_NOT_PLAYABLE) && !osk_items_is_list(gs[j].form) && it.value >= 0 && it.weight >= 0.f) continue;
                     if (bad++ < 12) std::printf("real data: list %08x gives %08x \"%s\" (value %d)\n", lv.keys[i], gs[j].form, it.name, (int)it.value);
                 }
             }

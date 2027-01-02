@@ -194,6 +194,7 @@ static void book_close(void) {
 }
 static void leave(void) {
     ui_swf_sound(B.model.note ? "ITMNoteClose" : "ITMBookCloseSD");
+    if (B.back) ui_swf_inv_back();
     swfm_go(B.back);
 }
 static void turn_page(int by) {
@@ -267,8 +268,11 @@ int osk_ui_open_book(u32 form, u32 ref, int take, int steal) {
     B.turned = FADE;
     if (!ui_row("UBOK", form, &B.model, sizeof B.model)) B.model.model_key = osk_path_key("meshes/clutter/books/book02/character assets/book02.nif");
     B.back = osk_ui_screen() == OSK_UI_INVENTORY ? OSK_UI_INVENTORY : OSK_UI_NONE;
-    if (B.back) swfm_go(OSK_UI_BOOK);
-    else osk_ui_open(OSK_UI_BOOK);
+    if (B.back) {
+        swfm_call("Menu_mc.SaveIndices", 0, NULL); /* the inventory's place in its lists */
+        swfm_go(OSK_UI_BOOK);
+    } else
+        osk_ui_open(OSK_UI_BOOK);
     return 1;
 }
 const char *osk_ui_book_text(u32 *lost) {

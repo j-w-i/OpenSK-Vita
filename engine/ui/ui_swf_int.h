@@ -73,6 +73,7 @@ void swfm_date(char *out, size_t n, f32 hour, u32 day);
 
 /* ui_swf_menus.c, for every menu with item lists */
 void ui_swf_player_info(void);   /* the bottom bar */
+void ui_swf_inv_back(void);      /* the inventory opens next, from a book read in it */
 void ui_swf_hands(u32 pressed);  /* L / R = into the left or right hand */
 SwfVal ui_swf_item_info(const OskInvStack *s); /* an item card */
 SwfVal ui_swf_item_card(const OskItemInfo *it, s32 count, u16 flags);

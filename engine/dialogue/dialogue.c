@@ -683,6 +683,23 @@ void osk_dialogue_settle(void) {
     for (u32 i = 0; i < OSK_ARRAY_COUNT(D.speech); i++)
         if (D.speech[i].talk) speech_cut(&D.speech[i]);
 }
+/* One person, one voice: what they can be heard saying by themselves (the greeting as the player came near, a goodbye, a line
+ * of a scene) breaks off where their part in a conversation, line `info`, begins. It went on under it, and Saadia, who opens
+ * with the line she also greets with, asked for news of the Alik'r twice, like an echo. That very line just goes on: broken
+ * off and begun again, its first words were still heard twice. 1: it does, `on` is how far it is. */
+static int speech_give_way(u32 speaker, u32 info, struct Speech *on) {
+    struct Speech *s = speech_of(speaker);
+    if (!s || !s->voice) return 0;
+    if (s->info == info && !s->scene) {
+        *on = *s;
+        s->speaker = 0, s->voice = 0;
+        return 1;
+    }
+    osk_audio_stop(s->voice, 0.05f); /* (as short as for a line that is skipped: the next one starts now) */
+    s->voice = 0;
+    speech_cut(s);
+    return 0;
+}
 static void speech_say(struct Speech *s) {
     const OskRecInfoResponse *r = &s->r[s->i];
     line_emotion(s->speaker, r);
@@ -951,7 +968,7 @@ int osk_dialogue_check(u32 topic, u32 info, u32 speaker, OskDialogueCheck *out) 
     return k.kind;
 }
 
-static void start_response(void) {
+static void start_response(const struct Speech *on) { /* on: it is being said already (speech_give_way) */
     const OskRecInfoResponse *r = &D.resps[D.resp];
     line_emotion(D.speaker, r);
     D.view.emotion = (int)(r->emotion & 0xFFu);
@@ -966,11 +983,16 @@ static void start_response(void) {
     D.wait = 0;
     if (D.voice) osk_audio_stop(D.voice, 0.05f);
     D.view.turn++;
-    D.voice = play_voice(D.info, r->number, D.speaker, &D.view.voice_key, r->sound != 0);
-    if (!D.voice && r->sound) D.voice = play_sound(r->sound, D.speaker);
-    D.voice_seen_playing = 0;
+    if (on) {
+        D.voice = on->voice, D.left = on->left, D.wait = on->wait;
+        D.view.voice_key = osk_dialogue_voice_key(D.info, r->number, D.speaker, NULL, 0);
+    } else {
+        D.voice = play_voice(D.info, r->number, D.speaker, &D.view.voice_key, r->sound != 0);
+        if (!D.voice && r->sound) D.voice = play_sound(r->sound, D.speaker);
+    }
+    D.voice_seen_playing = on && on->started;
     D.view.voice_playing = D.voice != 0;
-    D.view.voice_state = D.voice ? OSK_VOICE_PENDING : OSK_VOICE_NONE;
+    D.view.voice_state = on ? osk_audio_voice_state(D.voice) : D.voice ? OSK_VOICE_PENDING : OSK_VOICE_NONE;
     D.st.lines++;
 }
 
@@ -1051,6 +1073,8 @@ static void enter_choosing(const OskRecInfo *last) {
 static int say(u32 topic, u32 info) {
     const OskRecInfo *in = info_of(info);
     if (!in) return 0;
+    struct Speech so_far = {0};
+    const int on = speech_give_way(D.speaker, info, &so_far);
     for (u32 k = 0; k < D.nrumor; k++) /* T-QUEST4: the next ask starts after this rumour */
         if (dial_key(D.rumors[k]) == topic) { D.rumor_next = (k + 1) % D.nrumor; break; }
     const OskRecInfo *src = in;
@@ -1062,21 +1086,21 @@ static int say(u32 topic, u32 info) {
     D.topic = topic;
     D.resps = (const OskRecInfoResponse *)osk_rec_list(D.t->info, src->responses, 4);
     D.nresp = src->responses.count;
-    D.resp = 0;
+    D.resp = on ? so_far.i : 0;
     D.state = ST_SAYING;
     D.view.speaking = 1;
-    OSK_LOGI("dialogue: %s (%08x) to the player: %08x of %08x", D.name, (unsigned)D.speaker, (unsigned)info, (unsigned)topic);
+    OSK_LOGI("dialogue: %s (%08x) to the player: %08x of %08x%s", D.name, (unsigned)D.speaker, (unsigned)info, (unsigned)topic, on ? ", said already: it goes on" : "");
     D.view.info = info;
     D.view.topic = topic;
     D.view.nchoices = 0;
     osk_quest_note_dialogue(D.qs, D.speaker, info);
     const void *bind = osk_quest_bindings(D.qs);
-    if (bind) {
+    if (bind && !on) {
         OskScriptValue arg = osk_script_obj(D.speaker, 0);
         if (osk_script_run_fragment_args(osk_quest_vm(D.qs), bind, info, OSK_SCR_FK_BEGIN, 0, &arg, 1)) D.st.fragments++;
     }
     if (!D.nresp) { D.view.line = ""; D.view.emotion = -1; line_emotion(D.speaker, NULL); D.left = 0.1f; D.view.turn++; return 1; }
-    start_response();
+    start_response(on ? &so_far : NULL);
     return 1;
 }
 
@@ -1300,7 +1324,7 @@ void osk_dialogue_update(f32 dt, const OskDialogueInput *in) {
         if (next) {
             if (D.voice && voice_on) osk_audio_stop(D.voice, 0.05f);
             D.voice = 0;
-            if (++D.resp < D.nresp) start_response();
+            if (++D.resp < D.nresp) start_response(NULL);
             else line_finished();
         }
     } else if (D.state == ST_SETTLING) {

@@ -103,6 +103,20 @@ static void test_mend(void) {
     free(b), free(was);
 }
 
+/* When the picture of `m` is drawn among those of `all`, -1 not at all (`none`: the list without markers). */
+static int drawn_at(OskHud *hud, OskHudInput in, const OskHudMarker *m, const OskHudMarker *all, u32 n) {
+    static OskHudList none, one, list;
+    in.dt = 0.f;
+    in.marker_count = 0, osk_hud_build(hud, &in, &none);
+    in.markers = m, in.marker_count = 1, osk_hud_build(hud, &in, &one);
+    in.markers = all, in.marker_count = n, osk_hud_build(hud, &in, &list);
+    u32 k = 0;
+    while (k < none.quad_count && !memcmp(&none.quads[k], &one.quads[k], sizeof one.quads[k])) k++;
+    for (u32 i = 0; one.quad_count > none.quad_count && i < list.quad_count; i++)
+        if (!memcmp(&list.quads[i], &one.quads[k], sizeof one.quads[k])) return (int)i;
+    return -1;
+}
+
 int main(void) {
     test_mend();
     char def[512];
@@ -171,6 +185,10 @@ int main(void) {
     CHECK(fabsf(u_first - u_second) > 1e-3f);
     CHECK(osk_hud_text_width("$EverywhereMediumFont", 16.f, "Riverwood") > 30.f);
     in.view_yaw = 0.7f;
+    /* a foe in front of a camp: his dot is on top of its picture, whatever the order; what a quest points at is on top of both */
+    const OskHudMarker stack[3] = {{0.5f, OSK_HUD_MARK_ENEMY, 0, 0, 0}, {0.5f, OSK_HUD_MARK_QUEST, 0, 0, 0}, {0.5f, OSK_HUD_MARK_LOCATION, 5, 0, 0}};
+    const int foe = drawn_at(&hud, in, &stack[0], stack, 3), quest = drawn_at(&hud, in, &stack[1], stack, 3), place = drawn_at(&hud, in, &stack[2], stack, 3);
+    CHECK(place >= 0 && foe > place && quest > foe);
     osk_hud_build(&hud, &in, &list);
     /* quest update: "STARTED: BEFORE THE STORM" letters (one per 24 fps frame, 65 frames each), then the objective
      * line slides in for 126 frames, then nothing */

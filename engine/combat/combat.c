@@ -915,6 +915,13 @@ void osk_combatant_touch(OskCombatant *c) {
     if (c) c->seen = s_tick;
 }
 
+int osk_combat_on_compass(OskCombatant *c, int his, int notices) {
+    const int dead = (c->flags & OSK_CBT_F_DEAD) != 0, enemy = (c->flags & OSK_CBT_F_HOSTILE) != 0;
+    if (dead || !c->foe || !enemy) c->known = 0;
+    else if (notices) c->known = 1;
+    return !dead && ((c->flags & OSK_CBT_F_IN_COMBAT) || (c->foe && (his || c->known)));
+}
+
 int osk_combat_lost(OskCombatant *c, int notices, f32 dist, const f32 player[3], f32 dt) { /* TESV.exe FUN_007b7960, FUN_007b77a0 */
     c->far_t = dist > OSK_LOST_FAR ? c->far_t + dt : 0.f;
     if (notices) {

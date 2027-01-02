@@ -878,12 +878,13 @@ void hud_art_build(OskHud *h, const OskHudInput *in, OskHudList *o, const f32 ba
         }
         /* markers (HUDMenu.UpdateCompassMarkers): x = lerp of the heading across the mask window; quest markers
          * outside the window stay pinned to its edge; others are hidden. Location markers draw first (MarkerHolder),
-         * quest markers on top (QuestHolder). */
-        for (int pass = 0; pass < 2; pass++)
+         * quest markers on top (QuestHolder). Foes come between the two: a place's picture is larger than their dot, and those
+         * who came out of the camp ahead were not to be seen behind it. */
+        for (int pass = 0; pass < 3; pass++)
             for (u32 m = 0; m < in->marker_count && m < OSK_HUD_MAX_MARKERS; m++) {
                 const OskHudMarker *mk = &in->markers[m];
                 int quest = mk->kind == OSK_HUD_MARK_QUEST || mk->kind == OSK_HUD_MARK_DOOR;
-                if (quest != pass) continue;
+                if ((quest ? 2 : mk->kind == OSK_HUD_MARK_ENEMY) != pass) continue;
                 f32 d = wrap_pi(mk->bearing - in->view_yaw);
                 f32 mx = centre + d * ppr;
                 char nm[24];

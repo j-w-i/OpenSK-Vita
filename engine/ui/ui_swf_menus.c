@@ -260,7 +260,7 @@ static struct {
     u32 n, rev, crev;
     OskInventory *cont;
     double saved[16];
-    int nsaved, to_tween;
+    int nsaved, to_tween, back; /* back: from a book, to the list it was in */
     int barter, gift;
     /* Live-NPC pickpocket preview state (set via osk_ui_set_pickpocket before opening container menu). */
     int pickpocket, pp_target_skill, pp_sleeping, pp_detected;
@@ -468,8 +468,9 @@ static void open_lists(OskInventory *cont) {
 }
 
 /* ---- inventory ---- */
+void ui_swf_inv_back(void) { V.back = 1; }
 static void inv_open(void) {
-    ui_swf_sound("UIInventoryOpenSD");
+    if (!V.back) ui_swf_sound("UIInventoryOpenSD");
     V.barter = 0;
     V.pickpocket = 0;
     open_lists(NULL);
@@ -483,6 +484,8 @@ static void inv_open(void) {
         for (int i = 0; i < V.nsaved; i++) s[i] = swf_num(V.saved[i]);
         swf_delegate(W.p, "RestoreIndices", V.nsaved, s);
     }
+    if (V.back) swfm_call("Menu_mc.InventoryLists_mc.ShowItemsList", 0, NULL);
+    V.back = 0;
 }
 int ui_swf_numbers(SwfVal a, double *out, int cap) { /* an array's numbers */
     const double len = swf_tonum(W.p, swf_get(W.p, a, "length"));

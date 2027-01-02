@@ -60,6 +60,10 @@ void osk_nav_update(const f32 focus[3]);
 int osk_nav_locate(const f32 p[3], f32 *out_z);
 /* ... p itself over the mesh, not beside it (a spot 100 u off it is behind the wall the mesh ends at). */
 int osk_nav_over(const f32 p[3], f32 *out_z);
+/* ... p over the mesh or a hand beside it, and about as high as it: where somebody can stand who walks. */
+int osk_nav_stands(const f32 p[3]);
+/* Is the navmesh the one of this place (world, or interior cell)? It may still be on its way. */
+int osk_nav_is_at(u32 world, u32 cell);
 
 /* The nearest place of the mesh to p, within radius, that bears somebody: solid(user, c) says so of a triangle's middle, asked
  * of the 24 nearest. 1 = found. */

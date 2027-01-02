@@ -45,6 +45,8 @@ void osk_ui_book_point(int right, f32 u, f32 v, f32 *x, f32 *y);
 typedef struct OskUiModelPlace { f32 pos[3], scale; } OskUiModelPlace;
 void osk_ui_model_camera(OskFrameView *v);
 void osk_ui_model_matrix(const OskRecInvm *m, const OskUiModelPlace *p, const f32 turn[9], f32 out[12]);
+/* A note or book (its box mn..mx) whose edge the viewer would see is turned to him. */
+void osk_ui_model_sheet(OskRecInvm *m, const f32 mn[3], const f32 mx[3]);
 /* The matrix of a submesh that faces the viewer, in a model standing at `world`. */
 void osk_ui_model_face(const OskRecInvmFace *f, const f32 world[12], f32 out[12]);
 

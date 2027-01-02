@@ -880,7 +880,13 @@ static u32 from_levelled_list(OskQuestSys *qs, u32 form) {
         OskRecLvl l;
         if (depth > 8) return 0;
         if (!qs->cb.form_row(qs->cb.user, kind, form, &l, sizeof l)) return depth ? 0 : form;
-        const u32 n = qs->cb.form_list(qs->cb.user, kind, l.entries, 3, e[0], MAX_ENTRIES);
+        u32 n = qs->cb.form_list(qs->cb.user, kind, l.entries, 3, e[0], MAX_ENTRIES);
+        u32 af = 0; /* Leveled*.AddForm: what scripts added counts like the list's own entries */
+        s32 alv = 1, ac = 1;
+        for (u32 i = 0, m = osk_quest_leveled_added(qs, form, 0, &af, &alv, &ac); i < m && n < MAX_ENTRIES; i++) {
+            osk_quest_leveled_added(qs, form, i, &af, &alv, &ac);
+            if (af) e[n][0] = alv > 1 ? (u32)alv : 1u, e[n][1] = af, e[n][2] = ac > 1 ? (u32)ac : 1u, n++;
+        }
         const f32 none = l.global ? osk_quest_global(qs, l.global) : (f32)l.chance_none;
         u32 top = 0, fits = 0, r = osk_script_rng_state(qs->vm);
         for (int k = 0; k < 2; k++) r ^= r << 13, r ^= r >> 17, r ^= r << 5;

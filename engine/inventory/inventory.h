@@ -88,7 +88,7 @@ typedef struct OskItemInfo {
                           * SCRL: 1 = for both hands (ETYP) */
     u8 effect_count;
     u8 playable;         /* 0 for what the game marks as not playable (a giant's club, a draugr's helmet) and skins: never shown */
-    u32 flags;           /* ALCH ENIT flags, BOOK DATA flags, AMMO flags */
+    u32 flags;           /* ALCH ENIT flags, BOOK DATA flags, AMMO flags, MISC OSK_RMISC_* */
     char name[OSK_NAME_LEN];
     f32 weight;
     s32 value;
@@ -463,7 +463,7 @@ u32 osk_loot_resolve_npc(u32 npc_form, u32 seed, u32 level, OskInventory *out);
 /* Saves from before issue #29 hold levelled lists as items (the player's, in containers, dropped): each becomes what it gives at
  * osk_loot_level(). Call it once the loaded game's level is known. Returns how many there were. */
 u32 osk_loot_unlist(void);
-/* Takes what is not playable (osk_item_shown) out of the player's bag and the containers a save holds. Returns the stacks. */
+/* Takes the gear that is not playable (osk_item_shown) out of the player's bag and the containers a save holds. Returns the stacks. */
 u32 osk_loot_drop_hidden(void);
 int osk_items_is_list(u32 form); /* LVLI: osk_inv_add adds what it gives, never the list */
 
@@ -516,6 +516,10 @@ u32 osk_loot_level(void);
 /* Optional global evaluator for LVLI LVLG chance-none globals. */
 typedef f32 (*OskLootGlobalFn)(u32 global_form);
 void osk_loot_set_global_fn(OskLootGlobalFn fn);
+/* Optional: the i-th entry a script added to a levelled list (LeveledItem.AddForm); returns how many there are.
+ * Hearthfire's straw reaches the merchants this way. */
+typedef u32 (*OskLootAddedFn)(u32 list, u32 i, u32 *form, s32 *level, s32 *count);
+void osk_loot_set_added_fn(OskLootAddedFn fn);
 /* Opens (resolving on first use) the contents of a container ref (base = CONT form) or a dead actor (base = NPC_).
  * When full, gives up others: untouched ones, corpses, ones that fill up again; what people keep things in last. */
 int osk_loot_emptied(u32 ref); /* opened before, with nothing (left) in it */

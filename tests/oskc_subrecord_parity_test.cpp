@@ -262,6 +262,7 @@ static Bytes items_plugin() {
                            S("DATA", pack(0x831u, 4u, 12.f, 3)), S("DESC", "Pointy")}),
         grp("MISC", 0x24, {S("EDID", "MiscTest"), S("FULL", "Test Ingot"), S("MODL", "Clutter\\Ingot.nif"), S("KWDA", pack(0x10u)),
                            S("DATA", pack(20, 1.f)), S("ICON", "Clutter\\Ingot.dds")}),
+        grp("MISC", 0x7E1, {S("EDID", "MiscHidden"), S("FULL", "Test House Part")}, 0x4),  // not for the player (a part of a Hearthfire house)
         grp("KEYM", 0x25, {S("EDID", "KeymTest"), S("FULL", "Test Key"), S("MODL", "Clutter\\Key.nif"), S("KWDA", pack(0x10u)),
                            S("DATA", pack(2, 0.5f))}),
         grp("BOOK", 0x26, {S("EDID", "BookTest"), S("FULL", "Test Tome"), S("MODL", "Clutter\\Book.nif"), S("KWDA", pack(0x10u)),
@@ -339,6 +340,9 @@ static const std::vector<Case> kItems = {
     T("AMMO", "DESC", fss(0x23, "DESC") == "Pointy"),
     ITEM("MISC", 0x24, OskRecItem, , "MiscTest", "Test Ingot", "meshes/clutter/ingot.nif", 20, 1.f),
     T("MISC", "ICON", fss(0x24, "ICON") == "textures/clutter/ingot.dds"),
+    // the record's own flag 0x4 comes along with the name the workbench shows
+    T("MISC", "FULL", strp(row<OskRecMisc>("MISC", 0x7E1).item.name) == "Test House Part" &&
+                          row<OskRecMisc>("MISC", 0x7E1).flags == OSK_RMISC_NOT_PLAYABLE && !row<OskRecMisc>("MISC", 0x24).flags),
     ITEM("KEYM", 0x25, OskRecItem, , "KeymTest", "Test Key", "meshes/clutter/key.nif", 2, 0.5f),
     ITEM("BOOK", 0x26, OskRecBook, .item, "BookTest", "Test Tome", "meshes/clutter/book.nif", 50, 1.25f),
     T("BOOK", "DATA", row<OskRecBook>("BOOK", 0x26).flags == 4 && row<OskRecBook>("BOOK", 0x26).type == 1 &&

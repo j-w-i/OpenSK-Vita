@@ -3,6 +3,7 @@
 #include "ui/ui_model.h"
 
 #include <math.h>
+#include <string.h>
 
 static const OskUiModelPlace k_place = {{-22, -500, 12}, 1.5f};
 static const f32 k_still[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
@@ -50,6 +51,27 @@ int main(void) {
     m.sphere[3] = 0; /* nothing known: no division by 0 */
     osk_ui_model_matrix(&m, &k_place, k_still, w);
     CHECK(isfinite(w[0]));
+    static const struct { f32 half[3]; u16 marker, rot, put[3]; } k_sheet[] = { /* what a note is turned to */
+        {{8.4f, 5.5f, 0.3f}, 0, 0, {1570, 0, 0}}, {{8.1f, 11.1f, 0.6f}, 0, 0, {1570, 0, 0}}, /* folded, torn */
+        {{12, 16, 5}, 0, 0, {1570, 0, 3141}}, /* the Oghma Infinium: its back to the left */
+        {{12, 15, 3}, 1, 4712, {4712, 0, 0}}, {{12, 15, 3}, 1, 0, {0, 0, 0}}, /* its file says so: kept */
+        {{8, 0.5f, 11}, 0, 0, {0, 0, 0}}, {{7, 10, 5}, 0, 0, {0, 0, 0}}}; /* it stands; not flat */
+    for (u32 i = 0; i < sizeof k_sheet / sizeof *k_sheet; i++) {
+        const f32 *h = k_sheet[i].half, mn[3] = {3 - h[0], -40 - h[1], 7 - h[2]}, mx[3] = {3 + h[0], -40 + h[1], 7 + h[2]};
+        memset(&m, 0, sizeof m);
+        m.zoom = 1, m.rot[0] = k_sheet[i].rot, m.marker = k_sheet[i].marker;
+        for (int again = 0; again < 2; again++) { /* every frame: it stays */
+            osk_ui_model_sheet(&m, mn, mx);
+            for (int k = 0; k < 3; k++) CHECK(m.rot[k] == k_sheet[i].put[k]);
+        }
+    }
+    memset(&m, 0, sizeof m);
+    m.zoom = 1, m.sphere[3] = 12;
+    osk_ui_model_sheet(&m, (const f32[3]){-7, -10, -0.5f}, (const f32[3]){7, 10, 0.5f});
+    osk_ui_model_matrix(&m, &k_place, k_still, w);
+    to_screen(&v, w, 0, 0, 0, a);
+    to_screen(&v, w, 0, 0, 5, b);
+    CHECK(near(b[0], a[0], 4) && near(b[1], a[1], 4) && b[2] < a[2]); /* (off the middle of the picture, so it moves a little) its upper side to the viewer */
     const OskFrameView *view;
     OskDrawList *list;
     osk_ui_model_tick(NULL, &v, 0.1f); /* no menu, no data */

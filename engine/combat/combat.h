@@ -479,6 +479,7 @@ typedef struct OskCombatant {
     u16 ring[3];             /* how near the player may come: it threatens, attacks after a while, attacks at once (0 0 0: it does not ask) */
     f32 threat_t;            /* since it last threatened */
     u8 arms;                 /* 0 not looked at yet, 1 one kind of weapon only, 2 a blade and a bow (cb_picks_arm) */
+    u8 known;                /* it noticed the player in its fight with somebody else (osk_combat_on_compass) */
     f32 arm_think;           /* seconds until it thinks again of which to use */
     f32 arm_score[2], arm_reach; /* osk_combat_arm_pick: blade, bow; the blade's reach */
     f32 nerve;               /* this fight's part of its confidence that chance has a say in (osk_combat_flees) */
@@ -540,6 +541,9 @@ enum { OSK_LOST_FIGHTS = 0, OSK_LOST_SEARCHES, OSK_LOST_GIVES_UP };
 #define OSK_LOST_FAR 4096.f     /* fCombatDetectionLostRemoveDistance: farther than that ... */
 #define OSK_LOST_FAR_S 60.f     /* ... for fCombatDetectionLostRemoveDistanceTime it gives up as well */
 int osk_combat_lost(OskCombatant *c, int notices, f32 dist, const f32 player[3], f32 dt);
+/* 1: it has a red dot on the compass. It fights the player; or it fights one of his company (`his`); or anyone else, and is the player's
+ * enemy and has noticed him since that fight began. */
+int osk_combat_on_compass(OskCombatant *c, int his, int notices);
 /* Nobody hunts for ever: a fight has its place, round where the fighter stood when it began, when it was last struck, or when whom
  * it fights last had it in view near by. It does not leave that for a target that has: it stops at its edge, or comes back. */
 enum { OSK_AREA_FREE = 0, OSK_AREA_HOLDS, OSK_AREA_BACK };

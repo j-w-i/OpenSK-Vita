@@ -129,6 +129,13 @@ typedef struct OskRecItem {
     OskRecList keywords;/* entry = 1 u32 (KYWD form id) */
 } OskRecItem;           /* 32 B */
 
+#define OSK_RMISC_NOT_PLAYABLE 1u /* record flag 0x4: what only the game itself counts (the parts of a Hearthfire house) */
+typedef struct OskRecMisc {
+    OskRecItem item;
+    u32 flags;          /* OSK_RMISC_*; rows made before records format 37 end after `item` (read as 0) */
+    u32 pad0;
+} OskRecMisc;           /* 40 B */
+
 typedef struct OskRecWeap {
     OskRecItem item;
     u16 damage;         /* DATA @8 */

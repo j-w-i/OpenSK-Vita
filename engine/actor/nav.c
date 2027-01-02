@@ -1217,6 +1217,16 @@ int osk_nav_over(const f32 p[3], f32 *out_z) {
     return N.ok && locate_within(p, 1.f, 160.f, &id, out_z, NULL);
 }
 
+int osk_nav_stands(const f32 p[3]) {
+    for (int k = 0; k < 9; k++) {
+        const f32 a = 0.7853982f * (f32)k, r = k < 8 ? 32.f : 0.f, q[3] = {p[0] + sinf(a) * r, p[1] + cosf(a) * r, p[2]};
+        f32 z;
+        if (osk_nav_over(q, &z) && fabsf(z - p[2]) < 40.f) return 1;
+    }
+    return 0;
+}
+int osk_nav_is_at(u32 world, u32 cell) { return N.ok && N.world == world && N.cell == (world ? 0u : cell); }
+
 int osk_nav_footing(const f32 p[3], f32 radius, int (*solid)(void *user, const f32 c[3]), void *user, f32 out[3]) {
     struct { f32 score, c[3]; } near[24];
     u32 n = 0;

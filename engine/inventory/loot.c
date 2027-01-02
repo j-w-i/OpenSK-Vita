@@ -28,10 +28,12 @@ u32 osk_loot_seed(u32 ref) {
 
 static u32 s_loot_level = 1u;
 static OskLootGlobalFn s_global_fn;
+static OskLootAddedFn s_added_fn;
 
 void osk_loot_set_level(u32 level) { s_loot_level = level ? level : 1u; }
 u32 osk_loot_level(void) { return s_loot_level ? s_loot_level : 1u; }
 void osk_loot_set_global_fn(OskLootGlobalFn fn) { s_global_fn = fn; }
+void osk_loot_set_added_fn(OskLootAddedFn fn) { s_added_fn = fn; }
 
 /* ------------------------------------------------------------------ encounter levels */
 u32 osk_zone_level(const OskRecEczn *z, u32 level) {
@@ -68,7 +70,8 @@ static u32 add_item(OskInventory *out, u32 form, s32 count) {
     u8 k = osk_items_kind(form);
     if (k == OSK_ITEM_NONE) return 0;
     OskItemInfo it;
-    if (osk_items_get(form, &it) && !it.playable) return 0;
+    /* (what is no gear comes along unseen: a Hearthfire planter's harvest is such a thing, its script makes three gourds of it) */
+    if (osk_items_get(form, &it) && !it.playable && !(k == OSK_ITEM_MISC && it.flags & OSK_RMISC_NOT_PLAYABLE)) return 0;
     return osk_inv_add(out, form, count, 0) > 0;
 }
 
@@ -81,6 +84,16 @@ static u32 lvli_rec(u32 form, s32 count, u32 *seed, u32 level, OskInventory *out
     if (!osk_rec_lookup_row(t, form, &l, sizeof l)) return 0;
     u32 e[LVL_MAX_ENTRIES * 3];
     u32 n = osk_rec_lookup_list(t, l.entries, 3, e, LVL_MAX_ENTRIES);
+    if (s_added_fn) { /* what scripts added to the list counts like its own entries */
+        u32 f = 0;
+        s32 lv = 1, c = 1;
+        for (u32 i = 0, m = s_added_fn(form, 0, &f, &lv, &c); i < m && n < LVL_MAX_ENTRIES; i++) {
+            s_added_fn(form, i, &f, &lv, &c);
+            if (!f) continue;
+            e[n * 3] = lv > 1 ? (u32)lv : 1u, e[n * 3 + 1] = f, e[n * 3 + 2] = c > 1 ? (u32)c : 1u;
+            n++;
+        }
+    }
     if (!n) return 0;
     u32 chance_none = l.chance_none;
     if (l.global && inv_merchant_unlocks(l.global, e, n)) {

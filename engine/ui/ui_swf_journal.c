@@ -711,6 +711,15 @@ static void journal_request(const char *n, SwfVal id, int argc, const SwfVal *ar
             else if (!strcmp(row, "$LOAD")) set_disabled(argv[i], osk_save_io_latest() < 0);
             else if (!strcmp(row, "$INSTALLED CONTENT")) set_disabled(argv[i], 1);
         }
+        /* A line of the movie that has shown such an entry stays grey under the next one, unless that says it can be chosen. */
+        const SwfVal rows = swf_path(W.p, SYSTEM ".CategoryList.entryList");
+        const int nrow = rows.t == SWF_OBJ ? (int)swf_tonum(W.p, swf_get(W.p, rows, "length")) : 0;
+        for (int i = 0; i < nrow; i++) {
+            char key[12];
+            snprintf(key, sizeof key, "%d", i);
+            const SwfVal e = swf_get(W.p, rows, key);
+            if (e.t == SWF_OBJ && swf_get(W.p, e, "disabled").t == SWF_UNDEF) set_disabled(e, 0);
+        }
     } else if (!strcmp(n, "QuickSave")) {
         if (W.out) W.out->ev = (OskUiEvent){OSK_UI_ACT_SAVE, OSK_SAVE_SLOT_QUICK};
     } else if (!strcmp(n, "SAVE") || !strcmp(n, "LOAD")) {
