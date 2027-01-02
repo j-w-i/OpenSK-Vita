@@ -12,6 +12,7 @@ extern "C" {
 #include "actor/actor.h"
 #include "combat/combat.h"
 #include "inventory/inventory.h"
+#include "app/app_magic.h"
 }
 
 static const IgV3 AT = {4000.f, -20000.f, -5215.f};
@@ -41,6 +42,21 @@ static bool ig_ref_or_actor(u32 ref, IgV3 *at) {
     if (!osk_actors_get_loaded(ref, &s)) return false;
     *at = {s.pos[0], s.pos[1], s.pos[2]};
     return true;
+}
+/* The player casts a spell at somebody: held till it is charged, then let go. */
+static void cast_at(u32 at, u32 spell) {
+    OskActorState as{};
+    osk_actors_get_loaded(at, &as);
+    const f32 to[3] = {as.pos[0], as.pos[1], as.pos[2] + 60.f};
+    app_magic_learn(spell), app_magic_equip_spell(1, spell), osk_app_test_aim(to);
+    int down = 0, drawn = 0;
+    osk_app_test_stance(&down, &drawn);
+    if (!drawn) ig_press(OSK_BTN_R, 60);
+    for (int i = 0; i < 75; i++) {
+        OskInput in{};
+        in.buttons = i < 72 ? OSK_BTN_R : 0u, in.pressed = i ? 0u : (u32)OSK_BTN_R;
+        osk_app_test_aim(to), ig_step(in), s_clock += IG_DT;
+    }
 }
 /* Time passes; what the player and the others lose meanwhile is told of. */
 static void pass(int frames) {
@@ -112,6 +128,9 @@ static void play(const char *path) {
             const float z = std::stof(l.substr(l.find(" z ") + 3)) / 57.29578f;
             const f32 to[3] = {me.x + 1000.f * std::sin(z), me.y + 1000.f * std::cos(z), me.z + 120.f};
             osk_app_test_aim(to);
+        } else if (w == "con" && l.find("player.cast") != std::string::npos) { /* con player.cast SPELL @NAME */
+            s >> a >> b >> c;
+            cast_at(who(c.substr(1)), (u32)std::stoul(b, nullptr, 16));
         } else if (w == "con") std::getline(s >> std::ws, a), ig_console(a.c_str(), &b), ig_step(OskInput{});
         else if (w == "ref") {
             s >> a, std::getline(s >> std::ws, b);
@@ -231,11 +250,50 @@ static void armour_of_others() {
     IG_CHECK(c && c->def.armor_rating > had + 20.f, "a bandit who puts on a Daedric cuirass: armour %.0f, before %.0f", c ? (double)c->def.armor_rating : 0., (double)had);
     ig_console("killall"), ig_idle(5);
 }
+/* The damage at the bottom of the inventory, One-Handed, Two-Handed and Archery at 15. */
+static void inventory_figures() {
+    static const struct { const char *what; u32 right, left, ammo; f32 is; } k[] = {{"nothing", 0, 0, 0, 0.f}, {"an iron sword", 0x12eb7, 0, 0, 8.f}, {"an iron sword and an iron dagger", 0x12eb7, 0x1397e, 0, 12.f},
+        {"an iron battleaxe", 0x13980, 0, 0, 17.f}, {"a hunting bow and iron arrows", 0x13985, 0, 0x1397d, 16.f}, {"a hunting bow and ebony arrows", 0x13985, 0, 0x139bf, 28.f}};
+    for (const char *s : {"onehanded", "twohanded", "marksman"}) ig_console((std::string("player.setav ") + s + " 15").c_str());
+    for (const auto &c : k) {
+        bare_hands();
+        for (const u32 f : {c.right, c.left, c.ammo}) if (f) osk_inv_add(osk_inv_player(), f, 1, 0);
+        if (c.ammo) osk_inv_equip(c.ammo, 1);
+        if (c.right) osk_inv_equip_hand(c.right, 0, 1);
+        if (c.left) osk_inv_equip_hand(c.left, 1, 1);
+        ig_idle(3);
+        osk_ui_open(OSK_UI_INVENTORY), osk_app_pause(1);
+        const bool up = ig_menu_up(OSK_UI_INVENTORY);
+        const f32 is = osk_ui_worn_damage();
+        ig_menus_close(), ig_idle(3);
+        IG_CHECK(up && is == c.is, "with %s the inventory says damage %.0f (the original: %.0f)", c.what, (double)is, (double)c.is);
+    }
+    bare_hands();
+}
+/* A bear under the player's spells: all it loses until they have run out, health, magicka and stamina. */
+static void spells() {
+    static const struct { const char *name; u32 spell; f32 takes[3]; } k[] = {{"Firebolt", 0x12fd0, {27.44f, 0.f, 0.f}}, {"Ice Spike", 0x2b96c, {25.f, 0.f, 25.f}},
+        {"Lightning Bolt", 0x2dd29, {25.f, 12.5f, 0.f}}, {"Thunderbolt", 0x10f7ee, {60.f, 30.f, 0.f}}, {"Fireball", 0x1c789, {47.9f, 0.f, 0.f}}};
+    ig_console("tdetect"), ig_console("tai"), ig_console("player.setav destruction 15"), ig_console("player.setav magicka 100000");
+    const u32 bear = foe(0x23a8a, 250.f);
+    ig_idle(60);
+    for (const char *c : {"setav health 100000", "setav magicka 100000", "setav stamina 100000", "setav healrate 0", "setav magickarate 0", "setav staminarate 0"}) ig_console_on(bear, c);
+    for (const auto &c : k) {
+        f32 was[3], is[3];
+        for (int i = 0; i < 3; i++) was[i] = av(bear, 24 + i);
+        cast_at(bear, c.spell), ig_idle(90);
+        for (int i = 0; i < 3; i++) is[i] = was[i] - av(bear, 24 + i);
+        IG_CHECK(near_to(is[0], c.takes[0]) && near_to(is[1], c.takes[1]) && near_to(is[2], c.takes[2]), "%s takes %.2f, %.2f and %.2f of a bear (the original: %.2f, %.2f, %.2f)", c.name, (double)is[0], (double)is[1],
+                 (double)is[2], (double)c.takes[0], (double)c.takes[1], (double)c.takes[2]);
+    }
+    app_magic_equip_spell(1, 0), ig_console("tdetect"), ig_console("tai"), ig_console("killall"), ig_idle(5);
+}
 /* What mends while it fights, and what the robes do for a warlock. */
 static void mending() {
     OskCombatGmst g;
     osk_combat_gmst_defaults(&g);
-    const u32 troll = foe(0x23aba, 1200.f), mage = foe(0x45c69, -1200.f), bandit = foe(0x1bcd8, 1500.f);
+    ig_console("tdetect"), ig_console("tcai"); /* (nobody casts a skin of oak on himself) */
+    const u32 troll = foe(0x23aba, 600.f), mage = foe(0x45c69, -600.f), bandit = foe(0x1bcd8, 800.f);
     ig_idle(60);
     const OskCombatant *t = osk_combatant_get(troll), *m = osk_combatant_get(mage), *b = osk_combatant_get(bandit);
     IG_CHECK(t && m && b, "a troll, a warlock and a bandit");
@@ -247,7 +305,7 @@ static void mending() {
     IG_CHECK(osk_av_regen_per_sec(&b->av, 0, 0, &g) == 0.f && near_to(osk_av_regen_per_sec(&b->av, 2, 1, &g) / b->av.base[2], 0.0175f), "a bandit stays hurt; stamina %.4f in a fight (the original: 0, 0.0175)",
              (double)(osk_av_regen_per_sec(&b->av, 2, 1, &g) / b->av.base[2]));
     /* out of a save they are as they were: what their abilities and clothes give counts once */
-    const u32 bug = foe(0xa5600, 1800.f);
+    const u32 bug = foe(0xa5600, 1000.f);
     ig_idle(60);
     const u32 who4[4] = {troll, mage, bandit, bug};
     f32 was[4][5], is[4][5];
@@ -262,11 +320,16 @@ static void mending() {
     std::vector<u8> img = ig_save();
     IG_CHECK(osk_app_load_state(img.data(), (u32)img.size()) == OSK_OK, "the save loads");
     ig_until(600, ig_arrived), ig_idle(90);
+    ig_until(300, [&] { /* (each is looked up again as it comes near) */
+        for (const u32 r : who4) { const OskCombatant *c = osk_combatant_get(r); if (!c || !(c->speed_mult > 0.f)) return false; }
+        return true;
+    });
     look(is);
     for (int i = 0; i < 4; i++)
         IG_CHECK(near_to(is[i][0], was[i][0]) && near_to(is[i][1], was[i][1]) && near_to(is[i][2], was[i][2]) && near_to(is[i][3], was[i][3]) && near_to(is[i][4], was[i][4]),
                  "loaded, %s has armour %.1f, %.2f magicka a second, health %.0f, pace %.0f, mends %.2f (before: %.1f, %.2f, %.0f, %.0f, %.2f)", i == 0 ? "the troll" : i == 1 ? "the warlock" : i == 2 ? "the bandit" : "a chaurus",
                  (double)is[i][0], (double)is[i][1], (double)is[i][2], (double)is[i][3], (double)is[i][4], (double)was[i][0], (double)was[i][1], (double)was[i][2], (double)was[i][3], (double)was[i][4]);
+    ig_console("tdetect"), ig_console("tcai");
     ig_console("killall"), ig_idle(5);
 }
 /* A bear's blows (35, a power attack 52.5) against a guard, what gets through before the armour. Block 15. */
@@ -302,6 +365,7 @@ static void arms_of_others() {
         {"the same with an iron greatsword (0.7)", 0x1bcd8, OSK_HELD_GREATSWORD, 1.05f, 15.f}};
     static const u32 weapon[] = {0x13982, 0x13980, 0x1359d};
     const u32 b = foe(0x1bcd8, 1200.f);
+    ig_idle(30), ig_console_on(b, "removeallitems"); /* (by chance he has an axe he likes better) */
     for (int i = 0; i < 3; i++) {
         char cmd[80];
         if (i) std::snprintf(cmd, sizeof cmd, "removeitem %08x 1", (unsigned)weapon[i - 1]), ig_console_on(b, cmd);
@@ -359,5 +423,5 @@ void ig_numbers(const std::string &data) { // 86
     ig_until(900, ig_arrived), ig_idle(60);
     ig_console("killall"), ig_read_boxes(true);
     if (const char *list = std::getenv("OSK_NUMBERS")) { play(list), IG_CHECK(true, "played"); return; }
-    blows(), guards(), armour_of_others(), mending(), arms_of_others(), fights();
+    blows(), guards(), armour_of_others(), spells(), mending(), inventory_figures(), arms_of_others(), fights();
 }

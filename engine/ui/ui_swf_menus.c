@@ -210,17 +210,25 @@ void osk_ui_set_pickpocket_cb(void (*fn)(u32 target_ref, int success, u32 item_f
 }
 
 static s32 ui_swf_shop(const char **name);
+f32 osk_ui_worn_damage(void) { /* 0x730af0: what both hands hold, each to the whole number, and the arrow with a bow */
+    OskInvEquipStats es;
+    OskItemInfo it;
+    osk_inv_equip_stats(&es);
+    const u32 hits[3] = {es.weapon, es.offhand_weapon, es.weapon_anim == 7 || es.weapon_anim == 9 ? es.ammo : 0u};
+    f32 d = 0.f;
+    for (int i = 0; i < 3; i++) if (hits[i] && osk_items_get(hits[i], &it)) d += floorf(shown_damage(&it) + 0.5f);
+    return d;
+}
 void ui_swf_player_info(void) {
     const OskInventory *inv = osk_inv_player();
     OskInvEquipStats es;
     osk_inv_equip_stats(&es);
-    f32 armor = 0, damage = 0;
+    f32 armor = 0;
     for (u32 i = 0; i < inv->n; i++) {
         OskItemInfo it;
         if (!(inv->s[i].flags & OSK_INVF_EQUIPPED)) continue;
         osk_items_get(inv->s[i].form, &it);
         if (it.kind == OSK_ITEM_ARMOR) armor += shown_armor(&it);
-        if (it.form == es.weapon) damage = floorf(shown_damage(&it) + 0.5f);
     }
     SwfVal o = swf_object(W.p);
     static const char *const cur[] = {"health", "magicka", "stamina"}, *const max[] = {"maxHealth", "maxMagicka", "maxStamina"};
@@ -238,7 +246,7 @@ void ui_swf_player_info(void) {
     swfm_setn(o, "maxEncumbrance", 300 + 5 * (W.ctx->skills ? (int)W.ctx->skills->attribute_ups[2] : 0) +
               (int)floorf(eb.av_mod[32] + s_ui_bless_carry_bonus + 0.5f));
     swfm_setn(o, "armor", floorf(armor + eb.av_mod[39] + s_ui_armor_bonus));
-    swfm_setn(o, "damage", damage);
+    swfm_setn(o, "damage", osk_ui_worn_damage());
     char ds[32];
     const u32 souls = W.ctx ? W.ctx->dragon_souls : 0u;
     snprintf(ds, sizeof ds, "%u Dragon Soul%s", (unsigned)souls, souls == 1u ? "" : "s");

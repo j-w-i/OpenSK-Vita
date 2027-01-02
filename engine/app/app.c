@@ -6557,7 +6557,7 @@ static int app_magic_impact(u32 ipds, const f32 at[3], const f32 dir[3], u32 who
     if (loud) osk_strike_hit(set, m, who == 0x14u ? NULL : h.point, 1.f);
     const OskCsndImpact *k = osk_strike_impact(set, m);
     if (k) fxe_impact(k, h.point, h.normal, k->orient == 1u ? back : f, lies);
-    const u32 hazd = lasts < 0.f ? 0u : osk_strike_hazard(k);
+    const u32 hazd = lasts < 0.f || who ? 0u : osk_strike_hazard(k); /* (the ground keeps the frost of an ice spike; who is struck by one has its 25 and no more: measured) */
     if (hazd) app_magic_hazard_left(hazd, by, h.point, h.normal, lasts);
     return 1;
 }
