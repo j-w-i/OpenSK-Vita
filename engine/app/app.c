@@ -3913,7 +3913,7 @@ static void cb_skill_notify(const char *text, const OskSkillEvent *e) {
     osk_stat_add("Skill Increases", 1);
     osk_hud_skill_update(&CB.hud, text, e->char_level, e->meter_start, e->meter_end);
     OskQuestSys *qs = osk_quest_app_sys();
-    if (qs && e) osk_quest_story_skill_up(qs, e->skill + 6);
+    if (qs && e) osk_quest_tracked_stat(qs, "Skill Increases", (s32)e->skill_level), osk_quest_story_skill_up(qs, e->skill + 6);
 }
 
 /* T-SKILLS: combat reads the player's skills (weapon skill of the equipped weapon, Block). Called when the skills
@@ -5089,6 +5089,10 @@ static s32 app_law_crime_gold(void *user, u32 speaker) {
 }
 /* The quests' crime gold follows the app's bounties (GetCrimeGold, CanPayCrimeGold of the dialogue). Nine compares a frame. */
 static void app_law_mirror(void) {
+    static const char *const k_stat[OSK_HOLD_COUNT] = {
+        [OSK_HOLD_WHITERUN] = "Whiterun Bounty", [OSK_HOLD_FALKREATH] = "Falkreath Bounty", [OSK_HOLD_HAAFINGAR] = "Haafingar Bounty",
+        [OSK_HOLD_EASTMARCH] = "Eastmarch Bounty", [OSK_HOLD_RIFT] = "The Rift Bounty", [OSK_HOLD_REACH] = "The Reach Bounty",
+        [OSK_HOLD_HJAALMARCH] = "Hjaalmarch Bounty", [OSK_HOLD_PALE] = "The Pale Bounty", [OSK_HOLD_WINTERHOLD] = "Winterhold Bounty"};
     OskQuestSys *qs = osk_quest_app_sys();
     if (!qs) return;
     for (u32 h = 0; h < OSK_HOLD_COUNT; h++) {
@@ -5096,6 +5100,7 @@ static void app_law_mirror(void) {
         const u32 q = s_crime.holds[h].bounty > v ? s_crime.holds[h].bounty - v : 0u;
         if (!f) continue;
         if (s_law_mirror.valid && !(q | v) && (s_law_mirror.quiet[h] | s_law_mirror.violent[h])) s_law_mirror.cleared = 1;
+        if (k_stat[h] && (!s_law_mirror.valid || q != s_law_mirror.quiet[h] || v != s_law_mirror.violent[h])) osk_stat_set(k_stat[h], (s32)osk_u32_add(q, v));
         if (!s_law_mirror.valid || q != s_law_mirror.quiet[h]) osk_quest_set_crime_gold(qs, f, 0, (s32)q), s_law_mirror.quiet[h] = q;
         if (!s_law_mirror.valid || v != s_law_mirror.violent[h]) osk_quest_set_crime_gold(qs, f, 1, (s32)v), s_law_mirror.violent[h] = v;
     }
@@ -8630,6 +8635,17 @@ static void place_found(const OskUiMarker *m) {
     osk_soundscape_music(city ? 0xABDA5u : town ? 0xABDA3u : dungeon ? 0xABDA4u : 0xAC13Du, 1);
 }
 
+/* The places been to, and the most gold, as they come: the journal's page counts them too, but only once it is opened. */
+static void stats_places(void) {
+    const OskUiMarker *m;
+    const u32 n = osk_ui_map_markers(&m);
+    s32 all = 0, solstheim = 0;
+    for (u32 i = 0; i < n; i++)
+        if (m[i].discovered) all++, solstheim += m[i].at.world == 0x04000800u; /* DLC2SolstheimWorld */
+    osk_stat_max("Locations Discovered", all), osk_stat_max("Solstheim Locations Discovered", solstheim);
+}
+static void stats_gold(void) { osk_stat_max("Most Gold Carried", osk_inv_count(osk_inv_player(), OSK_FORM_GOLD)); }
+
 /* test aid: osk_app_watch. from: 1 the player's eyes, 2 a free camera at off from the actor */
 static struct { u32 ref, frames, taken, from, fly, act_n; f32 every, t, off[3]; int due; } WATCH;
 static int watch_free(void);
@@ -9253,9 +9269,11 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) { /* dt: th
     OskCombatant *en = enemy_bar_target();
     {
         OskQuestSys *qs = osk_quest_app_sys();
-        if (qs && (CB.frame % 15u) == 0) quest_notes_poll(qs);
-        for (const OskUiMarker *m; (m = osk_ui_map_take_found());)
+        if (qs && (CB.frame % 15u) == 0) quest_notes_poll(qs), stats_gold();
+        for (const OskUiMarker *m; (m = osk_ui_map_take_found());) {
             if (!CB.no_hud) place_found(m); /* (not from the prisoners' cart) */
+            stats_places();
+        }
     }
     OskHudInput hi;
     memset(&hi, 0, sizeof hi);
@@ -9453,7 +9471,7 @@ int osk_app_level_up(int attribute) {
     CB.pc.av.base[attribute] += 10.f;
     memcpy(CB.pc.av.cur, CB.pc.av.base, sizeof CB.pc.av.cur);
     OskQuestSys *qs = osk_quest_app_sys();
-    if (qs) osk_quest_story_level_up(qs, (s32)s->level);
+    if (qs) osk_quest_tracked_stat(qs, "Level Increases", (s32)s->level), osk_quest_story_level_up(qs, (s32)s->level);
     OSK_LOGI("skills: level %u (attribute %d), %u perk points", (unsigned)s->level, attribute, (unsigned)s->perk_points);
     return 1;
 }
