@@ -33,6 +33,8 @@ static inline void app_style_from_record(OskCombatStyle *out, const OskRecCsty c
     }
     if (bytes >= sizeof c) {
         out->flank = (c.flags & OSK_CSTY_F_FLANKING) != 0;
+        out->flank_distance = 512.f + 512.f * app_style_unit(c.close_flank_distance); /* fCombatFlankingDistanceMin, Max (TESV.exe 0x836c70) */
+        out->stalk_time = 0.01f + 9.99f * app_style_unit(c.close_stalk_time); /* fCombatFlankingStalkTimeMin, Max */
         out->allow_dual_wield = (c.flags & OSK_CSTY_F_ALLOW_DUAL_WIELDING) != 0;
     }
 }

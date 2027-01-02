@@ -504,7 +504,7 @@ static void hit_event(void *user, const OskAnimEvent *ev, const char *text) {
 }
 static void clip_times(OskAnimClip *c, f32 *hit_t, f32 *next_t, f32 *end_t) {
     f32 t[3] = {-1.f, -1.f, -1.f};
-    osk_fix_swing_times(c, c->key, 0);
+    osk_fix_swing_times(c, c->key);
     osk_anim_events(c, 0.f, c->duration, 0, hit_event, t);
     *hit_t = t[0], *next_t = t[1];
     if (end_t) *end_t = t[2];

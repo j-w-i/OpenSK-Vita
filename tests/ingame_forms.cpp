@@ -34,16 +34,18 @@ u32 put(u32 base, f32 ahead, bool dead) {
     if (dead) { char t[48]; std::snprintf(t, sizeof t, "%08x.kill", (unsigned)ref); ig_console(t), ig_until(200, [&] { return osk_actors_is_dead(ref) != 0; }), ig_idle(60); }
     return ref;
 }
-void face(u32 ref, f32 dist) {
+void face(u32 ref, f32 dist, f32 round = 0.f) {
     OskActorState s;
     if (!there(ref, &s)) return;
     const IgV3 p = ig_player();
-    const f32 a = std::atan2(p.x - s.pos[0], p.y - s.pos[1]);
+    const f32 a = std::atan2(p.x - s.pos[0], p.y - s.pos[1]) + round;
     ig_stand({s.pos[0] + std::sin(a) * dist, s.pos[1] + std::cos(a) * dist, s.pos[2] + 10.f}, a + (f32)M_PI);
     ig_aim({s.pos[0], s.pos[1], s.pos[2] + (osk_actors_is_dead(ref) ? 30.f : 90.f)}, 30);
 }
-bool offered(u32 ref) {
-    for (int i = 0; i < 4; i++) if (face(ref, 60.f + 30.f * (f32)i), ig_idle(10), ig_offered() == ref) return true;
+bool offered(u32 ref) { // (another body may lie before it, or it may still be falling: from every side)
+    u32 got = 0;
+    for (int i = 0; i < 16; i++) if (face(ref, 60.f + 30.f * (f32)(i % 4), i % 4 || !i ? 0.f : (f32)M_PI / 2.f), ig_idle(10), (got = ig_offered()) == ref) return true;
+    std::printf("        %08x is not offered, last was %08x\n", (unsigned)ref, (unsigned)got);
     return false;
 }
 bool eat(u32 ref) { // with the button, as the player does
@@ -64,6 +66,7 @@ f32 claw() {
         char t[64];
         std::snprintf(t, sizeof t, "%08x.setav health 20000", (unsigned)foe), ig_console(t), ig_idle(5);
     }
+    ig_console("player.restoreav health 1000");
     for (int i = 0; i < 6; i++) {
         face(foe, 90.f);
         const f32 full = ig_health(foe);
@@ -103,6 +106,7 @@ void werewolf() {
     IG_CHECK(osk_stat_get("NumWerewolfPerks") == had + 1, "one perk more in the statistics (%d, %d)", (int)had, (int)osk_stat_get("NumWerewolfPerks"));
     IG_CHECK(std::fabs(claw() / plain - 1.25f) < 0.01f, "the claws do a quarter more (%.1f, %.1f)", (double)plain, (double)claw());
     IG_CHECK(!give(VIGOR), "no point, no perk");
+    ig_console("killall"), ig_console("player.restoreav health 1000"); // (it may be a mage with a familiar, and the two would have him dead before the meal)
 
     ig_console("set DLC1WerewolfPerkPoints to 10");
     const f32 health = most(0), stamina = most(2);
@@ -154,8 +158,8 @@ void howls() {
     face(foe, 200.f);
     howl(FEAR, 0x000CF78E);
     IG_CHECK(!app_magic_actor_has_effect(foe, 0x000CF796) && !app_magic_actor_has_effect(foe, 0x02015FD2), "one of level 25 does not fear the howl");
-    IG_CHECK(give(TERROR), "Totem of Terror"), face(foe, 200.f);
-    howl(FEAR, 0x000CF78E);
+    IG_CHECK(give(TERROR), "Totem of Terror");
+    for (int i = 0; i < 6 && !app_magic_actor_has_effect(foe, 0x02015FD2); i++) face(foe, 200.f), howl(FEAR, 0x000CF78E); // (a heavy blow cuts a howl short)
     IG_CHECK(app_magic_actor_has_effect(foe, 0x02015FD2) != 0, "with the Totem of Terror he does");
 
     howl(SCENT, 0x000CE219);

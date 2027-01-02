@@ -123,6 +123,8 @@ void osk_app_set_bot(int on); /* a test player follows the quest markers */
 int osk_app_script_put(u32 ref, u32 base, int kind); /* a scene's `put`: into the container he has opened; 0: nothing was to go there */
 void osk_app_test_die(void);
 void osk_app_test_cast(u32 ref, u32 spell); /* `ref` casts it on itself, as a script has it */
+f32 osk_app_test_blow(u32 by, u32 at, const char *event, int left); /* one blow lands: the health it takes, -1 none */
+u32 osk_app_test_weapon(u32 ref); /* what somebody fights with */
 int osk_app_test_explode(u32 expl, f32 ahead, f32 up); /* an explosion record (EXPL) goes off so far before him; 0: no such record */
 /* Tests: he looks at a point (0: only asks); returns what CROSS would use now (a lever, a chest), 0 = nothing. */
 u32 osk_app_test_aim(const f32 at[3]);

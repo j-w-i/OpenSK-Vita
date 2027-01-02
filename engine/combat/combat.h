@@ -152,7 +152,7 @@ f32 osk_combat_skill_factor(f32 skill, int npc, const OskCombatGmst *g);
 f32 osk_combat_armor_skill_factor(f32 skill, int npc, const OskCombatGmst *g);
 /* A worn piece's rating with that factor: rounded up, before the perks (TESV.exe 0x475a30). */
 static inline f32 osk_combat_armor_piece(f32 rating, f32 skill_factor) {
-    const f32 ar = rating * skill_factor; /* (as a float: 20 * 1.2 is 24, not a little more) */
+    const f32 ar = rating * skill_factor - 1e-4f; /* (20 * 1.2 is 24 and 25 * 1.2 is 30, not a little more) */
     return rating > 0.f ? ceilf(ar) : 0.f;
 }
 /* Fraction of damage removed by armour (0..fMaxArmorRating/100). */
@@ -170,7 +170,8 @@ f32 osk_combat_block_fraction(f32 block_skill, int shield, int power_hit, const 
 /* Exact Skyrim LE block formula:
  *   skillFactor = fArmorRatingBase + (fArmorRatingMax - fArmorRatingBase) * (block_skill * 0.01)
  *   Shield: fShieldBaseFactor + fShieldScalingFactor * (skillFactor + shield_bonus) * shield_base_ar * 0.01
- *   Weapon: fBlockWeaponBase + fBlockWeaponScaling * skillFactor * weapon_base_dmg * 0.01
+ *   Weapon: fBlockWeaponBase + fBlockWeaponScaling * skillFactor * the attacker's weapon's damage * 0.01 (TESV.exe 0x7975e0 passes
+ *   that one, not the blocker's; none for fists and beasts: measured 30 % whatever one blocks a bear with)
  * Multiplies by shield_wall_mult, then * fBlockPowerAttackMult on power_hit BEFORE clamping to fPlayerMaxResistance (85%). */
 f32 osk_combat_block_fraction_ex(f32 block_skill, int shield, f32 base_ar_or_dmg, f32 shield_bonus, f32 shield_wall_mult,
                                  int power_hit, const OskCombatGmst *g);
@@ -315,6 +316,7 @@ typedef struct OskHit {
     u8 crit_exact;       /* crit_damage is the final bonus, also when it is 0 (osk_cperk_prepare_hit) */
     u8 pad_z;
     u32 crit_spell;      /* CRDT SPEL, cast on the target by a critical hit; 0 none */
+    f32 weapon_base;     /* WEAP damage of what strikes, as its record has it (0: fists, a beast): a weapon that blocks it counts that */
 } OskHit;
 
 typedef struct OskDefense {
@@ -326,7 +328,7 @@ typedef struct OskDefense {
     u8 elem_protection;  /* Elemental Protection perk: raised shield cuts Fire/Frost/Shock damage by 50% */
     /* Extended Skyrim LE defense parameters (zero-initialized = safe defaults): */
     f32 shield_base_ar;  /* equipped shield base AR (0 => 20.0 fallback when shield != 0) */
-    f32 weapon_base_dmg; /* equipped blocking weapon base dmg (0 => 7.0 fallback when !shield) */
+    f32 weapon_base_dmg; /* the weapon in its hand (WEAP damage; 0 none): a bash's damage */
     f32 shield_bonus;    /* bonus factor added to skillFactor for shield blocking */
     f32 shield_wall_mult;/* Shield Wall perk multiplier (0 => 1.0; ranks 1..5 = 1.20..1.40) */
     f32 magic_resist;    /* 0..85 (%) */
@@ -368,6 +370,7 @@ OskHitResult osk_combat_resolve(const OskHit *hit, const OskDefense *def, OskAct
 typedef struct OskCombatCapsule {
     f32 feet[3];
     f32 radius, height;
+    f32 front; /* how far it reaches out as a blow's distance counts it, whatever side it comes from; 0: its radius */
     u32 id;
 } OskCombatCapsule;
 
@@ -462,6 +465,11 @@ typedef struct OskCombatant {
     u8 held;                 /* OSK_HELD_*: what it strikes with */
     f32 atk_pace;            /* how fast its swings run */
     f32 other_damage, other_reach; /* without its weapon (the race's); with it while `close` */
+    f32 worn_ar;             /* the part of def.armor_rating that is what it wears (spells and abilities add the rest) */
+    u8 worn_known;
+    u8 heals_on;             /* its race mends in a fight as at any other time (RACE DATA 0x80000) */
+    u8 worn_fx_n, loaded;    /* loaded: out of a save, where its abilities and what it wears are in the saved values already */
+    struct { s32 av; f32 v; } worn_fx[8]; /* what the enchantments of what it wears add to actor values */
     f32 lost_t, far_t;       /* how long it has not noticed the player it fights / been too far from (osk_combat_lost) */
     f32 last_seen[3];        /* where the player was when it last did */
     u8 searches;             /* it is searching */

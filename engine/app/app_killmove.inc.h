@@ -403,7 +403,7 @@ static int km_begin(void) {
     const f32 dx = q[0] - p[0], dy = q[1] - p[1], dist = sqrtf(dx * dx + dy * dy);
     if (fabsf(q[2] - p[2]) > KM_HEIGHT) return km_not(3);
     /* (a dragon is met at its head, as far from its middle as the clip has the two) */
-    if (dist > osk_pcombat_reach(&CB.pc, &CB.gmst) + (k.kind == KM_DRAGON ? hypotf(KM.place[0], KM.place[1]) : CB.caps[i].radius)) return km_not(5);
+    if (dist > cb_my_reach() + (k.kind == KM_DRAGON ? hypotf(KM.place[0], KM.place[1]) : cb_front((u32)i))) return km_not(5);
     if (!cb_in_strike_angle((u32)i, 0)) return km_not(6);
     if (!km_would_kill((u32)i, c)) return km_not(7);
     const f32 h = atan2f(dx, dy) - atan2f(KM.place[0], KM.place[1]);
@@ -605,7 +605,7 @@ static int kf_begin(void) {
     if (!KF.name || !KF.clip || i < 0 || !c || !kf_free() || !kf_case((u32)i, &k) || memcmp(&k, &KF.as, sizeof k) || !osk_actors_position(KF.ref, q, &turn)) return 0;
     if (osk_body_clip_duration(KF.clip) <= 0.f || osk_body_clip_duration(KF.strikes) <= 0.f || osk_actors_clip_ready(KF.ref, KF.clip_v, NULL) <= 0) { KF.clip = 0; return 0; }
     const f32 *p = A.player.pos, dx = p[0] - q[0], dy = p[1] - q[1], dist = sqrtf(dx * dx + dy * dy);
-    if (fabsf(q[2] - p[2]) > KM_HEIGHT || dist > c->reach + CB.caps[i].radius + (CB.cap_dragon[i] ? 60.f : 24.f) || !kf_would_kill(c)) return 0;
+    if (fabsf(q[2] - p[2]) > KM_HEIGHT || dist > cb_reach(c, (u32)i) + (CB.cap_dragon[i] ? 60.f : CB_FRONT * cb_my_size()) || !kf_would_kill(c)) return 0;
     osk_body_clip_place(KF.clip, place);
     const f32 h = atan2f(dx, dy) - atan2f(place[0], place[1]);
     f32 x, y;

@@ -19,8 +19,8 @@ f32 osk_cperk_attack_damage(const OskBlow *b, f32 v) {
 }
 
 f32 osk_cperk_crit_chance(const OskBlow *b, f32 v) {
+    v *= b->crit_chance_mult; /* (0x59a410: of his own chance only; an iron sword's is 0, and Bladesman works with it all the same) */
     if (b->attacker) v = osk_perk_value3(b->attacker, OSK_EP_CALCULATE_MY_CRITICAL_HIT_CHANCE, b->weapon, b->target_ref, v);
-    v *= b->crit_chance_mult;
     if (b->target) v = osk_perk_value3(b->target, OSK_EP_MODIFY_ENEMY_CRITICAL_HIT_CHANCE, b->weapon, b->attacker_ref, v);
     return v > 0.f ? (v < 100.f ? v * 0.01f : 1.f) : 0.f;
 }
@@ -141,7 +141,7 @@ void osk_cperk_prepare_hit(const OskBlow *b, OskHit *h, OskDefense *d, const Osk
     if (d && d->blocking && d->shield && arrow && b->target) d->deflect_arrows = roll01(h->rng_roll) <= osk_cperk_deflect_chance(b->target);
     if (d && d->blocking && b->target) {
         const f32 wall = d->shield_wall_mult > 0.f ? d->shield_wall_mult : 1.f;
-        const f32 item = d->shield ? (d->shield_base_ar > 0.f ? d->shield_base_ar : 20.f) : d->weapon_base_dmg > 0.f ? d->weapon_base_dmg : 7.f;
+        const f32 item = d->shield ? (d->shield_base_ar > 0.f ? d->shield_base_ar : 20.f) : h->weapon_base;
         const f32 f = osk_combat_block_fraction_ex(d->block_skill, d->shield, item, d->shield_bonus, wall, h->power, g);
         if (f > 0.f) d->shield_wall_mult = wall * osk_cperk_block_fraction(b->target, f, g) / f;
     }
