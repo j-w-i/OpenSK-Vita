@@ -2,12 +2,37 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "asset/asset_shim.h"
 #include "asset/pak_internal.h"
 
 static OskPak *g_mounts[OSK_PAK_MAX_MOUNTS];
 static u32 g_mount_count;
+/* Keep physical mount enumeration stable for the script loader. The player,
+ * actors and wardrobe mount after the resource streamer starts. Their stock
+ * tables must sit below every selected package even when they arrive last.
+ * Later mounts still win within a group. No suffix comparisons per lookup. */
+enum { BASE_PAK, MOD_PAK };
+static OskPak *g_search[2][OSK_PAK_MAX_MOUNTS];
+static u32 g_count[2];
+static void register_mount(OskPak *pak) {
+    size_t n=strlen(pak->path);
+    unsigned group=n>=6&&!strcasecmp(pak->path+n-6,".osmod")?MOD_PAK:BASE_PAK;
+    g_search[group][g_count[group]]=pak;
+    ++g_count[group];
+    g_mounts[g_mount_count++]=pak;
+}
+static void unregister_mount(OskPak *pak) {
+    for(unsigned group=0;group<2;group++){
+        OskPak **list=g_search[group];
+        for(u32 j=0;j<g_count[group];j++)if(list[j]==pak){
+            memmove(list+j,list+j+1,(g_count[group]-j-1)*sizeof(*list));
+            list[--g_count[group]]=NULL;
+            return;
+        }
+    }
+}
 
 /* Two bits per key in a filter of at least 8 bits per entry: about one lookup in 20 for an absent key still searches. */
 static inline u64 seen_hash(u64 key) {
@@ -87,7 +112,7 @@ OskPak *osk_pak_mount(const char *path) {
     }
     OskPak *p = osk_pak_ahead_take(path);
     if (!p) osk_pak_ahead_mine(path, p = osk_pak_load(path, 0));
-    if (p) g_mounts[g_mount_count++] = p;
+    if (p) register_mount(p);
     return p;
 }
 
@@ -95,6 +120,7 @@ void osk_pak_unmount(OskPak *pak) {
     if (!pak || (pak->refs && --pak->refs)) return;
     for (u32 i = 0; i < g_mount_count; i++) {
         if (g_mounts[i] != pak) continue;
+        unregister_mount(pak);
         memmove(&g_mounts[i], &g_mounts[i + 1], (g_mount_count - i - 1) * sizeof(OskPak *));
         g_mount_count--;
         break;
@@ -126,11 +152,14 @@ const OskPakEntry *osk_pak_find(const OskPak *pak, u64 key) { return pak ? find_
 
 const OskPakEntry *osk_assets_find(u64 key, OskPak **out_pak) {
     const u64 x = seen_hash(key);
-    for (u32 i = g_mount_count; i-- > 0;) {
-        const OskPakEntry *e = find_hashed(g_mounts[i], key, x);
-        if (e) {
-            if (out_pak) *out_pak = g_mounts[i];
-            return e;
+    for(int group=MOD_PAK;group>=BASE_PAK;--group){
+        for(u32 i=g_count[group];i-- > 0;){
+            OskPak *pak=g_search[group][i];
+            const OskPakEntry *e=find_hashed(pak,key,x);
+            if(e){
+                if(out_pak)*out_pak=pak;
+                return e;
+            }
         }
     }
     if (out_pak) *out_pak = NULL;
