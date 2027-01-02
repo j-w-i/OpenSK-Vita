@@ -421,6 +421,10 @@ static int h_target(void *user, u32 id, OskMagicTargetInfo *out) {
     out->av = &c->av;
     const f32 *r = npc_resist(id);
     if (r) memcpy(out->resist, r, sizeof out->resist);
+    for (u32 k = 0; k < c->worn_fx_n; k++) { /* (its rings and robes) */
+        const int at = osk_magic_resist_index(c->worn_fx[k].av);
+        if (at >= 0) out->resist[at] += c->worn_fx[k].v;
+    }
     out->dead = (c->flags & OSK_CBT_F_DEAD) != 0;
     out->essential = c->flags & OSK_CBT_F_ESSENTIAL ? 1 : c->flags & OSK_CBT_F_PROTECTED ? 2 : 0;
     const int ri = rc_find(id);
@@ -2014,6 +2018,21 @@ u32 app_magic_enchant_strike(u32 caster, u32 ench, u32 target, AppMagicHitFn hit
         item_spell(&s, ench, e, osk_rec_lookup_list(&M.data.ench, r.effects, 4, e, OSK_MAGIC_MAX_EFFECTS), r.cond_mask);
     }
     return script_apply(caster, &s, target, hit, 0);
+}
+u32 app_magic_worn_fx(u32 ench, s32 *av, f32 *v, u32 cap) {
+    OskRecEnch r;
+    u32 e[OSK_MAGIC_MAX_EFFECTS * 4], n = 0;
+    if (!ench || !M.data.ench.ok || !osk_rec_lookup_row(&M.data.ench, ench, &r, sizeof r)) return 0;
+    const u32 k = osk_rec_lookup_list(&M.data.ench, r.effects, 4, e, OSK_MAGIC_MAX_EFFECTS);
+    for (u32 i = 0; i < k && n < cap; i++) {
+        OskRecMgef m;
+        f32 mag;
+        if (r.cond_mask >> i & 1u || !osk_rec_lookup_row(&M.data.mgef, e[i * 4], &m, sizeof m) || m.conditions || m.actor_value < 0) continue;
+        if (m.archetype != OSK_MGEF_ARCH_VALUE_MOD && m.archetype != OSK_MGEF_ARCH_PEAK_VALUE_MOD) continue;
+        memcpy(&mag, &e[i * 4 + 1], 4), mag = osk_mgef_worth(m.flags, m.archetype, mag);
+        av[n] = m.actor_value, v[n++] = m.flags & OSK_MGEF_F_DETRIMENTAL ? -mag : mag;
+    }
+    return n;
 }
 /* The player's blade or arrow: the effects as smithing, enchanting and his perks have made them. */
 u32 app_magic_item_strike(u32 item, const OskItemEffect *fx, u32 n, u32 target, AppMagicHitFn hit) {

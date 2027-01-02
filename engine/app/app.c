@@ -5339,8 +5339,16 @@ static u8 cb_armor_foot_weight(void) {
  * goes by CombatHealthRegenMult: the player's PCHealRateCombat (0.7) and e.g. the Argonians' Histskin. Called with the
  * skills and every few frames (potions start and run out). */
 static void cb_player_regen(const OskInvEnchBonuses *eb, const OskBlessingBonuses *bb) {
-    const f32 base3[3] = {CB.base_regen[0] > 0.f ? CB.base_regen[0] : 0.7f, CB.base_regen[1] > 0.f ? CB.base_regen[1] : 3.f,
-                          CB.base_regen[2] > 0.f ? CB.base_regen[2] : 5.f};
+    f32 base3[3] = {CB.base_regen[0] > 0.f ? CB.base_regen[0] : 0.7f, CB.base_regen[1] > 0.f ? CB.base_regen[1] : 3.f,
+                    CB.base_regen[2] > 0.f ? CB.base_regen[2] : 5.f};
+    static u32 beast; /* (a werewolf's wounds do not close by themselves, its stamina comes back four times as fast) */
+    static f32 its[3];
+    const u32 race = app_magic_race();
+    if (race == OSK_WEREWOLF_RACE || race == 0x0200283Au /* DLC1VampireBeastRace */) {
+        OskRecRace r;
+        if (beast != race && osk_rec_lookup_row(&CB.race, race, &r, sizeof r)) beast = race, its[0] = r.regen_health, its[1] = r.regen_magicka, its[2] = r.regen_stamina;
+        if (beast == race) memcpy(base3, its, sizeof base3);
+    }
     const f32 bless3[3] = {bb->health_regen_pct, bb->magicka_regen_pct, bb->stamina_regen_pct};
     const f32 *cb = CB.con_regen_base, *cm = CB.con_regen_mod; /* the console's base values and modifiers */
     for (int k = 0; k < 3; k++) {
@@ -5548,16 +5556,22 @@ static void cb_essential(OskCombatant *c) {
 }
 /* What its race's and its own abilities do to its regen (TESV.exe reads the AVs: HealRate.., CombatHealthRegenMult,
  * HealRateMult..): once, when its spell list is known (it may stream in a few frames after first sight). */
+static void cb_heals_on(OskCombatant *c, const OskRecRace *r) {
+    c->heals_on = (r->flags & 0x00080000u) != 0;
+    if (c->heals_on) osk_av_set_combat_health_regen(&c->av, 1.f); /* "Regen HP In Combat" (TESV.exe 0x6df560 asks nothing else then): trolls */
+}
 static void cb_npc_regen(OskCombatant *c) {
     f32 d[APP_MAGIC_REGEN_AVS];
     if (c->regen_done || !app_magic_npc_regen(c->ref_id, d)) return;
     c->regen_done = 1;
-    for (int k = 0; k < 3; k++) c->av.rate[k] = fmaxf(0.f, c->av.rate[k] + d[k]), c->av.rate_mult_add[k] = d[4 + k];
-    osk_av_set_combat_health_regen(&c->av, d[3]); /* the AV's default is 0 */
+    for (int k = 0; k < 3; k++) c->av.rate_mult_add[k] += d[4 + k];
+    c->speed_mult += d[9];
+    if (c->loaded) return; /* (the rest is in the save's values: each load gave a chaurus its armour once more) */
+    for (int k = 0; k < 3; k++) c->av.rate[k] = fmaxf(0.f, c->av.rate[k] + d[k]);
+    if (!c->heals_on) osk_av_set_combat_health_regen(&c->av, d[3]); /* the AV's default is 0 */
     /* UnarmedDamage (an elder dragon's bite, a giant spider's, a vampire's hands), DamageResist (a chaurus) */
     if (c->attack.unarmed) c->attack.weapon_damage += d[7];
     else if (c->other_damage > 0.f) c->other_damage += d[7];
-    c->speed_mult += d[9];
     c->def.armor_rating = fmaxf(0.f, c->def.armor_rating + d[8]);
 }
 /* An NPC on first sight: health and skills at its level (osk_quest_actor_stats), and what it fights with (ATTA): weapon,
@@ -5626,6 +5640,43 @@ static void cb_holds(OskCombatant *c, u32 npc_id, const u8 *skill) {
         }
     }
 }
+static f32 cb_worn_av(const OskCombatant *c, int av) {
+    f32 v = 0.f;
+    for (u32 i = 0; i < c->worn_fx_n; i++) if (c->worn_fx[i].av == av) v += c->worn_fx[i].v;
+    return v;
+}
+/* What its clothes' enchantments do: a warlock's robes bring its magicka back half as fast again. Resistances and what perks ask
+ * for are read where they are needed (cb_worn_av). `known`: health and the like are right already (after a load). */
+static void cb_worn_fx(OskCombatant *c, u32 npc_id, int known) {
+    static OskDress d;
+    OskRecArmo s;
+    f32 was[7], now[7]; /* health, magicka, stamina and how fast they come back */
+    static const s32 of[7] = {24, 25, 26, 155, 156, 157, 39};
+    for (int k = 0; k < 7; k++) was[k] = cb_worn_av(c, of[k]);
+    c->worn_fx_n = 0;
+    if (app_person_wears(c->ref_id, npc_id, &d))
+        for (u32 i = 0; i < d.wears_n; i++) {
+            s32 av[4];
+            f32 v[4];
+            if (!osk_rec_lookup_row(&CB.armo, d.wears[i], &s, sizeof s) || !s.enchantment) continue;
+            const u32 n = app_magic_worn_fx(s.enchantment, av, v, 4);
+            for (u32 k = 0; k < n; k++) {
+                u32 at = 0;
+                while (at < c->worn_fx_n && c->worn_fx[at].av != av[k]) at++;
+                if (at == OSK_ARRAY_COUNT(c->worn_fx)) continue;
+                if (at == c->worn_fx_n) c->worn_fx[c->worn_fx_n].av = av[k], c->worn_fx[c->worn_fx_n++].v = 0.f;
+                c->worn_fx[at].v += v[k];
+            }
+        }
+    for (int k = 0; k < 7; k++) now[k] = cb_worn_av(c, of[k]) - was[k];
+    for (int k = 0; k < 3; k++) {
+        c->av.rate_mult_add[k] += now[3 + k];
+        if (known || now[k] == 0.f || (c->flags & OSK_CBT_F_DEAD)) continue;
+        c->av.base[k] = fmaxf(1.f, c->av.base[k] + now[k]);
+        c->av.cur[k] = fmaxf(k ? 0.f : 1.f, c->av.cur[k] + now[k]);
+    }
+    if (!known) c->def.armor_rating = fmaxf(0.f, c->def.armor_rating + now[6]);
+}
 /* (Spells and abilities of its own add to the rating too: that part stays when what it wears is counted again.) */
 static void cb_held(OskCombatant *c, u32 npc_id, const u8 *skill) {
     const f32 more = c->worn_known ? c->def.armor_rating - c->worn_ar : 0.f;
@@ -5642,9 +5693,10 @@ static void cb_wears(OskCombatant *c, u32 npc_id, int known) {
     t.def.shield = 0, t.def.shield_base_ar = 0.f;
     cb_held(&t, npc_id, have ? st.skill : NULL);
     c->worn_ar = t.worn_ar, c->worn_known = 1;
-    if (known) return;
+    if (known) { cb_worn_fx(c, npc_id, 1); return; }
     c->def.armor_rating = t.def.armor_rating, c->def.armor_pieces = t.def.armor_pieces;
     c->def.shield = t.def.shield, c->def.shield_base_ar = t.def.shield_base_ar;
+    cb_worn_fx(c, npc_id, 0);
 }
 /* The weapon it fights with, in its hand or still at its side. */
 static u32 cb_arms_with(const OskCombatant *c, u32 npc_id) {
@@ -5841,7 +5893,11 @@ static void cb_restore_attacks(OskCombatant *c, u32 npc_id) {
     OskRecNpc n;
     OskQuestSys *qs = osk_quest_app_sys();
     const u32 base = qs && osk_quest_actor_stats(qs, c->ref_id, npc_id, &st) && st.npc ? st.npc : npc_id;
-    const u32 race = osk_rec_lookup_row(&CB.npc, base, &n, sizeof n) ? n.race : 0u;
+    const int have = osk_rec_lookup_row(&CB.npc, base, &n, sizeof n);
+    const u32 race = have ? n.race : 0u;
+    OskRecRace r;
+    if (race && osk_rec_lookup_row(&CB.race, race, &r, sizeof r)) cb_heals_on(c, &r);
+    if (c->loaded) c->speed_mult += have ? (f32)n.speed_mult : 100.f; /* (not saved; its abilities may have come first) */
     cb_attack_data(c, base, race, cb_arms_with(c, npc_id));
 }
 static OskCombatant *cb_register(u32 ref, u32 npc_id) {
@@ -5876,6 +5932,7 @@ static OskCombatant *cb_register(u32 ref, u32 npc_id) {
          * protected get better by themselves; a bandit stays as hurt as it is */
         if (r.flags & 1u && !(osk_quest_actor_protection(osk_quest_app_sys(), ref) & (OSK_QACT_ESSENTIAL | OSK_QACT_PROTECTED))) c->av.rate[0] = 0.f;
     }
+    if (have_r) cb_heals_on(c, &r);
     c->attack.npc_attacker = 1;
     c->attack.unarmed = 1;
     c->attack.weapon_damage = have_r && r.unarmed_damage > 0.f ? r.unarmed_damage : 4.f;
@@ -5887,6 +5944,7 @@ static OskCombatant *cb_register(u32 ref, u32 npc_id) {
     c->other_damage = c->attack.weapon_damage, c->other_reach = c->reach;
     c->def.block_skill = (f32)st.skill[3];
     cb_held(c, npc_id, st.skill);
+    cb_worn_fx(c, npc_id, 0);
     c->speed_mult = have_n ? (f32)n.speed_mult : 100.f;
     cb_npc_regen(c);
     c->def.mass = have_r && r.mass > 0.f ? r.mass : 1.f;
@@ -14578,7 +14636,7 @@ static void dress_step(void) {
             else if (does) s_dress[i].rearms = 2; /* (0: it swims, or is at the changing already: a little later) */
         } else if (!osk_actors_rearming(ref) || as.dead) { /* the old weapon is away, the new one at its side */
             OskCombatant *c = osk_combatant_get(ref);
-            if (c && !as.dead) c->def.shield = 0, c->def.shield_base_ar = 0.f, cb_arm(c, 1), c->arms = 0, c->sees = 0;
+            if (c && !as.dead) c->def.shield = 0, c->def.shield_base_ar = 0.f, cb_arm(c, 1), cb_worn_fx(c, as.npc_id, 0), c->arms = 0, c->sees = 0;
             s_dress[i].ref = 0;
         }
     }
@@ -20733,6 +20791,7 @@ static void combatants_load(const u8 *cp, u32 sz, u32 ver) {
         if (!d) continue;
         t.seen = d->seen;
         *d = t;
+        d->loaded = 1;
         d->flags &= ~(u32)OSK_CBT_F_IN_COMBAT; /* fights do not resume across a load */
     }
 }
@@ -20840,7 +20899,7 @@ static f32 live_av_extra(u32 actor, int av, int base) {
         asks = 0;
         return is - was;
     }
-    if (!pc && av >= OSK_AV_POISON_RESIST && av <= OSK_AV_DISEASE_RESIST) return app_magic_npc_resists(actor, av) + app_magic_av_bonus(actor, av);
+    if (!pc && av >= OSK_AV_POISON_RESIST && av <= OSK_AV_DISEASE_RESIST) return app_magic_npc_resists(actor, av) + cb_worn_av(c, av) + app_magic_av_bonus(actor, av);
     switch (av) { /* (on top of osk_quest_av_born) */
     case OSK_AV_DAMAGE_RESIST: return def->armor_rating;
     case OSK_AV_COMBAT_HEALTH_REGEN_MULT: return pc ? app_player_av_bonus(av) : a->combat_health_regen_mult;
@@ -20865,7 +20924,7 @@ static f32 live_av_extra(u32 actor, int av, int base) {
         osk_inv_total_bonuses(&eb);
         return -fminf(1.f, eb.muffle + app_player_av_bonus(av));
     }
-    default: return pc ? app_player_av_bonus(av) : app_magic_av_bonus(actor, av);
+    default: return pc ? app_player_av_bonus(av) : cb_worn_av(c, av) + app_magic_av_bonus(actor, av);
     }
 }
 u32 osk_app_player_race(void) {

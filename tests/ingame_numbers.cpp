@@ -231,6 +231,44 @@ static void armour_of_others() {
     IG_CHECK(c && c->def.armor_rating > had + 20.f, "a bandit who puts on a Daedric cuirass: armour %.0f, before %.0f", c ? (double)c->def.armor_rating : 0., (double)had);
     ig_console("killall"), ig_idle(5);
 }
+/* What mends while it fights, and what the robes do for a warlock. */
+static void mending() {
+    OskCombatGmst g;
+    osk_combat_gmst_defaults(&g);
+    const u32 troll = foe(0x23aba, 1200.f), mage = foe(0x45c69, -1200.f), bandit = foe(0x1bcd8, 1500.f);
+    ig_idle(60);
+    const OskCombatant *t = osk_combatant_get(troll), *m = osk_combatant_get(mage), *b = osk_combatant_get(bandit);
+    IG_CHECK(t && m && b, "a troll, a warlock and a bandit");
+    if (!t || !m || !b) return;
+    const f32 heals = osk_av_regen_per_sec(&t->av, 0, 1, &g) / t->av.base[0];
+    IG_CHECK(near_to(heals, 0.02f), "a troll in a fight mends %.4f of its health a second (the original: 0.0200)", (double)heals);
+    const f32 back = osk_av_regen_per_sec(&m->av, 1, 0, &g) / m->av.base[1];
+    IG_CHECK(near_to(back, 0.045f), "a warlock's magicka comes back at %.4f of it a second in his robes (the original: 0.0450)", (double)back);
+    IG_CHECK(osk_av_regen_per_sec(&b->av, 0, 0, &g) == 0.f && near_to(osk_av_regen_per_sec(&b->av, 2, 1, &g) / b->av.base[2], 0.0175f), "a bandit stays hurt; stamina %.4f in a fight (the original: 0, 0.0175)",
+             (double)(osk_av_regen_per_sec(&b->av, 2, 1, &g) / b->av.base[2]));
+    /* out of a save they are as they were: what their abilities and clothes give counts once */
+    const u32 bug = foe(0xa5600, 1800.f);
+    ig_idle(60);
+    const u32 who4[4] = {troll, mage, bandit, bug};
+    f32 was[4][5], is[4][5];
+    const auto look = [&](f32 v[4][5]) {
+        for (int i = 0; i < 4; i++) {
+            const OskCombatant *c = osk_combatant_get(who4[i]);
+            v[i][0] = c ? c->def.armor_rating : -1.f, v[i][1] = c ? osk_av_regen_per_sec(&c->av, 1, 0, &g) : -1.f, v[i][2] = c ? c->av.base[0] : -1.f;
+            v[i][3] = c ? c->speed_mult : -1.f, v[i][4] = c ? osk_av_regen_per_sec(&c->av, 0, 1, &g) : -1.f;
+        }
+    };
+    look(was);
+    std::vector<u8> img = ig_save();
+    IG_CHECK(osk_app_load_state(img.data(), (u32)img.size()) == OSK_OK, "the save loads");
+    ig_until(600, ig_arrived), ig_idle(90);
+    look(is);
+    for (int i = 0; i < 4; i++)
+        IG_CHECK(near_to(is[i][0], was[i][0]) && near_to(is[i][1], was[i][1]) && near_to(is[i][2], was[i][2]) && near_to(is[i][3], was[i][3]) && near_to(is[i][4], was[i][4]),
+                 "loaded, %s has armour %.1f, %.2f magicka a second, health %.0f, pace %.0f, mends %.2f (before: %.1f, %.2f, %.0f, %.0f, %.2f)", i == 0 ? "the troll" : i == 1 ? "the warlock" : i == 2 ? "the bandit" : "a chaurus",
+                 (double)is[i][0], (double)is[i][1], (double)is[i][2], (double)is[i][3], (double)is[i][4], (double)was[i][0], (double)was[i][1], (double)was[i][2], (double)was[i][3], (double)was[i][4]);
+    ig_console("killall"), ig_idle(5);
+}
 /* A bear's blows (35, a power attack 52.5) against a guard, what gets through before the armour. Block 15. */
 static void guards() {
     static const struct { const char *name; u32 right, left; f32 light, power; } k[] = {{"an iron shield", 0x12eb7, 0x12eb6, 0.501f, 0.671f}, {"an iron sword", 0x12eb7, 0, 0.7f, 0.802f},
@@ -321,5 +359,5 @@ void ig_numbers(const std::string &data) { // 86
     ig_until(900, ig_arrived), ig_idle(60);
     ig_console("killall"), ig_read_boxes(true);
     if (const char *list = std::getenv("OSK_NUMBERS")) { play(list), IG_CHECK(true, "played"); return; }
-    blows(), guards(), armour_of_others(), arms_of_others(), fights();
+    blows(), guards(), armour_of_others(), mending(), arms_of_others(), fights();
 }

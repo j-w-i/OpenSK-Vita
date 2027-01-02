@@ -79,6 +79,10 @@ void ig_werewolf(const std::string &data) {
     IG_CHECK(ig_until(240, [] { return wolf(); }), "the race becomes the werewolf's");
     ig_idle(90);
     IG_CHECK(osk_app_beast_form() && stand_in(), "a werewolf stands there (%08X)", (unsigned)stand_in());
+    f32 back[3] = {-1.f, -1.f, -1.f};
+    for (int k = 0; k < 3; k++) osk_quest_actor_value(ig_qs(), IG_PLAYER, 27 + k, 0, &back[k]);
+    IG_CHECK(back[0] == 0.f && back[1] == 5.f && back[2] == 20.f, "a werewolf's wounds stay open, magicka and stamina come back: %.1f, %.1f and %.1f percent a second (the original: 0, 5, 20)",
+             (double)back[0], (double)back[1], (double)back[2]);
     IG_CHECK(std::fabs(av(OSK_AV_HEALTH) - health - 50.f) < 2.f && av(OSK_AV_STAMINA) > stamina + 90.f, "health %.0f -> %.0f, stamina %.0f -> %.0f", (double)health,
              (double)av(OSK_AV_HEALTH), (double)stamina, (double)av(OSK_AV_STAMINA));
 

@@ -467,6 +467,9 @@ typedef struct OskCombatant {
     f32 other_damage, other_reach; /* without its weapon (the race's); with it while `close` */
     f32 worn_ar;             /* the part of def.armor_rating that is what it wears (spells and abilities add the rest) */
     u8 worn_known;
+    u8 heals_on;             /* its race mends in a fight as at any other time (RACE DATA 0x80000) */
+    u8 worn_fx_n, loaded;    /* loaded: out of a save, where its abilities and what it wears are in the saved values already */
+    struct { s32 av; f32 v; } worn_fx[8]; /* what the enchantments of what it wears add to actor values */
     f32 lost_t, far_t;       /* how long it has not noticed the player it fights / been too far from (osk_combat_lost) */
     f32 last_seen[3];        /* where the player was when it last did */
     u8 searches;             /* it is searching */
