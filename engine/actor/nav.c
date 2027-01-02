@@ -888,7 +888,7 @@ void osk_nav_default_config(OskNavConfig *c) {
     c->ext_radius = 2;
     c->expansions_per_frame = 1024;
 #ifdef __vita__
-    c->us_per_frame = 2000; /* (1024 places looked at with doors shut and tables in the way: 20 ms) */
+    c->us_per_frame = 1200; /* (1024 places looked at with doors shut and tables in the way: 20 ms) */
 #endif
     c->max_expansions = 4000;
     c->agent_radius = 24.f;

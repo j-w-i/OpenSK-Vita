@@ -780,6 +780,7 @@ static struct {
     void *body_user;
     OskActorPerson *persons;       /* [max_actors] who the ones with `dressed` are */
     void *achr, *npca, *actc, *actc_int, *pack, *asch, *ador, *atta, *aobj;
+    u32 *ador_doors;    /* osk_sched_doors_index */
     u32 achr_size, npca_size, actc_size, actc_int_size, pack_size, asch_size, ador_size, atta_size, aobj_size;
     u32 player_level;              /* synced from app_skills() */
     u32 actc_world;                /* world the loaded 'actc' belongs to */
@@ -3894,14 +3895,8 @@ static void spawn_update(const f32 cam[3], const OskCollisionWorld *col) {
     }
     u32 spawned = 0;
     for (u32 i = 0; i < nc && spawned < 4; i++) { /* at most 4 spawns per frame (mesh acquire + skin reads) */
-        const OskRecActorRef *r = achr_row(cand[i].id);
-        static OskActorPerson who; /* (big) */
-        const int own = r && G.person_fn && G.persons && G.person_fn(G.person_user, cand[i].id, r->npc, &who);
-        const OskRecNpcLook *B = own ? osk_actors_body(who.traits) : NULL, *L = B ? B : r ? look_or_body(r->npc) : NULL;
-        if (!L) continue;
-        int set = set_for(L->skeleton_hkx_key, 1); /* (one the converter gave to nobody placed: storm atronachs are only ever summoned) */
-        if (set >= 0 && !G.sets[set].ok) set = -1;
-        if (set < 0) { set_want(L->skeleton_hkx_key); continue; } /* T-CHARS4: creature sets load on demand */
+        /* a place for it, before it is asked who it is and what it wears (2.5 ms on the Vita, every eighth frame at Helgen,
+         * where there are more in reach than places): who comes after is farther still */
         Actor *slot = NULL;
         for (u32 k = 0; k < G.cfg.max_actors && !slot; k++)
             if (!G.actors[k].active) slot = &G.actors[k];
@@ -3914,8 +3909,16 @@ static void spawn_update(const f32 cam[3], const OskCollisionWorld *col) {
                 if (d2 > worst) { worst = d2; slot = a; }
             }
             if (!slot || sqrtf(worst) < sqrtf(cand[i].d2) + 512.f) break;
-            actor_release(slot);
         }
+        const OskRecActorRef *r = achr_row(cand[i].id);
+        static OskActorPerson who; /* (big) */
+        const int own = r && G.person_fn && G.persons && G.person_fn(G.person_user, cand[i].id, r->npc, &who);
+        const OskRecNpcLook *B = own ? osk_actors_body(who.traits) : NULL, *L = B ? B : r ? look_or_body(r->npc) : NULL;
+        if (!L) continue;
+        int set = set_for(L->skeleton_hkx_key, 1); /* (one the converter gave to nobody placed: storm atronachs are only ever summoned) */
+        if (set >= 0 && !G.sets[set].ok) set = -1;
+        if (set < 0) { set_want(L->skeleton_hkx_key); continue; } /* T-CHARS4: creature sets load on demand */
+        if (slot->active) actor_release(slot);
         actor_spawn(slot, cand[i].id, r, L, B ? &who : NULL, set, col);
         spawned++;
     }
@@ -7659,6 +7662,9 @@ OskResult osk_actors_init(const OskActorConfig *cfg) {
     G.sched.pack = G.pack;
     G.sched.asch = G.asch;
     G.sched.ador = G.ador;
+    G.ador_doors = (u32 *)malloc(osk_sched_doors_index(G.ador, NULL) * sizeof(u32) + sizeof(u32));
+    if (G.ador_doors) osk_sched_doors_index(G.ador, G.ador_doors);
+    G.sched.doors = G.ador_doors;
     G.hour = 12.f;
     G.dow = G.cfg.start_day_of_week % 7;
     G.heap_mem = malloc(SKIN_HEAP_BYTES);
@@ -7767,7 +7773,7 @@ void osk_actors_shutdown(void) {
     osk_tails_shutdown();
     free(G.body); free(G.persons); free(G.askn);
     free(G.achr); free(G.npca); free(G.actc); free(G.actc_int);
-    free(G.pack); free(G.asch); free(G.ador); free(G.atta); free(G.aobj); free(G.sims);
+    free(G.pack); free(G.asch); free(G.ador); free(G.ador_doors); free(G.atta); free(G.aobj); free(G.sims);
     furn_cancel_pending(1); /* T-P3: wait for in-flight clip reads (their callbacks write into G.sets[].furn) */
     furn_unload_all();
     for (u32 i = 0; i < G.set_count; i++) {
