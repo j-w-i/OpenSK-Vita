@@ -5625,8 +5625,18 @@ static void cb_held(OskCombatant *c, u32 npc_id, const u8 *skill) {
         }
     }
 }
-/* RACE ATKD, with what the NPC_ itself says of an attack in its place: what its blows, power attacks and bashes do. */
-static void cb_attack_data(OskCombatant *c, u32 npc, u32 race) {
+/* The weapon it fights with, in its hand or still at its side. */
+static u32 cb_arms_with(const OskCombatant *c, u32 npc_id) {
+    u32 k = 0;
+    OskRecWeap w;
+    const u32 *e = osk_actors_held(c->ref_id, npc_id, &k);
+    for (u32 i = 0; e && i < k; i++)
+        if (e[i * 4 + 3] && osk_rec_lookup_row(&CB.weap, osk_item_base(e[i * 4 + 3]), &w, sizeof w) && w.damage) return e[i * 4 + 3];
+    return 0;
+}
+/* RACE ATKD, with what the NPC_ itself says of an attack in its place: what its blows, power attacks and bashes do. `form`: the
+ * weapon, drawn or not (who draws it later swung a battleaxe like a sword, as fast as one). */
+static void cb_attack_data(OskCombatant *c, u32 npc, u32 race, u32 form) {
     OskRecAttack own[16], a;
     char ev[64], ov[64];
     memset(&c->atk, 0, sizeof c->atk);
@@ -5640,7 +5650,7 @@ static void cb_attack_data(OskCombatant *c, u32 npc, u32 race) {
         if (r.attack_race) race = r.attack_race;
     }
     int held = OSK_HELD_FISTS;
-    const u32 form = c->attack.unarmed ? 0u : cb_weapon_of(c->ref_id);
+    if (c->attack.unarmed) form = 0;
     if (!c->attack.unarmed) held = c->ranged ? OSK_HELD_BOW : OSK_HELD_1H;
     if (form && osk_rec_lookup_row(&CB.weap, osk_item_base(form), &w, sizeof w))
         held = w.anim_type == 5 ? OSK_HELD_GREATSWORD : w.anim_type == 6 ? OSK_HELD_2H : w.anim_type == 7 || w.anim_type == 9 ? OSK_HELD_BOW : w.anim_type ? OSK_HELD_1H : OSK_HELD_FISTS;
@@ -5746,7 +5756,7 @@ static void cb_arm(OskCombatant *c, int armed) {
     c->other_damage = c->attack.weapon_damage, c->other_reach = c->reach;
     c->attack.unarmed = 1, c->ranged = 0, c->close = 0, c->ammo = 0, c->def.weapon_base_dmg = 0.f;
     if (armed) cb_held(c, id, have ? st.skill : NULL);
-    cb_attack_data(c, have ? st.npc : id, osk_rec_lookup_row(&CB.npc, have ? st.npc : id, &n, sizeof n) ? n.race : 0u);
+    cb_attack_data(c, have ? st.npc : id, osk_rec_lookup_row(&CB.npc, have ? st.npc : id, &n, sizeof n) ? n.race : 0u, cb_arms_with(c, id));
 }
 /* The weapon leaves its hand (TESV.exe 0x6c9d10): it lies there, one of its things still. */
 static u32 weapon_falls(u32 ref) {
@@ -5798,7 +5808,7 @@ static void cb_brawls(OskCombatant *c, u32 npc_id) {
     c->reach = have_r && r.unarmed_reach > 4.f ? r.unarmed_reach : (have_r && r.unarmed_reach > 0.f ? r.unarmed_reach : 1.f) * CB.gmst.combat_distance;
     c->other_damage = c->attack.weapon_damage, c->other_reach = c->reach;
     cb_held(c, npc_id, have_s ? st.skill : have_n ? n.skill_values : NULL);
-    cb_attack_data(c, have_s ? st.npc : npc_id, have_n ? n.race : 0u);
+    cb_attack_data(c, have_s ? st.npc : npc_id, have_n ? n.race : 0u, cb_arms_with(c, npc_id));
     OSK_LOGI("combat: %08x %s", (unsigned)c->ref_id, on ? "fights with its fists" : "has its weapon back");
 }
 /* A save keeps its health and what it holds, not its attacks (they come from the records): looked up once the game knows who it is. A race
@@ -5810,7 +5820,7 @@ static void cb_restore_attacks(OskCombatant *c, u32 npc_id) {
     OskQuestSys *qs = osk_quest_app_sys();
     const u32 base = qs && osk_quest_actor_stats(qs, c->ref_id, npc_id, &st) && st.npc ? st.npc : npc_id;
     const u32 race = osk_rec_lookup_row(&CB.npc, base, &n, sizeof n) ? n.race : 0u;
-    cb_attack_data(c, base, race);
+    cb_attack_data(c, base, race, cb_arms_with(c, npc_id));
 }
 static OskCombatant *cb_register(u32 ref, u32 npc_id) {
     OskCombatant *c = osk_combatant_get(ref);
@@ -5859,7 +5869,7 @@ static OskCombatant *cb_register(u32 ref, u32 npc_id) {
     cb_npc_regen(c);
     c->def.mass = have_r && r.mass > 0.f ? r.mass : 1.f;
     c->def.health_mult = 0.f; /* set with each blow: the difficulty can change */
-    cb_attack_data(c, have_s ? st.npc : npc_id, have_n ? n.race : 0u);
+    cb_attack_data(c, have_s ? st.npc : npc_id, have_n ? n.race : 0u, cb_arms_with(c, npc_id));
     /* Hostility toward the player: Skyrim's rule (osk_quest_actor_hostile, checked every 15 frames in the combat loop:
      * Aggressive = attacks ENEMIES only (an enemy faction reaction with a faction the player is in), Very Aggressive =
      * enemies and neutrals, plus script StartCombat and faction changes). It used to be "AIDT aggression >= 1" here,
@@ -17251,7 +17261,7 @@ f32 osk_app_test_blow(u32 by, u32 at, const char *event, int left) {
         CB.pc.power_dir = now.power_dir, CB.pc.dual_power = now.dual_power, CB.pc.offhand_swing = now.offhand_swing;
         CB.pc.weapon.power_mult = now.weapon.power_mult, CB.pc.offhand_weapon.power_mult = now.offhand_weapon.power_mult;
     } else {
-        const f32 from[3] = {A.player.pos[0] + 50.f, A.player.pos[1], A.player.pos[2]};
+        const f32 from[3] = {A.player.pos[0] + 80.f * sinf(A.player.heading), A.player.pos[1] + 80.f * cosf(A.player.heading), A.player.pos[2]}; /* (before him) */
         const u32 id = osk_attack_event_id(event);
         s_test_kind = OSK_ATTACK_LIGHT, c->atk.now = OSK_ATTACKS_MAX;
         for (u32 i = 0; i < c->atk.n; i++) if (c->atk.a[i].event == id) c->atk.now = (u8)i, s_test_kind = c->atk.a[i].kind;

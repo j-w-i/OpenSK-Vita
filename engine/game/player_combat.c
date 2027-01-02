@@ -176,7 +176,7 @@ static void start(OskPlayerCombat *pc, u32 action) {
     if (pc->crossbow && action == OSK_BODY_ACT_BOW_LOOSE) pc->rate = xbow_speed(pc), pc->action_len = OSK_XBOW_LOOSE_S / pc->rate;
     pc->next_t = swings(action) ? osk_body_action_next_time(action) / pc->rate : pc->hit_t + 0.12f;
     /* (a one-handed power attack: from AttackWinStart on it takes as long whatever the weapon's speed) */
-    if (action == OSK_BODY_ACT_POWER && !pc->fists && !pc->dual_power && !pc->two_handed && pc->next_t > 0.f)
+    if (action == OSK_BODY_ACT_POWER && !pc->fists && !pc->dual_power && !pc->two_handed && pc->power_dir == OSK_PATK_STANDING && pc->next_t > 0.f)
         pc->action_len = pc->next_t + osk_body_action_duration(action) - pc->next_t * pc->rate;
     pc->let_go = 0;
     pc->shot_pending = 0;
@@ -308,8 +308,9 @@ static void start_light(OskPlayerCombat *pc, int left, int both, const OskPlayer
  * nothing until it is over, but what both hands do (that waits for AttackWinStart, whenever it was pressed). */
 #define CHORD_S 0.05f       /* fDualCastChordTime: so long the first button waits for the other */
 #define POWER_AGAIN_S 2.f   /* fSubsequentPowerAttackDelay */
-#define POWER_CUT_S 0.3333f /* a power attack with a weapon begins so far into its clip (measured in the original: an iron sword's lands
-                               0.27 s after it takes over, a dagger's 0.20, a mace's 0.33, a greatsword's 0.65) */
+#define POWER_CUT_S 0.3333f /* the power attack of who stands still begins so far into its clip, those of who moves at the start of theirs
+                               (measured in the original: an iron sword's lands 0.27 s after it takes over, a dagger's 0.20, a mace's 0.33,
+                               a greatsword's 0.65; forward the sword's 0.75, back 1.0, to a side 0.65) */
 static void press(OskPlayerCombat *pc, u8 who, f32 since, const OskPlayer *pl) {
     const int left = who == OSK_PRESS_LEFT, both = who == OSK_PRESS_BOTH, other = pc->fists && left != pc->offhand_swing;
     if (!pc->attack_held) pc->attack_held = who, pc->hold_t = since, pc->power_n = 0;
@@ -331,7 +332,7 @@ static void press_power(OskPlayerCombat *pc, const OskInput *in, const OskGameSe
         } else if (!light || (!both && (pc->both || left != pc->offhand_swing))) return;
     }
     start_power(pc, left ? pc->offhand_weight : pc->weapon_weight, left, both, in, s, pl, g);
-    if (!pc->fists) pc->action_t = POWER_CUT_S / pc->rate;
+    if (!pc->fists && !both && pc->power_dir == OSK_PATK_STANDING && !(pl && pl->sneaking)) pc->action_t = POWER_CUT_S / pc->rate;
 }
 
 /* Stamina for Eagle Eye, which ends with it. TESV.exe FUN_0074ef80: emptying it that way waits fBowZoomStaminaRegenDelay

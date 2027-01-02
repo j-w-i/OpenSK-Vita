@@ -10861,6 +10861,10 @@ static int combat_behave(Actor *a, const OskCollisionWorld *col, f32 dt) {
         }
         a->speed = 0.f;
         if (a->combat == 3) atk_moves(a, S, col, dt);
+        if (a->combat == 3 && !a->fm && !a->warn_clip && !a->combat_soft && G.pick_fn && a->combat_reach > 0.f && a->combat_reach <= OSK_ACTOR_REACH_FAR && !(SHOOTS(a->arm_kind) && !a->by_hand)) {
+            const f32 off = hypotf(a->combat_target[0] - a->pos[0], a->combat_target[1] - a->pos[1]);
+            if (off <= a->combat_reach && fm_thinks(a, off, dt)) a->fight_think = FT_THINK; /* (it goes first) */
+        }
         a->combat_t += dt * pace;
         a->walk_w = approach(a->walk_w, 0.f, dt * 6.f);
         if (a->combat_t >= dur) {

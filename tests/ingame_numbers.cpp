@@ -31,10 +31,17 @@ static f32 av(u32 ref, int id) {
     return v;
 }
 static f32 s_clock, s_had = -1.f;
-static int s_down, s_up; /* the attack button: that many frames down, that many up, on and on */
+static int s_down, s_up, s_guard; /* the attack button: that many frames down, that many up, on and on */
 static std::map<u32, f32> s_health;
 struct Watched { std::string name; std::vector<int> ids; std::string last; };
 static std::vector<Watched> s_watch;
+static u32 s_track; /* how far off it is, four times a second */
+static bool ig_ref_or_actor(u32 ref, IgV3 *at) {
+    OskActorState s{};
+    if (!osk_actors_get_loaded(ref, &s)) return false;
+    *at = {s.pos[0], s.pos[1], s.pos[2]};
+    return true;
+}
 /* Time passes; what the player and the others lose meanwhile is told of. */
 static void pass(int frames) {
     static int n;
@@ -44,6 +51,7 @@ static void pass(int frames) {
             const int k = n++ % (s_down + s_up);
             if (k < s_down) in.buttons = OSK_BTN_R, in.pressed = k ? 0u : (u32)OSK_BTN_R;
         }
+        if (s_guard) in.buttons |= OSK_BTN_L, in.pressed |= s_guard++ == 1 ? (u32)OSK_BTN_L : 0u;
         ig_step(in), s_clock += IG_DT;
         const f32 h = av(IG_PLAYER, 0x18);
         if (s_had - h > 0.3f) std::printf("TAKES %.2f %.3f\n", (double)s_clock, (double)(s_had - h));
@@ -53,6 +61,12 @@ static void pass(int frames) {
             const auto had = s_health.find(w.second);
             if (had != s_health.end() && had->second - now > 0.3f) std::printf("LOSES %.2f %s %.3f\n", (double)s_clock, w.first.c_str(), (double)(had->second - now));
             s_health[w.second] = now;
+        }
+        static int beat;
+        IgV3 at;
+        if (s_track && ++beat % 8 == 0 && ig_ref_or_actor(s_track, &at)) {
+            const IgV3 me = ig_player();
+            std::printf("DIST %.0f off %.0f\n", (double)std::hypot(at.x - me.x, at.y - me.y), std::remainder(std::atan2(at.x - me.x, at.y - me.y) * 57.29578, 360.));
         }
         for (Watched &w : s_watch) {
             std::string now;
@@ -87,6 +101,7 @@ static void play(const char *path) {
             placed = osk_quest_spawn(ig_qs(), (u32)std::stoul(b, nullptr, 16), p, 3.14f, 0), ig_idle(2);
         } else if (w == "find") s >> a, s_who[a] = placed;
         else if (w == "press") s >> s_down >> s_up;
+        else if (w == "guard") s >> s_guard, ig_press(OSK_BTN_R, 60); /* 1: drawn, and the block button is held from now on */
         else if (w == "con") std::getline(s >> std::ws, a), ig_console(a.c_str(), &b), ig_step(OskInput{});
         else if (w == "ref") {
             s >> a, std::getline(s >> std::ws, b);
@@ -106,7 +121,8 @@ static void play(const char *path) {
             s >> x.name;
             while (s >> b) x.ids.push_back((int)std::stoul(b, nullptr, 16));
             s_watch.push_back(x);
-        } else if (w == "unwatch") s_watch.clear();
+        } else if (w == "track") s >> a, s_track = who(a);
+        else if (w == "unwatch") s_watch.clear();
         else if (w == "lev") {
             s >> a;
             OskQuestActorStats st{};
@@ -117,7 +133,7 @@ static void play(const char *path) {
             osk_quest_actor_stats(ig_qs(), r, as.npc_id, &st);
             std::printf("LEV %s level %d base %08x right %08x shield %.0f ar %.4f hidden %.4f", a.c_str(), (int)st.level, (unsigned)st.npc, (unsigned)osk_app_test_weapon(r),
                         k ? (double)k->def.shield_base_ar : -1., k ? (double)k->def.armor_rating : (double)av(r, 0x27), k ? 0.03 * k->def.armor_pieces : -1.);
-            if (k) std::printf(" dmg %.4f skill %.0f reach %.1f health %.1f/%.1f mag %.1f sta %.1f", (double)k->attack.weapon_damage, (double)k->attack.skill, (double)k->reach, (double)k->av.cur[0], (double)k->av.base[0], (double)k->av.base[1], (double)k->av.base[2]);
+            if (k) std::printf(" held %d pace %.2f dmg %.4f skill %.0f reach %.1f health %.1f/%.1f mag %.1f sta %.1f", k->held, (double)k->atk_pace, (double)k->attack.weapon_damage, (double)k->attack.skill, (double)k->reach, (double)k->av.cur[0], (double)k->av.base[0], (double)k->av.base[1], (double)k->av.base[2]);
             std::printf("\n");
         } else if (w == "atks") {
             s >> a;
