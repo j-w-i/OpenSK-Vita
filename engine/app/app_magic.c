@@ -1701,6 +1701,8 @@ f32 app_magic_av_bonus(u32 target, s32 skyrim_av) {
     if (target == 0 && skyrim_av >= 0 && skyrim_av < ABILITY_AV_MAX) v += M.ability_av[skyrim_av];
     return v;
 }
+f32 app_magic_timed_av(u32 target, s32 skyrim_av) { return M.ok ? osk_magic_av_bonus(&M.m, target == 0x14u ? 0u : target, skyrim_av) : 0.f; }
+void app_magic_spare_drains(u32 target, s32 skyrim_av, f32 rest) { if (M.ok) osk_magic_spare_drains(&M.m, target == 0x14u ? 0u : target, skyrim_av, rest); }
 f32 app_magic_ability_bonus(s32 skyrim_av) { return M.ok && skyrim_av >= 0 && skyrim_av < ABILITY_AV_MAX ? M.ability_av[skyrim_av] - M.shared_av[skyrim_av] : 0.f; }
 f32 app_magic_av_bonus_own(s32 skyrim_av) {
     const f32 v = app_magic_av_bonus(0, skyrim_av);

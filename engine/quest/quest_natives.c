@@ -1070,7 +1070,7 @@ static int a_get_av(OskScriptCall *c, void *u) {
 }
 static int a_get_base_av(OskScriptCall *c, void *u) {
     const char *nm = av_name_arg(c);
-    return ret_f(c, av_get(QS(u), sref(QS(u), c), osk_av_index(nm), nm, 1));
+    return ret_f(c, av_get(QS(u), sref(QS(u), c), osk_av_index(nm), nm, av_has_bar(osk_av_index(nm)) ? 2 : 1)); /* (2: without what is added to the maximum) */
 }
 void osk_quest_actor_waits(OskQuestSys *qs, u32 actor, int on) {
     if (qs && actor) av_set(qs, actor, osk_av_index("WaitingForPlayer"), "WaitingForPlayer", OSK_QAV_SET, on ? 1.f : 0.f);

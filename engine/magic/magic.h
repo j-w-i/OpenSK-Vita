@@ -744,6 +744,8 @@ u32 osk_magic_apply_spell_from(OskMagic *m, const OskMagicSpell *s, u32 caster_i
                                const f32 pos[3], const f32 dir[3], int first);
 /* Sum of active OSK_MAGIC_ACT_RECOVER modifiers for `target` and `skyrim_av` (e.g., DamageResist from Oakflesh). */
 f32 osk_magic_av_bonus(const OskMagic *m, u32 target, s32 skyrim_av);
+/* A maximum fell by `rest` less than it should have, because it stops at 1: the drains still running give back that much less. */
+void osk_magic_spare_drains(OskMagic *m, u32 target, s32 skyrim_av, f32 rest);
 /* 1 when `target` has an active status effect of `archetype` (Paralyze, Invisibility, Etherealize, SoulTrap, etc.). */
 int osk_magic_has_status(const OskMagic *m, u32 target, u8 archetype);
 /* Active Slow Time scale (1.0 normally, < 1.0 while Slow Time is active). */

@@ -673,6 +673,7 @@ void osk_quest_sys_set_item_fns(OskQuestSys *qs, const OskQuestItemFns *fns);
  * quest module's own per-ref values (SetActorValue store) and NPC_ record defaults, as before.
  *   get():   Actor.GetActorValue / GetAV (base 0), GetBaseActorValue (base 1), and the GetActorValue (14) /
  *            GetBaseActorValue (277) conditions.
+ *            Of Health, Magicka and Stamina base 1 is the maximum, and base 2 that without what is added to it.
  *   set():   op OSK_QAV_SET = SetActorValue (sets the base), OSK_QAV_MOD = ModActorValue / RestoreActorValue (+) /
  *            DamageActorValue (-, amount passed negative); OSK_QAV_MOD_MAX = ModActorValue / ForceActorValue on Health,
  *            Magicka and Stamina, whose maximum moves with the value (any other handler may treat it as OSK_QAV_MOD).

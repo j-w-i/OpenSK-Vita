@@ -83,20 +83,31 @@ console tgm
 hours 2
 wait 6
 survival
+console player.setav health 100
+wait 3
+hours 1
+wait 6
+console player.setav health 100
+wait 3
+hours 1
+wait 6
+survival
 go in 1605e -121 -240 40 180
 wait 60
 survival
 survival off
 wait 20
 survival""", load=save)
-        if len(two) != 5:
+        if len(two) != 6:
             print(log[-3000:])
             return 1
-        loaded, north, fire, _, off = two
+        loaded, north, again, fire, _, off = two
         same = [k for k in loaded if k not in ("temperature",) and abs(loaded[k] - after[k]) > (30 if k in ("cold", "exhaustion", "hunger") else 3)]
         check(loaded["on"] and not same, f"the save keeps it ({same})", (after, loaded))
         check(north["temperature"] >= 3 and north["cold"] > loaded["cold"] + 100 and north["health"] < loaded["health"], "the north takes health", north)
-        check(fire["cold"] < north["cold"] - 50 and fire["health"] > north["health"], "a fire warms", (north, fire))
+        check(again["cold"] > north["cold"] and again["health"] < north["health"], "SetActorValue sets the base, not what the cold has left of it", (north, again))
+        check(again["health"] + again["cold_lost"] < 102, "nor does the maximum grow", again)
+        check(fire["cold"] < again["cold"] - 50 and fire["health"] > again["health"], "a fire warms", (north, fire))
         check(not off["on"] and off["health"] == before["health"] and off["magicka"] == before["magicka"] and off["stamina"] == before["stamina"] and off["carry"] == before["carry"] and off["swings"] == 1, "switched off it is all gone", off)
     for b in bad: print("FAIL", b)
     print("survival: %s" % ("OK" if not bad else f"{len(bad)} wrong"))

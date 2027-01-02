@@ -1439,7 +1439,7 @@ static int func_value(OskQuestSys *qs, const OskRecCond *c, u32 subj, const OskC
          * set (SetActorValue store), then the NPC_ record default (levelled actors resolved as npc_of does). Was
          * unknown (cond_unknown_pass). */
         if (!subj) return 0;
-        int av = (int)p1, base = c->func == OSK_CF_GET_BASE_ACTOR_VALUE;
+        int av = (int)p1, base = c->func != OSK_CF_GET_BASE_ACTOR_VALUE ? 0 : av >= OSK_AV_IDX_HEALTH && av <= OSK_AV_IDX_STAMINA ? 2 : 1;
         if (av == OSK_Q_AV_WARD && !base && osk_quest_ward_up(qs, subj)) { *v = 40.f; return 1; } /* T-QUEST8 */
         return osk_quest_actor_value(qs, subj, av, base, v);
     }

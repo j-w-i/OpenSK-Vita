@@ -5476,10 +5476,11 @@ static void cb_apply_skills(void) {
     for (int k = 0; k < 3; k++) {
         const f32 dv = want_vital[k] - CB.applied_vital_bonus[k];
         if (fabsf(dv) > 1e-3f) {
-            CB.pc.av.base[k] = fmaxf(1.f, CB.pc.av.base[k] + dv);
+            const f32 was = CB.pc.av.base[k];
+            CB.pc.av.base[k] = fmaxf(1.f, was + dv);
             if (dv > 0.f) CB.pc.av.cur[k] = fminf(CB.pc.av.base[k], CB.pc.av.cur[k] + dv);
             else if (CB.pc.av.cur[k] > CB.pc.av.base[k]) CB.pc.av.cur[k] = CB.pc.av.base[k];
-            CB.applied_vital_bonus[k] = want_vital[k];
+            CB.applied_vital_bonus[k] += CB.pc.av.base[k] - was; /* (a loss stops at 1, and only what it took comes back) */
         }
     }
     /* Unarmed: RACE DATA + actor value UnarmedDamage (the Khajiit's claws, Fists of Steel by the gauntlets' metal, rings) */
@@ -5869,7 +5870,17 @@ static void cb_out_of_health(OskCombatant *c) { /* not by a blow: a script, a tr
     osk_actors_command(c->ref_id, OSK_ACTOR_CMD_DIE);
     quest_on_kill(c->ref_id, 0);
 }
-static int live_av_get(u32 actor, int av, int base, f32 *out) {
+/* What separates a health, magicka or stamina from its own base: lasting bonuses (the player's) and the effects at work. */
+static f32 live_av_added(u32 actor, int av) {
+    return actor == 0x14u ? CB.applied_vital_bonus[av - OSK_AV_IDX_HEALTH] + app_magic_timed_av(0, av) : app_magic_timed_av(actor, av);
+}
+/* `want` as a maximum: at least 1. What a drain could not take for that it may not give back when it ends. */
+static f32 live_av_full(u32 actor, int av, f32 want) {
+    if (want >= 1.f) return want;
+    app_magic_spare_drains(actor, av, 1.f - want);
+    return 1.f;
+}
+static int live_av_get(u32 actor, int av, int base, f32 *out) { /* base: 1 = the maximum, 2 = its own base */
     const OskActorValues *a = NULL;
     if (!CB.ok) return 0;
     if (actor == 0x14u) a = &CB.pc.av;
@@ -5877,7 +5888,7 @@ static int live_av_get(u32 actor, int av, int base, f32 *out) {
         const OskCombatant *c = osk_combatant_get(actor);
         if (c) a = &c->av;
     }
-    if (a) *out = base ? a->base[av - OSK_AV_IDX_HEALTH] : a->cur[av - OSK_AV_IDX_HEALTH];
+    if (a) *out = base ? a->base[av - OSK_AV_IDX_HEALTH] - (base == 2 ? live_av_added(actor, av) : 0.f) : a->cur[av - OSK_AV_IDX_HEALTH];
     return a != NULL;
 }
 static int live_av_set(u32 actor, int av, int op, f32 amount) {
@@ -5891,11 +5902,12 @@ static int live_av_set(u32 actor, int av, int op, f32 amount) {
         if (!c) return 0;
     }
     OskActorValues *a = c ? &c->av : &CB.pc.av;
+    if (op == OSK_QAV_SET) amount += live_av_added(actor, av); /* SetActorValue sets the base: what is added or taken stays so (Survival Mode's penalty grew with every one) */
     /* TESV.exe 0x6e04e0, 0x6dfc90: that by itself kills nobody, only damage does. MQ206 has Gormlaith at 1 for
      * Alduin's next bite; what the fight had cost her before that was taken off as well, and she fell dead where she stood. */
     const int spares = op != OSK_QAV_MOD && (op == OSK_QAV_SET ? amount : a->base[k] + amount) > 0.f && a->cur[k] > 0.f;
     if (op != OSK_QAV_MOD) { /* the maximum moves, and what is left of it along with it */
-        const f32 full = fmaxf(1.f, op == OSK_QAV_SET ? amount : a->base[k] + amount);
+        const f32 full = live_av_full(actor, av, op == OSK_QAV_SET ? amount : a->base[k] + amount);
         amount = full - a->base[k];
         a->base[k] = full;
     }
@@ -19752,7 +19764,18 @@ static void player_fell_out(f32 dt) {
     if (osk_collision_raycast(A.col, A.player.pos, (const f32[3]){0.f, 0.f, -1.f}, 60000.f, &h)) return; /* a deep shaft */
     OSK_LOGW("fell out of the world at (%.0f %.0f %.0f) in %08x: back to (%.0f %.0f %.0f)", (double)A.player.pos[0], (double)A.player.pos[1], (double)A.player.pos[2],
              c ? c : w, (double)s_trod.pos[0], (double)s_trod.pos[1], (double)s_trod.pos[2]);
-    osk_app_teleport((const f32[3]){s_trod.pos[0], s_trod.pos[1], s_trod.pos[2] + 10.f}, A.player.heading);
+    /* A ledge behind a wall can be where he stood last (put there by a script or the console), and from there he would only
+     * fall again. With no floor under that spot he goes to the nearest one that has. */
+    f32 to[3] = {s_trod.pos[0], s_trod.pos[1], s_trod.pos[2] + 10.f};
+    f32 q[3] = {s_trod.pos[0], s_trod.pos[1], s_trod.pos[2]};
+    int ok = mq_stands(NULL, q);
+    for (int k = 0; !ok && k < 48; k++) {
+        const f32 far = 40.f * (f32)(k / 8 + 1), dir = (f32)(k % 8) * 0.785398f;
+        q[0] = s_trod.pos[0] + far * sinf(dir), q[1] = s_trod.pos[1] + far * cosf(dir), q[2] = s_trod.pos[2];
+        ok = mq_stands(NULL, q) && fabsf(q[2] - s_trod.pos[2]) < 120.f;
+    }
+    if (ok) memcpy(to, q, sizeof to);
+    osk_app_teleport(to, A.player.heading);
     t = 0.f;
 }
 /* In a hole he cannot leave (between two rocks under Fort Hraggstad: he fell in, and no leap took him out): pushed about for ten seconds
@@ -21349,8 +21372,8 @@ static int con_actor_value(void *u, u32 ref, int op, const char *name, f32 val, 
     OskActorValues *av = pc ? &CB.pc.av : c ? &c->av : NULL;
     for (int i = 0; av && i < 3; i++) {
         if (strcasecmp(name, attr[i])) continue;
-        if (op == 1 || op == 3) av->base[i] = av->cur[i] = fmaxf(1.f, val);
-        else if (op == 2) av->base[i] = fmaxf(1.f, av->base[i] + val), av->cur[i] = fmaxf(0.f, av->cur[i] + val);
+        if (op == 1 || op == 3) av->base[i] = av->cur[i] = live_av_full(pc ? 0x14u : ref, OSK_AV_IDX_HEALTH + i, val + (op == 1 ? live_av_added(pc ? 0x14u : ref, OSK_AV_IDX_HEALTH + i) : 0.f)); /* (as live_av_set) */
+        else if (op == 2) av->base[i] = live_av_full(pc ? 0x14u : ref, OSK_AV_IDX_HEALTH + i, av->base[i] + val), av->cur[i] = fmaxf(0.f, av->cur[i] + val);
         else if (op == 4) osk_av_damage_script(av, i, val, &CB.gmst); /* DamageActorValue: the maximum stays, regen waits as for a blow */
         else if (op == 5) av->cur[i] = fminf(av->base[i], av->cur[i] + fmaxf(0.f, val));
         if (op == 4 && i == 0 && av->cur[0] <= 0.f) {

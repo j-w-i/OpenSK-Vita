@@ -139,6 +139,8 @@ int app_magic_npc_shout(u32 ref, u32 shout, const f32 from[3], const f32 dir[3])
 void app_magic_init(const AppMagicInit *init);
 void app_magic_shutdown(void);
 int app_magic_cast_now(u32 spell, const f32 pos[3]); /* the player's spell takes effect at pos (tests, console): effects applied */
+f32 app_magic_timed_av(u32 target, s32 skyrim_av); /* only what effects at work add for their time */
+void app_magic_spare_drains(u32 target, s32 skyrim_av, f32 rest); /* osk_magic_spare_drains */
 f32 app_magic_disease_chance(u32 spell); /* percent, as its records say; below 0: it is no disease */
 u32 app_magic_cure_diseases(void);       /* all he has; how many */
 int app_magic_learn(u32 spell);   /* T-QUEST8: a script taught the player a spell: it joins the magic menu */
