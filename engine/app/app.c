@@ -15301,7 +15301,7 @@ static void items_activate(void) {
                 osk_items_get(got.s[i].form, &it);
                 osk_inv_add(osk_inv_player(), got.s[i].form, got.s[i].count, t->owned ? OSK_INVF_STOLEN : 0);
                 osk_app_item_acquired(got.s[i].form, got.s[i].count, 0, t->owned);
-                items_notice(it.name, got.s[i].count, "Added");
+                if (osk_item_shown(got.s[i].form)) items_notice(it.name, got.s[i].count, "Added");
                 osk_app_item_sound(got.s[i].form, 1);
             }
             osk_stat_add("Ingredients Harvested", 1);
