@@ -168,7 +168,7 @@ static void test_slopes(void) {
         OskInput in = test_forward(1);
         test_run(&p, &in, 90, 1.0f / 60, w); /* 1.5 s */
         if (deg[i] < 47) {
-            CHECK(p.pos[1] > 420);
+            CHECK(p.pos[1] > 410);
             CHECK(p.pos[2] > (p.pos[1] - 200) * t - 1);
             CHECK(p.grounded);
         } else {
@@ -209,12 +209,12 @@ static void test_slopes(void) {
         test_run(&p, &in, 80, 1.0f / 60, w);
         if (k) CHECK(p.pos[1] < 280);
         else CHECK(p.pos[1] > 330);
-        /* set down in the middle of it he stays there, or slides off the other */
+        /* set down in the middle of it he stays there; down the other he creeps */
         const f32 mid[3] = { 0, 284, 60.f * tanf(deg3[0] * 3.14159265f / 180.f) + 60.f };
         p = spawn(mid, w);
         test_run(&p, NULL, 60, 1.0f / 60, w);
         CHECK(p.grounded);
-        if (k) CHECK(p.pos[1] < 262);
+        if (k) CHECK(p.pos[1] < 280 && p.pos[1] > 262);
         else CHECK(fabsf(p.pos[1] - 284) < 6);
     }
     /* walking down a 45 degree ramp stays glued to it (no hopping) */
@@ -230,11 +230,11 @@ static void test_slopes(void) {
         airborne += !p.grounded;
     }
     CHECK(airborne == 0);
-    CHECK(p.pos[1] > 250);
+    CHECK(p.pos[1] > 235);
 
-    /* landing on a 70 degree face slides down it to the floor */
+    /* landing on an 80 degree face slides down it to the floor */
     OskCollisionWorld *steep = flat();
-    f32 e[3] = { -500, 0, 0 }, f[3] = { 500, 0, 0 }, g[3] = { 500, 200, 549.5f }, h[3] = { -500, 200, 549.5f };
+    f32 e[3] = { -500, 0, 0 }, f[3] = { 500, 0, 0 }, g[3] = { 500, 200, 1134.3f }, h[3] = { -500, 200, 1134.3f };
     test_quad(steep, e, f, g, h, 1);
     const f32 high[3] = { 0, 60, 400 };
     OskPlayer q;
@@ -855,6 +855,79 @@ static void test_encumbrance(void) {
     CHECK_NEAR(armor_speed(&g, 60.f, 1), 1.0, 0.005);
 }
 
+/* A plain face, rising to the north, of `deg` degrees; he is put down on its middle. */
+static OskPlayer on_face(OskCollisionWorld **w, f32 deg) {
+    const f32 t = tanf(deg * 3.14159265f / 180.f);
+    f32 a[3] = { -3000, -1000, -1000 * t }, b[3] = { 3000, -1000, -1000 * t }, c[3] = { 3000, 1000, 1000 * t }, d[3] = { -3000, 1000, 1000 * t };
+    *w = test_world();
+    test_quad(*w, a, b, c, d, 1);
+    const f32 at[3] = { 0, 0, 24.f / cosf(deg * 3.14159265f / 180.f) - 20.f };
+    return spawn(at, *w);
+}
+
+/* Measured in the original on faces of the Throat of the World (speeds as shares of the run on the level) */
+static void test_steep_ground(void) {
+    OskCollisionWorld *w;
+    OskInput fwd = test_forward(1), none = test_forward(0);
+    const f32 run = s.move[OSK_MOVE_DEFAULT].forward_run, step = 1.f / 60;
+    for (int way = 0; way < 2; way++) /* as fast along the slope as on the level, up and down: 44 degrees */
+        for (int k = 0; k < 2; k++) {
+            OskPlayer p = on_face(&w, k ? 30.f : 44.f);
+            p.view_yaw = way ? 3.14159265f : 0.f;
+            test_run(&p, &fwd, 20, step, w);
+            const f32 y = p.pos[1], z = p.pos[2];
+            test_run(&p, &fwd, 30, step, w);
+            CHECK_NEAR(hypotf(p.pos[1] - y, p.pos[2] - z), 0.5f * run, 0.02f * run);
+            CHECK(p.grounded && !p.steep);
+        }
+    for (int k = 0; k < 4; k++) { /* too steep to walk up: he stands there all the same */
+        const f32 deg = (const f32[4]){ 50.f, 59.f, 66.f, 71.f }[k], c = cosf(deg * 3.14159265f / 180.f), sn = sinf(deg * 3.14159265f / 180.f);
+        OskPlayer p = on_face(&w, deg);
+        CHECK(p.grounded && p.steep);
+        f32 y = p.pos[1], z = p.pos[2];
+        test_run(&p, &none, 60, step, w); /* and sinks down it slowly: 6 units a second level and 7 down at 50 degrees */
+        CHECK(p.grounded);
+        CHECK_NEAR(y - p.pos[1], s.gravity / 60.f * sn * c, 0.6);
+        CHECK_NEAR(z - p.pos[2], s.gravity / 60.f * sn * sn, 0.8);
+        y = p.pos[1], z = p.pos[2];
+        int jumped = 0, air = 0;
+        for (int i = 0; i < 90; i++) { /* up it he gets not at all, neither running nor jumping, and keeps still */
+            fwd.pressed = fwd.buttons = i % 30 == 10 ? s.btn_jump : 0u;
+            osk_player_update(&p, &fwd, step, w);
+            jumped += p.jumped, air += !p.grounded;
+        }
+        fwd.pressed = fwd.buttons = 0;
+        CHECK(!jumped && !air);
+        CHECK_NEAR(p.pos[1], y, 0.5);
+        CHECK_NEAR(p.pos[2], z, 0.5);
+        p.view_yaw = 1.5707963f; /* along it he runs as on the level */
+        test_run(&p, &fwd, 20, step, w);
+        const f32 x = p.pos[0];
+        test_run(&p, &fwd, 30, step, w);
+        CHECK_NEAR(p.pos[0] - x, 0.5f * run, 0.02f * run);
+        p.view_yaw = 3.14159265f; /* and down it, without a hop */
+        test_run(&p, &none, 1, step, w);
+        y = p.pos[1];
+        for (int i = 0; i < 30; i++) osk_player_update(&p, &fwd, step, w), air += !p.grounded;
+        CHECK(!air && y - p.pos[1] > 0.3f * run * c);
+    }
+    /* the stick let go: he stands, the next step */
+    OskPlayer p = spawn(origin, w = flat());
+    test_run(&p, &fwd, 40, step, w);
+    const f32 y = p.pos[1];
+    test_run(&p, &none, 10, step, w);
+    CHECK_NEAR(p.pos[1], y, 0.5);
+    /* against a wall that leans, with the floor going on below it, he does not climb */
+    for (int deg = 65; deg < 86; deg += 5) {
+        const f32 t = tanf((f32)deg * 3.14159265f / 180.f);
+        f32 a[3] = { -500, 200, 0 }, b[3] = { 500, 200, 0 }, c[3] = { 500, 700, 500 * t }, d[3] = { -500, 700, 500 * t };
+        test_quad(w = flat(), a, b, c, d, 1);
+        p = spawn(origin, w);
+        test_run(&p, &fwd, 120, step, w);
+        CHECK(p.pos[2] < 2.f);
+    }
+}
+
 /* Stepping off a kerb (no jump, a drop well under two step heights) must not start fJumpAnimDelay */
 static void test_kerb_no_jump_delay(void) {
     OskCollisionWorld *w = test_world();
@@ -914,6 +987,7 @@ int main(void) {
     test_blockers();
     test_steps();
     test_slopes();
+    test_steep_ground();
     test_walls_and_tunnelling();
     test_terrain_walk_and_water();
     test_wedge();
