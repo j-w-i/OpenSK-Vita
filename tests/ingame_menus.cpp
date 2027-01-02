@@ -302,9 +302,30 @@ static void every_menu() {
     IG_CHECK(free_again() && walks(), "and the player walks");
 }
 
+// Survival Mode's own row in the gameplay settings (the movie has it, and drops it when nobody answers for it).
+static void survival_row() {
+    char says[900];
+    osk_app_survival_says(-1, says, sizeof says);
+    const bool there = ig_until(900, [&] { if (osk_ui_box_active()) ig_box_answer(0); osk_app_survival_says(-1, says, sizeof says); return std::strstr(says, "allowed 1") != nullptr; }); // (its question at the start is answered)
+    osk_app_survival_says(1, says, sizeof says);
+    if (!there) { ig_note("this data has no Survival Mode"); return; }
+    ig_menus_close(), ig_idle(20);
+    ig_press(OSK_BTN_START, 30);
+    for (int i = 0; i < 2; i++) ig_press(OSK_BTN_R, 30); // System
+    for (int i = 0; i < 4; i++) ig_press(OSK_BTN_DOWN, 15); // Settings
+    for (int i = 0; i < 2; i++) ig_press(OSK_BTN_CROSS, 30); // Gameplay
+    for (int i = 0; i < 2; i++) ig_press(OSK_BTN_DOWN, 15);
+    ig_press(OSK_BTN_CROSS, 15);
+    osk_app_survival_says(-1, says, sizeof says);
+    IG_CHECK(std::strncmp(says, "off", 3) == 0, "the settings switch Survival Mode off (%.40s)", says);
+    ig_menus_close();
+    osk_app_survival_says(0, says, sizeof says);
+}
+
 void ig_menus(const std::string &data) {
     if (!ig_boot(data, IG_TAMRIEL, {19700.f, -44700.f, 0.f}, 0.f, 12.f)) { IG_CHECK(false, "the game starts"); return; }
     ig_read_boxes(false);
+    survival_row(); // (out of doors: the plugin asks nobody under a roof)
     ig_console("tgm"); // (mashing the pad starts fights)
     IG_CHECK(ig_travel(0, INN, {0.f, -200.f, 10.f}, 0.f), "in the Sleeping Giant Inn");
     { // caught in the corner of the bar, against its barrel: he gets out by pushing the stick

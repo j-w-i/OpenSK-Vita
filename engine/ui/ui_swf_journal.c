@@ -458,30 +458,36 @@ static int opt_name_eq(const char *a, const char *b) {
     if (b[0] == '$') b++;
     return !strcmp(a, b);
 }
-static int list_has_text(SwfVal list, const char *want) {
+static int list_has_text(SwfVal list, const char *want, SwfVal *at) {
     const int n = (int)swf_tonum(W.p, swf_get(W.p, list, "length"));
     for (int i = 0; i < n; i++) {
         char key[8];
         snprintf(key, sizeof key, "%d", i);
         SwfVal e = swf_get(W.p, list, key);
         const char *t = swf_tostr(W.p, swf_get(W.p, e, "text"));
-        if (opt_name_eq(t, want)) return 1;
+        if (opt_name_eq(t, want)) {
+            if (at) *at = e;
+            return 1;
+        }
     }
     return 0;
 }
 static void ensure_opt(SwfVal list, const char *text, int movie_type, int id, double def) {
-    if (list_has_text(list, text)) return;
-    SwfVal e = swf_object(W.p);
-    swfm_sets(e, "text", text);
-    swfm_setn(e, "movieType", movie_type);
+    SwfVal e;
+    const int there = list_has_text(list, text, &e); /* (the Special Edition's movie has its Survival Mode row, and drops it without an ID) */
+    if (!there) {
+        e = swf_object(W.p);
+        swfm_sets(e, "text", text);
+        swfm_setn(e, "movieType", movie_type);
+    }
     swfm_setn(e, "ID", id);
     swfm_setn(e, "value", opt_get(id));
     swfm_setn(e, "defaultVal", def);
-    swf_push(W.p, list, e);
+    if (!there) swf_push(W.p, list, e);
 }
 /* One that steps through the words of `step` (the movie's list has an entry's own "options" shown). */
 static void ensure_steps(SwfVal list, const char *text, const char *const *step, u32 n, int id, double def) {
-    if (list_has_text(list, text)) return;
+    if (list_has_text(list, text, NULL)) return;
     ensure_opt(list, text, 1, id, def);
     char key[12];
     snprintf(key, sizeof key, "%d", (int)swf_tonum(W.p, swf_get(W.p, list, "length")) - 1);
