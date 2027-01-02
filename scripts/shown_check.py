@@ -101,7 +101,7 @@ def main():
         else:
             f, v, *said = l.split()
             now[int(f, 16)] = (None if v == "-" else v == "1", said[0] if said else "")
-    dlc = any(f >> 24 > 1 for f in sections[0][1])
+    dlc = any(1 < f >> 24 < 0x80 for f in sections[0][1])  # (from there on they are made in play)
     order = [m for m in MASTERS if (dlc or m in MASTERS[:2])]
     there = {p.name.lower(): p for p in steam.iterdir()}
     refs = {}
@@ -121,7 +121,7 @@ def main():
                 v = (False, "deleted")
             elif parent and parent in refs and depth < 16:
                 up = rule(parent, depth + 1)
-                v = (up[0] ^ bool(how & 1), up[1] if up[1] == "script" else "parent")
+                v = (up[0] ^ bool(how & 1), "script" if up[1] == "script" else "parent")
             else:
                 v = (not flags & 0x800, "flag")
             if not (flags & 0x20) and f in scripted:

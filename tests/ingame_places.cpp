@@ -63,6 +63,8 @@ static void shown_all(FILE *out, const char *title, u32 slot) {
     std::vector<u8> mem;
     const char *only = std::getenv("OSK_SHOWN_ONLY"); // form ids in eight digits: just these
     u32 cells = 0, shown = 0, things = 0, masks = 0;
+    for (u32 i = 0; i < ig_qs()->ref_cap; i++) // people too, who are in no cell's table: a carriage goes with its driver
+        if (const RefState &r = ig_qs()->refs[i]; r.form && r.flags & (RS_DISABLED_SET | RS_DELETED)) std::fprintf(out, "%08x - %s\n", r.form, r.flags & RS_DELETED ? "GONE" : r.flags & RS_DISABLED ? "OFF" : "ON");
     for (u32 p = 0; p < osk_pak_mount_count(); p++) {
         OskPak *pak = osk_pak_mounted(p);
         const OskPakEntry *e = osk_pak_entries(pak);
@@ -84,14 +86,14 @@ static void shown_all(FILE *out, const char *title, u32 slot) {
             masks += hid != nullptr;
             for (u32 k = 0; k < c.ref_count; k++) {
                 const OskCellRef &r = c.refs[k];
-                const bool kept = !(r.flags & OSK_REFF_DISABLED) || (r.flags & (OSK_REFF_ENABLE_PARENT | OSK_REFF_PERSISTENT)); // (world.c ref_renderable)
-                const bool solid = r.mesh_index < c.hdr->mesh_count && r.sphere[3] > 0.f && !(r.flags & OSK_REFF_MARKER);
-                const bool on = solid && kept && !(hid && hid[k]);
+                const bool solid = r.mesh_index < c.hdr->mesh_count && r.sphere[3] > 0.f && !(r.flags & OSK_REFF_MARKER)
+                                   && !(r.flags & OSK_REFF_FLORA && osk_witems_is_taken(r.form_id)); // (a picked plant stands once its cell is loaded, not in here)
+                const bool on = solid && !(hid && hid[k]);
                 const int said = osk_quest_ref_enable_state(ig_qs(), r.form_id);
                 char id[12];
                 std::snprintf(id, sizeof id, "%08x", r.form_id);
                 const RefState *own = osk_q_ref(ig_qs(), r.form_id, 0);
-                const char *how = own && own->flags & RS_DELETED ? " GONE" : osk_witems_is_gone(r.form_id) ? " TAKEN" : osk_quest_ref_elsewhere(ig_qs(), r.form_id) ? " AWAY"
+                const char *how = own && own->flags & RS_DELETED ? " GONE" : !(r.flags & OSK_REFF_FLORA) && osk_witems_is_gone(r.form_id) ? " TAKEN" : osk_quest_ref_elsewhere(ig_qs(), r.form_id) ? " AWAY"
                                   : own && own->flags & RS_DISABLED_SET ? (own->flags & RS_DISABLED ? " OFF" : " ON") : said < 0 ? "" : said == OSK_QREF_DISABLED ? " off" : " on";
                 if (!only || std::strstr(only, id)) std::fprintf(out, "%s %c%s\n", id, solid ? '0' + on : '-', how); // (in capitals: said of itself)
                 shown += on, things++;
@@ -206,4 +208,45 @@ void ig_waits(const std::string &data) {
         ig_idle(30);
         IG_CHECK(there_now && ig_ref(e.ref, nullptr) && osk_world_prop_seen(e.ref) == 0.f, "%s cannot be seen yet (%.2f)", e.what, (double)osk_world_prop_seen(e.ref));
     }
+}
+
+// 65: what a script turned off and is neither persistent nor has an enable parent stayed: the fog of Sovngarde after the shout,
+// sprung traps, the mist in Nchardak. What one turned on stayed away: the barricades of a siege.
+namespace {
+bool there(u32 ref) { // in the tables of what is drawn, and for everybody else who asks
+    const OskWorldCell *cell = nullptr;
+    u32 i = 0;
+    return ig_ref(ref, nullptr, &cell, &i) && osk_world_ref_enabled(cell->id, i);
+}
+bool model_drawn(u32 ref) {
+    IgV3 at;
+    return ig_ref(ref, &at) && ig_until(300, [&] { return drawn_at(at); });
+}
+void turn(u32 ref, bool off) { osk_quest_ref_set_disabled(ig_qs(), ref, off), ig_idle(20); } // as Enable and Disable do
+}
+void ig_turned(const std::string &data) {
+    constexpr u32 FOG = 0x91AFEu, LAMP = 0x85E0Au, BARRICADE = 0x52CDAu, SOVNGARDE = 0x2EE41u;
+    ig_quality("m3");
+    const IgV3 barricade = {30674.f, 61834.f, -9595.f};
+    if (!ig_boot(data, IG_TAMRIEL, {barricade.x, barricade.y - 500.f, barricade.z + 60.f}, 0.f, 12.f)) { IG_CHECK(false, "the game starts"); return; }
+    ig_read_boxes(true);
+    ig_console("tgm");
+    ig_idle(60);
+    IG_CHECK(!there(BARRICADE), "Fort Dunstad's gate has no barricade before the battle for it");
+    turn(BARRICADE, false);
+    IG_CHECK(there(BARRICADE) && model_drawn(BARRICADE), "a script puts it up: there it is");
+    turn(BARRICADE, true);
+    IG_CHECK(!there(BARRICADE) && !model_drawn(BARRICADE), "and away again");
+    IG_CHECK(ig_travel(0, 0xA73F4u, {512.f, 8600.f, 1400.f}, 0.f) && there(LAMP), "an oil lamp hangs in Skuldafn");
+    turn(LAMP, true);
+    IG_CHECK(!there(LAMP), "one that fell is gone");
+    IG_CHECK(ig_travel(SOVNGARDE, 0, {61714.f, 73200.f, 7990.f}, 0.f) && there(FOG), "the fog lies over Sovngarde");
+    turn(FOG, true);
+    IG_CHECK(!there(FOG), "it lifts");
+    const std::vector<u8> lifted = ig_save();
+    turn(FOG, false);
+    IG_CHECK(there(FOG), "(it can come back)");
+    const u32 done = ig_frame()->transitions_done;
+    IG_CHECK(osk_app_load_state(lifted.data(), (u32)lifted.size()) == OSK_OK && ig_settle(done) && (ig_idle(30), !there(FOG)), "and in the game saved without it there is none");
+    IG_CHECK(ig_travel(0, 0xA73F4u, {512.f, 8600.f, 1400.f}, 0.f) && !there(LAMP), "nor is the lamp, coming back to it");
 }

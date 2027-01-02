@@ -14492,7 +14492,11 @@ static int items_q_remove_all(void *u, u32 container, u32 transfer_to, int remov
              (unsigned)kept);
     return 1;
 }
-static int items_candidate(void *u, const OskCellRef *r) { (void)u; return osk_witems_ref_candidate(r); }
+static int items_candidate(void *u, const OskCellRef *r) { /* ... and what a script had a word about */
+    (void)u;
+    const int is = osk_witems_ref_candidate(r);
+    return is || r->flags & (OSK_REFF_PERSISTENT | OSK_REFF_DISABLED | OSK_REFF_ENABLE_PARENT) ? is : osk_quest_ref_has_word(osk_quest_app_sys(), r->form_id) ? OSK_WORLD_CAND_REF : 0;
+}
 /* the quest system's item hooks (I1). T-INTROVIS: also after New Game re-creates the quest system -- without this the
  * intro's AddItem / RemoveAllItems / EquipItem on the player never reached the inventory. */
 static u32 items_q_equipped_weapon(void *u, u32 actor, int left_hand) {
@@ -20061,6 +20065,12 @@ const OskAppFrame *osk_app_frame(const OskInput *in, f32 dt) {
     {
         static u32 going[OSK_QUEST_FADING_MAX];
         osk_world_set_vanishing(going, osk_quest_refs_fading(osk_quest_app_sys(), going));
+    }
+    {
+        const u32 *said = NULL;
+        int any;
+        const u32 n = osk_quest_refs_said(osk_quest_app_sys(), &said, &any);
+        if (n || any) osk_world_refs_turned(any ? NULL : said, n);
     }
     osk_world_update(load_at, vel);
     app_props_frame(dt);

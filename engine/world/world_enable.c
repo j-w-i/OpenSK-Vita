@@ -8,7 +8,8 @@
  * enabled - scripts can enable initially-disabled refs), else its enable parent, else its OSK_REFF_DISABLED flag.
  * Chains are followed up to 8 levels.
  *
- * Per ready cell with candidate refs (refs with an enable parent; with a callback also persistent refs) a hidden
+ * Per ready cell with candidate refs (refs with an enable parent; with a callback also persistent refs, initially disabled ones and
+ * any other that somebody has a word about: a trap that was sprung, a fog that lifted, osk_world_refs_turned) a hidden
  * mask indexed by OskCellRef index is kept in a small heap. Masks are re-evaluated when the set of ready cells
  * changes, when osk_world_ref_state_changed() is called and, with a callback installed, every WE_REEVAL_FRAMES updates (quest scripts enable/disable refs). Refs that are
  * initially disabled but have an enable parent are kept renderable by world.c's parse_cell so they can appear.
@@ -17,6 +18,7 @@
 
 #include "asset/asset_shim.h"
 #include "world/world_landscape.h"
+#include "world/world_prop_int.h"
 
 #define WE_HEAP_BYTES (384u << 10)
 /* Fallback poll for script enable/disable when the quest side does not call osk_world_ref_state_changed() (that call,
@@ -146,8 +148,9 @@ static int candidate(const OskCellRef *r) {
     const int cand = E.fn && E.cand_fn ? E.cand_fn(E.cand_user, r) : 0;
     if (cand) return cand == OSK_WORLD_CAND_REF ? 1 : 2;
     if (r->flags & OSK_REFF_ENABLE_PARENT) return 1;
-    return E.fn && (r->flags & OSK_REFF_PERSISTENT);
+    return E.fn && (r->flags & (OSK_REFF_PERSISTENT | OSK_REFF_DISABLED));
 }
+int we_ref_candidate(const OskCellRef *r) { return E.init && candidate(r) != 0; }
 
 /* Candidate flags + hidden mask of a ready cell (once per cell, or when the callbacks change). */
 static void cell_setup(EnableCell *ec) {
@@ -237,6 +240,27 @@ void we_cell_event(u32 id, const OskWorldCell *c, int ready, u32 payload_size) {
     }
     cell_setup(ec);
     E.dirty = 1;
+}
+
+static u32 bsearch_ref(const OskCellRef *r, u32 n, u32 form);
+static int new_word(const EnableCell *ec, const u32 *forms, u32 n) {
+    const OskCellRef *r = ec->cell->refs;
+    for (u32 k = 0; k < n; k++) {
+        u32 i = 0;
+        if (ec->refs_sorted) i = bsearch_ref(r, ec->cell->ref_count, forms[k]);
+        else while (i < ec->cell->ref_count && r[i].form_id != forms[k]) i++;
+        if (i < ec->cell->ref_count && !(ec->cand && ec->cand[i]) && candidate(&r[i])) return 1;
+    }
+    return 0;
+}
+void osk_world_refs_turned(const u32 *forms, u32 n) {
+    for (u32 ci = 0; E.init && ci < E.max_cells; ci++) {
+        EnableCell *ec = &E.cells[ci];
+        if (!ec->cell || (forms && !new_word(ec, forms, n))) continue;
+        cell_setup(ec);
+        w_cell_lights_mark(ci + 1u);
+        E.dirty = 1;
+    }
 }
 
 static const OskCellEnableParent *find_ep(const EnableCell *ec, u32 ref_index) {

@@ -57,6 +57,7 @@ typedef struct QNearUse { /* something near the player that can be used or broke
     u8 gone;                   /* a script took it somewhere else */
 } QNearUse;
 #define OSK_Q_GREETERS 128 /* issue #10: non-alias force greet NPCs remembered (Skyrim has ~70) */
+#define OSK_Q_SAID_MAX 64u
 typedef struct RefState {
     u32 form;           /* 0 = free slot */
     u32 flags;
@@ -439,6 +440,7 @@ struct OskQuestSys {
     struct { u32 form; const OskRecRefLoc *row; } refl_memo[OSK_Q_REFL_MEMO]; /* osk_q_refl: immutable table cache */
     u32 refl_hits, refl_misses;
     u32 door_gen;           /* a door opened or shut */
+    u32 said[OSK_Q_SAID_MAX], n_said; /* references a script turned, deleted or moved since osk_quest_refs_said (more than fit: any) */
     u32 enable_gen;         /* T-NEON2: bumped on every RS_DISABLED_SET/RS_DISABLED/RS_DELETED mutation or load */
     u32 lock_gen;           /* issue #21: bumped when a reference is locked or unlocked */
     u32 *lcrt;              /* HasRefType: (ref type, ref) pairs of every location, sorted (osk_q2_lcrt_build) */
@@ -706,6 +708,16 @@ static inline void osk_q_refl_prime(OskQuestSys *qs, u32 form, const OskRecRefLo
 static inline void osk_q_bump_enable_gen(OskQuestSys *qs) {
     qs->enable_gen++;
     if (!qs->enable_gen) qs->enable_gen = 1u;
+}
+/* ... and of a reference that the world may not have asked about so far (it is neither persistent nor has it an enable parent) */
+static inline void osk_q_ref_said(OskQuestSys *qs, u32 ref) {
+    if (qs->n_said < OSK_Q_SAID_MAX) qs->said[qs->n_said] = ref;
+    if (qs->n_said <= OSK_Q_SAID_MAX) qs->n_said++;
+    osk_q_bump_enable_gen(qs);
+}
+static inline void osk_q_any_ref_said(OskQuestSys *qs) { /* a game was loaded */
+    qs->n_said = OSK_Q_SAID_MAX + 1u;
+    osk_q_bump_enable_gen(qs);
 }
 u32 osk_q_ref_base(const OskQuestSys *qs, u32 form);
 u32 osk_q_unique_ref(const OskQuestSys *qs, u32 npc); /* placed reference of a unique actor base (LCTN LCUN/ACUN), 0 none */

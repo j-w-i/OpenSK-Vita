@@ -23,6 +23,8 @@ static int cand_fn(void *user, const OskCellRef *r) { /* R_PLAIN a loose item, R
     (void)user;
     return r->form_id == R_PLAIN ? OSK_WORLD_CAND_ITEM : r->form_id == R_PLAIN_OFF ? OSK_WORLD_CAND_REF : 0;
 }
+static u32 g_word;
+static int word_fn(void *user, const OskCellRef *r) { (void)user; return g_word && r->form_id == g_word ? OSK_WORLD_CAND_REF : 0; } /* what scripts had a word about */
 static u32 g_test_gen = 1;
 static u32 gen_fn(void *user) { (void)user; return g_test_gen; }
 static void set_state(u32 form, int s) {
@@ -76,14 +78,14 @@ int main(void) {
     CHECK(we_has_state_fn());
     we_cell_event(1, &cell, 1, sizeof buf); /* candidates are counted when the cell becomes ready */
     we_update(++frame);
-    CHECK(hidden(1, 0) && !hidden(1, 1) && hidden(1, 2) && we_hidden_count() == 2);
+    CHECK(hidden(1, 0) && !hidden(1, 1) && hidden(1, 2) && hidden(1, 4) && we_hidden_count() == 3);
 
     /* scripts: Enable() the initially disabled persistent ref, Disable() the parent -> the opposite child appears */
     set_state(R_PERS_OFF, 0);
     set_state(R_PERS_ON, 1);
     frame += 30; /* re-evaluated every 30 updates while a state source is installed */
     we_update(frame);
-    CHECK(!hidden(1, 0) && hidden(1, 1) && !hidden(1, 2) && we_hidden_count() == 1);
+    CHECK(!hidden(1, 0) && hidden(1, 1) && !hidden(1, 2) && we_hidden_count() == 2);
 
     /* an explicit state on the child wins over its parent */
     set_state(R_CHILD, 1);
@@ -96,11 +98,31 @@ int main(void) {
     we_update(frame);
     CHECK(!hidden(1, 1) && !hidden(1, 2)); /* explicitly enabled although its enabled parent says "opposite" */
 
-    /* non-persistent refs without an enable parent are not candidates (never masked) */
+    /* a ref that is neither persistent nor has an enable parent: nobody asks about it, until somebody has a word about it (a
+     * fog that lifts, a trap that was sprung). One that is initially disabled can be enabled. */
     set_state(R_PLAIN, 1);
-    frame += 30;
-    we_update(frame);
+    set_state(R_PLAIN_OFF, 0);
+    osk_world_set_ref_candidate_fn(word_fn, NULL);
+    we_cell_event(1, &cell, 1, sizeof buf);
+    we_update(frame += 30);
     CHECK(!hidden(1, 3) && !hidden(1, 4));
+    g_word = R_PLAIN;
+    we_update(frame += 30);
+    CHECK(!hidden(1, 3) && !we_ref_off(1, 3));
+    const u32 elsewhere = 0x999, it = R_PLAIN;
+    osk_world_refs_turned(&elsewhere, 1);
+    we_update(++frame);
+    CHECK(!hidden(1, 3));
+    osk_world_refs_turned(&it, 1);
+    we_update(++frame);
+    CHECK(hidden(1, 3) && we_ref_off(1, 3) && !hidden(1, 4));
+    g_word = 0;
+    we_cell_event(1, &cell, 1, sizeof buf);
+    g_word = R_PLAIN;
+    osk_world_refs_turned(NULL, 0); /* a game was loaded */
+    we_update(++frame);
+    CHECK(hidden(1, 3));
+    osk_world_set_ref_candidate_fn(NULL, NULL);
 
     osk_world_set_ref_state_fn(NULL, NULL);
     we_cell_event(1, &cell, 0, 0);

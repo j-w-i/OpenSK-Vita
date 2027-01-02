@@ -537,13 +537,13 @@ static void free_detail_memory(CellSlot *s) {
     memset(&s->info, 0, sizeof s->info);
 }
 
-/* Drawn refs: not markers, with a sphere; initially disabled ones only when an enable parent may enable them
+/* Drawn refs: not markers, with a sphere; initially disabled ones only when an enable parent or a script may enable them
  * (W2: world_enable.c masks the disabled ones per frame). */
 static inline int ref_renderable(const OskCellRef *r) {
     if ((r->flags & OSK_REFF_MARKER) || !(r->sphere[3] > 0)) return 0;
-    /* Q3: with a quest state source, initially-disabled persistent refs can be enabled by scripts (masked until then) */
-    return !(r->flags & OSK_REFF_DISABLED) || (r->flags & OSK_REFF_ENABLE_PARENT) ||
-           ((r->flags & OSK_REFF_PERSISTENT) && we_has_state_fn());
+    /* Q3: with a quest state source, initially-disabled refs can be enabled by scripts (masked until then): by a property, or
+     * the barricade of the siege of Solitude, which finds its other half through a linked reference */
+    return !(r->flags & OSK_REFF_DISABLED) || (r->flags & OSK_REFF_ENABLE_PARENT) || we_has_state_fn();
 }
 
 static u64 shown_key(u64 key);
@@ -1115,7 +1115,7 @@ static void light_state_mark(const OskWorldCell *c, OskCellLight *l, u32 count) 
         u32 r = light_ref(c, l[i].form_id);
         l[i].color[3] &= (u8)~LIGHT_LOOKUP;
         if ((r != 0xFFFFFFFFu &&
-             (c->refs[r].flags & (OSK_REFF_DISABLED | OSK_REFF_ENABLE_PARENT | OSK_REFF_PERSISTENT))) ||
+             (c->refs[r].flags & (OSK_REFF_DISABLED | OSK_REFF_ENABLE_PARENT | OSK_REFF_PERSISTENT) || we_ref_candidate(&c->refs[r]))) ||
             osk_world_emit_light(l[i].form_id))
             l[i].color[3] |= LIGHT_LOOKUP;
     }
@@ -5818,6 +5818,12 @@ void w_ref_unbatch(u32 cell_id, u32 ri) {
             batch_fallback(s, s->ref_batch[k]);
             return;
         }
+}
+void w_cell_lights_mark(u32 cell_id) {
+    CellSlot *s = ph_cell(cell_id);
+    if (!s || !s->payload) return;
+    const OskCellHeader *h = (const OskCellHeader *)s->payload;
+    if (s->info.light_count) light_state_mark(&s->info, (OskCellLight *)(void *)(s->payload + h->light_offset), h->light_count);
 }
 int w_script_moved(u32 form, f32 pos[3], f32 rot[3]) {
     for (u32 i = 0; i < WM.n; i++) {
