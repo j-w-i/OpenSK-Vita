@@ -18,7 +18,7 @@ double spent() {
 }
 u64 worked() { return (u64)spent(); }
 const char *const ZONES[] = {"game", "world", "grass", "actors", "combat", "items", "particles", "audio", "quest", "phys", "magic", "env", "stream", "residency"};
-constexpr int SECOND = 60, LENGTH = 40 * SECOND;
+constexpr int SECOND = 60, LENGTH = 240 * SECOND;
 }
 
 void ig_beginning(const std::string &data) {
@@ -60,5 +60,7 @@ void ig_beginning(const std::string &data) {
         const int at = (int)(std::max_element(sum.begin(), sum.end()) - sum.begin());
         ig_note("every %2d frames: the dearest of them %.2f M, all %.2f M", beat, sum[at] * 1e-6, all * 1e-6);
     }
+    const int dear[] = {(int)(s.end() - std::upper_bound(s.begin(), s.end(), 4e6)), (int)(s.end() - std::upper_bound(s.begin(), s.end(), 5e6)), (int)(s.end() - std::upper_bound(s.begin(), s.end(), 6e6)), (int)(s.end() - std::upper_bound(s.begin(), s.end(), 8e6))};
+    ig_note("one in 100 over %.2f M, one in 1000 over %.2f M, the dearest %.2f M; frames over 4 M: %d, over 5 M: %d, over 6 M: %d, over 8 M: %d", s[s.size() * 99 / 100] * 1e-6, s[s.size() * 999 / 1000] * 1e-6, s.back() * 1e-6, dear[0], dear[1], dear[2], dear[3]);
     ig_note("a frame: middle %.2f M instructions, average %.2f M, one in 20 over %.2f M; %.0f things and %.0f parts of people drawn", middle * 1e-6, all * 1e-6, rare * 1e-6, things, people);
 }
