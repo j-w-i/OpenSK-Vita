@@ -275,35 +275,6 @@ int osk_collision_add_terrain_heights(OskCollisionWorld *w, s32 gx, s32 gy, cons
     return OSK_OK;
 }
 
-/* Derive the per-quad diagonal from the shared 17x17 index buffer. */
-static int read_diagonals(const u16 *idx, u32 index_count, u32 diag[8]) {
-    memset(diag, 0, 8 * sizeof(u32));
-    for (u32 t = 0; t + 2 < index_count; t += 3) {
-        u32 x[3], y[3];
-        for (int k = 0; k < 3; k++) {
-            if (idx[t + k] >= 17 * 17) return 0;
-            x[k] = idx[t + k] % 17u;
-            y[k] = idx[t + k] / 17u;
-        }
-        u32 qx = x[0], qy = y[0];
-        for (int k = 1; k < 3; k++) {
-            if (x[k] < qx) qx = x[k];
-            if (y[k] < qy) qy = y[k];
-        }
-        u32 corners = 0;
-        for (int k = 0; k < 3; k++) {
-            if (x[k] - qx > 1 || y[k] - qy > 1) return 0;
-            corners |= 1u << ((x[k] - qx) + 2 * (y[k] - qy)); /* SW=0 SE=1 NW=2 NE=3 */
-        }
-        if (qx > 15 || qy > 15) return 0;
-        if ((corners & 0x9u) != 0x9u) { /* does not contain both SW and NE: SE-NW diagonal */
-            u32 bit = qy * 16 + qx;
-            diag[bit >> 5] |= 1u << (bit & 31);
-        }
-    }
-    return 1;
-}
-
 int osk_collision_add_terrain(OskCollisionWorld *w, const void *payload, size_t size) {
     const u8 *p = (const u8 *)payload;
     if (!p || size < sizeof(OskTerrainHeader)) return OSK_ERR_FORMAT;
@@ -333,14 +304,11 @@ int osk_collision_add_terrain(OskCollisionWorld *w, const void *payload, size_t 
         }
     }
 
-    u32 diag[8] = { 0 };
-    if (h.index_count) {
-        size_t off = h.index_offset;
-        if ((off & 1u) || ((uintptr_t)p & 1u) || off > size || (size_t)h.index_count * 2 > size - off)
-            return OSK_ERR_FORMAT;
-        if (!read_diagonals((const u16 *)(const void *)(p + off), h.index_count, diag)) return OSK_ERR_FORMAT;
-    }
-    const int r = osk_collision_add_terrain_heights(w, h.grid_x, h.grid_y, heights, diag);
+    /* Every square is split from its south-west to its north-east corner: the land one walks on is a height field of Havok's
+     * (hkpTriSampledHeightFieldCollection), which has one diagonal for all, not the drawn land's that go to and fro like a
+     * chessboard's. Measured: on a hillside the original's feet are up to 11 units beside the other way's surface, and which
+     * squares are too steep to walk up goes by it. */
+    const int r = osk_collision_add_terrain_heights(w, h.grid_x, h.grid_y, heights, NULL);
     Cell *c = r == OSK_OK ? find_cell(w, h.grid_x, h.grid_y) : NULL;
     for (u32 q = 0; c && q < 4; q++) {
         memcpy(&c->texture[q * OSK_TERRAIN_QUAD_LAYERS], h.quad[q].layer_keys, sizeof h.quad[q].layer_keys);

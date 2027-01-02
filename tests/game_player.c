@@ -911,6 +911,21 @@ static void test_steep_ground(void) {
         for (int i = 0; i < 30; i++) osk_player_update(&p, &fwd, step, w), air += !p.grounded;
         CHECK(!air && y - p.pos[1] > 0.3f * run * c);
     }
+    /* his feet are drawn on the slope, not at the height of the capsule's round end above it: no gap of 10 and 14 units */
+    for (int k = 0; k < 3; k++) {
+        const f32 deg = (const f32[3]){ 30.f, 44.f, 50.f }[k], t = tanf(deg * 3.14159265f / 180.f);
+        OskPlayer p = on_face(&w, deg);
+        f32 at[3], was = 0, jump = 0;
+        fwd.pressed = fwd.buttons = 0;
+        for (int i = 0; i < 90; i++) {
+            osk_player_update(&p, i < 30 || deg > 47.f ? &none : &fwd, step, w);
+            osk_player_render_pos(&p, at);
+            if (i > 30) jump = fmaxf(jump, fabsf(at[2] - was)); /* without a leap on the way either */
+            was = at[2];
+            if (i > 28) CHECK(at[2] - at[1] * t > -0.5f && at[2] - at[1] * t < 6.f);
+        }
+        CHECK(jump < run * step * sinf(deg * 3.14159265f / 180.f) + 1.5f);
+    }
     /* the stick let go: he stands, the next step */
     OskPlayer p = spawn(origin, w = flat());
     test_run(&p, &fwd, 40, step, w);

@@ -39,6 +39,7 @@ void osk_player_place(OskPlayer *p, const f32 pos[3], f32 heading) {
     p->breath = (p->settings && p->settings->breath_max > 0.f) ? p->settings->breath_max : 20.0f;
     p->wedged = p->steep = p->steep_short = 0;
     gm_set(p->ground_n, 0, 0, 1.f);
+    p->sink = p->prev_sink = 0.f;
     p->blk_valid = 0;
     p->ground_owner = OSK_COL_OWNER_NONE;
     gm_set(p->platform_delta, 0, 0, 0);
@@ -62,6 +63,7 @@ void osk_player_render_pos(const OskPlayer *p, f32 out[3]) {
     f32 a = gm_clampf(p->accumulator / OSK_PLAYER_STEP_DT, 0, 1), d[3];
     gm_sub(d, p->pos, p->prev_pos);
     gm_madd(out, p->prev_pos, d, a);
+    out[2] -= p->prev_sink + (p->sink - p->prev_sink) * a;
 }
 
 static void blockers_clip(OskPlayer *p, const OskCapsule *cap, f32 move[3]);
@@ -728,6 +730,23 @@ static int swim_ledge(const OskPlayer *p, const OskCollisionWorld *w, const OskC
     return h.point[2] > p->pos[2] + s->step_height * 0.5f;
 }
 
+/* The original's body ends in a blunt point (0xd1aa60), which comes to within 4 units of a slope right under him; the round end
+ * of the capsule stays 10 above one of 44 degrees and 14 above one of 50. So much lower he is drawn. */
+#define SINK_MAX 24.f
+#define SINK_SPEED 90.f /* units a second */
+static void feet_down(OskPlayer *p, const OskCollisionWorld *w) {
+    const f32 *n = p->ground_n, r = p->settings->radius;
+    f32 want = 0.f;
+    p->prev_sink = p->sink;
+    if (p->grounded && !p->swimming && n[2] < 0.985f && n[2] >= BEAR_COS) {
+        const f32 rest = gm_minf(4.f, 0.5f + 3.5f * sqrtf(1.f - n[2] * n[2]) / n[2]), most = gm_minf(r * (1.f / n[2] - 1.f), SINK_MAX);
+        const f32 o[3] = { p->pos[0], p->pos[1], p->pos[2] + r }, dn[3] = { 0, 0, -1.f };
+        OskRayHit h;
+        if (most > rest && osk_collision_raycast(w, o, dn, r + most + 1.f, &h)) want = gm_clampf(h.distance - r - rest, 0.f, most);
+    }
+    p->sink += gm_clampf(want - p->sink, -SINK_SPEED * OSK_PLAYER_STEP_DT, SINK_SPEED * OSK_PLAYER_STEP_DT);
+}
+
 static void substep(OskPlayer *p, const OskInput *in, const OskCollisionWorld *w) {
     const OskGameSettings *s = p->settings;
     const f32 dt = OSK_PLAYER_STEP_DT;
@@ -926,6 +945,7 @@ static void substep(OskPlayer *p, const OskInput *in, const OskCollisionWorld *w
         p->pos[2] = ground + s->skin;
         set_grounded(p);
     }
+    feet_down(p, w);
 }
 
 void osk_player_dash(OskPlayer *p, f32 heading, f32 speed, f32 seconds) {

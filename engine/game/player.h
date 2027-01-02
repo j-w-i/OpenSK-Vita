@@ -81,6 +81,7 @@ typedef struct OskPlayer {
      * the air) and how far it moved since the last substep */
     u32 ground_owner;
     f32 ground_n[3];      /* the slope he stands on (grounded) */
+    f32 sink, prev_sink;  /* how far below pos his feet are drawn: the round end of the capsule rests above a slope */
     f32 platform_delta[3];
     u8 weapon_drawn;      /* what he wears slows him more with a weapon in hand (osk_pcombat_sync_player) */
 } OskPlayer;

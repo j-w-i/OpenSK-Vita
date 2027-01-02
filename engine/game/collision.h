@@ -66,8 +66,8 @@ int osk_collision_is_blocked_unloaded(const OskCollisionWorld *w, f32 x, f32 y);
 /* A cell that is there and has no land, only what is placed in it: one moves in it, on that. osk_collision_remove_cell drops it. */
 int osk_collision_set_landless(OskCollisionWorld *w, s32 grid_x, s32 grid_y); /* OskResult */
 
-/* Terrain payload (OskTerrainHeader). The triangle diagonals are taken from its index buffer so
- * heights match the rendered mesh. The payload is not referenced after the call. */
+/* Terrain payload (OskTerrainHeader). Every square is split from south-west to north-east, as the original's ground is, not as
+ * the payload's index buffer draws it. The payload is not referenced after the call. */
 int osk_collision_add_terrain(OskCollisionWorld *w, const void *payload, size_t size); /* OskResult */
 /* heights: 33x33, row-major (y rows, x columns). diag_bits: NULL or 256 bits indexed by
  * quadrant-local quad (j*16+i); 0 = SW-NE diagonal, 1 = SE-NW. */

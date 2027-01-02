@@ -55,17 +55,13 @@ static void *make_terrain(s16 gx, s16 gy, size_t *size) {
     return p;
 }
 
-/* Barycentric height from the same triangle the index buffer describes. */
+/* The original's ground splits every square from south-west to north-east, whatever diagonal the drawn mesh (flip) has there. */
 static f32 ref_height(s16 gx, s16 gy, f32 x, f32 y) {
     f32 lx = x - gx * 4096.0f, ly = y - gy * 4096.0f;
     u32 i = (u32)(lx / 128.0f), j = (u32)(ly / 128.0f);
     f32 fx = lx / 128.0f - (f32)i, fy = ly / 128.0f - (f32)j;
     f32 sw = q_height(i, j) * 0.5f - 100, se = q_height(i + 1, j) * 0.5f - 100;
     f32 nw = q_height(i, j + 1) * 0.5f - 100, ne = q_height(i + 1, j + 1) * 0.5f - 100;
-    if (flip(i % 16, j % 16)) {
-        if (fx + fy <= 1) return sw * (1 - fx - fy) + se * fx + nw * fy;
-        return ne * (fx + fy - 1) + se * (1 - fy) + nw * (1 - fx);
-    }
     if (fx >= fy) return sw * (1 - fx) + se * (fx - fy) + ne * fy;
     return sw * (1 - fy) + nw * (fy - fx) + ne * fx;
 }
