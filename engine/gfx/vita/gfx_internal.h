@@ -617,7 +617,9 @@ u32 gfx_decal_draws(const OskFrameView *view, const GfxSubDraw **out, const u8 *
 u32 gfx_decal_lights(const f32 at[3], f32 r, u8 *set); /* gfx_submit.c: 1 = lamps reach it: their set (0 the frame's own) */
 u32 gfx_decal_prewarm(void); /* its programs, so that none is made at the first mark */
 void gfx_decal_init(void); /* osk_gfx_init: the decal quads' static index buffer in GPU memory */
-/* gfx_gxm.c: main-scene viewport with depth range [0, zscale] (1 = normal, 0.1 = 1st-person isolation). */
+#define GFX_LOCALMAP_W 640 /* the local map's picture */
+#define GFX_LOCALMAP_H 368
+/* gfx_gxm.c: the viewport (the screen's; in gfx_localmap_render the picture's) with depth range [0, zscale] (1 = normal, 0.1 = 1st-person isolation). */
 void gfx_viewport_depth(f32 zscale);
 void gfx_viewport_far(void); /* C6: depth pinned to the far plane (sky models); gfx_viewport_depth(1) restores */
 

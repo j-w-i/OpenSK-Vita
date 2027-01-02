@@ -4036,7 +4036,8 @@ void osk_gfx_submit(const OskFrameView *view, OskDrawList *list) {
     OskRenderStats *st = &g_gfx.stats_building;
     const int localmap = g_gfx.in_localmap; /* a local map picture (gfx_localmap_render): no main-scene state changes */
     s_fp_lo = s_fp_hi = NULL;
-    const int fp_mine = s_fp_items && s_fp_items == list->items && s_fp_count && s_fp_first < list->count;
+    /* a map's list can lie where the game's last one did (the frame memory is used in turn): nobody's hands are on it */
+    const int fp_mine = s_fp_items && s_fp_items == list->items && s_fp_count && s_fp_first < list->count && !view->local_map && !view->world_map;
     if (fp_mine) {
         s_fp_lo = list->items + s_fp_first;
         s_fp_hi = list->items + (s_fp_first + s_fp_count < list->count ? s_fp_first + s_fp_count : list->count);

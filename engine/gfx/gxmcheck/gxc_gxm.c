@@ -923,6 +923,11 @@ int sceGxmSetFragmentUniformBuffer(SceGxmContext *c, unsigned int i, const void 
     return 0;
 }
 
+/* Nothing is drawn here, so nothing would ever be seen: the renderer goes without the visibility test. */
+int sceGxmSetVisibilityBuffer(SceGxmContext *c, void *base, unsigned int stride) { (void)c, (void)base, (void)stride; return SCE_GXM_ERROR_UNSUPPORTED; }
+void sceGxmSetFrontVisibilityTestIndex(SceGxmContext *c, unsigned int i) { (void)c, (void)i; }
+void sceGxmSetFrontVisibilityTestOp(SceGxmContext *c, SceGxmVisibilityTestOp op) { (void)c, (void)op; }
+void sceGxmSetFrontVisibilityTestEnable(SceGxmContext *c, SceGxmVisibilityTestMode on) { (void)c, (void)on; }
 void sceGxmSetFrontDepthFunc(SceGxmContext *c, SceGxmDepthFunc f) { c->depth_func = (u8)((u32)f >> 22), c->set |= GXC_ST_DEPTH_FUNC; }
 void sceGxmSetBackDepthFunc(SceGxmContext *c, SceGxmDepthFunc f) { c->back_depth_func = (u8)((u32)f >> 22), c->set |= GXC_ST_BACK_FUNC; }
 void sceGxmSetFrontDepthWriteEnable(SceGxmContext *c, SceGxmDepthWriteMode m) {
@@ -1086,6 +1091,14 @@ int sceGxmTextureSetLodBias(SceGxmTexture *t, unsigned int v) {
     return texture_value(v > 63u, "sceGxmTextureSetLodBias", v);
 }
 unsigned int sceGxmTextureGetLodBias(const SceGxmTexture *t) { return t->generic.lod_bias; }
+SceGxmTextureType sceGxmTextureGetType(const SceGxmTexture *t) { return (SceGxmTextureType)((u32)t->generic2.type << 29); }
+static int texture_pot(const SceGxmTexture *t) { return sceGxmTextureGetType(t) == SCE_GXM_TEXTURE_SWIZZLED || sceGxmTextureGetType(t) == SCE_GXM_TEXTURE_CUBE; }
+unsigned int sceGxmTextureGetWidth(const SceGxmTexture *t) { return texture_pot(t) ? 1u << t->swizzled_cube.width_pot : t->generic2.width + 1u; }
+unsigned int sceGxmTextureGetHeight(const SceGxmTexture *t) { return texture_pot(t) ? 1u << t->swizzled_cube.height_pot : t->generic2.height + 1u; }
+SceGxmTextureFormat sceGxmTextureGetFormat(const SceGxmTexture *t) {
+    return (SceGxmTextureFormat)((u32)t->generic.format0 << 31 | (u32)t->generic2.base_format << 24 | (u32)t->swizzle_format << 12);
+}
+void *sceGxmTextureGetData(const SceGxmTexture *t) { return gxc_cpu_address((u32)t->data_addr << 2); }
 int sceGxmTextureSetMipmapCount(SceGxmTexture *t, unsigned int v) {
     t->generic.mip_count = (v - 1u) & 15u;
     return texture_value(!v || v > 13u, "sceGxmTextureSetMipmapCount", v);
