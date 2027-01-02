@@ -185,6 +185,7 @@ bool set_piece(const std::vector<u8> &nd, const oska::NifFile &nif, SetPiece &sp
     Sequence a, b, c;
     std::string skip;
     if (!f.sequence("AnimIdle01", a, skip) || !f.sequence("AnimTrans01", b, skip) || !f.sequence("AnimIdle02", c, skip)) return false;
+    if (Sequence d; f.sequence("AnimIdle03", d, skip)) return false; // (it goes on from there, or back: the light of Meridia's statue)
     oska::NifParseOptions po;
     po.skinned = po.collision = po.node_worlds = true;
     oska::NifFile at;
@@ -826,7 +827,7 @@ int main(int argc, char **argv) {
                     std::string why, glow;
                     const oskv::Variant *const swaps = v != variants.by_base.end() ? &variants.by_path[path] : nullptr;
                     if (!it->second.clips.empty() && bsa.extract(model, nd, &err)) {
-                        if (r.type == tag("MSTT") || r.type == tag("STAT") || r.type == tag("FLOR") || !oska::prop_nodes(path, model, nd, it->second, r.type == tag("CONT"), !it->second.behavior.empty(), swaps, w, ps, why)) ps.clear();
+                        if ((r.type == tag("MSTT") && !graphs.rows.count(r.form_id)) || r.type == tag("STAT") || r.type == tag("FLOR") || !oska::prop_nodes(path, model, nd, it->second, r.type == tag("CONT"), !it->second.behavior.empty() && r.type != tag("MSTT"), swaps, w, ps, why)) ps.clear();
                         if (oska::prop_glows(path, model, nd, it->second, ps, beside[it->second.behavior], oska::placed_clips(bsa, model, nd), swaps, w, lit, glow)) ps.insert(ps.begin(), lit.begin(), lit.end());
                         if (!glow.empty()) std::printf("glows: %s: %s\n", path.c_str(), glow.c_str());
                     }

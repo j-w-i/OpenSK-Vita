@@ -62,6 +62,8 @@ void osk_art_scale(f32 m[12], f32 s); /* uniformly scales the 3x3 basis of m, ke
 void osk_art_draw(const OskFrameView *view, OskDrawList *out);
 /* After osk_art_draw, for a mesh of somebody else's (a placed thing's light): its material's clock in this frame. */
 void osk_art_clock(OskGpuMesh mesh, f32 seconds);
+/* The clock (and clip, 0 = none) this frame gave the mesh's materials, for the pictures on the host: 0 = the world's. */
+int osk_art_clock_of(OskGpuMesh mesh, f32 *seconds, u32 *state);
 /* A 3x4 frame at p whose local axis `col` (1 = Y, 2 = Z) is a (unit). */
 void osk_art_frame_at(f32 m[12], const f32 p[3], const f32 a[3], int col);
 
