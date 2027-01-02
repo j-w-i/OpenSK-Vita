@@ -2798,3 +2798,61 @@ are shown without the word; a few bodies (spriggan matron, Wrathman, magic anoma
   again. The menus were compared screen by screen and are the same size. Left: for L and R the 2019 pictures say L2/R2 where the 2011 ones
   say L1/R1 (Sony's names changed places between them).
 - A late save on the Vita: script step `load NAME.sav` after `vita_usb.py run --upload`; `loadsave.txt` with a file name loads only in the intro.
+
+## 1.6 (2027-01-02, lead/1.6)
+- **Chases and crowds** (#289): who stands where round an opponent is in `actor/actor_spacing.inc.h` (TESV.exe 0x7f83e0, 0x81d020); combat styles' CSME
+  is read at run time; a stagger is not begun anew by the next blow (0x6bd700); a bash reaches 141. Hunters keep their shoulders out of walls by
+  steps of 41. In-game test 67, one dungeon at a time with `IG_PURSUIT`.
+- **newlib has a macro `quad`**: a field or variable of that name breaks the Vita build alone.
+- **Ways cost as in TESV.exe 0xb61640**: road 0.01, land 1, water 4, into and out of it 5. `ROAD_DRAW` 0.5 keeps the search small. The player's
+  ways and hunts keep the old weights (`osk_nav_request_marker` is the one with roads). Navmesh stage format 5 is `navroute.osk` only (about 2 minutes);
+  data from format 3 on still works, with a little less road on long ways. `osk_nav_route_held`: the last exterior's road network stays loaded indoors.
+- **Leaders** (0x5bf8a0, 0x71b7a0) run only when farther from the next place on the way than the player by "Run if Behind Distance". Jog is 0.65 and
+  fast walk 0.15 of the way from walk to run. Hadvar goes 268 a second (original 254 to 273), Camilla 124 (122 to 124).
+- MQ102 by console: stage 20 of MQ102A or MQ102B must be done, or the guide does not get the package for the road.
+- **Touches** go by finger (`touch_areas.c`), on both pads, until it is lifted. `osk_menu_let_go` comes before `osk_ui_controls_apply`: the button that
+  closes a menu stays out of the game.
+- **Brightness** (docs/env/LIGHTING.md section 10): gamma 1.4 - 0.8 x slider over everything, by the frame's last triangle. Full-screen steps that read
+  the tile memory are paid by the instruction: `c ^ gamma` itself took 1.9 ms of GPU a frame, so it is a fitted curve. Vita3K cannot read frames back.
+- **The crafting menu is live** (0x84eaf0: flags 0x6488, no pause and no saving): `osk_ui_live()`, `osk_ui_pauses()`; its item is drawn by
+  `osk_gfx_submit_over` / `osk_gfx_rt_over`. It goes when the furniture state ends (0x782ab0). Any hit makes the player leave furniture; the menu stays
+  until they stand (seen in the original at a forge and a vein). WarehouseCrafting is no use for attack scenes there: nothing ever reaches the player.
+- **Saved while digging**: the vein was still taken after loading. `sit_forget` tells the quests that nobody sits.
+- **Mannequins**: `frozen` in the directive is Actor.EnableAI(false).
+- **Hearthfire's planters** give ingredients that are marked "not playable" and never listed: `add_item` lets those through.
+- **A perk's activation choice** runs its spell as well as its script; Dawnguard counts a werewolf's meals in that spell (#295).
+- **A spell's school** is that of its costliest effect (0x409980); powers and shouts have none. Lesser powers cost their magicka, greater ones never do.
+- **Silent Roll** (`app/app_roll.inc.h`): one roll per press, only while sneaking forward, sprint's stamina cost. Original, undressed: 5.8 stamina, about
+  360 units with a few steps. The first-person clip is not converted.
+- The Grip perk's "Drain Blood" is never offered, as in the original. Magnitudes stop at 1e9 (`MAG_MAX`). Left out on purpose (#192): walking through a
+  wall with a plate, and things doubled by a follower.
+- To run the original: `slot.sh real env DYLD_INSERT_LIBRARIES=... ./Skyrim`; with the variable set outside `slot.sh` it never gets its slot.
+- In-game tests: 66 mannequins, 67 pursuit, 68 stations, 69 books, 70 controls, 71 the forms' perks.
+- **Frame memory is used in turn by two frames**: never recognise a draw list by its address alone. Every second frame the local map's first items were
+  taken for the player's hands and drawn with the screen's viewport (#283: the map twice). `gxmcheck` now reports a viewport larger than its picture.
+  `in_localmap` with `in_over` is an item over the screen's own picture, and has the screen's viewport.
+- **Destruction stages** have their explosions (0x449b40), which also strike the things about them (0x7928d0): oil lights oil, a struck lamp falls.
+- **Pillars and rings** whose script knows a start state are put there when their cell comes in (#287: old saves lack the pose).
+- **Who hangs in a web or shackles** is taken into it before the package can seat them (`seated_held`, #286).
+- **`osk_draw_shuts`** marks what closes an opening (doors, gates, puzzle rings): the governor leaves it out no sooner than a wall (#291).
+- Tripwires: `asset/tripwire.h`, poses made in memory while a wire is near. In-game test 62 has all of these.
+- `OSK_SHOT_LOCAL=0` makes osk-sim's `shot` take the local map (osk-sim's pictures leave out the land); `OSK_HOLES_BY=8` makes `holes_sweep.py` list what
+  the governor leaves out. Brittleshin Pass has a left-over second half of navmesh in empty space: a test eye there sees nothing.
+- **Attack buttons** follow AttackBlockHandler (0x774cb0): the press is the swing; held for `fInitialPowerAttackDelay` 0.3 s, then every 2.0 s, a power
+  attack takes over from it; a wanted block starts at `AttackWinStart` (test 81).
+- **Armour without a first-person model** uses the ordinary one (0x4a1bb0); never make up a "1stperson" name (test 82).
+- **`inventory/hands.c`** keeps what the other hand held while something takes both; 12 bytes 'HAND' behind WORN in the save, absent in 1.5's (test 83).
+- **A sound record with the loop flag goes on until stopped**: give it an owner, or use `osk_audio_play_desc_once`. `osk_audio_loops` lists what runs (test 84).
+- **Charges**: no EAMT means no charge. ENIT's cost counts only with flag 1, else it is the sum of the effects' costs (`osk_ench_cost`). A strike works
+  while charge >= floor(cost) (0x6ecc90, test 85).
+- **Steep ground** (0xd632e0): under 47 degrees one walks; from 47 to 78 it holds one but cannot be climbed, and there is no jump from it; steeper is a
+  wall. Horses too. Speed goes along the slope (0xdb8530). Steps count up to the step height (original: 31 yes, 38 no).
+- **The land one walks on has one diagonal everywhere**, the drawn land is split like a chessboard: both as in the original. What lies on the picture of
+  the ground adds `osk_collision_terrain_drawn`. `osk_collision_move_slide` takes the crease that leads farthest.
+- Downhill, move level and then set the body down: moving along the ground uses up the slide's few turns beside rocks.
+- In the original, `setpos` alone does not load a place's objects: `cow tamriel X Y` first. Logs of its runs: ~/.opensk/original/out/col*.
+- A Vita run's pictures at frames 150, 900 and 1800 stop the game for 0.4 s each: no fault of what is measured there.
+- **Places** (#297): huge objects that reach up to the player are drawn for real even when their cell is outside the 3x3 (`cell_reaches`, world.c). Effects
+  that rest invisible are listed in `world_prop_seen.h`. What a script turned off or on follows it, persistent or not. `scripts/shown_check.py` compares
+  every placed thing with the plugins (test 63). The first ride to Solstheim is `app_ship.inc.h`; its sounds need a new conversion. `OSK_LANDINGS=FILE`
+  with scenario 78 tests any list of landing places. Windhelm's market ruins could not be reproduced.

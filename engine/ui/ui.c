@@ -184,6 +184,12 @@ int osk_ui_controls_remap(int action, u32 vita_btn) {
     return 1;
 }
 
+int osk_ui_controls_clear(int action) {
+    if (action < 0 || action >= OSK_ACT_ALL || action == OSK_ACT_JOURNAL) return 0;
+    *bind_of(&U.settings, action) = 0;
+    return 1;
+}
+
 void osk_ui_controls_reset(void) { default_binds(&U.settings), U.settings.swap_sticks = 0; }
 
 u32 osk_ui_controls_touch(int playing) {
@@ -380,7 +386,7 @@ void osk_ui_init(void) {
     U.settings.hud = 0; /* T-HUD: the original has no debug overlay (Settings > DEBUG HUD turns it on) */
     U.settings.invert_y = 0;
     U.settings.music_volume = 0.8f;
-    U.settings.look = 0.5f;
+    U.settings.look = U.settings.brightness = 0.5f;
     U.settings.difficulty = 2;
     U.settings.floating_markers = U.settings.crosshair = 1;
     /* general subtitles are off until turned on, as in the original (bGeneralSubtitles=0); a conversation shows its lines
@@ -401,6 +407,7 @@ void osk_ui_init(void) {
 
 
 OskUiSettings *osk_ui_settings(void) { return &U.settings; }
+f32 osk_ui_gamma(void) { return 1.4f + U.settings.brightness * (0.6f - 1.4f); }
 static f32 dialogue_scale(f32 v) {
     if (!isfinite(v)) return OSK_DIALOGUE_FONT_SCALE_DEFAULT;
     return v < OSK_DIALOGUE_FONT_SCALE_MIN ? OSK_DIALOGUE_FONT_SCALE_MIN : v > OSK_DIALOGUE_FONT_SCALE_MAX ? OSK_DIALOGUE_FONT_SCALE_MAX : v;
@@ -419,6 +426,8 @@ int osk_ui_over_world(void) {
     }
 }
 int osk_ui_active(void) { return U.screen != OSK_UI_NONE || osk_ui_box_active() || U.qty.active; }
+int osk_ui_live(void) { return U.screen == OSK_UI_CRAFT; }
+int osk_ui_pauses(void) { return (U.screen != OSK_UI_NONE && !osk_ui_live()) || osk_ui_box_active() || U.qty.active; }
 
 static void (*s_notice)(const char *);
 void osk_ui_set_notice(void (*fn)(const char *)) { s_notice = fn; }
@@ -454,6 +463,9 @@ void ui_enter_screen(OskUiScreen s, OskUiScreen back) {
 }
 
 void osk_ui_open(OskUiScreen s) {
+    /* Direct shortcuts have no parent compass. In the text fallback
+     * Circle must not return to a stale title or pause screen. */
+    if (U.screen == OSK_UI_NONE && (s == OSK_UI_SKILLS || s == OSK_UI_MAP)) U.root = OSK_UI_NONE;
     if (s == OSK_UI_PAUSE) U.m[s].sel = 0;
     if (s == OSK_UI_TWEEN) U.m[s].sel = 0; /* None: the original unhighlighted compass */
     if (s == OSK_UI_TITLE) U.m[s].sel = osk_save_io_latest() >= 0 ? 0 : 1;
@@ -495,6 +507,13 @@ static void journal_refresh(const OskUiContext *c) {
     }
 }
 
+static void open_section(OskUiScreen to) {
+    if (to == OSK_UI_INVENTORY) {
+        ui_inv_enter(OSK_UI_INVENTORY);
+        ui_enter_screen(OSK_UI_INVENTORY, OSK_UI_TWEEN);
+    } else enter(to);
+}
+
 OskUiEvent osk_ui_update(const OskInput *in, const OskUiContext *c, f32 dt) {
     OskUiEvent ev = {OSK_UI_ACT_NONE, 0};
     if (!in || !osk_ui_active()) return ev;
@@ -519,6 +538,16 @@ OskUiEvent osk_ui_update(const OskInput *in, const OskUiContext *c, f32 dt) {
     int ok = (pressed & OSK_BTN_CROSS) != 0, back = (pressed & OSK_BTN_CIRCLE) != 0;
     int left = (pressed & OSK_BTN_LEFT) != 0, right = (pressed & OSK_BTN_RIGHT) != 0;
     if (ui_box_update(in, pressed, c, dt) || ui_quantity_update(pressed) || U.screen == OSK_UI_NONE) return ev;
+    /* Process a stroke delivered to the character compass. Go straight to the
+     * section without a synthetic confirm reaching the next screen. */
+    if (U.screen == OSK_UI_TWEEN && !ok && !back && !(pressed & (OSK_BTN_SELECT | OSK_BTN_START | dpad))) {
+        OskUiScreen to = OSK_UI_NONE;
+        if (pressed & OSK_BTN_DO_SKILLS) to = OSK_UI_SKILLS;
+        else if (pressed & OSK_BTN_DO_MAGIC) to = OSK_UI_MAGIC;
+        else if (pressed & OSK_BTN_DO_INVENTORY) to = OSK_UI_INVENTORY;
+        else if (pressed & OSK_BTN_DO_MAP) to = OSK_UI_MAP;
+        if (to != OSK_UI_NONE) { open_section(to); return ev; }
+    }
     SwfResult sr;
     if (ui_swf_update(U.screen, in, pressed, c, dt, &sr)) { /* Skyrim's own menu */
         ev = sr.ev;
@@ -526,11 +555,7 @@ OskUiEvent osk_ui_update(const OskInput *in, const OskUiContext *c, f32 dt) {
             U.screen = OSK_UI_NONE;
             if (ev.action == OSK_UI_ACT_NONE) ev.action = OSK_UI_ACT_RESUME;
         } else if (sr.done) {
-            if (sr.to == OSK_UI_INVENTORY) {
-                ui_inv_enter(OSK_UI_INVENTORY);
-                ui_enter_screen(OSK_UI_INVENTORY, OSK_UI_TWEEN);
-            } else
-                enter(sr.to);
+            open_section(sr.to);
         }
         return ev;
     }
@@ -577,7 +602,7 @@ OskUiEvent osk_ui_update(const OskInput *in, const OskUiContext *c, f32 dt) {
         if (ok) {
             if (m->sel == 1) enter(OSK_UI_SKILLS);
             else if (m->sel == 2) enter(OSK_UI_MAGIC);
-            else if (m->sel == 3) { ui_inv_enter(OSK_UI_INVENTORY); ui_enter_screen(OSK_UI_INVENTORY, OSK_UI_TWEEN); }
+            else if (m->sel == 3) open_section(OSK_UI_INVENTORY);
             else if (m->sel == 4) enter(OSK_UI_MAP);
         }
         break;
@@ -1164,6 +1189,7 @@ int osk_ui_settings_from_image(const void *data, u32 size) {
     if (!(s.fade_item >= 0.f && s.fade_item <= 1.f)) s.fade_item = 1.f;
     if (!(s.fade_object >= 0.f && s.fade_object <= 1.f)) s.fade_object = 1.f;
     if (!(s.look >= 0.f && s.look <= 1.f)) s.look = 0.5f;
+    if (!(s.brightness >= 0.f && s.brightness <= 1.f)) s.brightness = 0.5f;
     if (s.difficulty < 0 || s.difficulty > 5) s.difficulty = 2;
     if (!(s.hud_opacity >= 0.f && s.hud_opacity <= 1.f)) s.hud_opacity = 1.f;
     if (!(s.master_volume >= 0.f && s.master_volume <= 1.f)) s.master_volume = 1.f;

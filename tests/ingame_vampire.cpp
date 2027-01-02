@@ -31,6 +31,34 @@ static bool call(const char *fn, bool with_player) {
     const OskScriptValue who = osk_script_obj(0x14u, 0);
     return si && osk_script_call(vm, si, osk_script_name(vm, fn), &who, with_player ? 1 : 0);
 }
+// From somebody he has charmed, by what the game offers with them (VampireFeed, entry point 14); 1 = he has drunk
+static bool feed() {
+    constexpr u32 FARMER = 0x001034E4, CHARM = 0x000C4DE2;
+    const IgV3 p = ig_player();
+    const f32 at[3] = {p.x, p.y + 110.f, p.z + 20.f};
+    ig_console("tcai");
+    const u32 ref = osk_quest_spawn(ig_qs(), FARMER, at, (f32)M_PI, 0);
+    OskActorState a{};
+    ig_until(600, [&] { return osk_actors_get(ref, &a) && osk_combatant_get(ref); });
+    const auto asked = [&] {
+        osk_actors_get(ref, &a);
+        ig_stand({a.pos[0], a.pos[1] - 90.f, a.pos[2] + 10.f}, 0.f), ig_aim({a.pos[0], a.pos[1], a.pos[2] + 90.f}, 20);
+        ig_press(OSK_BTN_CROSS, 3);
+        return osk_ui_box_active() != 0;
+    };
+    IG_CHECK(!asked(), "no blood from who is awake and not charmed");
+    if (osk_dialogue_active()) osk_dialogue_end();
+    app_magic_hold(CHARM, OSK_APP_HAND_VOICE, 1), ig_idle(20);
+    osk_actors_get(ref, &a);
+    ig_stand({a.pos[0], a.pos[1] - 200.f, a.pos[2] + 10.f}, 0.f), ig_aim({a.pos[0], a.pos[1], a.pos[2] + 90.f}, 20);
+    ig_hold(OSK_BTN_EXT_R2, 6), ig_idle(60);
+    IG_CHECK(app_magic_actor_has_effect(ref, 0x0200BF72) != 0, "the charm has him");
+    ig_read_boxes(false);
+    IG_CHECK(asked(), "the charmed one: he is asked");
+    const bool said = ig_box_answer(1) != 0;
+    ig_read_boxes(true);
+    return said;
+}
 static f32 o_clock() { return ig_frame()->hour; }
 
 void ig_vampire(const std::string &data) {
@@ -112,8 +140,11 @@ void ig_vampire(const std::string &data) {
 
     // blood
     ig_notices_clear();
-    IG_CHECK(call("vampirefeed", false), "blood");
-    IG_CHECK(ig_until(600, [] { return has(0x2E1C3u) && !has(0xED09Eu); }), "the first stage again");
+    OskItemInfo bow;
+    if (osk_items_get(0x02000800, &bow)) { // (who is charmed is asked for blood with Dawnguard only)
+        IG_CHECK(feed(), "blood");
+        IG_CHECK(ig_until(600, [] { return has(0x2E1C3u) && !has(0xED09Eu); }), "the first stage again");
+    } else ig_note("no Dawnguard in this data: no blood from the charmed");
     ig_idle(60);
     ig_note("\"%s\"", ig_notices().c_str());
 

@@ -477,7 +477,7 @@ static OskVoice play_sound(u32 sound, u32 speaker) {
     if (!d) return 0;
     f32 pos[3] = {0, 0, 0};
     voice_pos(speaker, 60.f, pos);
-    const OskVoice v = osk_audio_play_desc(d, pos, 1.f);
+    const OskVoice v = osk_audio_play_desc_once(d, pos, 1.f);
     voice_follow(v, speaker, 60.f);
     if (v) D.st.voiced_lines++;
     return v;

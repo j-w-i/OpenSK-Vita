@@ -49,6 +49,7 @@ void ui_swf_sound_loop(const char *name, int on);
 void ui_swf_item_sound(u32 form, int up);
 int ui_swf_image(const SwfImage *im);
 void ui_swf_image_free(int id);
+void ui_swf_room(void); /* memory is short: lets go of what nobody looks at */
 void ui_swf_quad(int img, const SwfQuad *q);
 /* The GPU's image for a quad of a movie whose own are `img`[n]; 0 = plain colour. */
 static inline int ui_swf_quad_image(const SwfQuad *q, const int *img, u32 n) {

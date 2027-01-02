@@ -28,6 +28,8 @@ typedef struct OskPlayer {
     u8 grounded, swimming, sneaking, sprinting;
     u8 jumped, landed;    /* events during the last osk_player_update */
     u8 wedged;            /* resting between steep faces; counts as grounded */
+    u8 steep;             /* stands on a face too steep to walk up (grounded) */
+    u8 steep_short;       /* ... and at rest: 1 = one so short that he could walk over it, 2 = not, 0 = not asked yet */
     /* Blocked-move cache: a ground move that made no progress (pushing into a prop) is not
      * recomputed while the position, move, capsule and collision world are unchanged. */
     u8 blk_valid, blk_age;
@@ -78,6 +80,8 @@ typedef struct OskPlayer {
     /* Moving platforms (PAD07): what he stands on (owner of the collision instance, OSK_COL_OWNER_NONE on terrain or in
      * the air) and how far it moved since the last substep */
     u32 ground_owner;
+    f32 ground_n[3];      /* the slope he stands on (grounded) */
+    f32 sink, prev_sink;  /* how far below pos his feet are drawn: the round end of the capsule rests above a slope */
     f32 platform_delta[3];
     u8 weapon_drawn;      /* what he wears slows him more with a weapon in hand (osk_pcombat_sync_player) */
 } OskPlayer;

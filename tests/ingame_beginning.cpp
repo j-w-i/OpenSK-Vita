@@ -63,4 +63,9 @@ void ig_beginning(const std::string &data) {
     const int dear[] = {(int)(s.end() - std::upper_bound(s.begin(), s.end(), 4e6)), (int)(s.end() - std::upper_bound(s.begin(), s.end(), 5e6)), (int)(s.end() - std::upper_bound(s.begin(), s.end(), 6e6)), (int)(s.end() - std::upper_bound(s.begin(), s.end(), 8e6))};
     ig_note("one in 100 over %.2f M, one in 1000 over %.2f M, the dearest %.2f M; frames over 4 M: %d, over 5 M: %d, over 6 M: %d, over 8 M: %d", s[s.size() * 99 / 100] * 1e-6, s[s.size() * 999 / 1000] * 1e-6, s.back() * 1e-6, dear[0], dear[1], dear[2], dear[3]);
     ig_note("a frame: middle %.2f M instructions, average %.2f M, one in 20 over %.2f M; %.0f things and %.0f parts of people drawn", middle * 1e-6, all * 1e-6, rare * 1e-6, things, people);
+    // A fifth more than it took when this was written (1.6): 2.5 M, 2.5 M, 3.2 M, 4.4 M, 6.1 M, 800 and 175. Whoever makes one of them fail
+    // has made the ride dearer for the Vita as well: IG_COSTS tells where.
+    IG_CHECK(middle < 3.0e6 && all < 3.0e6, "a usual frame of the ride costs what it did (%.2f M, on average %.2f M)", middle * 1e-6, all * 1e-6);
+    IG_CHECK(rare < 3.9e6 && s[s.size() * 99 / 100] < 5.3e6 && s[s.size() * 999 / 1000] < 8.0e6, "no frame does the work of several (one in 20 over %.2f M, in 100 over %.2f M, in 1000 over %.2f M)", rare * 1e-6, s[s.size() * 99 / 100] * 1e-6, s[s.size() * 999 / 1000] * 1e-6);
+    IG_CHECK(things < 960. && people < 210., "no more is drawn than before (%.0f things, %.0f parts of people)", things, people);
 }

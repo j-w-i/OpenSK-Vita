@@ -45,7 +45,8 @@ enum { /* RefState.flags */
     RS_LOADED = 1u << 17 /* its scripts were told that it loaded, and not yet that it is gone (unload_step) */,
     RS_UNLOADED = 1u << 18 /* they were told that it is gone, or began while it was away: they hear it when it loads */,
     RS_LOADED_SAVE = 1u << 19 /* RS_LOADED comes from the saved game: they hear it once more here */,
-    RS_LOADED_OFF = 1u << 20 /* RS_LOADED, but it was disabled: OnLoad is still to come, when it is enabled */
+    RS_LOADED_OFF = 1u << 20 /* RS_LOADED, but it was disabled: OnLoad is still to come, when it is enabled */,
+    RS_AI_OFF = 1u << 21 /* EnableAI(false): RS_RESTRAINED, and not a hair of it stirs */
 };
 
 #define OSK_Q_NEAR_USE 384
@@ -57,6 +58,7 @@ typedef struct QNearUse { /* something near the player that can be used or broke
     u8 gone;                   /* a script took it somewhere else */
 } QNearUse;
 #define OSK_Q_GREETERS 128 /* issue #10: non-alias force greet NPCs remembered (Skyrim has ~70) */
+#define OSK_Q_SAID_MAX 64u
 typedef struct RefState {
     u32 form;           /* 0 = free slot */
     u32 flags;
@@ -209,7 +211,7 @@ typedef struct AiActor {
     f32 radius;
     u32 done_pkg;       /* last completed package (kept done while it stays selected) */
     u32 mount;          /* horse ridden for a "Ride Horse if Possible?" package (moves with the rider) */
-    u8 used, strikes, on_dragon, pad_u[1]; /* on_dragon: `mount` is one, which leads him (Miraak in Apocrypha) */ /* used: furniture / idle marker: OnActivate already sent to the target; force greet: greeted; strikes: blows, shots of a UseWeapon */
+    u8 used, strikes, on_dragon, leg; /* leg: `walk` is only a place on a longer way */ /* on_dragon: `mount` is one, which leads him (Miraak in Apocrypha) */ /* used: furniture / idle marker: OnActivate already sent to the target; force greet: greeted; strikes: blows, shots of a UseWeapon */
     u32 topic;          /* force greet: DIAL to open with */
     u32 qapk_gen;       /* alias_gen the list below was built for (0 = never) */
     u16 qapk_n, qapk_idx[15]; /* qs->qapk entries whose alias this actor fills, ascending; n > 15 = scan them all */
@@ -220,6 +222,7 @@ typedef struct AiActor {
     /* the game walks the loaded actor itself (OskQuestWorldFns.walker): its logical position is the actor's */
     f32 walk[3], walk_at[2], stall_t, place_t;
     u32 walk_world, walk_cell;
+    f32 ghost_to[2];           /* where its package had it go when it got stuck */
     u8 walking, ghost, place;  /* walking: to `walk`; ghost: it got stuck, the logical walk goes on alone; place: RefState placement seen */
     u8 here, here_place;       /* here: the package is "where it is" (no location): a ride or a MoveTo takes that place along */
     u8 act, act_n;             /* OSK_QAI_ACT_*, how many */
@@ -441,6 +444,7 @@ struct OskQuestSys {
     struct { u32 form; const OskRecRefLoc *row; } refl_memo[OSK_Q_REFL_MEMO]; /* osk_q_refl: immutable table cache */
     u32 refl_hits, refl_misses;
     u32 door_gen;           /* a door opened or shut */
+    u32 said[OSK_Q_SAID_MAX], n_said; /* references a script turned, deleted or moved since osk_quest_refs_said (more than fit: any) */
     u32 enable_gen;         /* T-NEON2: bumped on every RS_DISABLED_SET/RS_DISABLED/RS_DELETED mutation or load */
     struct { u32 gen, ref; } enable_log[32]; /* which reference each of the last generations was about, 0 = not known */
     u32 lock_gen;           /* issue #21: bumped when a reference is locked or unlocked */
@@ -562,7 +566,7 @@ struct OskQuestSys {
     u32 nidle_play;
     struct { u32 ref; f32 t, pos[3], rot[3]; u8 at; } pose[4]; /* Helgen's block: who plays what there */
     u32 npose;
-    u32 tied[16], ntied;   /* came off a prisoners' cart: their hands stay bound until the dragon */
+    u32 tied[16], ntied;   /* came off a prisoners' cart: their hands stay bound until the dragon; ~ref: a script bound them (OffsetBoundStandingStart) */
     u32 restrained[128], nrestrained; /* RS_RESTRAINED actors (SetRestrained / EnableAI(false)) */
     f32 player_vehicle_pos[3];
     u32 player_vehicle;
@@ -623,6 +627,7 @@ struct OskQuestSys {
     u8 sleep_stop; /* updates until OnSleepStop is sent (osk_quest_sleep) */
     u8 player_plays; /* osk_quest_player_plays */
     struct { u32 ref; f32 t; } door_way[4]; /* load doors the player is on his way through (osk_q_door_way) */
+    u8 player_busy; /* osk_quest_player_busy */
     u32 player_seat; f32 player_seat_pos[3]; /* furniture the player uses, where they were then (T-QUEST8) */
     char anim_names[OSK_Q_ANIM_REGS][32];
     u32 player_controls;
@@ -712,6 +717,16 @@ static inline void osk_q_bump_enable_ref(OskQuestSys *qs, u32 ref) { /* ref: the
     qs->enable_log[qs->enable_gen & 31u].gen = qs->enable_gen, qs->enable_log[qs->enable_gen & 31u].ref = ref;
 }
 static inline void osk_q_bump_enable_gen(OskQuestSys *qs) { osk_q_bump_enable_ref(qs, 0); }
+/* ... and of a reference that the world may not have asked about so far (it is neither persistent nor has it an enable parent) */
+static inline void osk_q_ref_said(OskQuestSys *qs, u32 ref) {
+    if (qs->n_said < OSK_Q_SAID_MAX) qs->said[qs->n_said] = ref;
+    if (qs->n_said <= OSK_Q_SAID_MAX) qs->n_said++;
+    osk_q_bump_enable_ref(qs, ref);
+}
+static inline void osk_q_any_ref_said(OskQuestSys *qs) { /* a game was loaded */
+    qs->n_said = OSK_Q_SAID_MAX + 1u;
+    osk_q_bump_enable_gen(qs);
+}
 u32 osk_q_ref_base(const OskQuestSys *qs, u32 form);
 u32 osk_q_unique_ref(const OskQuestSys *qs, u32 npc); /* placed reference of a unique actor base (LCTN LCUN/ACUN), 0 none */
 int osk_q_ref_loc(const OskQuestSys *qs, u32 form, f32 pos[3], f32 rot[3], u32 *world, u32 *cell);

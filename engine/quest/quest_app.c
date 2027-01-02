@@ -1,6 +1,7 @@
 /* App singleton for the quest runtime: mounts records.osk + scripts.osk, creates the VM and the quest system,
  * runs scripts each frame under a budget. See quest.h. Owner: Q1. */
 #include "quest/quest_internal.h"
+#include "quest/combat_fields.h"
 
 #include <osk/hash.h>
 #include <osk/pak.h>
@@ -308,6 +309,9 @@ static void build_magic_index(void **kw_out, void **summ_out, void **sfx_out) {
 /* Two tables of records.osk of which the game needs a few rows all the time (the bounds of what can be used or broken,
  * the references only their activate parent may use) and the rest never: read once, kept as small tables of the same
  * layout. kept over a New Game, like the magic index. */
+static OskMeleeIndex combat_melee;
+const f32 *osk_quest_combat_melee(u32 form) { return osk_style_lookup(&combat_melee, form); }
+
 static void *g_small[7]; /* OBND, RSUB (XAPD), FSUB (EAMT), FSUB (TWAT), FSUB (NAM0 of locations), RSUB (XOWN), FSUB (KWDA) */
 static void *small_table(const u8 *t, const void *const *any, u32 nany, const void *bind, u32 tag) {
     if (!t) return NULL;
@@ -689,6 +693,7 @@ OskResult osk_quest_init(const OskQuestAppConfig *cfg) {
             g_small[3] = small_table(t, NULL, 0, NULL, OSK_FOURCC('T', 'W', 'A', 'T'));
             g_small[4] = small_table(t, &qc.tables.lctn, 1, NULL, OSK_FOURCC('N', 'A', 'M', '0'));
             g_small[6] = keyword_table(t);
+            osk_style_index(&combat_melee, t);
         }
         free(t);
     }
@@ -837,7 +842,8 @@ const char *osk_quest_hud_text(void) {
 
 OskQuestSys *osk_quest_app_sys(void) { return G.ok ? G.qs : NULL; }
 u32 osk_quest_app_enchant_amount(u32 form) {
-    const u32 *v = g_small[2] && form ? osk_rec_fsub(g_small[2], form, OSK_FOURCC('E', 'A', 'M', 'T'), OSK_FSUB_NO_SCOPE, 0) : NULL;
+    if (!g_small[2]) return ~0u;
+    const u32 *v = form ? osk_rec_fsub(g_small[2], form, OSK_FOURCC('E', 'A', 'M', 'T'), OSK_FSUB_NO_SCOPE, 0) : NULL;
     return v ? *v : 0u;
 }
 OskScriptVM *osk_quest_app_vm(void) { return G.ok ? G.vm : NULL; }

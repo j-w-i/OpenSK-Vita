@@ -882,8 +882,8 @@ static void player_combat() {
     tick(pc, set.btn_attack, 3), tick(pc, 0, 3);
     CHECK(pc.attacks == 1 && pc.av.cur[2] == 100);
     tick(pc, 0, 90);
-    tick(pc, set.btn_attack, 20), tick(pc, 0, 20); // (paid as it lands)
-    CHECK(pc.attacks == 2 && pc.av.cur[2] < 100 - 25);
+    tick(pc, set.btn_attack, 20), tick(pc, 0, 20); // (the press swings, held on for 0.3 s the power attack cuts in; paid as it lands)
+    CHECK(pc.attacks == 3 && pc.av.cur[2] < 100 - 25);
     // out of stamina: no power attack
     tick(pc, 0, 120);
     pc.av.cur[2] = 0, pc.av.delay[2] = 100;

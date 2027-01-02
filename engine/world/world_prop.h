@@ -34,6 +34,10 @@ enum { OSK_PROP_PLAYF_INSTANT = 1u << 0 /* at its end at once (a save, a script'
  * one and reports "interrupted" for the old. speed: 1 = as it is. Returns OSK_PROP_PLAY_*. */
 int osk_world_prop_play(u32 ref_id, const char *anim, const char *wait_event, f32 speed, u32 flags);
 
+/* How much is seen of a thing whose clip hides it (world_prop_seen.h, `blend`), 0..1: it comes to that in about a second, or `now`. */
+void osk_world_prop_show(u32 ref_id, f32 to, int now);
+f32 osk_world_prop_seen(u32 ref_id); /* how much of it is drawn now: 1 = as it was placed */
+
 /* ---- TranslateTo ----
  * Glides the reference in a straight line to pos at `speed` units a second while it turns to rot (REFR Euler RADIANS, as
  * OskCellRef.rot; NULL = as it is turned) at no more than rot_speed radians a second (0 = as long as the way takes).

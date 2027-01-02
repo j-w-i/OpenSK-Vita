@@ -23,6 +23,8 @@ static int cand_fn(void *user, const OskCellRef *r) { /* R_PLAIN a loose item, R
     (void)user;
     return r->form_id == R_PLAIN ? OSK_WORLD_CAND_ITEM : r->form_id == R_PLAIN_OFF ? OSK_WORLD_CAND_REF : 0;
 }
+static u32 g_word;
+static int word_fn(void *user, const OskCellRef *r) { (void)user; return g_word && r->form_id == g_word ? OSK_WORLD_CAND_REF : 0; } /* what scripts had a word about */
 static u32 g_test_gen = 1;
 static u32 gen_fn(void *user) { (void)user; return g_test_gen; }
 static void set_state(u32 form, int s) {
@@ -48,6 +50,9 @@ static u32 f_log[64], f_nlog, f_seed = 12345;
 static u32 f_rnd(u32 n) { f_seed = f_seed * 1664525u + 1013904223u; return (f_seed >> 8) % n; }
 static int f_state_fn(void *u, u32 form) { (void)u; return form >= 0x1000u && form < 0x1000u + FN + FFAR ? f_state[form - 0x1000u] : -1; }
 static int f_parent_fn(void *u, u32 form) { (void)u; return form % 3u == 0 ? -1 : (int)(form % 3u) - 1; }
+static u8 f_word[FN + FFAR]; /* a script had a word about it: asked about from then on, whatever it is */
+static int f_cand_fn(void *u, const OskCellRef *r) { (void)u; return f_word[r->form_id - 0x1000u] ? OSK_WORLD_CAND_REF : 0; }
+static int f_asked(const OskCellRef *r) { return (r->flags & (OSK_REFF_ENABLE_PARENT | OSK_REFF_PERSISTENT | OSK_REFF_DISABLED)) || f_word[r->form_id - 0x1000u]; }
 static u32 f_changes(void *u, u32 *out, u32 max) {
     (void)u;
     const u32 n = f_nlog;
@@ -94,6 +99,7 @@ static void test_only_what_was_switched(void) {
     }
     osk_world_set_ref_state_fn(f_state_fn, NULL);
     osk_world_set_ref_parent_fn(f_parent_fn, NULL);
+    osk_world_set_ref_candidate_fn(f_cand_fn, NULL);
     osk_world_set_ref_gen_fn(gen_fn, NULL);
     osk_world_set_ref_changes_fn(f_changes, NULL);
     osk_world_enable_set_gen_gate(1);
@@ -113,7 +119,9 @@ static void test_only_what_was_switched(void) {
             const u32 k = f_rnd(2) ? f_rnd(12) : f_rnd(FN + FFAR);
             f_state[k] = (int)f_rnd(3) - 1;
             f_log[f_nlog++] = 0x1000u + k;
+            f_word[k] = 1;
         }
+        if (many) osk_world_refs_turned(f_log, f_nlog);
         if (many) g_test_gen++;
         const u32 j0 = osk_world_enable_judged(), e0 = osk_world_enable_eval_count();
         if (f_rnd(2)) we_update(++frame);
@@ -121,14 +129,14 @@ static void test_only_what_was_switched(void) {
         if (many && many < 20u && !memchr(came, 1, sizeof came) && osk_world_enable_eval_count() != e0) {
             judged += osk_world_enable_judged() - j0;
             for (u32 c = 0; c < FC; c++)
-                for (u32 i = 0; f_in[c] && i < FR; i++) cands += (f_refs[c][i].flags & (OSK_REFF_ENABLE_PARENT | OSK_REFF_PERSISTENT)) != 0;
+                for (u32 i = 0; f_in[c] && i < FR; i++) cands += (u32)f_asked(&f_refs[c][i]);
         }
         const u32 nsw = osk_world_enable_switched(sw, 64);
         u32 diff = 0;
         for (u32 c = 0; c < FC; c++)
             for (u32 i = 0; i < FR; i++) {
                 const u32 k = f_refs[c][i].form_id - 0x1000u;
-                const int cand = f_in[c] && f_refs[c][i].flags & (OSK_REFF_ENABLE_PARENT | OSK_REFF_PERSISTENT);
+                const int cand = f_in[c] && f_asked(&f_refs[c][i]);
                 const int h = cand ? f_want(k, 0) : 0;
                 wrong += hidden(c + 1u, i) != h;
                 if (!came[c] && h != was[c][i]) {
@@ -152,7 +160,7 @@ static void test_only_what_was_switched(void) {
     for (int i = 0; i < 300; i++) we_update(++frame);
     for (u32 k = wrong = 0; k < FN; k++) {
         const OskCellRef *r = &f_refs[f_of[k] / FR][f_of[k] % FR];
-        if (r->flags & (OSK_REFF_ENABLE_PARENT | OSK_REFF_PERSISTENT)) wrong += hidden(f_of[k] / FR + 1u, f_of[k] % FR) != f_want(k, 0);
+        if (f_asked(r)) wrong += hidden(f_of[k] / FR + 1u, f_of[k] % FR) != f_want(k, 0);
     }
     CHECK(wrong == 0);
     for (u32 c = 0; c < FC; c++) we_cell_event(c + 1u, &f_cell[c], 0, 0);
@@ -204,14 +212,14 @@ int main(void) {
     CHECK(we_has_state_fn());
     we_cell_event(1, &cell, 1, sizeof buf); /* candidates are counted when the cell becomes ready */
     we_update(++frame);
-    CHECK(hidden(1, 0) && !hidden(1, 1) && hidden(1, 2) && we_hidden_count() == 2);
+    CHECK(hidden(1, 0) && !hidden(1, 1) && hidden(1, 2) && hidden(1, 4) && we_hidden_count() == 3);
 
     /* scripts: Enable() the initially disabled persistent ref, Disable() the parent -> the opposite child appears */
     set_state(R_PERS_OFF, 0);
     set_state(R_PERS_ON, 1);
     frame += 30; /* re-evaluated every 30 updates while a state source is installed */
     we_update(frame);
-    CHECK(!hidden(1, 0) && hidden(1, 1) && !hidden(1, 2) && we_hidden_count() == 1);
+    CHECK(!hidden(1, 0) && hidden(1, 1) && !hidden(1, 2) && we_hidden_count() == 2);
 
     /* an explicit state on the child wins over its parent */
     set_state(R_CHILD, 1);
@@ -224,11 +232,31 @@ int main(void) {
     we_update(frame);
     CHECK(!hidden(1, 1) && !hidden(1, 2)); /* explicitly enabled although its enabled parent says "opposite" */
 
-    /* non-persistent refs without an enable parent are not candidates (never masked) */
+    /* a ref that is neither persistent nor has an enable parent: nobody asks about it, until somebody has a word about it (a
+     * fog that lifts, a trap that was sprung). One that is initially disabled can be enabled. */
     set_state(R_PLAIN, 1);
-    frame += 30;
-    we_update(frame);
+    set_state(R_PLAIN_OFF, 0);
+    osk_world_set_ref_candidate_fn(word_fn, NULL);
+    we_cell_event(1, &cell, 1, sizeof buf);
+    we_update(frame += 30);
     CHECK(!hidden(1, 3) && !hidden(1, 4));
+    g_word = R_PLAIN;
+    we_update(frame += 30);
+    CHECK(!hidden(1, 3) && !we_ref_off(1, 3));
+    const u32 elsewhere = 0x999, it = R_PLAIN;
+    osk_world_refs_turned(&elsewhere, 1);
+    we_update(++frame);
+    CHECK(!hidden(1, 3));
+    osk_world_refs_turned(&it, 1);
+    we_update(++frame);
+    CHECK(hidden(1, 3) && we_ref_off(1, 3) && !hidden(1, 4));
+    g_word = 0;
+    we_cell_event(1, &cell, 1, sizeof buf);
+    g_word = R_PLAIN;
+    osk_world_refs_turned(NULL, 0); /* a game was loaded */
+    we_update(++frame);
+    CHECK(hidden(1, 3));
+    osk_world_set_ref_candidate_fn(NULL, NULL);
 
     osk_world_set_ref_state_fn(NULL, NULL);
     we_cell_event(1, &cell, 0, 0);

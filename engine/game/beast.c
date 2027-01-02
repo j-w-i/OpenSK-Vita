@@ -96,6 +96,8 @@ int osk_beast_can(const OskBeast *b, u32 wish) {
         b->state == OSK_BEAST_ST_HOWL || b->state == OSK_BEAST_ST_FEED || b->state == OSK_BEAST_ST_PAIR) return 0;
     if (b->state != OSK_BEAST_ST_ATTACK) return 1;
     if (b->attack >= OSK_BEAST_ATK_LEFT_RUN_POWER) return 0;
+    if ((wish == OSK_BEAST_W_LEFT_POWER || wish == OSK_BEAST_W_RIGHT_POWER) && b->attack != OSK_BEAST_ATK_LEFT_POWER && b->attack != OSK_BEAST_ATK_RIGHT_POWER)
+        return 1; /* AttackStart..Power: out of a swing at once */
     const f32 l = when(b->clip, K_NEXT_L), r = when(b->clip, K_NEXT_R);
     if (wish == OSK_BEAST_W_LEFT || wish == OSK_BEAST_W_LEFT_POWER) return l > 0.f && b->t >= l;
     if (wish == OSK_BEAST_W_RIGHT || wish == OSK_BEAST_W_RIGHT_POWER) return r > 0.f && b->t >= r;
@@ -338,19 +340,21 @@ int osk_beast_rooted(const OskBeast *b, f32 *ahead) {
 }
 
 u32 osk_beast_hands(OskBeastHands *h, int left, int right, f32 power_s, f32 dt) {
-    const int down[2] = {left, right};
+    const u8 down = (u8)((left ? 1 : 0) | (right ? 2 : 0)), fresh = (u8)(down & ~h->down);
+    u8 who = 0;
     u32 wish = OSK_BEAST_W_NONE;
-    if (h->down[0] && h->down[1] && !h->spent[0] && !h->spent[1]) { /* both held: the backhand, at once */
-        h->spent[0] = h->spent[1] = 1;
-        wish = OSK_BEAST_W_BOTH;
+    h->down = down;
+    if ((h->hold & down) != h->hold || (h->hold & fresh)) h->hold = 0;
+    if (h->hold && (h->held += dt) > power_s + OSK_BEAST_POWER_AGAIN_S * (f32)h->n) {
+        h->n++;
+        if (h->hold != 3) wish = h->hold == 1 ? OSK_BEAST_W_LEFT_POWER : OSK_BEAST_W_RIGHT_POWER;
     }
-    for (int i = 0; i < 2; i++) {
-        if (down[i] && !h->down[i]) h->held[i] = 0.f, h->spent[i] = 0;
-        else if (down[i]) {
-            h->held[i] += dt;
-            if (!wish && !h->spent[i] && h->held[i] >= power_s) h->spent[i] = 1, wish = i ? OSK_BEAST_W_RIGHT_POWER : OSK_BEAST_W_LEFT_POWER;
-        } else if (h->down[i] && !h->spent[i] && !wish) h->spent[i] = 1, wish = i ? OSK_BEAST_W_RIGHT : OSK_BEAST_W_LEFT;
-        h->down[i] = (u8)(down[i] != 0);
-    }
-    return wish;
+    if (fresh) {
+        h->wait |= fresh, h->wait_t = 0.f;
+        if (h->wait == 3) who = 3;
+    } else if (h->wait && ((h->wait_t += dt) > OSK_BEAST_CHORD_S || !(down & h->wait))) who = h->wait;
+    if (!who) return wish;
+    h->wait = 0;
+    if (!h->hold) h->hold = who, h->held = h->wait_t, h->n = 0;
+    return who == 3 ? OSK_BEAST_W_BOTH : who == 1 ? OSK_BEAST_W_LEFT : OSK_BEAST_W_RIGHT;
 }

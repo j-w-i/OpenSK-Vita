@@ -824,6 +824,9 @@ int app_script_frame(const OskAppFrame *F, f32 dt) {
             f32 e[6];
             osk_app_exposure_probe(e);
             printf("script: eye: scene %.3f adapt %.3f fast %.3f, the picture itself %.3f\n", (double)e[5], (double)e[3], (double)e[4], (double)e[1]);
+        } else if (!strcmp(cmd, "distant")) { /* how many of the cells around have taken their distant buildings' place, and how many still wait */
+            const OskWorldStats *ws = osk_world_stats();
+            printf("script: DISTANT %u cells stand for themselves, %u still wait for models, %u blocks cut; %u draws, %u of them distant\n", ws->lod_cells_covered, ws->lod_cells_streaming, ws->lod_partial, ws->draws, ws->draws_lod);
         } else if (!strcmp(cmd, "noimod")) { /* takes the screen effects of scripts away (a word wall's dark) */
             osk_imod_reset();
         } else if (!strcmp(cmd, "particles")) { /* the emitters that are at work, in the log */

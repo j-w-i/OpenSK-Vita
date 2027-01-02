@@ -369,18 +369,19 @@ static void sanctum() {
 
     // the word wall
     IG_CHECK(!(osk_quest_word_state(ig_qs(), 0x13E23) & 1u), "Ro, the second word, is not known");
-    osk_quest_set_word_state(ig_qs(), 0x13E22, 0);
     ig_stand({-7300.f, -420.f, 610.f}, -0.9f);
-    ig_walk_to({-7700.f, 10.f, 600.f}, 40.f, 200);
-    const bool learned = ig_until(1200, [] { return (osk_quest_word_state(ig_qs(), 0x13E22) & 1u) != 0; });
-    IG_CHECK(learned, "at the word wall 000709D1 the player learns Fus (%u; at %.0f %.0f %.0f)", osk_quest_word_state(ig_qs(), 0x13E22), (double)ig_player().x, (double)ig_player().y, (double)ig_player().z);
+    ig_walk_to({-7700.f, 10.f, 600.f}, 10.f, 200); // (the wall's script wants him within 300 units of it)
+    // (he may know Fus from before, so the quest tells: the wall's script sets stage 60 right after teaching the word)
+    const bool learned = ig_until(1200, [] { return osk_quest_get_stage(ig_qs(), 0x39645) >= 60; });
+    IG_CHECK(learned && (osk_quest_word_state(ig_qs(), 0x13E22) & 1u), "at the word wall 000709D1 the player learns Fus (%u, MS13 stage %d; at %.0f %.0f %.0f)",
+             osk_quest_word_state(ig_qs(), 0x13E22), osk_quest_get_stage(ig_qs(), 0x39645), (double)ig_player().x, (double)ig_player().y, (double)ig_player().z);
     static const u32 BOSS = 0x9BCD6, BOX = 0x493B7;
     OskActorState bs{};
     const int there = osk_actors_get_loaded(BOSS, &bs);
     ig_note("boss %08X loaded %d dead %d rests %d at %.0f %.0f %.0f; enable %d; box %08X placed %d; parent-only %d", BOSS, there, bs.dead, bs.rests, (double)bs.pos[0], (double)bs.pos[1],
             (double)bs.pos[2], osk_quest_ref_enable_state(ig_qs(), BOSS), BOX, ig_ref(BOX, nullptr), osk_quest_parent_only(ig_qs(), BOSS));
     const IgV3 bed = {bs.pos[0], bs.pos[1], bs.pos[2]};
-    ig_walk_to({-7488.f, -107.f, 560.f}, 40.f, 300); // walk away from the Word Wall into trigger box 000493B7
+    ig_walk_to({-7488.f, -107.f, 560.f}, 15.f, 300); // walk away from the Word Wall into trigger box 000493B7
     ig_note("in the box: %.0f %.0f %.0f", (double)ig_player().x, (double)ig_player().y, (double)ig_player().z);
     const bool fights_ = ig_until(900, [&] { return osk_actors_get_loaded(BOSS, &bs) && bs.combat; });
     const bool up = fights_ || ig_dist(bed, {bs.pos[0], bs.pos[1], bs.pos[2]}) > 80.f;

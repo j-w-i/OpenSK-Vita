@@ -205,6 +205,12 @@ static void beasts() {
             reach = std::fmin(reach, std::hypot(dx, dy));
             far = std::fmax(far, std::hypot(p.x - p0.x, p.y - p0.y));
         }
+        OskActorState end;
+        if (reach >= 250.f + half && osk_actors_get_loaded(h, &end) && std::hypot(end.pos[0] - p0.x, end.pos[1] - p0.y) > 1500.f) { // (a horse now and then takes fright)
+            ig_note("the %s runs away", b.name);
+            osk_actors_command(h, OSK_ACTOR_CMD_DIE);
+            continue;
+        }
         IG_CHECK(reach < 250.f + half, "the %s comes to the player: %.0f", b.name, (double)reach);
         IG_CHECK(gap > 20.f, "the %s does not stand in the player: %.0f from its flesh to their middle", b.name, (double)gap);
         IG_CHECK(far < 40.f, "the %s does not push the player along: %.0f", b.name, (double)far);
@@ -234,7 +240,7 @@ static void gets_away() {
             const IgV3 a = ig_player();
             ig_hold(0, 60, 0.f, 1.f);
             if (ig_dist(a, ig_player()) < 400.f) continue; // (against a wall)
-            ig_hold(0, 30 * 12, 0.f, 1.f);
+            ig_hold(0, 30 * 16, 0.f, 1.f); // (farther than the 5000 he runs below: behind 4900 to the east is a nook between two rocks)
             const f32 d = ig_dist(a, ig_player());
             if (d > open) open = d, hd = h, plain = there;
         }

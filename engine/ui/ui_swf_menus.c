@@ -141,7 +141,7 @@ SwfVal ui_swf_item_card(const OskItemInfo *info, s32 count, u16 flags) {
             /* what it has, and what the next hit leaves (0x86cfe0) */
             swfm_setn(o, "charge", 100.0 * ch_cur / ch_max);
             swfm_setn(o, "usedCharge", 100.0 * fmaxf(0.f, ch_cur - ch_use) / ch_max);
-        } else if (fx[0]) {
+        } else if (it.kind == OSK_ITEM_AMMO) { /* (a weapon without a charge: no meter) */
             swfm_setn(o, "usedCharge", 100), swfm_setn(o, "charge", 100);
         }
         if (it.kind == OSK_ITEM_WEAPON && !(flags & OSK_INVF_EQUIPPED)) {

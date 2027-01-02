@@ -5,18 +5,19 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "app/host/mock_submit.h"
 #include "app/host/occ_oracle.h"
 #include "core/profile.h"
 #include "platform/thread.h"
 #include "world/world.h"
 
-#define W 240
-#define H 136
+#define W 480
+#define H 272
 #define YAWS 6
 #define PITCHES 3
 #define POSES (YAWS * PITCHES)
 #define NEARER 1.04f /* a surface this much nearer was not there */
-#define LEAST 2.f    /* thousandths of the picture */
+#define LEAST (hides_by() & 8 ? 0.4f : 2.f) /* thousandths of the picture (what is far is small) */
 
 static const f32 k_pitch[PITCHES] = {-0.45f, 0.15f, 0.8f};
 static f32 s_seen[POSES][W * H];
@@ -46,10 +47,26 @@ static int was_drawn(int pose, const OskDrawItem *d) {
     return 0;
 }
 
-/* OSK_HOLES_BY=1 rooms, 2 what stands in front, 4 the walled cities' table: which of them hides it (default all) */
-static void hide(int on) {
+/* OSK_HOLES_BY=1 rooms, 2 what stands in front, 4 the walled cities' table, 8 the renderer's governor at its harshest (what is far
+ * and small, gfx_governor.h): which of them hides it (default 7) */
+static int hides_by(void) {
     const char *e = getenv("OSK_HOLES_BY");
-    const int by = e ? atoi(e) : 7;
+    return e ? atoi(e) : 7;
+}
+#define GOV_MOST 42.f /* quality.c gov_max_px */
+static const OskDrawList *governed(const OskDrawList *l, const OskFrameView *v) { /* as the renderer draws it in a heavy place */
+    static OskDrawItem kept[16384];
+    static OskDrawList o;
+    if (!(hides_by() & 8)) return l;
+    o = *l, o.items = kept, o.count = 0;
+    for (u32 i = 0; i < l->count && o.count < OSK_ARRAY_COUNT(kept); i++) {
+        const f32 px = mock_submit_gov_px(&l->items[i], v);
+        if (px < 0.f || px >= GOV_MOST) kept[o.count++] = l->items[i];
+    }
+    return &o;
+}
+static void hide(int on) {
+    const int by = hides_by();
     if (by & 1) osk_world_set_portal_culling(on);
     if (by & 2) osk_world_set_occlusion(on), osk_world_set_occ_neon(on);
     if (by & 4) osk_world_set_pvs(on);
@@ -121,11 +138,26 @@ int holes_run(const char *file, const OskAppFrame *(*step)(void)) {
             for (int k = 0; fresh && k < POSES; k++) look(step, p, k); /* everything read and faded in */
             for (int k = 0; fresh && k < 40; k++) step();
             fresh = 0;
+            if (hides_by() == 8) { /* the same frame with and without: nothing has moved */
+                for (int k = YAWS; k < 2 * YAWS; k++) {
+                    const OskAppFrame *F = look(step, p, k);
+                    const OskDrawList *drawn = governed(&F->draws, &F->view);
+                    if (drawn->count == F->draws.count) continue;
+                    occ_depth_frame(drawn, &F->view, W, H, &z, &item);
+                    memcpy(s_seen[k], z, sizeof s_seen[k]);
+                    s_ndrawn[k] = 0;
+                    occ_depth_frame(&F->draws, &F->view, W, H, &z, &item);
+                    found += compare(cell, p, k, F, z, item);
+                }
+                fflush(stdout);
+                continue;
+            }
             for (int k = 0; k < POSES; k++) {
                 const OskAppFrame *F = look(step, p, k);
-                occ_depth_frame(&F->draws, &F->view, W, H, &z, &item);
+                const OskDrawList *drawn = governed(&F->draws, &F->view);
+                occ_depth_frame(drawn, &F->view, W, H, &z, &item);
                 memcpy(s_seen[k], z, sizeof s_seen[k]);
-                keep_drawn(k, &F->draws);
+                keep_drawn(k, drawn);
             }
             hide(0);
             for (int k = 0; k < POSES; k++) {

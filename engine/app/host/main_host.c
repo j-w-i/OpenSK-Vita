@@ -838,6 +838,29 @@ static const char *default_data_dir(void) {
     return buf;
 }
 
+/* The map screen's local map around the player, once all of it is there. */
+static void local_map_shot(const OskAppFrame *F, const char *png) {
+    const OskUiLocalMap *l = osk_app_local_map();
+    const OskDrawItem *game = F->draws.items;
+    const u32 hands = F->fp_first, hand_count = F->fp_count;
+    const f32 at[2] = {F->player_pos[0], F->player_pos[1]}, all = l->area[2] - l->area[0];
+    f32 width = (f32)atof(getenv("OSK_SHOT_LOCAL"));
+    if (width <= 0.f) width = all < 5333.f ? 5333.f : all > 12288.f ? 12288.f : all;
+    const OskAppFrame *M = NULL;
+    u32 least = ~0u, most = 0, same = 0, land = 0;
+    for (u32 i = 0; i < 400u; i++) {
+        M = osk_app_local_map_frame(at, width);
+        if (i < 300u) continue;
+        if (M->draws.count < least) least = M->draws.count;
+        if (M->draws.count > most) most = M->draws.count;
+        same += M->draws.items == game;
+    }
+    for (u32 i = 0; i < M->draws.count; i++) land += M->draws.items[i].pass == OSK_PASS_TERRAIN;
+    printf("local map: %s: %.0f wide of %.0f x %.0f, %u to %u draws, %u of land; in the game's list's memory %u of 100 times (its hands: %u from %u)\n", png,
+           (double)width, (double)all, (double)(l->area[3] - l->area[1]), (unsigned)least, (unsigned)most, (unsigned)land, (unsigned)same, (unsigned)hand_count, (unsigned)hands);
+    if (ui_shots_world(&M->view, &M->draws, png)) printf("shot: %s FAILED\n", png);
+}
+
 int main(int argc, char **argv) {
     const char *data = default_data_dir(), *csv = NULL, *json = NULL;
     int frames = 1800, free_cam = 0, fly = 0, realtime = 1;
@@ -1226,7 +1249,8 @@ int main(int argc, char **argv) {
             const u32 n = app_script_shot();
             char png[512];
             snprintf(png, sizeof png, "%s/shot_%04u.png", getenv("OSK_SHOT_DIR"), (unsigned)n);
-            if (n && ui_shots_world(&F->view, &F->draws, png)) printf("shot: %s FAILED\n", png);
+            if (n && getenv("OSK_SHOT_LOCAL")) local_map_shot(F, png); /* of the local map instead, this many units wide (0 = all of it) */
+            else if (n && ui_shots_world(&F->view, &F->draws, png)) printf("shot: %s FAILED\n", png);
         }
         if (menus && (f > 900 || (f > 150 && F->fade <= 0.f))) { /* the game has settled */
             OskUiContext c;

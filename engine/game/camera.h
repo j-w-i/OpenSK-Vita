@@ -33,6 +33,7 @@ typedef struct OskCamera {
     f32 zoom;          /* wanted third-person distance */
     f32 distance;      /* current third-person distance (pulled in by collision) */
     f32 smooth_z;      /* smoothed feet height */
+    f32 smooth_at[3];  /* the feet then */
     u8 has_smooth;
     u8 depth_zero_to_one;
     u8 vanity_active;      /* 1 while idle vanity orbit camera is active */

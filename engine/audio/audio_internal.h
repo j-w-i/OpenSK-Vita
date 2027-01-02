@@ -110,7 +110,9 @@ typedef struct OskGameVoice { /* main thread only */
     u8 category, priority, positional, stopping;
     u8 reverb_send_pct;
     u8 stop_pending; /* CMD_STOP did not fit in the queue: osk_audio_update sends it again */
-    u8 pad_gv[2];
+    u8 loops;        /* goes on until it is stopped */
+    u8 pad_gv;
+    u32 sndr;        /* the record it was played by, 0 none */
     f32 stop_fade;
     u32 snct_form_id;
     f32 volume, pan, pitch;

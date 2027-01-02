@@ -29,7 +29,7 @@ extern "C" {
 #define OSK_HORSE_TURN          2.356f  /* radians/s, whether it goes or stands (half of what its MOVT says: measured) */
 #define OSK_HORSE_TURN_SLOW     1.571f  /* ... walking on the spot, at a sprint, swimming */
 #define OSK_HORSE_JUMP_HEIGHT   76.0f   /* GMST fJumpHeightMin, as everybody's */
-#define OSK_HORSE_MAX_SLOPE_DEG 70.0f
+#define OSK_HORSE_MAX_SLOPE_DEG 47.0f   /* as on foot: one setting for every body (at 48 to 51 degrees the original's never gets up) */
 #define OSK_HORSE_RADIUS        31.8f   /* the horse skeleton's BSBound (game/collision.h osk_body_shape) */
 #define OSK_HORSE_HEIGHT        169.0f
 #define OSK_HORSE_HALF_LEN      103.3f  /* from its middle to its nose, and to its tail */

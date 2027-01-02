@@ -28,7 +28,7 @@ import sys
 DEFAULT_BUFFER = 14
 TYPES = ["f32", "f16", "c10", "u32", "s32", "u16", "s16", "u8", "s8", "aggregate"]
 TOKEN = re.compile(r"[A-Za-z_]\w*|(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?[fhx]?|[-+*/%<>=!&|^]=|&&|\|\||\+\+|--|<<|>>|\S")
-QUALIFIERS = {"uniform", "in", "out", "inout", "const", "static", "varying", "inline"}
+QUALIFIERS = {"uniform", "in", "out", "inout", "const", "static", "varying", "inline", "__regformat", "unsigned"}
 
 
 class Param:
@@ -40,10 +40,10 @@ class Param:
 
 def base_type(t):
     """('float4x4') -> (type name, components per row, rows)"""
-    m = re.fullmatch(r"(float|half|fixed|int|bool)(\d)?(?:x(\d))?", t)
+    m = re.fullmatch(r"(float|half|fixed|int|bool|char)(\d)?(?:x(\d))?", t)
     if not m:
         return None
-    name = {"float": "f32", "half": "f16", "fixed": "c10", "int": "s32", "bool": "s32"}[m.group(1)]
+    name = {"float": "f32", "half": "f16", "fixed": "c10", "int": "s32", "bool": "s32", "char": "u8"}[m.group(1)]
     if m.group(3):
         return name, int(m.group(3)), int(m.group(2))
     return name, int(m.group(2) or 1), 1
@@ -408,7 +408,7 @@ def from_cg(path, cc, defines, name=None):
             if p.stage == "v":
                 p.attrs.append((q.name, reg, 4))  # the compiler rounds up to whole registers
                 reg += 4
-            elif q.semantic not in ("WPOS", "FACE"):
+            elif q.semantic not in ("WPOS", "FACE", "FRAGCOLOR"):
                 p.varyings.append(q.semantic)
             continue
         array = q.dims[0] if q.dims else (rows if rows > 1 else 1)

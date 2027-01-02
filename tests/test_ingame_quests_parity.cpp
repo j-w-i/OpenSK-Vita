@@ -34,6 +34,7 @@ void ig_ways(const std::string &data);     // 28 a wall that swings, ramps steep
 void ig_finish(const std::string &data);   // 30 finishing moves
 void ig_alike(const std::string &data);    // 33 what the side-by-side check found
 void ig_rest(const std::string &data);     // 34 animals at their idle markers
+void ig_dungeon_things(const std::string &data); // 62 pillars, webs, tripwires, people held
 void ig_gates(const std::string &data);    // 35 gates across saved games
 void ig_visions(const std::string &data);  // 36 scenes that take the controls, interrupted
 void ig_visions_others(const std::string &data); // 37 ... in other quests
@@ -46,6 +47,23 @@ void ig_letgo(const std::string &data); // 52 guards let go
 void ig_doors(const std::string &data); // 53 through the door
 void ig_home(const std::string &data);   // 60 a home of Hearthfire's
 void ig_addons(const std::string &data); // 61 the add-ons' stations and menus
+void ig_mannequins(const std::string &data); // 66 mannequins stand
+void ig_stations(const std::string &data); // 68 the world goes on while he works at a station
+void ig_books(const std::string &data); // 69 every book has its text on its pages
+void ig_forms(const std::string &data);  // 71 what a werewolf and a vampire lord learn
+void ig_far_ground(const std::string &data); // 76 huge objects of cells further off
+void ig_shown(const std::string &data);      // 63 what is enabled, of everything placed
+void ig_waits(const std::string &data);      // 64 effects of which nothing is seen until their hour
+void ig_sailing(const std::string &data);    // 77 the ship to Solstheim and back
+void ig_landings(const std::string &data);   // 78 where carriages, ferries and ships put one down
+void ig_turned(const std::string &data);     // 65 placed things that scripts turn on and off
+void ig_pursuit(const std::string &data); // 67 hunters of every size, a fight with many
+void ig_two_weapons(const std::string &data); // 80 a weapon in each hand
+void ig_attack_buttons(const std::string &data); // 81 the attack and block buttons
+void ig_arms(const std::string &data); // 82 gloves and sleeves in first person
+void ig_hands_back(const std::string &data); // 83 what the other hand gets back
+void ig_loops_end(const std::string &data); // 84 sounds that go on
+void ig_charges(const std::string &data); // 85 the charge of enchanted weapons
 void ig_works(const std::string &data); // 43 veins and chopping blocks
 void ig_eating(const std::string &data); // 44 eating ingredients
 void ig_falls(const std::string &data); // 45 down from a bridge
@@ -57,6 +75,7 @@ void ig_grown(const std::string &data); // 55 a frame costs the same however muc
 void ig_strays(const std::string &data); // 49 nobody comes along who is somewhere else
 void ig_restoration(const std::string &data); // 50 what Fortify Restoration raises
 void ig_markers(const std::string &data); // 54 people hoe, sweep, look about where the markers are
+void ig_controls(const std::string &data); // 70 the player's own buttons, held touches, quick keys
 void ig_roars(const std::string &data); // 51 the shouts and roars of dragons
 void ig_brawl(const std::string &data);    // 29 a fist fight with a mage
 void ig_mages(const std::string &data);    // 5 mages fight with spells
@@ -71,7 +90,7 @@ void ig_gate(const std::string &data);     // 12 into Whiterun the first time
 // (a number may be missing: its scenario is on another branch)
 static const struct { int n; const char *name; void (*run)(const std::string &); } k_scenario[] = {
     {1, "Bleak Falls Barrow", ig_dungeon}, {2, "Riverwood", ig_town}, {3, "Whiterun and night shops", ig_whiterun}, {4, "quest lines", ig_quests},
-    {5, "mages", ig_mages}, {6, "combat", ig_combat}, {7, "items' worth and enchanting", ig_character}, {8, "guild work", ig_guild}, {9, "menus and saves", ig_menus}, {10, "placed things", ig_placed}, {11, "voices", ig_voices}, {12, "Whiterun's gate", ig_gate}, {13, "bows and staffs", ig_ranged}, {14, "carrying", ig_grab}, {15, "swimming", ig_water}, {16, "horses", ig_horses}, {17, "horses to buy", ig_stables}, {18, "one's own horse", ig_own_horse}, {19, "carriages", ig_carriage}, {20, "a follower's orders", ig_orders}, {21, "the werewolf", ig_werewolf}, {22, "disarmed, frightened", ig_disarm}, {23, "steps to every side", ig_steps}, {24, "what blows and spells carry", ig_effects}, {25, "every kind's attacks", ig_attacks}, {26, "guards", ig_guards}, {27, "vampirism", ig_vampire}, {28, "ways out", ig_ways}, {29, "a brawl", ig_brawl}, {30, "finishing moves", ig_finish}, {31, "who warns first", ig_threats}, {32, "an arrow's flight", ig_shot_shown}, {33, "as the original", ig_alike}, {34, "animals at rest", ig_rest}, {35, "gates and saves", ig_gates}, {36, "visions", ig_visions}, {37, "more visions", ig_visions_others}, {38, "arriving in Riverwood", ig_arrival}, {39, "the craftsmen's lessons", ig_lessons}, {40, "what followers wear", ig_gear}, {41, "things picked up", ig_pickup}, {42, "fines and jails", ig_fines}, {43, "veins and chopping blocks", ig_works}, {44, "eating ingredients", ig_eating}, {45, "falling", ig_falls}, {46, "cries in a fight", ig_cries}, {47, "large bodies", ig_bodies}, {48, "a bucket over his head", ig_bucket}, {49, "strays", ig_strays}, {50, "Fortify Restoration", ig_restoration}, {51, "the roars of dragons", ig_roars}, {52, "guards let go", ig_letgo}, {53, "through the door", ig_doors}, {54, "people at the idle markers", ig_markers}, {55, "a game played for long", ig_grown}, {60, "a home of Hearthfire's", ig_home}, {61, "the add-ons' stations and menus", ig_addons}, {72, "the first cart ride", ig_beginning}};
+    {5, "mages", ig_mages}, {6, "combat", ig_combat}, {7, "items' worth and enchanting", ig_character}, {8, "guild work", ig_guild}, {9, "menus and saves", ig_menus}, {10, "placed things", ig_placed}, {11, "voices", ig_voices}, {12, "Whiterun's gate", ig_gate}, {13, "bows and staffs", ig_ranged}, {14, "carrying", ig_grab}, {15, "swimming", ig_water}, {16, "horses", ig_horses}, {17, "horses to buy", ig_stables}, {18, "one's own horse", ig_own_horse}, {19, "carriages", ig_carriage}, {20, "a follower's orders", ig_orders}, {21, "the werewolf", ig_werewolf}, {22, "disarmed, frightened", ig_disarm}, {23, "steps to every side", ig_steps}, {24, "what blows and spells carry", ig_effects}, {25, "every kind's attacks", ig_attacks}, {26, "guards", ig_guards}, {27, "vampirism", ig_vampire}, {28, "ways out", ig_ways}, {29, "a brawl", ig_brawl}, {30, "finishing moves", ig_finish}, {31, "who warns first", ig_threats}, {32, "an arrow's flight", ig_shot_shown}, {33, "as the original", ig_alike}, {34, "animals at rest", ig_rest}, {35, "gates and saves", ig_gates}, {36, "visions", ig_visions}, {37, "more visions", ig_visions_others}, {38, "arriving in Riverwood", ig_arrival}, {39, "the craftsmen's lessons", ig_lessons}, {40, "what followers wear", ig_gear}, {41, "things picked up", ig_pickup}, {42, "fines and jails", ig_fines}, {43, "veins and chopping blocks", ig_works}, {44, "eating ingredients", ig_eating}, {45, "falling", ig_falls}, {46, "cries in a fight", ig_cries}, {47, "large bodies", ig_bodies}, {48, "a bucket over his head", ig_bucket}, {49, "strays", ig_strays}, {50, "Fortify Restoration", ig_restoration}, {51, "the roars of dragons", ig_roars}, {52, "guards let go", ig_letgo}, {53, "through the door", ig_doors}, {54, "people at the idle markers", ig_markers}, {55, "a game played for long", ig_grown}, {60, "a home of Hearthfire's", ig_home}, {61, "the add-ons' stations and menus", ig_addons}, {62, "things in dungeons", ig_dungeon_things}, {63, "what is there at the start", ig_shown}, {64, "effects before their hour", ig_waits}, {65, "turned on and off by scripts", ig_turned}, {66, "mannequins", ig_mannequins}, {67, "hunters and crowds", ig_pursuit}, {68, "at the stations", ig_stations}, {69, "books", ig_books}, {70, "the player's own buttons", ig_controls}, {71, "a form's perks", ig_forms}, {72, "the first cart ride", ig_beginning}, {76, "the ground of a whole city", ig_far_ground}, {77, "journeys by ship", ig_sailing}, {78, "where journeys end", ig_landings}, {80, "a weapon in each hand", ig_two_weapons}, {81, "the attack and block buttons", ig_attack_buttons}, {82, "gloves and sleeves in first person", ig_arms}, {83, "what the other hand gets back", ig_hands_back}, {84, "sounds that go on", ig_loops_end}, {85, "the charge of enchanted weapons", ig_charges}};
 
 static bool has(const std::string &p) { struct stat st; return stat(p.c_str(), &st) == 0; }
 

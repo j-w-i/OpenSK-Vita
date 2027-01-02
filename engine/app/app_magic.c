@@ -817,12 +817,12 @@ static u32 h_sound(void *user, u32 sndr, const f32 pos[3], int loop) {
         OSK_LOGW("magic: sound SNDR %08x not in the converted sound descriptors (silent)", (unsigned)sndr);
         return 0;
     }
-    OskVoice v = osk_audio_play_desc(d, pos, 1.f);
+    OskVoice v = loop ? osk_audio_play_desc(d, pos, 1.f) : osk_audio_play_desc_once(d, pos, 1.f);
     M.sounds_played++;
     if (M.sounds_played <= 24 || (M.sounds_played % 50) == 0)
         OSK_LOGI("magic: sound SNDR %08x%s -> voice %u (play #%u)", (unsigned)sndr, loop ? " (loop)" : "", (unsigned)v,
                  M.sounds_played);
-    return v;
+    return loop == 1 || (loop && d->flags & OSK_SDESC_LOOP) ? v : 0;
 }
 
 /* T-SKILLS: casts train their school; concentration ticks are summed and reported about once a second */
@@ -936,6 +936,10 @@ static void h_sound_stop(void *user, u32 voice) {
     (void)user;
     if (voice) osk_audio_stop((OskVoice)voice, 0.15f);
 }
+static void h_sound_move(void *user, u32 voice, const f32 pos[3]) {
+    (void)user;
+    osk_audio_set_position((OskVoice)voice, pos);
+}
 
 /* ------------------------------------------------------------------ spells */
 /* Conditions on the effects of the abilities perks and equipment give (Skyrim.esm's SPEL CTDA; the records only say which
@@ -973,9 +977,9 @@ static int ability_holds(u32 spell, u32 effect) {
     }
     return known;
 }
-/* Abilities other code of ours has: the vampires in the sun (app_vampire), what goes by chance or by a blow, the beasts' own. */
+/* Abilities other code of ours has: the vampires in the sun (app_vampire), what goes by chance or by a blow. */
 static const u32 kAbilityElsewhere[] = {
-    0x0C1E8Bu, 0x0ED09Au, 0x0ED09Bu, 0x0ED09Cu, 0x02012D15u, 0x06C0F4u, 0x108A3Fu, 0x108A40u, 0x108A42u, 0x10CAAFu, 0x02011BB0u, 0x02012CCCu, 0x0A1A3Eu, 0x020071E2u, 0x0201462Au,
+    0x0C1E8Bu, 0x0ED09Au, 0x0ED09Bu, 0x0ED09Cu, 0x02012D15u, 0x06C0F4u, 0x108A3Fu, 0x108A40u, 0x108A42u, 0x10CAAFu, 0x02011BB0u, 0x02012CCCu,
 };
 /* What the data itself asks of an effect of an ability: 1 it holds, 0 it does not, -1 nothing is known of it. */
 static int ability_asks(u32 spell, u32 effect) {
@@ -1044,7 +1048,7 @@ static void recompute_player_abilities(void) {
                     continue;
                 }
                 M.ability_av[m.actor_value] += mag;
-                if (shared) M.shared_av[m.actor_value] += mag;
+                if (shared && !(M.abilities[i] == OSK_LYCAN_AB_WEREWOLF && s.cond_mask >> j & 1u)) M.shared_av[m.actor_value] += mag; /* (Animal Vigor is not OskBlessings') */
             }
         }
     }
@@ -1387,6 +1391,7 @@ static void hand_set(int hand, int idx) {
 /* A spell for both hands (ETYP BothHands: the master spells) fills them both; it goes from both as soon as one takes something else. */
 static void equip(int hand, int idx) {
     const int two = idx >= 0 && M.spells[idx].equip == OSK_EQUP_BOTH_HANDS, had = M.equipped[!hand];
+    const u32 back = idx >= 0 && !M.loading ? osk_inv_hands_take(two ? 3 : hand ? 2 : 1) : 0; /* (inventory/hands.c) */
     if (idx >= 0 && !osk_magic_equip(&M.m, hand, &M.spells[idx])) {
         OSK_LOGW("magic: %s cannot go in the %s hand", M.spells[idx].name, hand ? "right" : "left");
         return;
@@ -1400,6 +1405,21 @@ static void equip(int hand, int idx) {
     }
     body_hands();
     OSK_LOGI("magic: %s hand = %s", two ? "both" : hand ? "right" : "left", idx >= 0 ? M.spells[idx].name : (hand ? "sword" : "shield"));
+    osk_inv_hands_give(back, hand != 0);
+}
+static void put_away(int hand) { /* by himself or a script, not because something else took its place */
+    const int i = M.equipped[hand], two = i >= 0 && M.spells[i].equip == OSK_EQUP_BOTH_HANDS;
+    equip(hand, -1);
+    if (two) osk_inv_hands_back();
+}
+static u32 hands_held(int hand, int *both) {
+    const int i = M.ok ? M.equipped[hand] : -1;
+    *both = i >= 0 && M.spells[i].equip == OSK_EQUP_BOTH_HANDS;
+    return i >= 0 ? M.spells[i].form_id : 0u;
+}
+static int hands_hold(u32 spell, int left) { /* (one he still knows) */
+    for (u32 k = 0; M.ok && k < M.spell_n; k++) if (M.spells[k].form_id == spell) return app_magic_hold(spell, left ? OSK_APP_HAND_LEFT : OSK_APP_HAND_RIGHT, 1);
+    return 0;
 }
 
 f32 app_magic_charge_time(u32 spell) {
@@ -1500,7 +1520,7 @@ void app_magic_init(const AppMagicInit *in) {
         }
         osk_rec_lookup_close(&gt);
     }
-    OskMagicHooks h = {NULL, h_target, h_hit, h_raycast, h_sound, h_sound_stop, h_skill, h_cast, h_effect, h_has_perk, h_av_mod, h_special, h_aim_ref, h_guide_path, M.foe, h_holds, h_over, h_burst};
+    OskMagicHooks h = {NULL, h_target, h_hit, h_raycast, h_sound, h_sound_stop, h_skill, h_cast, h_effect, h_has_perk, h_av_mod, h_special, h_aim_ref, h_guide_path, M.foe, h_holds, h_over, h_burst, h_sound_move};
     osk_magic_init(&M.m, &h, &g);
     if (!osk_magic_data_open(&M.data)) {
         OSK_LOGW("magic: records.osk has no magic tables (records v1.5 needed): magic off");
@@ -1546,6 +1566,7 @@ void app_magic_init(const AppMagicInit *in) {
     osk_magic_fx_init(in->gpu, &fc);
     automagic_load(in->data_root);
     M.ok = 1;
+    osk_inv_set_spell_hands(&(OskInvSpellHands){hands_held, hands_hold});
     loadout_default();
     for (u32 i = 0; i < M.spell_n; i++) {
         const OskMagicSpell *s = &M.spells[i];
@@ -1573,6 +1594,7 @@ void app_magic_shutdown(void) {
         if (M.rc[i].pending && M.rc[i].sid && osk_stream_cancel(M.rc[i].sid) == 0)
             for (int spin = 0; M.rc[i].pending && spin < 100000; spin++) osk_stream_pump(1000);
     osk_magic_cancel(&M.m);
+    osk_magic_place_left(&M.m);
     osk_body_set_magic_hands(0, 0);
     osk_magic_fx_shutdown();
     osk_rec_lookup_close(&M.npc);
@@ -1852,7 +1874,8 @@ static void spell_select(u32 form, int left) {
         }
     const int i = spell_index(form), e = i >= 0 ? (int)M.spells[i].equip : 0;
     const int hand = e == OSK_EQUP_LEFT_HAND ? 0 : e == OSK_EQUP_RIGHT_HAND ? 1 : left ? 0 : 1; /* (a vampire lord's go into one hand only) */
-    if (i >= 0) equip(hand, M.equipped[hand] == i ? -1 : i);
+    if (i >= 0 && M.equipped[hand] == i) put_away(hand);
+    else if (i >= 0) equip(hand, i);
 }
 
 static int spell_unlock_shout(u32 form) {
@@ -1898,7 +1921,7 @@ int app_magic_hold(u32 form, int slot, int on) {
     if (!on) {
         const int i = M.equipped[slot];
         const u32 lent = M.lent[slot];
-        if (i >= 0 && (!form || M.spells[i].form_id == form)) equip(slot, -1);
+        if (i >= 0 && (!form || M.spells[i].form_id == form)) put_away(slot);
         if (lent && (!form || form == lent)) M.lent[slot] = 0, app_magic_unlearn(lent);
         return 1;
     }
@@ -2077,6 +2100,9 @@ void app_magic_hazard_left(u32 hazd, u32 by, const f32 pos[3], const f32 normal[
     if (osk_magic_place_hazard(&M.m, h, by, h->payload.form_id, h->payload.fx, at, n, OSK_HAZARD_LEFT, lasts, 0) && told++ < 40)
         OSK_LOGI("magic: hazard %08x left by %08x at %.0f %.0f %.0f (%u lie about%s)", (unsigned)hazd, (unsigned)by, (double)at[0], (double)at[1], (double)at[2],
                  (unsigned)M.m.hazard_n, !h->model || osk_art_has(h->model) ? "" : "; its model is not converted");
+}
+void app_magic_place_left(void) {
+    if (M.ok) osk_magic_place_left(&M.m);
 }
 void app_magic_interrupt(void) {
     if (M.ok) osk_magic_cancel(&M.m);
@@ -3521,7 +3547,10 @@ void app_magic_post_body(const AppMagicFrame *f, OskFrameView *view, OskDrawList
             h_sound(NULL, 0x0003D0D3u, M.m.hand[h].origin, 0);
             if (said[staff] > 5.f) said[staff] = 0.f, osk_app_message(staff ? "Your item has insufficient charge" : "You don't have enough Magicka");
         }
-        if (d > hand_fz) {
+        if (M.m.voice_poor) {
+            M.m.voice_poor = 0, M.ev_magicka = 1, h_sound(NULL, 0x0003D0D3u, f->feet, 0);
+            if (said[0] > 5.f) said[0] = 0.f, osk_app_message("You don't have enough Magicka");
+        } else if (d > hand_fz) {
             M.ev_shout = 1, h_sound(NULL, 0x0010FAE5u, f->feet, 0);
             if (power_on() && M.m.shout_cooldown > 0.f && said[2] > 5.f) said[2] = 0.f, osk_app_message("Powers can only be used once a day.");
         }

@@ -47,6 +47,7 @@ extern "C" {
 #include "ui/ui_console.h"
 #include "ui/ui_data.h"
 #include "ui/ui_loading.h"
+#include "ui/ui_model.h"
 #include "ui/ui_swf.h"
 #include "world/world.h"
 #include "world/world_prop.h"
@@ -68,6 +69,7 @@ void ig_note(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 
 // ---------------------------------------------------------------- running
 struct IgV3 { f32 x, y, z; };
+void ig_quality(const char *name);           // before ig_boot: "m3" = Performance on the Vita (3x3 cells), none = m1
 bool ig_boot(const std::string &data, u32 world, IgV3 at, f32 heading, f32 hour);
 void ig_shutdown();
 const OskAppFrame *ig_frame();               // the last one
@@ -111,6 +113,8 @@ IgV3 ig_player();
 bool ig_ray_clear(IgV3 from, IgV3 to);       // nothing solid between
 int ig_box_answer(int button, int frames = 120); // presses its way to a message box's button; 1 = the box closed
 void ig_menus_close();
+const std::vector<SwfQuad> &ig_ui_drawn();   // the menu that is up, drawn once
+void ig_ui_refuse(int pictures, int after = 0); // the GPU has no room for so many pictures of the menus, after it took `after`
 void ig_read_boxes(bool on);                 // from now on a message box ("Use the Shouts section ...") that comes up at any time,
                                              // and stops the game, is read and closed with its first button
 void ig_saves(const std::string &dir);       // from now on the game saves there (a folder of its own), as on the Vita; "" = stop

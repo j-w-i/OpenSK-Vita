@@ -155,6 +155,18 @@ void wedged() {
     IG_CHECK(turns >= 4 && ig_dist(ig_player(), hole) < 1000.f && ig_dist(ig_player(), hole) >= 200.f, "pushing and leaping he comes out of it, on the path beside it (%d turns, %.0f away)", turns,
              (double)ig_dist(ig_player(), hole));
 }
+// An open mountainside too steep to climb is no hole: however long he pushes and leaps at it, nothing puts him elsewhere (he can walk away).
+void steep_face() {
+    IG_CHECK(ig_travel(IG_TAMRIEL, 0, {-173428.f, 7228.f, -3340.f}, 0.f), "at a steep face by Markarth"), ig_until(600, ig_arrived), ig_idle(60);
+    IgV3 last = ig_player();
+    f32 most = 0.f;
+    for (int turns = 0; turns < 30; turns++) {
+        OskInput in{};
+        in.ly = 1.f;
+        ig_until(60, [&] { most = std::fmax(most, ig_dist(ig_player(), last)), last = ig_player(); return false; }, in), ig_press(OSK_BTN_TRIANGLE, 2);
+    }
+    IG_CHECK(most < 300.f, "pushing and leaping at it he is not carried off (%.0f at most in a frame)", (double)most);
+}
 // The player as a vampire lord: what its ability is worth (Waterwalking says 0 and counts 1), the lake under it, and what the script puts on.
 void lord() {
     const auto swims = [] { f32 depth = 0.f; return osk_app_test_swim(&depth) & 1u; };
@@ -241,6 +253,7 @@ void ig_addons(const std::string &data) {
     if (wanted("statistics")) statistics();
     if (wanted("spiders")) spiders();
     if (wanted("wedged")) wedged();
+    if (wanted("steep_face")) steep_face();
     if (wanted("lord")) lord();
     ig_shutdown();
 }

@@ -70,7 +70,8 @@ static u32 add_item(OskInventory *out, u32 form, s32 count) {
     u8 k = osk_items_kind(form);
     if (k == OSK_ITEM_NONE) return 0;
     OskItemInfo it;
-    if (osk_items_get(form, &it) && !it.playable) return 0;
+    /* (what is no gear comes along unseen: a Hearthfire planter's harvest is such a thing, its script makes three gourds of it) */
+    if (osk_items_get(form, &it) && !it.playable && !(k == OSK_ITEM_MISC && it.flags & OSK_RMISC_NOT_PLAYABLE)) return 0;
     return osk_inv_add(out, form, count, 0) > 0;
 }
 

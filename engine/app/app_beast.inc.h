@@ -5,6 +5,7 @@
  * by engine/game/beast.c (engine/actor/actor_beast.inc.h). Here: the change, what the buttons do, blows, howl and meal, and what
  * the form does not allow. Without werewolf.osk the actor still stands there, with the few clips every werewolf has. */
 static void bk_look(f32 dt); /* app_beast_kill.inc.h */
+static void race_follow(OskQuestSys *qs); /* app_vampire.inc.h */
 static int bk_begin(u32 wish);
 static void bk_drop(void);
 #define BEAST_REF_BASE 0xFF810000u
@@ -21,7 +22,7 @@ static const struct { u32 race, npc, back; f32 unarmed; } kForm[2] = {
     [OSK_BEAST_VLORD] = {VLORD_RACE, 0x020145A5u /* DLC1VQ02VampLordLoadDummy: its armour is on it */, 0x020071D5u, 10.f}};
 #define BEAST_IDLE_CHANGE 0x0002A59Du /* IdleWerewolfTransformation */
 #define BEAST_IDLE_FEED 0x000D23B7u   /* SpecialFeeding */
-#define BEAST_FEED_SPELL 0x000EC357u /* WerewolfFeed: 50 health */
+#define BEAST_FED_ON 0x00106396u /* PlayerWerewolfFeedVictimSpell, on the body: Dawnguard's script of its effect counts it towards a perk */
 #define BEAST_WISH_S 0.35f            /* a blow asked for a little early still comes */
 
 static struct {
@@ -96,6 +97,7 @@ static void change_step(f32 dt) {
 static int beast_on(void) { return BF.on; }
 static u32 beast_race(void) { return BF.on ? kForm[BF.kind].race : 0u; }
 static f32 beast_unarmed(void) { return kForm[BF.kind].unarmed; }
+static f32 beast_carries(void) { return !BF.on ? 300.f : BF.kind == OSK_BEAST_VLORD ? 1000.f : 200.f; } /* RACE base carry weight */
 static int beast_bone(u32 node, int hand, f32 out[12]) { /* osk_body_stand_in */
     return beast_shown() && (hand >= 0 ? osk_actors_hand_xform(BF.ref, hand, out) : osk_actors_node_xform(BF.ref, node, out));
 }
@@ -167,6 +169,7 @@ static void beast_actor(int on) {
     }
 }
 static void beast_values(void) {
+    race_follow(osk_quest_app_sys());
     app_magic_sync_afflictions(&s_bless);
     if (CB.ok) cb_apply_skills();
 }
@@ -298,12 +301,12 @@ static void beast_input(OskInput *in, f32 dt) {
     const int may = !CB.pc.dead && !osk_dialogue_active() && !KM.plays && dt > 0.f;
     u32 w = osk_beast_hands(&BF.hands, may && (in->buttons & s->btn_block), may && (in->buttons & s->btn_attack), CB.pc.power_hold_s, dt);
     if (may && (in->pressed & s->btn_ready)) BF.ready ^= 1;
-    else if (w && !BF.ready) BF.ready = 1, w = 0; /* the claws first */
+    else if (w && !BF.ready) BF.ready = 1, w = 0, BF.hands.hold = 0; /* the claws first */
     if ((w == OSK_BEAST_W_LEFT_POWER || w == OSK_BEAST_W_RIGHT_POWER) && CB.pc.av.cur[OSK_AV_STAMINA] <= 0.f)
-        w -= OSK_BEAST_W_LEFT_POWER - OSK_BEAST_W_LEFT, CB.stamina_flash = 1;
+        w = 0, CB.stamina_flash = 1;
     if (w == OSK_BEAST_W_BOTH && CB.pc.av.cur[OSK_AV_STAMINA] <= 0.f && !A.player.sprinting) w = OSK_BEAST_W_RIGHT, CB.stamina_flash = 1;
     if (w) BF.wish = (u8)w, BF.wish_t = BEAST_WISH_S;
-    else if (BF.wish && (BF.wish_t -= dt) <= 0.f) BF.wish = 0;
+    else if (BF.wish && !(BF.wish <= OSK_BEAST_W_RIGHT && beast_b()->state == OSK_BEAST_ST_ATTACK) && (BF.wish_t -= dt) <= 0.f) BF.wish = 0; /* (a swing waits for the one before it: InitiateStart) */
     f32 way[2];
     u32 no = s->btn_block | s->btn_attack | s->btn_ready | s->btn_sneak | s->btn_view;
     if (may && BF.kind == OSK_BEAST_VLORD && (in->pressed & s->btn_sneak)) BF.toggles = 1;
@@ -444,19 +447,40 @@ static void beast_body(OskBodyFrame *bf) {
 
 /* ---- what it can touch: the perk PlayerWerewolfFeed (0002BA1D) says so */
 static int beast_barred(u32 ref) { return BF.on && (!ref || osk_pperk_activation_blocked(app_player_perks(), ref)); }
-static int beast_feed(u32 body) { /* CROSS at a body */
+static int beast_feed(u32 body) { /* CROSS at a body; what it heals (WerewolfFeed: 50, with Gorging 100) the script casts */
     if (!BF.on || BF.kind != OSK_BEAST_WEREWOLF) return 0;
     if (BF.b.state == OSK_BEAST_ST_FEED || !A.player.grounded) return 1;
     if (osk_quest_werewolf_feeds(osk_quest_app_sys(), body)) {
-        f32 heal = 0.f;
         BF.feeds = 1;
         s_script_caster = 0x14u;
-        app_magic_script_cast(0x14u, BEAST_FEED_SPELL, 0x14u, script_spell_hit); /* (the script casts it too: only its events come of that) */
-        if (osk_blessings_beast_feed_corpse(&s_bless, 1, 0, &heal) && heal > OSK_BEAST_FEED_HEALTH) /* Gorging */
-            CB.pc.av.cur[0] = fminf(CB.pc.av.base[0], CB.pc.av.cur[0] + heal - OSK_BEAST_FEED_HEALTH);
+        app_magic_spell_reaches(0x14u, BEAST_FED_ON, body, script_spell_hit);
         OSK_LOGI("app: the werewolf feeds on %08x", (unsigned)body);
     }
     return 1;
+}
+/* A loaded game. Up to 1.5.1 the meals of a werewolf were counted here alone and never reached Dawnguard's script: they are handed
+ * over as DLC1WerewolfFeedPointsScript would have counted them, once. And each perk of a form stood twice in the statistics. */
+static void beast_old_meals(OskQuestSys *qs) {
+    enum { TOTAL = 0x02017E91, MOST = 0x02017E8F, POINTS = 0x0200693D, NEXT = 0x0200693C };
+    const f32 most = qs ? osk_quest_global(qs, MOST) : 0.f;
+    if (most < 1.f) return; /* without Dawnguard */
+    const OskPlayerSkills *sk = app_skills();
+    u32 meals = osk_blessings_old_meals(&s_bless);
+    s32 perks[2] = {0, 0};
+    for (u32 i = 0; sk && i < sk->perk_count; i++) {
+        const u32 tree = ui_perk_tree(sk->perks[i]);
+        perks[0] += tree == UI_TREE_WEREWOLF, perks[1] += tree == UI_TREE_VLORD;
+    }
+    osk_stat_lower("NumWerewolfPerks", perks[0]), osk_stat_lower("NumVampirePerks", perks[1]);
+    if (!meals) return;
+    f32 have = osk_quest_global(qs, POINTS), next = osk_quest_global(qs, NEXT), total = osk_quest_global(qs, TOTAL), free_ = osk_quest_global(qs, FORM_POINTS_WEREWOLF);
+    OSK_LOGI("beast: %u meals from before count towards perks", (unsigned)meals);
+    for (; meals; meals--) {
+        have += 1.f;
+        if (total < most && have >= next) have -= next, next += 2.f, total += 1.f, free_ += 1.f;
+    }
+    osk_quest_set_global(qs, POINTS, have), osk_quest_set_global(qs, NEXT, next), osk_quest_set_global(qs, TOTAL, total), osk_quest_set_global(qs, FORM_POINTS_WEREWOLF, free_);
+    osk_quest_actor_value_set(qs, 0x14u, "WerewolfPerks", OSK_QAV_SET, next > 0.f ? 100.f * have / next : 0.f);
 }
 /* Actor.PlayIdle on the player. */
 static int beast_idle(u32 idle) {

@@ -615,6 +615,13 @@ static int form_xp(u16 *xp, u16 *earned, u16 *points) {
     return 1;
 }
 
+u32 osk_blessings_old_meals(OskBlessings *b) {
+    u32 n = b->wolf_feed_xp;
+    for (u32 i = 0; i < b->wolf_earned; i++) n += osk_blessings_form_perk_cost(i);
+    b->wolf_feed_xp = b->wolf_earned = b->wolf_points = 0;
+    return n;
+}
+
 int osk_blessings_beast_feed_corpse(OskBlessings *b, int is_person, int is_edible_creature, f32 *heal) {
     if (heal) *heal = 0.f;
     if (!b || !b->beast_form_active) return 0;
@@ -1055,9 +1062,9 @@ void osk_blessings_compute(const OskBlessings *b, int in_sunlight, OskBlessingBo
         out->disease_resist_pct += 100.f;
         if (b->beast_form_active) {
             out->beast_form_active = 1;
-            out->health_bonus += 100.f;
+            out->health_bonus += 50.f; /* AbWerewolf (seen in the original: 100 -> 150, 100 -> 200, 2200 with the race's 200) */
             out->stamina_bonus += 100.f;
-            out->carry_weight_bonus += 100.f;
+            out->carry_weight_bonus += 2000.f;
             if (osk_blessings_has_wolf_perk(b, OSK_WP_ANIMAL_VIGOR)) {
                 out->health_bonus += 100.f;
                 out->stamina_bonus += 100.f;

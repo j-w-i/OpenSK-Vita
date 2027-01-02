@@ -18,6 +18,10 @@
 #define OSK_WORLD_H
 
 #include "types.h"
+#ifdef __vita__ /* (newlib's sys/types.h makes `quad` a macro, which would rename the field below for whoever includes it later) */
+#include <sys/types.h>
+#undef quad
+#endif
 
 #ifdef __vita__ /* newlib renames every `quad` from there on (OskTerrainHeader.quad), so its own line comes first and goes */
 #include <sys/types.h>

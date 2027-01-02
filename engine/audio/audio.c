@@ -521,6 +521,7 @@ OskVoice osk_audio_play(u64 key, const OskPlayParams *params)
     g.sent_pan = pan;
     g.sent_lpf = lpf;
     g.sent_pitch = effective_pitch(a, &g);
+    g.loops = p.loop > 0 && !p.loop_count;
     a->game[slot] = g;
     OskCmd c = { .type = CMD_START, .slot = (u8)slot, .category = p.category, .reverb_send_pct = g.reverb_send_pct,
                  .loop = p.loop, .gen = g.gen, .loop_count = p.loop_count,
@@ -1167,12 +1168,7 @@ static f32 rand01(OskAudio *a)
     return (f32)(a->rng >> 8) * (1.0f / 16777216.0f);
 }
 
-OskVoice osk_audio_play_desc(const OskSoundDesc *d, const f32 pos[3], f32 volume)
-{
-    return osk_audio_play_desc_ex(d, pos, volume, 0.0f);
-}
-
-OskVoice osk_audio_play_desc_ex(const OskSoundDesc *d, const f32 pos[3], f32 volume, f32 fade_in)
+static OskVoice play_desc(const OskSoundDesc *d, const f32 pos[3], f32 volume, f32 fade_in, int once)
 {
     OskAudio *a = osk_audio_state;
     if (!a || !a->bank || !d || !d->file_count)
@@ -1192,7 +1188,7 @@ OskVoice osk_audio_play_desc_ex(const OskSoundDesc *d, const f32 pos[3], f32 vol
     p.pitch = 1.0f + ((f32)d->freq_shift_pct + (f32)d->freq_var_pct * (rand01(a) * 2.0f - 1.0f)) * 0.01f;
     p.category = d->category;
     p.priority = d->priority;
-    p.loop = (d->flags & OSK_SDESC_LOOP) ? 1 : 0;
+    p.loop = !once && (d->flags & OSK_SDESC_LOOP) ? 1 : 0;
     p.fade_in = fade_in;
     /* SOPM reverb send % from OskSoundDesc.reserved (1..101 -> 0..100%) or soundscape OSX1 link table. */
     if (d->reserved >= 1u && d->reserved <= 101u)
@@ -1221,7 +1217,32 @@ OskVoice osk_audio_play_desc_ex(const OskSoundDesc *d, const f32 pos[3], f32 vol
         p.atten.max_distance = d->max_distance;
         memcpy(p.atten.curve, d->curve, sizeof p.atten.curve);
     }
-    return osk_audio_play(files[d->first_file + pick], &p);
+    const OskVoice v = osk_audio_play(files[d->first_file + pick], &p);
+    u32 slot;
+    OskGameVoice *g = lookup(v, &slot);
+    if (g) g->sndr = d->form_id;
+    return v;
+}
+
+OskVoice osk_audio_play_desc(const OskSoundDesc *d, const f32 pos[3], f32 volume) { return play_desc(d, pos, volume, 0.0f, 0); }
+OskVoice osk_audio_play_desc_once(const OskSoundDesc *d, const f32 pos[3], f32 volume) { return play_desc(d, pos, volume, 0.0f, 1); }
+OskVoice osk_audio_play_desc_ex(const OskSoundDesc *d, const f32 pos[3], f32 volume, f32 fade_in) { return play_desc(d, pos, volume, fade_in, 0); }
+
+u32 osk_audio_loops(OskAudioLoop *out, u32 cap)
+{
+    const OskAudio *a = osk_audio_state;
+    u32 n = 0;
+    for (u32 i = 0; a && i < OSK_ARRAY_COUNT(a->game); i++) {
+        const OskGameVoice *g = &a->game[i];
+        const OskVoice v = (g->gen << 8) | i;
+        u32 slot;
+        if (!g->loops || g->stopping || !lookup(v, &slot)) continue;
+        if (n < cap) {
+            out[n] = (OskAudioLoop){v, g->sndr, {g->pos[0], g->pos[1], g->pos[2]}, g->category, g->positional};
+        }
+        n++;
+    }
+    return n;
 }
 
 void osk_audio_get_stats(OskAudioStats *out)
