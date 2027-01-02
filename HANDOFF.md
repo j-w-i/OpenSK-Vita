@@ -2845,3 +2845,10 @@ are shown without the word; a few bodies (spriggan matron, Wrathman, magic anoma
 - **A sound record with the loop flag goes on until stopped**: give it an owner, or use `osk_audio_play_desc_once`. `osk_audio_loops` lists what runs (test 84).
 - **Charges**: no EAMT means no charge. ENIT's cost counts only with flag 1, else it is the sum of the effects' costs (`osk_ench_cost`). A strike works
   while charge >= floor(cost) (0x6ecc90, test 85).
+- **Steep ground** (0xd632e0): under 47 degrees one walks; from 47 to 78 it holds one but cannot be climbed, and there is no jump from it; steeper is a
+  wall. Horses too. Speed goes along the slope (0xdb8530). Steps count up to the step height (original: 31 yes, 38 no).
+- **The land one walks on has one diagonal everywhere**, the drawn land is split like a chessboard: both as in the original. What lies on the picture of
+  the ground adds `osk_collision_terrain_drawn`. `osk_collision_move_slide` takes the crease that leads farthest.
+- Downhill, move level and then set the body down: moving along the ground uses up the slide's few turns beside rocks.
+- In the original, `setpos` alone does not load a place's objects: `cow tamriel X Y` first. Logs of its runs: ~/.opensk/original/out/col*.
+- A Vita run's pictures at frames 150, 900 and 1800 stop the game for 0.4 s each: no fault of what is measured there.
