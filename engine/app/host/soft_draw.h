@@ -13,6 +13,7 @@
 #include <osk/mesh.h>
 #include <osk/mesh_cells.h>
 extern "C" {
+#include "app/fx_art.h"
 #include "app/host/mock_submit.h"
 #include "gfx/gfx_matanim.h"
 #include "app/host/ui_shots.h"
@@ -80,12 +81,15 @@ inline void soft_draw(std::vector<float> &fb, const OskFrameView &v, const OskDr
         const OskMatAnimTable *at = parts ? nullptr : osk_matanim_table(h, 0xFFFFFFF0u);
         if (const OskMatAnimMaterial *am = at ? osk_matanim_find(at, sm.material) : nullptr) { /* as it is at this moment */
             OskMatAnimState st;
+            f32 clock = v.time_seconds;
+            u32 state = 0;
+            osk_art_clock_of(it->mesh, &clock, &state);
             osk_matanim_state_init(&st, &mt);
             for (u32 i = 0; i < am->track_count; i++) {
                 const OskMatAnimTrack *t = osk_matanim_tracks(at) + am->track_first + i;
-                if (!osk_matanim_in(t, 0)) continue;
+                if (!osk_matanim_in(t, state)) continue;
                 f32 val[3];
-                osk_matanim_value(t, osk_matanim_keys(at) + t->key_first, osk_matanim_time(t, v.time_seconds), val);
+                osk_matanim_value(t, osk_matanim_keys(at) + t->key_first, osk_matanim_time(t, clock), val);
                 osk_matanim_set(&st, t, val);
             }
             std::memcpy(mt.uv_offset, st.uv_offset, 8), std::memcpy(mt.uv_scale, st.uv_scale, 8), std::memcpy(mt.emissive, st.emissive, 16);
@@ -214,8 +218,8 @@ inline void soft_draw(std::vector<float> &fb, const OskFrameView &v, const OskDr
                     const float spec = nrm && (mt.flags & OSK_MAT_SPECULAR) ? std::pow(std::max(0.f, nh), std::max(1.f, mt.specular[3])) * nm[3] : 0;
                     if (!blend) z[at] = d, alpha = 1;
                     for (int k = 0; k < 3; k++) {
-                        const float light = effect ? vc[k] * mt.emissive[k] * mt.emissive[3] : amb[k] + vc[k] * v.sun_color[k] * std::max(0.f, nl);
-                        const float glow = !effect && (mt.flags & OSK_MAT_GLOW) && blend ? mt.emissive[k] * mt.emissive[3] : 0; /* (without its map) */
+                        const float light = effect ? vc[k] * mt.emissive[k] * mt.emissive[3] : vc[k] * (amb[k] + v.sun_color[k] * std::max(0.f, nl));
+                        const float glow = !effect && (mt.flags & OSK_MAT_GLOW) && blend ? vc[k] * mt.emissive[k] * mt.emissive[3] : 0; /* (without its map) */
                         const float s = std::max(0.f, tex[k] * (light + glow) + (effect ? 0 : v.sun_color[k] * mt.specular[k] * spec));
                         float &o = c[at * 3 + k];
                         o = std::min(1.f, s * (blend && mt.blend_src == 0 ? 1 : alpha) + (blend && mt.blend_dst == 0 ? o : o * (1 - alpha)));

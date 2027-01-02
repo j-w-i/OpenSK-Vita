@@ -311,17 +311,18 @@ static int g_get_form_from_file(OskScriptCall *c, void *u) {
     u32 id = (u32)ai(c, 0, 0) & 0x00FFFFFFu;
     OskQuestSys *qs = QS(u);
     /* load order: the game's own (world fns), else the standard one: Skyrim.esm 00, Update.esm 01, Dawnguard.esm 02,
-     * HearthFires.esm 03, Dragonborn.esm 04. A plugin's form is returned only when the tables know it (a plugin that is
+     * HearthFires.esm 03, Dragonborn.esm 04, the Special Edition's Survival Mode 05. A plugin's form is returned only when the tables know it (a plugin that is
      * not loaded gives None, as in the game). */
     s32 idx = qs->wf.plugin_index ? qs->wf.plugin_index(qs->wf.user, file) : -2;
     if (idx == -2) {
-        static const char *const order[] = {"skyrim.esm", "update.esm", "dawnguard.esm", "hearthfires.esm", "dragonborn.esm"};
+        static const char *const order[] = {"skyrim.esm", "update.esm", "dawnguard.esm", "hearthfires.esm", "dragonborn.esm",
+                                            "ccqdrsse001-survivalmode.esl"}; /* (Survival Mode of the Special Edition) */
         char lc[64];
         u32 n = 0;
         for (; file[n] && n + 1 < sizeof lc; n++) lc[n] = (char)(file[n] >= 'A' && file[n] <= 'Z' ? file[n] + 32 : file[n]);
         lc[n] = 0;
         idx = -1;
-        for (u32 i = 0; i < 5; i++) if (!strcmp(lc, order[i])) idx = (s32)i;
+        for (u32 i = 0; i < OSK_ARRAY_COUNT(order); i++) if (!strcmp(lc, order[i])) idx = (s32)i;
     }
     if (idx < 0 || idx > 0xFE) return ret_o(c, 0);
     const u32 form = ((u32)idx << 24) | id;
@@ -730,7 +731,10 @@ static int r_get_lock_level(OskScriptCall *c, void *u) {
     return ret_i(c, r ? r->lock_level : 0);
 }
 static int r_set_open(OskScriptCall *c, void *u) {
-    osk_quest_door_set_open(QS(u), sref(QS(u), c), ab(c, 0, 1));
+    OskQuestSys *qs = QS(u);
+    const u32 ref = sref(qs, c);
+    const int open = ab(c, 0, 1);
+    if (osk_quest_door_open(qs, ref) == open || !osk_q_opens(qs, ref, open)) osk_quest_door_set_open(qs, ref, open);
     return done(c);
 }
 static int r_open_state(OskScriptCall *c, void *u) { /* OSK_QDOOR_* */
@@ -1069,7 +1073,7 @@ static int a_get_av(OskScriptCall *c, void *u) {
 }
 static int a_get_base_av(OskScriptCall *c, void *u) {
     const char *nm = av_name_arg(c);
-    return ret_f(c, av_get(QS(u), sref(QS(u), c), osk_av_index(nm), nm, 1));
+    return ret_f(c, av_get(QS(u), sref(QS(u), c), osk_av_index(nm), nm, av_has_bar(osk_av_index(nm)) ? 2 : 1)); /* (2: without what is added to the maximum) */
 }
 void osk_quest_actor_waits(OskQuestSys *qs, u32 actor, int on) {
     if (qs && actor) av_set(qs, actor, osk_av_index("WaitingForPlayer"), "WaitingForPlayer", OSK_QAV_SET, on ? 1.f : 0.f);
@@ -1994,7 +1998,7 @@ void osk_quest_add_spell(OskQuestSys *qs, u32 actor, u32 spell, int add) {
 }
 void osk_quest_player_ability_changed(OskQuestSys *qs, u32 spell, int added) {
     u32 *v = qs && spell ? osk_q_kv(qs, KV_SPELL, OSK_PLAYER_REF, spell, 0) : NULL;
-    if (v) *v = added != 0;
+    if (v && (*v != 0) != (added != 0)) *v = added != 0; /* (a loaded game says it of all he has: whose gift it is stays known) */
     if (qs && spell) osk_q_actor_ability(qs, OSK_PLAYER_REF, spell, added);
 }
 u32 osk_quest_equipped_shout(OskQuestSys *qs, u32 actor) {

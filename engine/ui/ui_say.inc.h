@@ -61,6 +61,8 @@ static const struct { const char *en, *gmst; } k_say[] = {
     {"Grand", "sSoulLevelNameGrand"},
     {"Empty", "sEmpty"},
     {"Disenchant", "sDisenchant"},
+    {"Rename Item", "sRenameItem"},
+    {"Enter name", "sEnterItemName"},
     {"Item", "sItem"},
     {"Enchantment", "sEnchantment"},
     {"Soul Gem", "sSoulGem"},

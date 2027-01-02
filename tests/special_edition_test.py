@@ -65,6 +65,16 @@ class SpecialEditionTest(unittest.TestCase):
         # the DLCs have no archives of their own, and the creation club's plugins are none of them
         self.assertEqual([n for _, n in convert_all.dlcs_there(d)], ["Dawnguard", "Hearthfire", "Dragonborn"])
 
+    def test_survival_mode(self):
+        special_edition(self.data)
+        d = str(self.data)
+        (self.data / "ccQDRSSE001-SurvivalMode.esl").write_bytes(b"x")
+        self.assertEqual(len(convert_all.dlcs_there(d)), 3)  # without its archive
+        (self.data / "ccqdrsse001-survivalmode.bsa").write_bytes(b"x")
+        self.assertEqual([n for _, n in convert_all.dlcs_there(d)], ["Dawnguard", "Hearthfire", "Dragonborn", "Survival Mode"])
+        (self.data / "Dragonborn.esm").unlink()  # it builds on all three
+        self.assertEqual(len(convert_all.dlcs_there(d)), 2)
+
     def test_not_all_there(self):
         special_edition(self.data, without=("Skyrim - Textures3.bsa",))
         self.assertEqual(inst.check_skyrim(str(self.data))[0], False)

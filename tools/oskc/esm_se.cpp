@@ -1,6 +1,7 @@
-// What the Special Edition's plugins hold beyond the 2011 game's: rooms and doors waiting for Creation Club, Survival's
-// spells, light shafts, and some 9,700 more plants, all under numbers the 2011 plugins don't use. The game on the Vita is
-// the 2011 one, whichever edition it is converted from, so the reader passes over them.
+// What the Special Edition's plugins hold beyond the 2011 game's: rooms and doors waiting for Creation Club, light shafts,
+// and some 9,700 more plants, all under numbers the 2011 plugins don't use. The game on the Vita is the 2011 one,
+// whichever edition it is converted from, so the reader passes over them. What stays is the part of Survival Mode that
+// Update.esm has (Survival_ArmorCold .. its regions, and Survival_ModeEnabledShared): without its plugin nothing uses it.
 #include "esm_reader.h"
 
 #include <algorithm>
@@ -15,7 +16,7 @@ const Run kSkyrim[] = {
     {0xf92, 1},
 };
 const Run kUpdate[] = {
-    {0x9df, 10410},
+    {0x9df, 9465}, {0x2eea, 608}, {0x314b, 318},
 };
 const Run kDawnguard[] = {
     {0x14cf8, 2}, {0x14cff, 1}, {0x14d01, 2}, {0x14d08, 1}, {0x14d0e, 1}, {0x14d10, 3}, {0x14d1a, 9}, {0x14d24, 5},

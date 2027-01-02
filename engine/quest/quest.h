@@ -673,6 +673,7 @@ void osk_quest_sys_set_item_fns(OskQuestSys *qs, const OskQuestItemFns *fns);
  * quest module's own per-ref values (SetActorValue store) and NPC_ record defaults, as before.
  *   get():   Actor.GetActorValue / GetAV (base 0), GetBaseActorValue (base 1), and the GetActorValue (14) /
  *            GetBaseActorValue (277) conditions.
+ *            Of Health, Magicka and Stamina base 1 is the maximum, and base 2 that without what is added to it.
  *   set():   op OSK_QAV_SET = SetActorValue (sets the base), OSK_QAV_MOD = ModActorValue / RestoreActorValue (+) /
  *            DamageActorValue (-, amount passed negative); OSK_QAV_MOD_MAX = ModActorValue / ForceActorValue on Health,
  *            Magicka and Stamina, whose maximum moves with the value (any other handler may treat it as OSK_QAV_MOD).
@@ -774,6 +775,7 @@ enum {
     OSK_QDO_BODY /* what scripts put on it or made its model do has changed (osk_quest_script_worn, osk_quest_body_events) */,
     OSK_QDO_RESPAWN /* ref: its cell was reset, it is alive and at its place again, with its things */,
     OSK_QDO_BREAKS /* ref breaks, a = its base, b = the first of its destruction stages it passes | the one it is at now << 8 */,
+    OSK_QDO_OPENS /* an activator with the clips "Open" and "Close" is used or told to: a = 1 open, 0 shut. 1 = it goes */,
     OSK_QDO_COUNT
 };
 enum { OSK_QMOVE_DIRECTION = 0, OSK_QMOVE_SPEED, OSK_QMOVE_ROTATION_SPEED, OSK_QMOVE_TARGET_ANGLE, OSK_QMOVE_TARGET_DIRECTION, OSK_QMOVE_TARGET_SPEED };
@@ -797,7 +799,8 @@ enum {
     OSK_QASK_FIRST_PERSON /* 1 = the camera is the player's eyes */,
     OSK_QASK_PROP_LAST /* 1 = a prop in the last its model does (a claw door that goes down): nobody uses it any more */,
     OSK_QASK_FRIEND_HITS /* the player's blows a friend of his has let go lately */,
-    OSK_QASK_HAND_SPELL /* the player's spell or power, a = 0 left, 1 right, 2 voice: form bits */
+    OSK_QASK_HAND_SPELL /* the player's spell or power, a = 0 left, 1 right, 2 voice: form bits */,
+    OSK_QASK_WARMTH /* what an actor wears and holds keeps it warm */, OSK_QASK_OVERENCUMBERED
 };
 /* RELA record between two actor bases. rank: -4 archnemesis .. 4 lover. assoc: ASTP form; parent: `a` is the association's
  * parent side (ASTP "parent" title); family: ASTP "family association" flag. */
@@ -1151,6 +1154,7 @@ u32 osk_quest_player_controls(const OskQuestSys *qs);
 int osk_quest_player_ai_driven(const OskQuestSys *qs);
 /* 1 while Game.FastTravel moves the player (inside the player_moved hook): the hours pass and it autosaves */
 int osk_quest_fast_travelling(const OskQuestSys *qs);
+void osk_quest_fast_travelled(OskQuestSys *qs, f32 hours); /* the player has: OnPlayerFastTravelEnd (the Special Edition's) */
 /* T-QUEST: Actor.SetVehicle on the player (MQ101 prisoner cart): 1 + where the player sits now (the cart follows its
  * horse, ObjectReference.TetherToHorse); the game places the player there each frame. 0 = not riding. */
 int osk_quest_player_vehicle(const OskQuestSys *qs, f32 pos[3]);

@@ -320,6 +320,7 @@ u32 osk_app_static_collision(u32 *table_used, u32 *pending, u32 *reclaimed, u32 
 struct OskCollisionWorld;
 const struct OskCollisionWorld *osk_app_collision(void);
 int osk_app_overencumbered(void);
+void osk_app_survival_says(int set, char *out, u32 cap); /* set: 1 on, 0 off, -1 as it is; then what Survival Mode has done to him */
 u32 osk_app_player_race(void);
 int osk_app_player_in_faction(u32 faction);
 f32 osk_app_player_get_av(int av);

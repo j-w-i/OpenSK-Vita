@@ -883,6 +883,25 @@ static int a_set_race(OskScriptCall *c, void *u) { /* SetRace(race): None = back
     if (name != OSK_SCR_NONE) osk_q_ref_event(qs, a, name, NULL, 0);
     return done(c);
 }
+/* ---- what the Special Edition's scripts use as well (Survival Mode: docs/survival/README.md) ---- */
+static void send_ref_event(OskQuestSys *qs, u32 ref, const char *event, const OskScriptValue *arg) {
+    const u32 name = osk_script_name(qs->vm, event);
+    if (ref && name != OSK_SCR_NONE) osk_q_ref_event(qs, ref, name, arg, 1);
+}
+static int a_send_vampire(OskScriptCall *c, void *u) {
+    const OskScriptValue v = osk_script_bool(ab(c, 0, 0));
+    send_ref_event(QS(u), self_of(QS(u), c), "onvampirismstatechanged", &v);
+    return done(c);
+}
+static int a_send_werewolf(OskScriptCall *c, void *u) {
+    const OskScriptValue v = osk_script_bool(ab(c, 0, 0));
+    send_ref_event(QS(u), self_of(QS(u), c), "onlycanthropystatechanged", &v);
+    return done(c);
+}
+void osk_quest_fast_travelled(OskQuestSys *qs, f32 hours) {
+    const OskScriptValue v = osk_script_float(hours);
+    if (qs) send_ref_event(qs, OSK_PLAYER_REF, "onplayerfasttravelend", &v);
+}
 static int sc_action_done(OskScriptCall *c, void *u) {
     OskQuestSys *qs = QS(u);
     const u32 sc = c->self.type == OSK_SCR_T_OBJECT ? c->self.v.u : 0;
@@ -1595,7 +1614,13 @@ static void feeds(OskQuestSys *qs, u32 who, u32 on, u32 how) { /* GetVampireFeed
     QLive *l = osk_q_live_set(qs, who, OSK_QLIVE_FEEDS, 5.f); /* [ASSUMED] its length */
     if (l) { l->a = on; l->b = how; }
 }
-static int a_feed(OskScriptCall *c, void *u) { const u32 v = arg_of(QS(u), c, 0); feeds(QS(u), self_of(QS(u), c), v, 1); return plain(c, u, OSK_QDO_VAMPIRE_FEED, v); }
+static int a_feed(OskScriptCall *c, void *u) {
+    const u32 v = arg_of(QS(u), c, 0), who = self_of(QS(u), c);
+    const OskScriptValue victim = osk_script_obj(v, 0);
+    feeds(QS(u), who, v, 1);
+    send_ref_event(QS(u), who, "onvampirefeed", &victim);
+    return plain(c, u, OSK_QDO_VAMPIRE_FEED, v);
+}
 static int a_cannibal(OskScriptCall *c, void *u) {
     const u32 v = arg_of(QS(u), c, 0);
     osk_quest_set_actor_state(QS(u), v, OSK_QAS_EATEN, 1);
@@ -1808,6 +1833,15 @@ static int a_association(OskScriptCall *c, void *u) { /* HasAssociation(type, ot
     OskQuestSys *qs = QS(u);
     const u32 t = arg_of(qs, c, 0), o = arg_of(qs, c, 1);
     return ret_b(c, osk_q_cond_value(qs, o ? 258u : 617u, self_of(qs, c), o ? o : t, o ? t : 0) != 0.f);
+}
+static int a_warmth(OskScriptCall *c, void *u) { f32 v = 0.f; return ret_f(c, query(QS(u), OSK_QASK_WARMTH, self_of(QS(u), c), 0, 0, NULL, &v) ? v : 0.f); }
+static int a_overencumbered(OskScriptCall *c, void *u) {
+    f32 v = 0.f;
+    return ret_b(c, query(QS(u), OSK_QASK_OVERENCUMBERED, self_of(QS(u), c), 0, 0, NULL, &v) && v != 0.f);
+}
+static int a_av_max(OskScriptCall *c, void *u) { /* GetActorValueMax: with what is added for good, without damage */
+    f32 v = 0.f;
+    return ret_f(c, osk_quest_actor_value(QS(u), self_of(QS(u), c), osk_av_index(str_of(c, 0)), 1, &v) ? v : 0.f);
 }
 static int a_kill_move(OskScriptCall *c, void *u) { f32 v = 0.f; query(QS(u), OSK_QASK_IN_KILL_MOVE, self_of(QS(u), c), 0, 0, NULL, &v); return ret_b(c, v != 0.f); }
 static int a_mgef(OskScriptCall *c, void *u) { return ret_b(c, osk_q_effect_on(QS(u), self_of(QS(u), c), arg_of(QS(u), c, 0), 0)); }
@@ -2506,6 +2540,8 @@ static const struct { const char *cls, *fn; OskScriptNativeFn f; } kParity[] = {
     {"Actor", "IsSneaking", a_sneaking}, {"Actor", "IsHostileToActor", a_hostile_to}, {"Actor", "IsGuard", a_is_guard},
     {"Actor", "GetEquippedWeapon", a_eq_weapon}, {"Actor", "GetEquippedSpell", a_eq_spell}, {"Actor", "EquipSpell", a_equip_spell},
     {"Actor", "UnequipSpell", a_unequip_spell}, {"Actor", "SetRace", a_set_race},
+    {"Actor", "GetWarmthRating", a_warmth}, {"Actor", "IsOverEncumbered", a_overencumbered}, {"Actor", "GetActorValueMax", a_av_max},
+    {"Actor", "SendVampirismStateChanged", a_send_vampire}, {"Actor", "SendLycanthropyStateChanged", a_send_werewolf},
     {"Scene", "IsActionComplete", sc_action_done}, {"Faction", "PlayerPayCrimeGold", fa_pay_bounty_ex},
     {"Form", "RegisterForTrackedStatsEvent", n_tracked_on}, {"Form", "UnregisterForTrackedStatsEvent", n_tracked_off},
     {"Alias", "RegisterForTrackedStatsEvent", n_tracked_on}, {"Alias", "UnregisterForTrackedStatsEvent", n_tracked_off},

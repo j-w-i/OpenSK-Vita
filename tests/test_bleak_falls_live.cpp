@@ -7,6 +7,7 @@
 // test_bleak_falls_live [part ...]: only those (start enter pillars web arvel crypt claw word boss exit turnin save doors others)
 #include "app_test_paks.h"
 #include <algorithm>
+#include <chrono>
 #include <cstdarg>
 #include <cstring>
 extern "C" {
@@ -373,7 +374,8 @@ static void arvel() {
         if (osk_actors_get(0x39655, &a) && std::hypot(a.pos[0] - F->player_pos[0], a.pos[1] - F->player_pos[1]) > 400)
             for (int k = 0; k < 4; k++) { // beside him, on whichever side there is a floor (where he waits, at MS13ArvelRun02MarkerREF, there is none to the north)
                 go(a.pos[0] + (k == 1 ? 90.f : k == 2 ? -90.f : 0.f), a.pos[1] + (k == 0 ? 120.f : k == 3 ? -90.f : 0.f), a.pos[2] + 4);
-                if (std::fabs(F->player_pos[2] - a.pos[2]) < 60.f) break;
+                f32 floor; // (behind the wall of the blades' hall he only fell out of the world)
+                if (std::fabs(F->player_pos[2] - a.pos[2]) < 60.f && osk_nav_over(F->player_pos, &floor)) break;
             }
         fight(0x39655, 25);
     }
@@ -408,15 +410,18 @@ static void crypt() {
     if (s_fresh) { // the plate and the wall of spikes it lets go
         travel(BARROW, 8700, -5340, -2050, 4.71f);
         con("killall");
+        con("player.setav health 5000");
         idle(210); // let the spike wall finish resetting if Arvel or a draugr just stepped on plate 0x567F2
         con("player.setav health 5000");
-        const f32 rest = turned(0x54B15), h = hp();
-        s_least = h;
+        // (by what is missing of the whole: Survival Mode's cold takes some of the whole, and gives it back filled as it eases)
+        const auto missing = [] { const OskAppCombatInfo *c = osk_app_combat_info(); return c ? c->av_max[0] - c->av[0] : 0.f; };
+        const f32 rest = turned(0x54B15);
         EXPECT(onto(0x567F2));
-        f32 most = 0.f;
-        for (int i = 0; i < 90; i++) idle(1), most = std::max(most, std::fabs(wrap((turned(0x54B15) - rest) / 57.29578f)));
+        f32 most = 0.f, lost = 0.f;
+        for (int i = 0; i < 90; i++) idle(1), most = std::max(most, std::fabs(wrap((turned(0x54B15) - rest) / 57.29578f))), lost = std::max(lost, missing());
         EXPECT(most > 1.f);
-        EXPECT(s_least < h - 20.f);
+        if (lost <= 20.f) std::printf("spikes: %.0f lost, turned %.1f, at %.0f %.0f\n", lost, most, F->player_pos[0], F->player_pos[1]);
+        EXPECT(lost > 20.f);
     }
     { // the blades
         const u32 B[3] = {0x3AC33, 0x3AC35, 0x3AC37}, CHAIN = 0xFDA45;
@@ -618,7 +623,7 @@ static void save() {
     OskSaveMeta m{};
     const u32 n = osk_app_save_state(b.data(), (u32)b.size(), &m, nullptr, nullptr);
     EXPECT(n > 0);
-    const std::string file = "bleak_falls_live.sav";
+    const std::string file = "bleak_falls_live_" + std::to_string(std::chrono::system_clock::now().time_since_epoch().count()) + ".sav"; // (several may run at once)
     FILE *f = std::fopen(file.c_str(), "wb");
     EXPECT(f && std::fwrite(b.data(), 1, n, f) == n);
     if (f) std::fclose(f);

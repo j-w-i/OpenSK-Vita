@@ -393,7 +393,7 @@ static const char kCondDefault[] =
     "..00...0000...000.........00.00.0.-0.0......0000000..00...00...0.0....0..0..00.0.......00..0.00-.0.0"
     "00.1....0....0.00000010000..0.0..000.......0...0..0.0.00....0000.00000000.0.00.00...0....0000.00000."
     "0000000.0.000000000000000000.00000.00000000.0000..000.0000.00...0.......0000-.0.00000......0000.0000"
-    "00000000.000.0000.000000000...0000";
+    "00000000.000.0000.000000000...00000"; /* (the last: 734 IsOverEncumbered, the Special Edition's) */
 int osk_q_cond_known(u32 func) { return func < sizeof kCondDefault - 1 && kCondDefault[func] != '.'; }
 
 /* CTDA "Form Type" parameter (GetIsObjectType, GetIsUsedItemType): the Creation Kit's list, not the engine's form types. */
@@ -1439,7 +1439,7 @@ static int func_value(OskQuestSys *qs, const OskRecCond *c, u32 subj, const OskC
          * set (SetActorValue store), then the NPC_ record default (levelled actors resolved as npc_of does). Was
          * unknown (cond_unknown_pass). */
         if (!subj) return 0;
-        int av = (int)p1, base = c->func == OSK_CF_GET_BASE_ACTOR_VALUE;
+        int av = (int)p1, base = c->func != OSK_CF_GET_BASE_ACTOR_VALUE ? 0 : av >= OSK_AV_IDX_HEALTH && av <= OSK_AV_IDX_STAMINA ? 2 : 1;
         if (av == OSK_Q_AV_WARD && !base && osk_quest_ward_up(qs, subj)) { *v = 40.f; return 1; } /* T-QUEST8 */
         return osk_quest_actor_value(qs, subj, av, base, v);
     }

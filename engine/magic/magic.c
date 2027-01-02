@@ -472,10 +472,7 @@ static f32 shift_av(OskMagic *m, u32 target, s32 skyrim_av, f32 delta, int fill)
     return delta;
 }
 
-/* Ends `delta` of a held actor value. What a raise cannot give back because a drain already holds the value at its lowest is
- * taken off the drains still running: they give back that much less. */
-static void unshift_av(OskMagic *m, u32 target, s32 skyrim_av, f32 delta) {
-    f32 rest = shift_av(m, target, skyrim_av, delta, 1) - delta;
+void osk_magic_spare_drains(OskMagic *m, u32 target, s32 skyrim_av, f32 rest) {
     for (u32 i = 0; i < OSK_MAGIC_MAX_ACTIVE && rest > 0.f; i++) {
         OskMagicActive *a = &m->active[i];
         if (a->remaining <= 0.f || a->kind != OSK_MAGIC_ACT_RECOVER || a->target != target || a->skyrim_av != skyrim_av || !(a->rate < 0.f))
@@ -484,6 +481,10 @@ static void unshift_av(OskMagic *m, u32 target, s32 skyrim_av, f32 delta) {
         a->rate += k;
         rest -= k;
     }
+}
+/* Ends `delta` of a held actor value. */
+static void unshift_av(OskMagic *m, u32 target, s32 skyrim_av, f32 delta) {
+    osk_magic_spare_drains(m, target, skyrim_av, shift_av(m, target, skyrim_av, delta, 1) - delta);
 }
 
 /* Peak Value Modifier: of the effects on an actor that share a keyword and an actor value only the strongest counts.
@@ -1067,11 +1068,10 @@ static void entry_factors(const OskPerkOwner *po, const OskPerkOwner *to, const 
         if (to) d = osk_perk_value2(to, OSK_EP_MOD_INCOMING_SPELL_DURATION, s->form_id, d);
         *kdur *= d > 0.f ? d / e->duration : 0.f;
     }
-    if (*mag > 0.f) {
-        if (po) *mag = osk_perk_value3(po, OSK_EP_MOD_SPELL_MAGNITUDE, s->form_id, target_ref, *mag);
-        if (to) *mag = osk_perk_value2(to, OSK_EP_MOD_INCOMING_SPELL_MAGNITUDE, s->form_id, *mag);
-        if (*mag < 0.f) *mag = 0.f;
-    }
+    /* (one of no strength too: Survival Mode's penalties get all of theirs from a perk) */
+    if (po) *mag = osk_perk_value3(po, OSK_EP_MOD_SPELL_MAGNITUDE, s->form_id, target_ref, *mag);
+    if (to) *mag = osk_perk_value2(to, OSK_EP_MOD_INCOMING_SPELL_MAGNITUDE, s->form_id, *mag);
+    if (*mag < 0.f) *mag = 0.f;
 }
 
 #define MAX_AMOUNT 1e9f /* of a magnitude or duration: past any game value, and sums of them stay finite */

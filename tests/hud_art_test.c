@@ -117,6 +117,7 @@ static int drawn_at(OskHud *hud, OskHudInput in, const OskHudMarker *m, const Os
     return -1;
 }
 
+static f32 clamp_pct(f32 v) { return v < 0.f ? 0.f : v > 1.f ? 100.f : v * 100.f; }
 int main(void) {
     test_mend();
     char def[512];
@@ -409,6 +410,21 @@ int main(void) {
         while (hud.note_count) osk_hud_build(&hud, &b, &list);
     }
     for (int i = 0; i < 30; i++) osk_hud_build(&hud, &in, &list); /* the sample frame again for the preview */
+    { /* Survival Mode: each bar has lost a part, and it is cold. All of it goes at once when the mode is switched off. */
+        OskHudInput s = in;
+        s.survival = 1, s.temperature = 3, s.penalty[0] = .3f, s.penalty[1] = .2f, s.penalty[2] = .5f;
+        const OskHudFile *hf = (const OskHudFile *)(const void *)file;
+        const OskHudSprite *sp = (const OskHudSprite *)(const void *)(file + hf->sprites_off);
+        u32 have = 0;
+        for (u32 i = 0; i < hf->sprite_count; i++) have += !strncmp(sp[i].name, "penalty_", 8) || !strcmp(sp[i].name, "temp_cold");
+        const u32 before = list.quad_count;
+        for (int i = 0; i < 300; i++) osk_hud_build(&hud, &s, &list);
+        CHECK(list.quad_count == before + (have == 4 ? 5u : 0u)); /* (health loses on both sides) */
+        CHECK(fabsf(hud.pct[2] - clamp_pct(in.av[2]) * .5f) < .1f && hud.temp_f == 60.f && fabsf(hud.loss[0] - 30.f) < .01f);
+        const int keep = getenv("OSK_HUD_PREVIEW_SURVIVAL") != NULL;
+        for (int i = 0; !keep && i < 300; i++) osk_hud_build(&hud, &in, &list);
+        CHECK(keep || (hud.loss[0] == 0.f && hud.temp_f == 40.f));
+    }
     if (getenv("OSK_HUD_PREVIEW_SUBTITLE")) { /* the sample frame with a subtitle, over a light (snow) and a dark half */
         OskHudInput s = in;
         s.subtitle = "Hey, you. You're finally awake. You were trying to cross the border, right? Walked right into that "

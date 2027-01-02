@@ -1395,7 +1395,8 @@ static void perk_records() {
     {
         static OskMagicData D;
         static OskMagicSpell pockets;
-        CHECK(osk_magic_data_open(&D) && osk_magic_load_spell(&D, s_abilities[0], &pockets) && pockets.effect_count == 1);
+        CHECK(osk_magic_data_open(&D) && osk_magic_load_spell(&D, s_abilities[0], &pockets));
+        CHECK(pockets.effect_count == 1 || (pockets.effect_count == 2 && pockets.effects[1].magnitude == 50.f)); // (half of it in Survival Mode)
         CHECK(pockets.effects[0].av == 32); NEAR(pockets.effects[0].magnitude, 100, 0);
     }
     // Armsman is for swords, not for greatswords and not for fists

@@ -10,6 +10,9 @@
 #include "game/perks.h"
 #include "game/play_perks.h"
 #include "game/skills.h"
+#include "ui/menu_art.h"
+#include "ui/name_keys.h"
+#include "ui/racemenu.h"
 #include "ui/ui_data.h"
 #include "ui/ui_internal.h"
 #include "ui/ui_swf_craft.h"
@@ -321,9 +324,61 @@ static struct {
 const char *const ui_soul_name[6] = {"", "Petty", "Lesser", "Common", "Greater", "Grand"};
 static const f32 k_charge[] = {0, 250, 500, 1000, 2000, 3000};
 
-void craft_enchant_set_name(const char *name) {
-    if (!name) E.custom_name[0] = 0;
-    else snprintf(E.custom_name, sizeof E.custom_name, "%s", name);
+/* A name of its own for what is made ("Rename Item"): typed on the screen's keyboard, over the movie. */
+static struct {
+    OskNameKeys keys;
+    char name[sizeof E.custom_name];
+    u32 pressed;
+} N;
+static void rename_open(void) {
+    OskItemInfo it;
+    if (!E.pick[ITEM] || !E.pick[ENCH]) return;
+    osk_items_get(E.pick[ITEM], &it);
+    snprintf(N.name, sizeof N.name, "%s", E.custom_name[0] ? E.custom_name : it.name);
+    osk_utf8_trim(N.name);
+    osk_name_keys_open(&N.keys, ui_menu_art());
+    N.pressed = 0;
+}
+static u32 rename_buttons(u32 b) {
+    static const struct { u32 osk, rm; } k[] = {{OSK_BTN_UP, OSK_RM_BTN_UP}, {OSK_BTN_DOWN, OSK_RM_BTN_DOWN}, {OSK_BTN_LEFT, OSK_RM_BTN_LEFT},
+        {OSK_BTN_RIGHT, OSK_RM_BTN_RIGHT}, {OSK_BTN_CROSS, OSK_RM_BTN_CROSS}, {OSK_BTN_CIRCLE, OSK_RM_BTN_CIRCLE},
+        {OSK_BTN_TRIANGLE, OSK_RM_BTN_TRIANGLE}, {OSK_BTN_START, OSK_RM_BTN_START}};
+    u32 out = 0;
+    for (u32 i = 0; i < OSK_ARRAY_COUNT(k); i++) out |= b & k[i].osk ? k[i].rm : 0u;
+    return out;
+}
+int craft_enchant_typing(u32 pressed) {
+    if (!N.keys.on) return 0;
+    N.pressed = pressed;
+    return 1;
+}
+void craft_enchant_type(f32 dt) {
+    if (!N.keys.on) return;
+    const int r = osk_name_keys_type(&N.keys, N.name, sizeof N.name - 1u, rename_buttons(N.pressed), rename_buttons(W.in ? W.in->buttons : 0u), dt);
+    N.pressed = 0;
+    if (r == OSK_KEYS_BUSY) return;
+    N.keys.on = 0;
+    if (r != OSK_KEYS_OK) return;
+    OskItemInfo it;
+    osk_items_get(E.pick[ITEM], &it);
+    char *t = N.name;
+    while (*t == ' ') t++;
+    size_t n = strlen(t);
+    while (n && t[n - 1] == ' ') t[--n] = 0;
+    snprintf(E.custom_name, sizeof E.custom_name, "%s", strcmp(t, it.name) ? t : ""); /* (nothing typed: the thing's own name) */
+    craft_redraw();
+}
+void craft_enchant_close(void) { N.keys.on = 0; }
+int osk_ui_over_build(OskHudList *o) { /* what shows over the movies */
+    memset(o, 0, sizeof *o);
+    if (!N.keys.on || W.menu != &swf_menu_craft || !ui_menu_art()) return 0;
+    osk_name_keys_layout(&N.keys, ui_menu_art(), o, ui_say("Enter name"), N.name);
+    return 1;
+}
+/* A staff's spell (ENIT type 12) is no enchantment to learn. */
+static int learnable(u32 ench) {
+    OskRecEnch e;
+    return ench && ui_row("ENCH", ench, &e, sizeof e) && e.type != 12;
 }
 
 static int item_disallows_enchanting(u32 form) {
@@ -371,9 +426,8 @@ static void enchant_rows(void) {
         if (!osk_item_shown(s->form)) continue;
         if (s->kind == OSK_ITEM_WEAPON || s->kind == OSK_ITEM_ARMOR) {
             const u32 e = ui_item_ench(s->form);
-            OskRecEnch r;
             if (!e) what = ITEM;
-            else if (!(made && made->ench) && !item_disallows_enchanting(s->form) && ui_row("ENCH", e, &r, sizeof r))
+            else if (!(made && made->ench) && !item_disallows_enchanting(s->form) && learnable(e))
                 what = TAKE;
         } else if (s->kind == OSK_ITEM_SOULGEM && osk_inv_soulgem_soul_level(s->form) > 0)
             what = SOUL;
@@ -392,7 +446,7 @@ static void enchant_rows(void) {
     const u32 n = osk_ench_list(ench, OSK_ARRAY_COUNT(ench));
     for (u32 i = 0; i < n; i++) {
         OskRecEnch e;
-        CraftRow *r = ui_row("ENCH", ench[i], &e, sizeof e) ? craft_add(ench[i], 1, 1u << ENCH) : NULL;
+        CraftRow *r = learnable(ench[i]) && ui_row("ENCH", ench[i], &e, sizeof e) ? craft_add(ench[i], 1, 1u << ENCH) : NULL;
         if (!r) continue;
         r->what = ENCH;
         ui_strp(e.name, r->name, sizeof r->name);
@@ -555,6 +609,7 @@ static void enchant_show(const CraftRow *r) {
     char names[3][OSK_NAME_LEN];
     CraftPart p[3];
     craft_can(all);
+    craft_keys(NULL, E.pick[ITEM] && E.pick[ENCH]);
     for (u32 i = 0; i < 3; i++) {
         OskRecEnch e;
         const u32 on = E.pick[ITEM + i];
@@ -661,6 +716,7 @@ static void enchant_choose(CraftRow *r) {
     } else {
         E.pick[r->what] = r->on ? 0 : r->form;
         if (r->what == ENCH) E.pick_ench2 = 0;
+        if (r->what == ITEM) E.custom_name[0] = 0; /* (that was for the other thing) */
     }
     if (r->what != SOUL) E.fill = 1.f, E.max = strongest(); /* as strong as can be */
     if (E.pick[SOUL] && !enough_charge()) {
@@ -690,4 +746,4 @@ static void enchant(void *user, int button) {
     craft_done(xp, form, 1);
 }
 static void enchant_craft(void) { craft_ask("Enchant item?", enchant); }
-const CraftMode craft_mode_enchant = {"EnchantConstruct", "Choose an item to destroy and learn its Enchantment, or combine an Item, Enchantment, and Soul Gem to create magic items", "Select", 0, enchant_open, enchant_categories, enchant_rows, enchant_show, enchant_choose, enchant_craft, NULL};
+const CraftMode craft_mode_enchant = {"EnchantConstruct", "Choose an item to destroy and learn its Enchantment, or combine an Item, Enchantment, and Soul Gem to create magic items", "Select", 0, enchant_open, enchant_categories, enchant_rows, enchant_show, enchant_choose, enchant_craft, rename_open};

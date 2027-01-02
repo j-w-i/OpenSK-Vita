@@ -4505,6 +4505,19 @@ static void test_issue18_dragon_flight() {
     CHECK(osk_quest_ai_directive(qs, REF_W, &rd) && rd.dragon == REF_L);
     CHECK(osk_quest_ref_moved(qs, REF_W, wp, rr3, &rw, &rc) && osk_quest_ref_moved(qs, REF_L, lp, rr3, &rw, &rc));
     CHECK(std::hypot(wp[0] - lp[0], wp[1] - lp[1]) < 60.f);
+    /* A spell an alias gives goes when nobody fills it any more, also after a loaded game has told of every ability he has
+     * (Survival Mode's lighter packs stayed after it was switched off). One a script gave stays. */
+    const u32 spells[] = {Q_AIR, 0, OSK_QALX_SPELL, 0x0009A001u, Q_AIR, 0, OSK_QALX_SPELL, 0x0009A002u};
+    osk_quest_alias_gifts(qs, spells, 2);
+    const u32 slot = qs->qgift[0].slot, filled = qs->alias_fill[slot];
+    osk_quest_add_spell(qs, OSK_PLAYER_REF, 0x0009A002u, 1);
+    qs->alias_fill[slot] = OSK_PLAYER_REF, qs->alias_gen++;
+    osk_quest_sys_update(qs, dt, 0);
+    CHECK(osk_quest_has_spell(qs, OSK_PLAYER_REF, 0x0009A001u));
+    for (u32 k = 0; k < 2; k++) osk_quest_player_ability_changed(qs, 0x0009A001u + k, 1);
+    qs->alias_fill[slot] = filled == OSK_PLAYER_REF ? 0 : filled, qs->alias_gen++;
+    osk_quest_sys_update(qs, dt, 0);
+    CHECK(!osk_quest_has_spell(qs, OSK_PLAYER_REF, 0x0009A001u) && osk_quest_has_spell(qs, OSK_PLAYER_REF, 0x0009A002u));
     osk_quest_sys_destroy(qs);
     osk_script_vm_destroy(vm);
 }

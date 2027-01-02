@@ -749,6 +749,38 @@ static void meter(OskHudList *o, const char *name, f32 frac, f32 alpha) {
     spr(o, f, 0, 0, x0, x1, alpha);
 }
 
+/* Survival Mode's loss lies over the meter from the end that empties first: "<Bar>PenaltyMeter_mc" is a second meter that grows
+ * against the first. */
+static void meter_loss(OskHudList *o, const char *bar, const char *lost, f32 frac, f32 alpha) {
+    char n[OSK_HUD_NAME_LEN];
+    snprintf(n, sizeof n, "%s_full", bar);
+    const OskHudSprite *s = sprite(lost), *f = sprite(n);
+    if (!s || !f || frac <= 0.f) return;
+    frac = clamp01(frac);
+    switch (f->fill_mode) {
+    case OSK_HUD_FILL_LEFT: spr(o, s, 0, 0, s->w * (1.f - frac), s->w, alpha); break;
+    case OSK_HUD_FILL_RIGHT: spr(o, s, 0, 0, 0, s->w * frac, alpha); break;
+    default:
+        spr(o, s, 0, 0, 0, s->w * frac * 0.5f, alpha);
+        spr(o, s, 0, 0, s->w * (1.f - frac * 0.5f), s->w, alpha);
+        break;
+    }
+}
+/* The temperature at the compass's ends (CompassTemperatureHolderInstance): its clip runs by single frames to the one of the
+ * level, from fire (1) over warm (20), nothing (40) and cold (60) to freezing (80). */
+static void temperature(OskHud *h, const OskHudInput *in, OskHudList *o, f32 frames) {
+    static const u8 k_frame[5] = {40, 1, 20, 60, 80};
+    const f32 to = k_frame[in->temperature < 5 ? in->temperature : 0];
+    if (!in->survival) { h->temp_f = 40.f; return; }
+    if (h->temp_f < to) h->temp_f = fminf(to, h->temp_f + frames);
+    else h->temp_f = fmaxf(to, h->temp_f - frames);
+    const f32 f = h->temp_f;
+    spr_full(o, sprite("temp_warm"), f <= 20.f ? clamp01((f - 1.f) / 3.f) : clamp01((40.f - f) / 20.f));
+    spr_full(o, sprite("temp_fire"), clamp01((20.f - f) / 19.f));
+    spr_full(o, sprite("temp_cold"), f <= 77.f ? clamp01((f - 40.f) / 20.f) : clamp01((80.f - f) / 3.f));
+    spr_full(o, sprite("temp_freezing"), clamp01((f - 60.f) / 20.f));
+}
+
 /* Components.Meter.Update: the shown percent moves towards the target by FillSpeed 2 / EmptySpeed 3 per frame. */
 static f32 ease_pct(f32 cur, f32 target, f32 frames) {
     if (target > cur) return cur + 2.f * frames >= target ? target : cur + 2.f * frames;
@@ -917,6 +949,7 @@ void hud_art_build(OskHud *h, const OskHudInput *in, OskHudList *o, const f32 ba
         }
     }
     if (in->shout_flash) h->flash_f[2] = 0.f;
+    temperature(h, in, o, fr);
     spr_full(o, sprite("shout_warning"), flash_alpha(&h->flash_f[2], kShoutWarning, 26, fr));
     grow(o, g0, top_x, top_y, hs);
     g0 = o->quad_count;
@@ -1022,6 +1055,11 @@ void hud_art_build(OskHud *h, const OskHudInput *in, OskHudList *o, const f32 ba
             h->flash_f[0] = h->flash_f[1] = h->flash_f[2] = -1.f;
             h->meter_init = 1;
         }
+        for (int i = 0; i < 3; i++) { /* what is left of a bar that Survival Mode has shortened */
+            const f32 lost = in->survival ? clamp01(in->penalty[i]) : 0.f;
+            v[i] = clamp01(v[i]) * (1.f - lost);
+            h->loss[i] = in->survival ? ease_pct(h->loss[i], lost * 100.f, fr) : 0.f;
+        }
         for (int i = 0; i < 3; i++) {
             /* TESV feeds a meter (RunMeterAnim) while it changes; a bar below full keeps changing (regeneration), so
              * it is fed while not full: it stays up, and once full it holds to frame 199 and fades on the reverse */
@@ -1046,14 +1084,17 @@ void hud_art_build(OskHud *h, const OskHudInput *in, OskHudList *o, const f32 ba
         const OskHudSprite *me = sprite("magicka_empty"), *he = sprite("health_empty"), *se = sprite("stamina_empty");
         g0 = o->quad_count;
         meter(o, "magicka", h->pct[1] / 100.f, al[1]);
+        meter_loss(o, "magicka", "penalty_magicka", h->loss[1] / 100.f, al[1]);
         meter(o, "charge_l", h->pct[3] / 100.f, al[3]);
         spr_full(o, sprite("flash_magicka"), flash_alpha(&h->flash_f[0], kFlashMagicka, 30, fr));
         if (me) grow(o, g0, me->x, me->y + me->h, ms);
         g0 = o->quad_count;
         meter(o, "health", h->pct[0] / 100.f, al[0]);
+        meter_loss(o, "health", "penalty_health", h->loss[0] / 100.f, al[0]);
         if (he) grow(o, g0, he->x + he->w * 0.5f, he->y + he->h, ms);
         g0 = o->quad_count;
         meter(o, "stamina", h->pct[2] / 100.f, al[2]);
+        meter_loss(o, "stamina", "penalty_stamina", h->loss[2] / 100.f, al[2]);
         meter(o, "charge_r", h->pct[4] / 100.f, al[4]);
         spr_full(o, sprite("flash_stamina"), flash_alpha(&h->flash_f[1], kFlashStamina, 30, fr));
         if (se) grow(o, g0, se->x + se->w, se->y + se->h, ms);

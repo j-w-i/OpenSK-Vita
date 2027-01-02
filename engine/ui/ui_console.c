@@ -81,6 +81,7 @@ static const ConCmd k_cmds[] = {
     {"additem", {"AddItemToContainer"}, "<form> [count] - Add an item", c_item, 1},
     {"removeitem", {"RemoveItemFromContainer"}, "<form> [count] - Remove an item", c_item, 1},
     {"removeallitems", {"RemoveAllItems"}, "- Take everything away", c_remove_all, 0},
+    {"drop", {"Drop"}, "<form> [count] - Drop an item", c_app_form, 1},
     {"equipitem", {"EquipItem"}, "<form> - Put an item on or in hand", c_app_form, 1},
     {"unequipitem", {"UnequipItem"}, "<form> - Take it off", c_app_form, 1},
     {"placeatme", {"PlaceAtMe"}, "<form> [count] [distance] - Make an actor in front of the reference", c_app_form, 1},

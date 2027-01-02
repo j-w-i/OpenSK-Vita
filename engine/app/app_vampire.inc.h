@@ -13,7 +13,7 @@ static int app_in_sun(void) { return !DR.interior && osk_world_current_form() !=
 
 /* What the player has as spells and what osk_blessings counts are the same diseases. */
 static void vampire_diseases(OskQuestSys *qs) {
-    u32 ab[64], known = 0;
+    u32 ab[128], known = 0;
     for (u32 i = app_magic_abilities(ab, OSK_ARRAY_COUNT(ab)); i-- > 0;) { /* (a trap's Ataxia is Ataxia under a form of its own) */
         const OskDisease d = osk_blessings_disease_from_form(ab[i]);
         if (d == OSK_DISEASE_COUNT) continue;

@@ -4,6 +4,7 @@
 #include "bsa.h"
 #include "esm_reader.h"
 #include "nif.h"
+#include "placed_pose.h"
 #include "plugin_list.h"
 #include "texture_driver.h"
 #include "util.h"
@@ -280,35 +281,7 @@ bool pose_of(const std::vector<u8> &r, const std::vector<u8> &s) {
     return true;
 }
 bool plain(const std::vector<u8> &v) { return std::all_of(v.begin(), v.end(), [](u8 b) { return !b; }); }
-constexpr size_t kPoseRow = 28; // u8 body part, 3 bytes of anything, f32 position[3], f32 turn[3]
-struct PoseRows { u32 ref; std::vector<u8> parts; std::vector<f32> at, turn; f32 whole[3]; u32 skel; };
-// The rows of an XRGD: false when it is none, or the body was thrown about (its root is to be where the reference is).
-bool pose_rows(const u8 *p, size_t n, PoseRows &o) {
-    if (!n || n % kPoseRow) return false;
-    for (size_t i = 0; i < n; i += kPoseRow) {
-        f32 v[6];
-        std::memcpy(v, p + i + 4, sizeof v);
-        for (f32 f : v) if (!std::isfinite(f) || std::fabs(f) > 1e4f) return false;
-        if (!i && std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) > 8.f) return false;
-        o.parts.push_back(p[i]);
-        o.at.insert(o.at.end(), v, v + 3);
-        o.turn.insert(o.turn.end(), v + 3, v + 6);
-    }
-    return true;
-}
-void quat_mul(const f32 p[4], const f32 c[4], f32 o[4]) {
-    o[0] = p[3] * c[0] + p[0] * c[3] + p[1] * c[2] - p[2] * c[1];
-    o[1] = p[3] * c[1] - p[0] * c[2] + p[1] * c[3] + p[2] * c[0];
-    o[2] = p[3] * c[2] + p[0] * c[1] - p[1] * c[0] + p[2] * c[3];
-    o[3] = p[3] * c[3] - p[0] * c[0] - p[1] * c[1] - p[2] * c[2];
-}
-// Rx(-x) Ry(-y) Rz(-z) on column vectors (TESV.exe 0xaab810) as a quaternion
-void turn_quat(const f32 a[3], f32 q[4]) {
-    const f32 x[4] = {-std::sin(a[0] * .5f), 0, 0, std::cos(a[0] * .5f)}, y[4] = {0, -std::sin(a[1] * .5f), 0, std::cos(a[1] * .5f)},
-              z[4] = {0, 0, -std::sin(a[2] * .5f), std::cos(a[2] * .5f)};
-    f32 t[4];
-    quat_mul(x, y, t), quat_mul(t, z, q);
-}
+struct PoseRows : PlacedPose { u32 ref; f32 whole[3]; u32 skel; };
 void quat_pack(const f32 q[4], s16 o[3]) {
     const f32 l = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]), k = (q[3] < 0.f ? -32767.f : 32767.f) / l;
     for (int i = 0; i < 3; i++) o[i] = (s16)std::lround(q[i] * k);
@@ -332,7 +305,7 @@ std::vector<u8> poses(const osk::esm::LoadOrder &lo, const std::map<u64, PoseSke
         osk::esm::RecordData d;
         const osk::esm::Subrecord *x = lo.read(r, d) ? d.find(tag("XRGD")) : nullptr;
         if (!x) continue;
-        PoseRows o{r.form_id, {}, {}, {}, {0, 0, 0}, OSK_RAGDOLL_POSE_OWN};
+        PoseRows o{{}, r.form_id, {0, 0, 0}, OSK_RAGDOLL_POSE_OWN};
         if (!pose_rows(x->data, x->size, o)) { wild++; continue; }
         const osk::esm::Subrecord *b = d.find(tag("XRGB")); // the whole skeleton, turned under the reference
         if (b && b->size >= 12) std::memcpy(o.whole, b->data, 12);

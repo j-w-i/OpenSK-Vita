@@ -468,9 +468,9 @@ int osk_world_ref_form_state(void *user, u32 form_id);
 /* Placed things that stand in for one from a levelled list (osk/actors.h 'XLIB'): asked for every reference of a cell as
  * it loads. what: 0 = it is what it is; else `base` (0 = nothing came of it: it is not there), its model and a guess at its
  * radius, and the cell's table has that from then on (OskCellRef, mesh_keys). Once the model is in, `bounds` hears the
- * sphere it really has. */
+ * sphere it really has. Arrows that lie about (osk/mesh.h OSK_STACK_KEY) stay what they are and get another model. */
 typedef struct OskWorldStandIn { u32 base; f32 radius; u64 mesh; } OskWorldStandIn;
-typedef int (*OskWorldStandInFn)(void *user, u32 ref, OskWorldStandIn *out);
+typedef int (*OskWorldStandInFn)(void *user, const OskCellRef *ref, u64 mesh, OskWorldStandIn *out); /* mesh: 0 = it has none */
 typedef void (*OskWorldStandInBoundsFn)(void *user, u32 cell_id, u32 ref_index, const f32 sphere[4]);
 /* A cell's payload is in, nothing of it is made yet: whoever keeps things about its references may put them right first. */
 typedef void (*OskWorldCellComesFn)(void *user, const OskCellHeader *cell, const OskCellRef *refs);

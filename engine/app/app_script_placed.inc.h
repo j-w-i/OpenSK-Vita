@@ -43,7 +43,7 @@ static u64 spl_key(u32 base) { /* its model, 0 = nothing to be seen (a marker): 
     if (osk_items_kind(base) != OSK_ITEM_NONE) {
         OskItemInfo it;
         osk_items_get(base, &it);
-        key = it.model_key;
+        key = items_stack_key(it.model_key, 1);
     }
     const OskRecPlcm *r = key ? NULL : osk_rec_plcm(base);
     if (r) key = (u64)r->model_key_hi << 32 | r->model_key_lo;

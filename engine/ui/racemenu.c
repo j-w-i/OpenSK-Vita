@@ -11,6 +11,7 @@
 
 #include "core/profile.h"
 #include "hud/hud_view.h"
+#include "ui/name_keys.h"
 
 #ifdef __vita__
 #if defined(__has_include) && __has_include(<psp2/ime_dialog.h>)
@@ -113,12 +114,11 @@ struct OskRaceMenu {
     int new_game;
     OskCgLook look;
     u32 row[OSK_RM_CAT_COUNT];
-    int dirty, ime_req, osk_on, cyr, cyr_on; /* cyr: the font has Cyrillic letters; cyr_on: the keyboard shows them */
-    u32 rep_btn;
-    f32 rep_t;
+    int dirty, ime_req;
+    OskNameKeys keys;
+    OskRepeat rep;
     u32 confirm_sel;
     char name[OSK_CG_NAME_LEN];
-    u32 key_r, key_c;
     /* RaceSexCamera orbit/zoom parity */
     OskRaceCamera cam;
     f32 cam_zoom_target;
@@ -143,23 +143,6 @@ static const u8 kEyes[] = {OSK_CG_S_EYE_SHAPE, OSK_CG_S_EYE_COLOR, OSK_CG_S_EYE_
 static const u8 kBrow[] = {OSK_CG_S_BROW_TYPE, OSK_CG_S_BROW_HEIGHT, OSK_CG_S_BROW_WIDTH, OSK_CG_S_BROW_FORWARD};
 static const u8 kMouth[] = {OSK_CG_S_MOUTH_SHAPE, OSK_CG_S_MOUTH_HEIGHT, OSK_CG_S_MOUTH_FORWARD, OSK_CG_S_LIP_COLOR};
 static const u8 kFacialHair[] = {OSK_CG_S_FACIAL_HAIR, OSK_CG_S_FACIAL_HAIR_COLOR, OSK_CG_S_HAIR_COLOR};
-
-static const char *const kKeys[] = {"1234567890", "ABCDEFGHIJKLM", "NOPQRSTUVWXYZ", "abcdefghijklm", "nopqrstuvwxyz"};
-static const char *const kCyr[] = {"1234567890", "АБВГДЕЁЖЗИЙ", "КЛМНОПРСТУФ", "ХЦЧШЩЪЫЬЭЮЯ", "абвгдеёжзий", "клмнопрстуф", "хцчшщъыьэюя"};
-static u32 key_rows(const OskRaceMenu *m) { return (u32)(m->cyr_on ? OSK_ARRAY_COUNT(kCyr) : OSK_ARRAY_COUNT(kKeys)) + 1u; }
-static const char *key_row(const OskRaceMenu *m, u32 r) { /* the last: what both have; \t changes the alphabet */
-    return r + 1u == key_rows(m) ? (m->cyr ? "-' .\t\b\n" : "-' .\b\n") : m->cyr_on ? kCyr[r] : kKeys[r];
-}
-static u32 key_cols(const char *s) {
-    u32 n = 0;
-    while (*s) osk_utf8_next(&s), n++;
-    return n;
-}
-static u32 key_at(const char *s, u32 c) {
-    u32 k = 0;
-    for (u32 i = 0; *s && i <= c; i++) k = osk_utf8_next(&s);
-    return k;
-}
 
 /* Visible sliders of a category for the current look. */
 static u32 sliders(const OskRaceMenu *m, u32 cat, u8 *out) {
@@ -226,7 +209,7 @@ void osk_racemenu_open(OskRaceMenu *m, const OskCgLook *look, int new_game) {
     memcpy(m->name, m->look.name, sizeof m->name);
     m->dirty = 1;
     m->cache_valid = 0;
-    m->ime_req = m->osk_on = 0;
+    m->ime_req = m->keys.on = 0;
     memset(&m->cam, 0, sizeof m->cam);
     m->cam.zoom = 0.0f;
     m->cam.distance = 165.0f;
@@ -259,9 +242,7 @@ int osk_racemenu_take_ime_request(OskRaceMenu *m) {
 }
 
 void osk_racemenu_use_osk(OskRaceMenu *m) {
-    m->osk_on = 1;
-    m->cyr = m->cyr_on = osk_hud_view_text_width(&m->v, 18.f, "Ж") > 0.f;
-    m->key_r = m->key_c = 0;
+    osk_name_keys_open(&m->keys, &m->v);
     m->cache_valid = 0;
 }
 
@@ -270,7 +251,7 @@ int osk_racemenu_name_result(OskRaceMenu *m, const char *name) {
     m->cache_valid = 0;
     if (!name) {
         m->state = OSK_RM_EDIT;
-        m->osk_on = 0;
+        m->keys.on = 0;
         return 0;
     }
     while (*name == ' ') name++;
@@ -282,60 +263,18 @@ int osk_racemenu_name_result(OskRaceMenu *m, const char *name) {
     if (!m->look.name[0]) snprintf(m->look.name, sizeof m->look.name, "Prisoner");
     memcpy(m->name, m->look.name, sizeof m->name);
     m->state = OSK_RM_DONE;
-    m->osk_on = 0;
+    m->keys.on = 0;
     return 0;
 }
 
-/* Pressed, or held with auto-repeat (0.35 s, then every 0.07 s). */
-static int fire(OskRaceMenu *m, const OskRaceMenuInput *in, u32 btn, f32 dt) {
-    if (in->pressed & btn) {
-        m->rep_btn = btn;
-        m->rep_t = 0.35f;
-        return 1;
-    }
-    if ((in->held & btn) && m->rep_btn == btn) {
-        m->rep_t -= dt;
-        if (m->rep_t <= 0.f) {
-            m->rep_t += 0.07f;
-            return 1;
-        }
-    }
-    return 0;
-}
-
-static void osk_type(OskRaceMenu *m, const OskRaceMenuInput *in, f32 dt) {
-    size_t len = strlen(m->name);
-    const u32 rows = key_rows(m);
-    if (fire(m, in, OSK_RM_BTN_UP, dt)) m->key_r = (m->key_r + rows - 1) % rows;
-    if (fire(m, in, OSK_RM_BTN_DOWN, dt)) m->key_r = (m->key_r + 1) % rows;
-    const char *row = key_row(m, m->key_r);
-    const u32 cols = key_cols(row);
-    if (m->key_c >= cols) m->key_c = cols - 1;
-    if (fire(m, in, OSK_RM_BTN_LEFT, dt)) m->key_c = (m->key_c + cols - 1) % cols;
-    if (fire(m, in, OSK_RM_BTN_RIGHT, dt)) m->key_c = (m->key_c + 1) % cols;
-    const u32 ch = key_at(row, m->key_c);
-    if ((in->pressed & OSK_RM_BTN_TRIANGLE) || ((in->pressed & OSK_RM_BTN_CROSS) && ch == '\b')) {
-        while (len && ((u8)m->name[--len] & 0xC0u) == 0x80u) {}
-        m->name[len] = 0;
-    } else if ((in->pressed & OSK_RM_BTN_START) || ((in->pressed & OSK_RM_BTN_CROSS) && ch == '\n')) {
-        osk_racemenu_name_result(m, m->name);
-    } else if ((in->pressed & OSK_RM_BTN_CROSS) && ch == '\t') {
-        m->cyr_on = !m->cyr_on;
-        m->key_r = key_rows(m) - 1u; /* stays on this key */
-    } else if (in->pressed & OSK_RM_BTN_CROSS) {
-        char b[4];
-        const u32 k = osk_utf8_put(b, ch);
-        if (len + k <= NAME_MAX_CHARS) memcpy(m->name + len, b, k), m->name[len + k] = 0;
-    } else if (in->pressed & OSK_RM_BTN_CIRCLE) {
-        osk_racemenu_name_result(m, NULL);
-    }
-}
+static int fire(OskRaceMenu *m, const OskRaceMenuInput *in, u32 btn, f32 dt) { return osk_repeat_fire(&m->rep, in->pressed, in->held, btn, dt); }
 
 void osk_racemenu_update(OskRaceMenu *m, const OskRaceMenuInput *in, f32 dt) {
     if (m->state == OSK_RM_CLOSED || m->state == OSK_RM_DONE) return;
     if (in->pressed || in->held) m->cache_valid = 0;
     if (m->state == OSK_RM_NAME) {
-        if (m->osk_on) osk_type(m, in, dt);
+        const int r = m->keys.on ? osk_name_keys_type(&m->keys, m->name, NAME_MAX_CHARS, in->pressed, in->held, dt) : OSK_KEYS_BUSY;
+        if (r != OSK_KEYS_BUSY) osk_racemenu_name_result(m, r == OSK_KEYS_OK ? m->name : NULL);
         return;
     }
     if (m->state == OSK_RM_CONFIRM) {
@@ -551,39 +490,7 @@ static void layout_confirm(OskRaceMenu *m, OskHudList *o) {
     osk_hud_view_text(&m->v, o, 18.f, x + w * 0.5f, y + 70.f, w * 0.5f, 2, m->confirm_sel == 1 ? 0xFFFFFFFFu : 0xFF808080u, no);
 }
 
-static void layout_name(OskRaceMenu *m, OskHudList *o) {
-    const f32 w = 560.f, h = m->osk_on ? 110.f + 38.f * (f32)key_rows(m) : 110.f;
-    const f32 x = (960.f - w) * 0.5f, y = m->osk_on && m->cyr_on ? 100.f : 140.f;
-    osk_hud_rect(o, x, y, w, h, 0xE8000000u);
-    osk_hud_rect(o, x, y, w, 1.f, 0x80FFFFFFu);
-    osk_hud_rect(o, x, y + h - 1.f, w, 1.f, 0x80FFFFFFu);
-    osk_hud_view_text(&m->v, o, 15.f, x, y + 12.f, w, 2, 0xFF999999u, osk_cg_label(OSK_CG_LABEL_NAME));
-    char line[OSK_CG_NAME_LEN + 2];
-    snprintf(line, sizeof line, "%s%s", m->name, m->osk_on ? "_" : "");
-    osk_hud_rect(o, x + 60.f, y + 40.f, w - 120.f, 34.f, 0x60FFFFFFu);
-    osk_hud_view_text(&m->v, o, 19.f, x + 60.f, y + 44.f, w - 120.f, 2, 0xFFFFFFFFu, line);
-    if (!m->osk_on) return;
-    const u32 rows = key_rows(m);
-    for (u32 r = 0; r < rows; r++) {
-        const char *row = key_row(m, r);
-        const u32 cols = key_cols(row);
-        f32 cw = 36.f, rx = x + (w - cw * (f32)(r == rows - 1 ? cols + 1u : cols)) * 0.5f;
-        for (u32 c = 0; c < cols; c++) {
-            const u32 k = key_at(row, c);
-            char lab[8];
-            f32 kw = (k == '\b' || k == '\n') ? cw * 2.f : cw, kx = rx + (f32)c * cw;
-            if (k == '\n') kx += cw;
-            if (k == '\b') snprintf(lab, sizeof lab, "DEL");
-            else if (k == '\n') snprintf(lab, sizeof lab, "OK");
-            else if (k == ' ') snprintf(lab, sizeof lab, "SPC");
-            else if (k == '\t') snprintf(lab, sizeof lab, m->cyr_on ? "ABC" : "АБВ");
-            else lab[osk_utf8_put(lab, k)] = 0;
-            int on = r == m->key_r && c == m->key_c;
-            if (on) osk_hud_rect(o, kx + 2.f, y + 90.f + (f32)r * 38.f, kw - 4.f, 32.f, 0x80FFFFFFu);
-            osk_hud_view_text(&m->v, o, 18.f, kx, y + 94.f + (f32)r * 38.f, kw, 2, on ? 0xFFFFFFFFu : 0xFFB9B9B9u, lab);
-        }
-    }
-}
+static void layout_name(OskRaceMenu *m, OskHudList *o) { osk_name_keys_layout(&m->keys, &m->v, o, osk_cg_label(OSK_CG_LABEL_NAME), m->name); }
 
 void osk_racemenu_build(OskRaceMenu *m, OskHudList *o) {
     u64 t0 = osk_time_us();

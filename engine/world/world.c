@@ -601,8 +601,9 @@ static void stand_ins(CellSlot *s) {
     u32 n = 0;
     if (h->ref_count > W.cfg.max_refs_per_cell) return;
     memset(W.scratch, 0, h->ref_count * sizeof *W.scratch);
+    const u64 *had = (const u64 *)(const void *)(s->payload + h->mesh_offset);
     for (u32 i = 0; i < h->ref_count; i++) {
-        if (!s_stand.what(s_stand.user, refs[i].form_id, &si)) continue;
+        if (!s_stand.what(s_stand.user, &refs[i], refs[i].mesh_index < h->mesh_count ? had[refs[i].mesh_index] : 0, &si)) continue;
         if (si.base && si.mesh) { W.scratch[i] = 1, n++; continue; }
         refs[i].mesh_index = 0xFFFFu, refs[i].sphere[3] = 0.f;
         refs[i].flags |= OSK_REFF_MARKER;
@@ -620,7 +621,7 @@ static void stand_ins(CellSlot *s) {
     u64 *key = (u64 *)(void *)(p + keys);
     s->stand = (u16 *)(void *)(p + idx);
     for (u32 i = 0; i < h->ref_count && s->nstand < n; i++) {
-        if (!W.scratch[i] || !s_stand.what(s_stand.user, refs[i].form_id, &si) || !si.base || !si.mesh) continue;
+        if (!W.scratch[i] || !s_stand.what(s_stand.user, &refs[i], refs[i].mesh_index < h->mesh_count ? key[refs[i].mesh_index] : 0, &si) || !si.base || !si.mesh) continue;
         const f32 k = refs[i].scale > 0.f ? refs[i].scale : 1.f;
         key[h->mesh_count] = si.mesh;
         refs[i].base_form_id = si.base;

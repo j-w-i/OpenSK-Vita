@@ -7840,8 +7840,10 @@ void osk_q_actor_ability(OskQuestSys *qs, u32 actor, u32 spell, int on) {
         return;
     const u32 n = qs->cb.form_list(qs->cb.user, OSK_FOURCC('S', 'P', 'E', 'L'), s.effects, 4, e, 8);
     for (u32 i = 0; i < n; i++) {
-        if (!on || !(s.cond_mask >> i & 1u)) ability_effect(qs, actor, e[4 * i], on);
         OskRecMgef m;
+        const int asks = s.cond_mask >> i & 1u || (actor == OSK_PLAYER_REF &&
+                         qs->cb.form_row(qs->cb.user, OSK_FOURCC('M', 'G', 'E', 'F'), e[4 * i], &m, sizeof m) && m.conditions);
+        if (!on || !asks) ability_effect(qs, actor, e[4 * i], on);
         f32 by;
         if (on && actor != OSK_PLAYER_REF && qs->cb.form_row(qs->cb.user, OSK_FOURCC('M', 'G', 'E', 'F'), e[4 * i], &m, sizeof m) && m.actor_value == AV_NO_FLY)
             osk_quest_set_actor_state(qs, actor, OSK_QAS_GROUNDS, 1);
@@ -8412,11 +8414,20 @@ int osk_quest_activate(OskQuestSys *qs, u32 target, u32 actor) {
     osk_q_ref_event(qs, actor, qs->n_onsit, &f, 1);
     return ok;
 }
+/* An activator whose model has "Open" and "Close" goes the other way each time it is used, as a door does (TESV.exe 0x44bf30,
+ * at the end of TESObjectACTI::Activate): the crystals of Kilkreath, Valthume's jars. One still on its way stays on it. */
+int osk_q_opens(OskQuestSys *qs, u32 ref, int open) {
+    const u32 base = osk_q_ref_base(qs, ref);
+    if (!base || osk_q_base_type(qs, base) != OSK_FOURCC('A', 'C', 'T', 'I') || !qs->cb.action || !osk_q_ref_loaded(qs, ref) || !qs->cb.action(qs->cb.user, OSK_QDO_OPENS, ref, (u32)open, 0, NULL, 0, NULL)) return 0;
+    osk_quest_door_set_open(qs, ref, open);
+    return 1;
+}
 /* A door that is used swings the other way. */
 int osk_q_door_swing(OskQuestSys *qs, u32 ref) {
     const u32 base = qs->t.dran ? osk_q_ref_base(qs, ref) : 0;
     const OskRecDoorAnim *a = base ? (const OskRecDoorAnim *)osk_rec_find(qs->t.dran, base) : NULL;
-    if (!a || a->flags & OSK_DOORF_SCRIPTED || (qs->t.door && osk_rec_find(qs->t.door, ref))) return 0;
+    if (!a || a->flags & OSK_DOORF_SCRIPTED) return osk_q_opens(qs, ref, !osk_quest_door_open(qs, ref));
+    if (qs->t.door && osk_rec_find(qs->t.door, ref)) return 0;
     if (a->flags & OSK_DOORF_WALL) { /* a dragon at the wall it breaks through (its furniture): that comes down, once */
         if (osk_quest_door_open(qs, ref)) return 0;
         osk_quest_vm_attach_on_demand(&(OskQuestVmUser){qs}, qs->vm, ref, 0);

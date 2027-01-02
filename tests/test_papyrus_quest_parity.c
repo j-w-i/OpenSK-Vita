@@ -1217,6 +1217,7 @@ static void test_conditions(void) {
         }
         /* about a package's data (325, 611, 612), an event (576) or a script's variable (629, 630) that is not there */
         const int nothing = f == 325 || f == 611 || f == 612 || f == 576 || f == 629 || f == 630;
+        if (f == 734) { bad += !any; continue; } /* IsOverEncumbered, which only the Special Edition has */
         if (any != (in_exe(f) && !nothing)) { printf("condition %u: known %d, in TESV.exe %d\n", (unsigned)f, any, in_exe(f)); bad++; }
     }
     CHECK(n == 395 && !bad);

@@ -137,6 +137,7 @@ static u32 form_powers(u32 *out, u32 cap) {
 void osk_app_form_menus(OskUiContext *c) {
     const OskQuestSys *qs = osk_quest_app_sys();
     c->form_tree = 0, c->form_powers = NULL;
+    survival_menus(c);
     if (!BF.on || !qs) return;
     const int lord = BF.kind == OSK_BEAST_VLORD;
     OskRecTree row;

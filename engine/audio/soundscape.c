@@ -414,6 +414,17 @@ u32 osk_soundscape_cell_location(u32 world, s32 gx, s32 gy, u32 interior_cell)
 
 static u32 ref_at(u32 i) { return i < S.ref_count ? S.refs[i] : OSK_SSC_NONE; }
 
+int osk_soundscape_in_region(u32 region, u32 world, s32 gx, s32 gy)
+{
+    const OskSscCell *c = S.cells && S.cell_count && world ? find_ext_cell(world, gx, gy) : NULL;
+    for (u32 i = 0; c && i < c->region_count; i++) {
+        const u32 g = ref_at(c->first_region + i);
+        if (g < S.region_count && S.regions[g].form_id == region)
+            return 1;
+    }
+    return 0;
+}
+
 static u64 hour_bit(f32 hour)
 {
     hour = fmodf(hour, 24.0f);

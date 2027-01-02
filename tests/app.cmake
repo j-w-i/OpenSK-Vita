@@ -21,6 +21,11 @@ if(TARGET osk-sim AND Python3_Interpreter_FOUND)
             ${OSK_ROOT}/bench/routes ${CMAKE_BINARY_DIR}/sync_io_tmp)
   set_tests_properties(sync_io_real PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300 LABELS "slow;real_data")
 endif()
+# Survival Mode played in the whole game (~10 s). Skipped (77) without paks that have the plugin: OSK_SURVIVAL_DATA, else OSK_DATA.
+if(TARGET osk-sim AND Python3_Interpreter_FOUND)
+  add_test(NAME test_survival COMMAND ${Python3_EXECUTABLE} ${OSK_ROOT}/tests/survival_test.py $<TARGET_FILE:osk-sim>)
+  set_tests_properties(test_survival PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600 LABELS "fast;real_data")
+endif()
 # T-M3 quality profiles: presets (m1 = engine defaults), key=value overrides, fallbacks.
 osk_add_test(test_app_quality app_quality_test.c ${OSK_ROOT}/engine/app/quality.c ${OSK_ROOT}/engine/app/imod.c LIBS osk_grass osk_world osk_asset osk_platform osk_core)
 osk_add_test(test_data_check data_check_test.c ${OSK_ROOT}/engine/app/data_check.c LIBS osk_core)

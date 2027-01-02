@@ -923,6 +923,7 @@ void osk_q_alias_event(OskQuestSys *qs, u32 ref, u32 name, const OskScriptValue 
 int osk_q_ref_is_quest_item(const OskQuestSys *qs, u32 ref); /* held by a running quest's "Quest Object" alias */
 /* T-QUEST2: `loc` is `anc` or one of its descendants (LCTN parent chain) */
 int osk_q_door_swing(OskQuestSys *qs, u32 ref);
+int osk_q_opens(OskQuestSys *qs, u32 ref, int open);
 int osk_q_door_way(OskQuestSys *qs, u32 ref, int begin); /* the player on his way through a load door */
 void osk_q_activate_children(OskQuestSys *qs, u32 parent); /* T-QUEST7: activate parents (XAPR) */
 void osk_q_activate_children_step(OskQuestSys *qs, f32 dt);

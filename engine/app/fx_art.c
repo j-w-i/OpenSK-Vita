@@ -497,6 +497,11 @@ void osk_art_clock(OskGpuMesh mesh, f32 seconds) {
     clock_add(mesh, seconds, 0);
 }
 
+int osk_art_clock_of(OskGpuMesh mesh, f32 *seconds, u32 *state) {
+    for (u32 i = S.anim_n; i-- > 0;)
+        if (S.anim_mesh[i] == mesh) { *seconds = S.anim_time[i], *state = S.anim_state[i]; return 1; }
+    return 0;
+}
 void osk_art_flush_anim_times(void) {
 #if defined(__vita__) || defined(OSK_GXMCHECK)
     for (u32 i = 0; i < S.anim_n; i++) {

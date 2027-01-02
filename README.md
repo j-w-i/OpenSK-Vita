@@ -38,7 +38,7 @@ Version 1.5 plays the main quest and the side quests to their ends.
 | **World** | Done | All of Skyrim, the cities and the interiors are converted and load as you walk |
 | **Main quest** | Done | Our test player finishes it on a computer without help from the test, again and again |
 | **Side quests** | Done | Our test player finished 357 of 360 on a computer in the last full run, ten of them with a little help ([list](docs/parity/SIDE_QUESTS.md)). They haven't all been played on a real Vita |
-| **Add-ons** | Done | Dawnguard, Hearthfire and Dragonborn are converted when your Skyrim has them |
+| **Add-ons** | Done | Dawnguard, Hearthfire and Dragonborn are converted when your Skyrim has them, and [Survival Mode](docs/survival/README.md) with the Special Edition |
 | **Speed** | Partial | Goal: a steady 60 fps. The 10 test routes average 59.6 to 60 fps on a real Vita; very busy moments can still drop below that. Settings > Performance > Graphics Mode also offers Visuals (30 fps, seeing much farther) and Battery (30 fps) |
 | **Menus** | Done | Skyrim's own menu files, with accents and Cyrillic letters |
 | **Fighting** | Done | Blades, bows, staffs, spells, shouts and finishing moves work with the original's numbers |

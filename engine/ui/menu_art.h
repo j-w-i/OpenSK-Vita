@@ -15,6 +15,7 @@ int osk_ui_map_load(const char *root); /* ... from the data folder */
 int osk_ui_set_art(const void *file, u32 size);
 /* Builds a supported screen, returning 1. Returns 0 for the existing rect fallback. */
 int osk_ui_build_art(OskHudList *out, const OskUiContext *ctx);
+int osk_ui_over_build(OskHudList *out); /* over the movie of a menu: the keyboard for an item's name. 1 = something */
 const OskHudView *ui_menu_art(void);
 void ui_menu_sprite(OskHudList *o, const char *name);
 void ui_menu_anchor(OskHudList *o, const char *name, f32 alpha, const char *text);

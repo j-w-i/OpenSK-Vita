@@ -166,6 +166,14 @@ enum {
 /* A plant or nest once it is picked (osk-mesh --picked, picked.osk): under its path's key ^ OSK_PICKED_KEY; none for a model
  * that keeps its look. */
 #define OSK_PICKED_KEY 0x31C6D0F7A9E2485Dull
+/* Arrows and bolts that lie about (osk-mesh --picked, picked.osk; TESV.exe 0x496250): one alone is without its quiver, of a
+ * stack as many are in it as there are. Under their path's key ^ OSK_STACK_KEY(how many); none where the plain mesh does. */
+#define OSK_STACK_MAX 7
+#define OSK_STACK_KEY(n) (0x6B1F94D2C83E57A1ull + (n))
+/* Limp things that are no people lie as they were left (REFR XRGD; osk-mesh --picked, picked.osk): corpses to search, game on a
+ * table. Each pose is a mesh; the payload of this key (OSK_ASSET_RAW) has which reference has which, sorted by reference. */
+#define OSK_POSED_KEY_PATH "posed/refs.tbl"
+typedef struct OskPosedRef { u32 ref, mesh_lo, mesh_hi; } OskPosedRef;
 
 /* Shapes the converter DROPS since v1.3 (never drawn by Skyrim in game, counted in meshes_report):
  *  - shapes named "EditorMarker*" or under such a node (Creation Kit previews: furniture horses/drivers, FX bird

@@ -58,7 +58,14 @@ static f32 fire_of(u32 base) { // the fire damage of the dagger the player made
     }
     return -1.f;
 }
-static void table(int left, u32 button, u32 dagger, f32 *made) {
+static std::string name_of(u32 base) { // the name the thing made of it has in the bag
+    for (u32 i = 0; i < osk_inv_player()->n; i++) {
+        const OskMadeItem *m = osk_item_made(osk_inv_player()->s[i].form);
+        if (osk_item_base(osk_inv_player()->s[i].form) == base && m && m->n) return info(osk_inv_player()->s[i].form).name;
+    }
+    return {};
+}
+static void table(int left, u32 button, u32 dagger, f32 *made, bool rename = false) {
     need(0x2E4FFu, 1), need(dagger, 1); // a grand soul gem, filled
     osk_ui_open_craft(0xBAD0D), osk_app_pause(1);
     IG_CHECK(ig_menu_up(OSK_UI_CRAFT), "the enchanting table's menu opens");
@@ -72,6 +79,11 @@ static void table(int left, u32 button, u32 dagger, f32 *made) {
     ig_press(button, 15); // the slider is accepted, or left as it was
     IG_CHECK(osk_ui_screen() == OSK_UI_CRAFT, "the menu is still there");
     IG_CHECK(choose("Grand Soul Gem"), "a soul gem is chosen (\"%s\")", ig_sel().c_str());
+    if (rename) { // the screen's keyboard, on its first key
+        ig_press(OSK_BTN_TRIANGLE, 8);
+        ig_press(OSK_BTN_CROSS, 8), ig_press(OSK_BTN_START, 8);
+        IG_CHECK(osk_ui_screen() == OSK_UI_CRAFT, "named, and the table is still there");
+    }
     ig_press(OSK_BTN_SQUARE, 8);
     if (osk_ui_box_active()) ig_box_answer(0);
     ig_idle(10);
@@ -83,9 +95,12 @@ static void enchanting() {
     ig_console("player.setav enchanting 100");
     const u32 embers = 0x896AE; // Iron Dagger of Embers
     need(embers, 1);
+    need(0x29B82, 1); // a staff's spell is no enchantment to learn
     osk_ui_open_craft(0xBAD0D), osk_app_pause(1);
     IG_CHECK(ig_menu_up(OSK_UI_CRAFT), "the enchanting table's menu opens");
     IG_CHECK(ig_pick_all("Embers"), "the dagger of Embers is listed (\"%s\")", ig_sel().c_str());
+    IG_CHECK(!ig_pick_all("Staff of"), "and the staff of Fireballs is not (\"%s\")", ig_sel().c_str());
+    ig_pick_all("Embers");
     ig_press(OSK_BTN_CROSS, 8);
     ig_box_answer(0);
     ig_idle(10);
@@ -98,6 +113,8 @@ static void enchanting() {
     IG_CHECK(most > 10.f, "as strong as the player can (%.0f fire damage)", (double)most);
     IG_CHECK(std::fabs(less - (most - 5.f)) < 0.01f, "less with the slider five to the left (%.0f)", (double)less);
     IG_CHECK(std::fabs(left - most) < 0.01f, "CIRCLE leaves it as it was (%.0f)", (double)left);
+    table(0, OSK_BTN_CROSS, 0x12EB7, &left, true);
+    IG_CHECK(name_of(0x12EB7) == std::string(info(0x12EB7).name) + "1", "it has the name typed for it (\"%s\")", name_of(0x12EB7).c_str());
 }
 
 void ig_character(const std::string &data) {

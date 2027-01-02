@@ -11,6 +11,7 @@
 #include "hkx_bsa.h"
 #include "nif_parts.h"
 #include "mesh.h"
+#include "placed_pose.h"
 #include "plugin_list.h"
 #include "prop_graph.h"
 #include "texture_driver.h"
@@ -79,7 +80,10 @@ static bool load_pose(const std::string &archive, const std::string &skeleton, c
 }
 
 // The models of what can be picked: FLOR and TREE with something to give, as their forms are drawn (other textures: a variant).
-static bool pickable_models(const std::string &data, std::string plugins, const oskv::Variants &variants, std::vector<std::string> &paths) {
+// And of arrows, as stacks of each size: "<path>#<how many>". And of limp things that are no people
+// (Kilkreath's corpses, game on a table), as each was left: "<path>#p<pose>", `poses`; what was picked of them: "#q". `posed`: whose.
+static bool pickable_models(const std::string &data, std::string plugins, const oskv::Variants &variants, std::vector<std::string> &paths, std::map<std::string, PlacedPose> &poses,
+                            std::map<u32, std::string> &posed) {
     namespace esm = osk::esm;
     esm::LoadOrder lo;
     esm::RecordData d;
@@ -92,6 +96,36 @@ static bool pickable_models(const std::string &data, std::string plugins, const 
     }
     if (!lo.build(&err)) { std::fprintf(stderr, "error: %s\n", err.c_str()); return false; }
     for (const esm::Record &r : lo.records()) {
+        if (r.type == esm::tag("REFR") && lo.winner(r.form_id) == &r && !r.deleted() && lo.read(r, d)) {
+            const esm::Subrecord *x = d.find(esm::tag("XRGD"));
+            const esm::Subrecord *of = x ? d.find(esm::tag("NAME")) : nullptr;
+            u32 base = 0;
+            if (of && of->size >= 4) std::memcpy(&base, of->data, 4);
+            const esm::Record *b = base ? lo.winner(lo.resolve(r.plugin, base)) : nullptr;
+            PlacedPose o;
+            if (!b || (b->type != esm::tag("CONT") && b->type != esm::tag("MSTT") && b->type != esm::tag("STAT") && b->type != esm::tag("FLOR")) || variants.by_base.count(b->form_id)) continue;
+            if (!pose_rows(x->data, x->size, o, 200.f) || o.parts.size() < 2 || !lo.read(*b, d)) continue;
+            const std::string model = esm::normalize_asset_path(std::string(d.zstring(esm::tag("MODL"))), "meshes/");
+            if (model.empty()) continue;
+            u64 h = OSK_FNV64_OFFSET; // (many were copied from one another)
+            for (const std::vector<f32> *v : {&o.at, &o.turn})
+                for (f32 w : *v) {
+                    const s32 q = (s32)std::lround(w * (v == &o.at ? 10.f : 100.f));
+                    h = osk_fnv1a64(&q, sizeof q, h);
+                }
+            char end[20];
+            std::snprintf(end, sizeof end, "#p%016llx", (unsigned long long)h);
+            posed[r.form_id] = model + end;
+            if (!poses.emplace(model + end, o).second) continue;
+            paths.push_back(model + end);
+            if (b->type == esm::tag("FLOR")) end[1] = 'q', paths.push_back(model + end), poses[model + end] = o;
+            continue;
+        }
+        if (r.type == esm::tag("AMMO") && lo.winner(r.form_id) == &r && !r.deleted() && lo.read(r, d)) {
+            const std::string model = esm::normalize_asset_path(std::string(d.zstring(esm::tag("MODL"))), "meshes/");
+            for (int n = 1; n <= OSK_STACK_MAX && !model.empty(); n++) paths.push_back(model + "#" + std::to_string(n));
+            continue;
+        }
         if ((r.type != esm::tag("FLOR") && r.type != esm::tag("TREE")) || lo.winner(r.form_id) != &r || r.deleted() || !lo.read(r, d)) continue;
         const esm::Subrecord *gives = d.find(esm::tag("PFIG"));
         const std::string model = esm::normalize_asset_path(std::string(d.zstring(esm::tag("MODL"))), "meshes/");
@@ -110,6 +144,8 @@ int main(int argc, char **argv) {
     std::vector<std::string> bsas, tex_bsas, lists, tex_lists, prefixes;
     std::string pose_skeleton, pose_anim;
     std::set<std::string> node_pose;
+    std::map<std::string, PlacedPose> poses;
+    std::map<u32, std::string> posed;
     bool all = false, textures = false;
     unsigned threads = oska::default_threads();
     MeshOptions opt;
@@ -185,7 +221,7 @@ int main(int argc, char **argv) {
         if (lines.empty()) std::fprintf(stderr, "warning: list %s empty or missing\n", l.c_str());
         for (auto &s : lines) paths.push_back(norm_mesh_path(s));
     }
-    if (opt.picked && !pickable_models(data, plugins, variants, paths)) return 1;
+    if (opt.picked && !pickable_models(data, plugins, variants, paths, poses, posed)) return 1;
     if (all) prefixes.push_back("meshes/");
     for (auto &p : prefixes)
         for (auto &s : set.list(p))
@@ -241,6 +277,11 @@ int main(int argc, char **argv) {
         MeshResult res;
     };
     const size_t kChunk = 512;
+    std::set<std::string> done; // poses with a mesh
+    const auto posed_key = [](std::string path) { // (what was picked of it: the same, ^ OSK_PICKED_KEY)
+        path[path.rfind('#') + 1] = 'p';
+        return osk_path_key(path.c_str());
+    };
     for (size_t c0 = 0; c0 < paths.size(); c0 += kChunk) {
         size_t cn = std::min(kChunk, paths.size() - c0);
         std::vector<Item> items(cn);
@@ -248,9 +289,15 @@ int main(int argc, char **argv) {
             Item &it = items[i];
             it.path = paths[c0 + i];
             MeshOptions iopt = opt;
-            const std::string model = oskv::model_of(it.path);
+            std::string model = oskv::model_of(it.path);
+            const size_t special = opt.picked ? it.path.rfind('#') : std::string::npos;
+            const auto pose = poses.find(it.path);
+            if (special != std::string::npos) {
+                iopt.picked = it.path[special + 1] == 'q', model = it.path.substr(0, special);
+                if (pose == poses.end()) iopt.lod_levels = 0, iopt.stack = (u32)std::atoi(it.path.c_str() + special + 1);
+            }
             if (node_pose.count(model)) iopt.skinned_node_pose = true;
-            if (model != it.path) {
+            if (model != it.path && special == std::string::npos) {
                 auto v = variants.by_path.find(it.path);
                 if (v == variants.by_path.end()) { it.missing = true; return; }
                 iopt.variant = &v->second;
@@ -259,6 +306,16 @@ int main(int argc, char **argv) {
             std::vector<u8> d;
             if (!extract_model(set, model, d, &it.err)) return;
             it.src = d.size();
+            if (pose != poses.end()) {
+                NifFile nif;
+                NifParseOptions po;
+                po.collision = po.skinned = true;
+                if (!nif_parse(d.data(), d.size(), po, nif, it.err)) return;
+                // (a corpse of one piece has no bones to bend, and is as its model has it)
+                if (nif.collisions.size() != pose->second.parts.size() || !std::any_of(nif.geoms.begin(), nif.geoms.end(), [](const NifGeom &g) { return g.skinned; })) { it.ok = true; return; }
+                for (size_t k = 0; k < nif.collisions.size(); k++) pose_local(pose->second, k, iopt.pose[nif.collisions[k].owner_name].data());
+                iopt.skinned_node_pose = true;
+            }
             if (graphed) iopt.clips = placed_clips(graphs, model, d);
             it.ok = convert_nif(d.data(), d.size(), model, iopt, it.res, it.err);
             if (it.ok) {
@@ -292,8 +349,14 @@ int main(int argc, char **argv) {
                 continue;
             }
             if (opt.sun_split && !s.sun_tris) continue;
-            if (opt.picked && !s.picked) { std::printf("picked: %s keeps its look\n", it.path.c_str()); continue; }
-            pak.add(osk_path_key(it.path.c_str()) ^ (opt.quivers ? OSK_QUIVER_KEY : opt.picked ? OSK_PICKED_KEY : 0), OSK_ASSET_MESH, it.res.payload.data(), it.res.payload.size(), it.path);
+            const size_t special = opt.picked ? it.path.rfind('#') : std::string::npos;
+            const bool lies = poses.count(it.path) && !it.res.payload.empty() && s.skinned_pose_max_offset > 8.f && (it.path[special + 1] == 'p' || s.picked);
+            if (special != std::string::npos && !lies && (poses.count(it.path) || !s.picked)) continue;
+            if (opt.picked && !s.picked && !lies) { std::printf("picked: %s keeps its look\n", it.path.c_str()); continue; }
+            if (lies && it.path[special + 1] == 'p') done.insert(it.path);
+            if (lies) pak.add(posed_key(it.path) ^ (it.path[special + 1] == 'q' ? OSK_PICKED_KEY : 0), OSK_ASSET_MESH, it.res.payload.data(), it.res.payload.size(), it.path);
+            else if (special != std::string::npos) pak.add(osk_path_key(it.path.substr(0, special).c_str()) ^ OSK_STACK_KEY(std::atoi(it.path.c_str() + special + 1)), OSK_ASSET_MESH, it.res.payload.data(), it.res.payload.size(), it.path);
+            else pak.add(osk_path_key(it.path.c_str()) ^ (opt.quivers ? OSK_QUIVER_KEY : opt.picked ? OSK_PICKED_KEY : 0), OSK_ASSET_MESH, it.res.payload.data(), it.res.payload.size(), it.path);
             ok++;
             cell_meshes += s.lod_cell_bytes != 0;
             cell_bytes += s.lod_cell_bytes;
@@ -383,6 +446,11 @@ int main(int argc, char **argv) {
         std::fprintf(stderr, "\r  meshes %zu/%zu", std::min(paths.size(), c0 + cn), paths.size());
     }
     std::fprintf(stderr, "\n");
+    std::vector<OskPosedRef> refs;
+    for (const auto &p : posed)
+        if (done.count(p.second)) refs.push_back({p.first, (u32)posed_key(p.second), (u32)(posed_key(p.second) >> 32)});
+    if (!refs.empty()) pak.add(osk_path_key(OSK_POSED_KEY_PATH), OSK_ASSET_RAW, refs.data(), refs.size() * sizeof refs[0], OSK_POSED_KEY_PATH);
+    if (!refs.empty()) std::printf("posed: %zu things lie as they were left, %zu poses\n", refs.size(), done.size());
     pak.finish();
     double secs = timer.sec();
 

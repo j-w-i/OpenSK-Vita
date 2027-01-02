@@ -354,6 +354,15 @@ std::vector<u8> build(const LoadOrder &lo, const Options &opt, Report *rep) {
     std::vector<OskSscRegion> regions;
     std::vector<OskSscRegionSound> rsounds;
     std::unordered_map<u32, u32> region_index;
+    std::set<u32> asked;  // regions a condition asks for (IsPlayerInRegion: how cold it is there in Survival Mode): kept without sounds too
+    for (const Record &r : lo.records()) {
+        if (lo.winner(r.form_id) != &r || r.deleted()) continue;
+        if (r.type != tag("SPEL") && r.type != tag("MGEF") && r.type != tag("QUST") && r.type != tag("PERK") && r.type != tag("PACK") && r.type != tag("INFO")) continue;
+        RecordData d;
+        if (!lo.read(r, d)) continue;
+        for (const Subrecord &c : d.subs())
+            if (c.type == tag("CTDA") && c.size >= 16 && (rd32(c.data + 8) & 0xFFFFu) == 117) asked.insert(lo.resolve(r.plugin, rd32(c.data + 12)));
+    }
     for (auto &kv : regn) {
         const Record &r = *kv.second;
         RecordData d;
@@ -384,7 +393,7 @@ std::vector<u8> build(const LoadOrder &lo, const Options &opt, Report *rep) {
                 }
             }
         }
-        if (!any) continue;
+        if (!any && !asked.count(g.form_id)) continue;
         g.sound_count = (u32)rsounds.size() - g.first_sound;
         region_index[g.form_id] = (u32)regions.size();
         regions.push_back(g);

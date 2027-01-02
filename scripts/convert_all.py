@@ -195,9 +195,11 @@ OPTIONAL_STAGES = ["film", "pvs"]
 #   files: the Oculory's domes, traps that hit, anvils beside a forge).
 #   records v37 (the parts of Hearthfire's houses are not for the player, MISC by the record's own flag: they lay in the bag to be dropped and sold).
 #   navmesh v5 (navroute.osk: long ways by the roads, as in the original).
-STAGE_FORMAT = {"env": 4, "records": 37, "scripts": 3, "doors": 16, "questai": 16, "actors": 15, "player": 11, "chargen": 2, "meshes": 8, "world": 3,
-                "world2": 4, "lodblk": 4, "anims": 15, "collision": 6, "effects": 23, "ui": 12, "audio": 5, "voices": 4,
-                "occmesh": 3, "physics": 7, "navmesh": 5, "tails": 2, "waters": 2, "killmoves": 7, "wardrobe": 2, "actorlod": 2}
+#   doors v17 (picked.osk: corpses to search and game on tables lie as they were left; arrows that lie about, as many in the quiver as there are and one alone without it; Meridia's statue lifts her
+#   beacon), physics v8 (those arrows' bodies), effects v24 (magicfx.osk: what is left of ghosts, as big and dark as it gets).
+STAGE_FORMAT = {"env": 4, "records": 37, "scripts": 3, "doors": 17, "questai": 16, "actors": 15, "player": 11, "chargen": 2, "meshes": 8, "world": 3,
+                "world2": 4, "lodblk": 4, "anims": 15, "collision": 6, "effects": 24, "ui": 12, "audio": 5, "voices": 4,
+                "occmesh": 3, "physics": 8, "navmesh": 5, "tails": 2, "waters": 2, "killmoves": 7, "wardrobe": 2, "actorlod": 2}
 
 
 def merge_paks(out, paks):
@@ -421,7 +423,7 @@ def edition(data):
 
 def needed_game_files(data):
     """what the conversion reads, and the voices (has_voices). The Special Edition has everything of the DLCs in its own
-    archives; what comes from its creation club (cc*, _ResourcePack) is not used."""
+    archives; of its creation club (cc*, _ResourcePack) only Survival Mode is used (dlcs_there)."""
     if special_edition(data):
         return (["Skyrim.esm", "Update.esm", "Skyrim - Meshes0.bsa", "Skyrim - Meshes1.bsa"] + [f"Skyrim - Textures{i}.bsa" for i in range(9)]
                 + ["Skyrim - Animations.bsa", "Skyrim - Interface.bsa", "Skyrim - Misc.bsa", "Skyrim - Sounds.bsa"])
@@ -1707,13 +1709,19 @@ def strings_dir(data):
 # The game's own plugins after Update.esm, in load order: what each is called, and its archive.
 DLCS = (("Dawnguard.esm", "Dawnguard", "Dawnguard.bsa"), ("HearthFires.esm", "Hearthfire", "HearthFires.bsa"),
         ("Dragonborn.esm", "Dragonborn", "Dragonborn.bsa"))
+# Survival Mode comes free with the Special Edition, as a plugin with an archive that builds on all the others.
+SURVIVAL = ("ccQDRSSE001-SurvivalMode.esl", "Survival Mode", "ccQDRSSE001-SurvivalMode.bsa")
 
 
 def dlcs_there(data):
-    """the DLCs whose plugin and archive are both in the Data folder: [(plugin, name)]; the Special Edition has no archives for them"""
+    """the DLCs whose plugin and archive are both in the Data folder: [(plugin, name)]; the Special Edition has no archives for them.
+    After them its Survival Mode."""
     have = {n.lower(): n for n in os.listdir(data)}
     se = special_edition(data)
-    return [(have[esm.lower()], name) for esm, name, bsa in DLCS if esm.lower() in have and (se or bsa.lower() in have)]
+    there = [(have[esm.lower()], name) for esm, name, bsa in DLCS if esm.lower() in have and (se or bsa.lower() in have)]
+    if se and len(there) == len(DLCS) and SURVIVAL[0].lower() in have and SURVIVAL[2].lower() in have:
+        there.append((have[SURVIVAL[0].lower()], SURVIVAL[1]))
+    return there
 
 
 @functools.lru_cache(maxsize=8)
