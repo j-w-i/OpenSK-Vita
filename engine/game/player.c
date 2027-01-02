@@ -247,7 +247,7 @@ static void along_ground(const OskPlayer *p, const f32 move[3], f32 out[3]) {
  * 18 units over the landing before the Tower of Mzark, its rim cut at 54 degrees): what lies past it, just behind the
  * edge or a body's width on, is floor, no lower than `floor_min_z`. Walkable ground there makes it a step like any
  * other. */
-static int lip_hit(const OskCollisionWorld *w, const OskSweepHit *h, const f32 at[3], f32 walk_cos, f32 floor_min_z, f32 top_z, f32 radius) {
+static int lip_hit(const OskCollisionWorld *w, const OskSweepHit *h, const f32 at[3], f32 walk_cos, f32 floor_min_z, f32 top_z, f32 step_z, f32 radius) {
     const f32 fx = h->face_normal[0], fy = h->face_normal[1], l = sqrtf(fx * fx + fy * fy), dn[3] = { 0, 0, -1.f }, up[3] = { 0, 0, 1.f };
     if (h->normal[2] <= 0.01f || l < 0.5f || h->point[2] - floor_min_z < 1.f) return 0;
     OskRayHit r;
@@ -258,13 +258,13 @@ static int lip_hit(const OskCollisionWorld *w, const OskSweepHit *h, const f32 a
             !osk_collision_raycast(w, c, in, 4.f, &r)) return 1; /* (it does end there: a wall that leans has the floor below it too) */
     }
     /* a body's width on, from as high as a step goes: a level floor there (a deck, a landing: not a rock's next
-     * facet, which took him up a boulder by the road to Ivarstead he never came down from, MQ105 10), at most 20 units
-     * over where he stands (a bridge deck's 18; that boulder's top was more), and nothing just
+     * facet, which took him up a boulder by the road to Ivarstead he never came down from, MQ105 10), no higher than
+     * `step_z` (rubble of 31 units in Bleak Falls Barrow, its rim at 67 degrees: the original goes up it, and stops where it is 38), and nothing just
      * over that spot (from under a slope too steep to walk, rising on past the step's height, the floor beneath it would
      * answer), nor between it and him (the floor goes on under a wall that leans) */
     const f32 o[3] = { h->point[0] - fx / l * radius, h->point[1] - fy / l * radius, top_z + 4.f };
     if (osk_collision_raycast(w, o, up, 64.f, &r) || !osk_collision_raycast(w, o, dn, o[2] - floor_min_z, &r) ||
-        r.normal[2] < 0.97f || r.terrain || r.point[2] > floor_min_z + 52.f) return 0;
+        r.normal[2] < 0.97f || r.terrain || r.point[2] > step_z) return 0;
     const f32 c[3] = { at[0], at[1], o[2] };
     f32 d[3];
     gm_sub(d, o, c);
@@ -321,7 +321,7 @@ static int step_up(OskPlayer *p, const OskCollisionWorld *w, const OskCapsule *c
     const f32 down = lift + s->step_height;
     if (!(horizontal_dist2(q, start) > horizontal_dist2(flat, start) + 1e-4f) ||
         !osk_collision_ground_probe(w, cap, q, down, s->skin, &h) ||
-        !(ground_hit(w, &h, walk_cos) || lip_hit(w, &h, q, walk_cos, start[2] - s->step_height, start[2] + step + s->skin, s->radius)) ||
+        !(ground_hit(w, &h, walk_cos) || lip_hit(w, &h, q, walk_cos, start[2] - s->step_height, start[2] + step + s->skin, start[2] + s->step_height, s->radius)) ||
         h.point[2] - start[2] > step + s->skin)
         return 0;
     if (large) {
@@ -366,7 +366,10 @@ static int ground_move_full(OskPlayer *p, const OskCollisionWorld *w, const f32 
     gm_copy(flat, p->pos);
     along_ground(p, move, along);
     const f32 level[3] = { along[0], along[1], 0.f }, want2 = level[0] * level[0] + level[1] * level[1];
-    if (want2 > 0) osk_collision_move_slide(w, &cap, flat, along, s->skin, walk_cos, 1, &sl);
+    /* (downhill he goes level and is set down below: along the ground itself every triangle under him stops the slide at once, and
+     *  beside a rock its few turns were used up before he had moved at all) */
+    const f32 go[3] = { along[0], along[1], gm_maxf(along[2], 0.f) };
+    if (want2 > 0) osk_collision_move_slide(w, &cap, flat, go, s->skin, walk_cos, 1, &sl);
 
     if (want2 > 0 && horizontal_dist2(flat, start) < want2 * (sl.hit_wall ? 0.999f : 0.95f) && /* (bevelled stairs: a slope a hand long) */
         (step_up(p, w, &cap, start, flat, level, walk_cos, s->step_height, 0) || large_step_up(p, w, &cap, start, flat, level, walk_cos)))
@@ -725,7 +728,7 @@ static int swim_ledge(const OskPlayer *p, const OskCollisionWorld *w, const OskC
     q[2] += up[2];
     osk_collision_move_slide(w, cap, q, on, s->skin, walk_cos, 1, NULL);
     if (horizontal_dist2(q, p->pos) < 8.f * 8.f || !osk_collision_ground_probe(w, cap, q, up[2], s->skin, &h) ||
-        !(ground_hit(w, &h, walk_cos) || lip_hit(w, &h, q, walk_cos, p->pos[2], water + s->step_height + s->skin, s->radius))) return 0;
+        !(ground_hit(w, &h, walk_cos) || lip_hit(w, &h, q, walk_cos, p->pos[2], water + s->step_height + s->skin, p->pos[2] + 52.f, s->radius))) return 0;
     *z = h.point[2] + 1.f;
     return h.point[2] > p->pos[2] + s->step_height * 0.5f;
 }
@@ -889,11 +892,12 @@ static void substep(OskPlayer *p, const OskInput *in, const OskCollisionWorld *w
             p->fall_peak_z = p->pos[2];
         }
         if (p->grounded) {
-            f32 move[3] = { p->vel[0] * dt, p->vel[1] * dt, 0 };
+            f32 move[3] = { p->vel[0] * dt, p->vel[1] * dt, 0 }, down[3];
             if (p->blocker_count) blockers_clip(p, &cap, move);
+            along_ground(p, move, down);
             ground_move(p, w, move, walk_cos);
             /* Over an edge's corner he comes off it going down already (the original at a run from Valtheim's bridge: 391 units in 0.73 s, 941 in 1.23). */
-            if (!p->grounded) p->vel[2] = gm_clampf((p->pos[2] - p->prev_pos[2]) / dt, -0.75f * sqrtf(p->vel[0] * p->vel[0] + p->vel[1] * p->vel[1]), 0.f);
+            if (!p->grounded) p->vel[2] = gm_clampf(down[2] / dt, -0.75f * sqrtf(p->vel[0] * p->vel[0] + p->vel[1] * p->vel[1]), 0.f);
         } else {
             air_move(p, w, dt, walk_cos);
         }

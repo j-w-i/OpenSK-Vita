@@ -1311,16 +1311,19 @@ void osk_collision_move_slide(const OskCollisionWorld *w, const OskCapsule *cap,
         if (!ok) {
             /* No single-plane slide fits: slide along a crease (the line two planes share) that runs into none of
              * the others. Two planes: their crease. Three or more (a corner, or a crease plus a small step / seam
-             * triangle): every pair's crease is tried; only a true corner, where none fits, stops the motion. */
-            for (int i = 0; i < nplanes && !ok; i++)
-                for (int j = i + 1; j < nplanes && !ok; j++) {
-                    f32 crease[3];
+             * triangle): the pair whose crease leads on farthest (the upright joint of two walls fits too, and leads
+             * nowhere); only a true corner, where none fits, stops the motion. */
+            f32 best = 0.f;
+            for (int i = 0; i < nplanes; i++)
+                for (int j = i + 1; j < nplanes; j++) {
+                    f32 crease[3], c[3];
                     gm_cross(crease, planes[i], planes[j]);
                     if (gm_normalize(crease, crease) < 1e-3f) continue; /* (nearly) the same plane twice */
-                    gm_scale(v, crease, gm_dot(rem, crease));
-                    ok = 1;
-                    for (int k = 0; k < nplanes; k++)
-                        if (k != i && k != j && gm_dot(v, planes[k]) < -1e-4f) ok = 0;
+                    gm_scale(c, crease, gm_dot(rem, crease));
+                    int fits = gm_dot(c, motion) > best;
+                    for (int k = 0; k < nplanes && fits; k++)
+                        if (k != i && k != j && gm_dot(c, planes[k]) < -1e-4f) fits = 0;
+                    if (fits) ok = 1, best = gm_dot(c, motion), gm_copy(v, c);
                 }
             if (!ok) break;
         }

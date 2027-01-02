@@ -943,6 +943,53 @@ static void test_steep_ground(void) {
     }
 }
 
+/* Rubble with a level top and a sloping rim (62 degrees here): as high as a step goes he runs up it, higher it stops him (Bleak Falls Barrow: 31 units and 38). */
+static void test_sloping_rim(void) {
+    for (int k = 0; k < 2; k++) {
+        const f32 h = k ? 38.f : 30.5f, r = h / 1.88f;
+        OskCollisionWorld *w = flat();
+        f32 a[3] = { -500, 200, 0 }, b[3] = { 500, 200, 0 }, c[3] = { 500, 200 + r, h }, d[3] = { -500, 200 + r, h }, e[3] = { 500, 900, h }, g[3] = { -500, 900, h }, at[3] = { 0, 0, 0 };
+        test_quad(w, a, b, c, d, 1);
+        test_quad(w, d, c, e, g, 1);
+        OskPlayer p = spawn(at, w);
+        OskInput in = test_forward(1);
+        test_run(&p, &in, 90, 1.f / 60, w);
+        if (k) CHECK(p.pos[1] < 200.f && p.pos[2] < 2.f);
+        else CHECK(p.pos[1] > 400.f && p.pos[2] > h - 1.f);
+    }
+}
+
+/* Beside a wall on uneven ground that falls away he runs on: the many triangles under him use up none of the turns the slide has. */
+static void test_downhill_beside_a_wall(void) {
+    static f32 h[33 * 33];
+    u32 r = 5;
+    int stuck = 0;
+    for (int go = 0; go < 24; go++) {
+        for (int i = 0; i < 33 * 33; i++) r = r * 1664525u + 1013904223u, h[i] = -12.f * (f32)(i / 33) + 8.f * (f32)((r >> 16) % 5u); /* (heights are in eights) */
+        OskCollisionWorld *w = test_world();
+        osk_collision_set_exterior(w, 1);
+        CHECK(osk_collision_add_terrain_heights(w, 0, 0, h, NULL) == OSK_OK);
+        for (int k = 0; k < 12; k++) { /* a rock's side, of faces that lean and turn a little */
+            const f32 y = 300.f + 250.f * (f32)k, x0 = 2000.f + 20.f * (f32)(k & 1), x1 = 2000.f + 20.f * (f32)(~k & 1);
+            f32 a[3] = { x0, y, -900 }, b[3] = { x1, y + 250.f, -900 }, c[3] = { x1 + 60.f, y + 250.f, 400 }, d[3] = { x0 + 60.f, y, 400 };
+            test_quad(w, a, b, c, d, 1);
+        }
+        f32 at[3] = { 1960.f, 420.f + 20.f * (f32)go, 0 };
+        osk_collision_terrain_height(w, at[0], at[1], &at[2], NULL);
+        at[2] += 5.f;
+        OskPlayer p = spawn(at, w);
+        OskInput in = test_forward(1);
+        p.view_yaw = 0.15f + 0.02f * (f32)go; /* down along it and a little into it */
+        for (int i = 0; i < 240; i++) {
+            const f32 y = p.pos[1];
+            osk_player_update(&p, &in, 1.f / 60, w);
+            stuck += i > 20 && p.pos[1] - y < 1.f;
+        }
+    }
+    CHECK(stuck == 0);
+    if (stuck) printf("stuck %d steps\n", stuck);
+}
+
 /* Stepping off a kerb (no jump, a drop well under two step heights) must not start fJumpAnimDelay */
 static void test_kerb_no_jump_delay(void) {
     OskCollisionWorld *w = test_world();
@@ -1003,6 +1050,8 @@ int main(void) {
     test_steps();
     test_slopes();
     test_steep_ground();
+    test_downhill_beside_a_wall();
+    test_sloping_rim();
     test_walls_and_tunnelling();
     test_terrain_walk_and_water();
     test_wedge();
