@@ -14706,8 +14706,9 @@ static int stand_in_what(void *user, const OskCellRef *r, u64 mesh, OskWorldStan
     (void)user;
     memset(out, 0, sizeof *out);
     if (!osk_stand_in(r->form_id, &out->base)) {
+        if (r->flags & OSK_REFF_CONTAINER && mesh && osk_assets_find(OSK_POSED_KEY((u64)r->form_id), NULL)) mesh = 0, out->mesh = OSK_POSED_KEY((u64)r->form_id);
+        else out->mesh = items_stack_key(mesh, mesh ? osk_placed_count(r->form_id) : 0);
         out->base = r->base_form_id, out->radius = 40.f;
-        out->mesh = items_stack_key(mesh, mesh ? osk_placed_count(r->form_id) : 0);
         return out->mesh != mesh;
     }
     OskItemInfo it;
