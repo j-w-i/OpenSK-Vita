@@ -238,6 +238,7 @@ void gxs_frame(const OskAppFrame *F, u32 frame) {
         if (turn >= (u32)s_every - 4u) local = osk_gfx_local_map(&F->view, (OskDrawList *)(uintptr_t)&F->draws, fog);
         backdrop = turn == (u32)s_every / 2u && osk_gfx_backdrop_grab(10.f, 131072.f) == 0;
     }
+    osk_gfx_set_gamma(s_every > 0 && turn + 8u >= (u32)s_every / 2u ? 0.8f : 1.f); /* the settings' brightness, before the backdrop and after */
     if (!local) osk_gfx_local_map_close();
     OskSunMapView sm;
     osk_sunmap_get_view(&sm);

@@ -224,3 +224,16 @@ screen, menus and HUD too. Ours has the same range, default and curve (`osk_ui_g
 - What reads the finished picture takes the brightness out again: the eye's measure (`light_gamma_f.cg`) and the picture behind a menu
   (`osk_gfx_backdrop_draw`). A save's picture is taken before it.
 - Script step on the Vita: `brightness V` (0..1). `osk-view --brightness V` is the same on the computer.
+
+**How bright the default is.** Pictures of the original at gamma 1 (hidden on the computer, 2027-01-02) against ours from the same spots, both
+settled. Ours are from Vita3K, which shows the shaders' colours unchanged (the slider's two ends came out on the curve to a level or two) but cannot
+read the picture back: the light the eye measures was given by hand. Mean luma of 255, ours / original:
+
+| place | ours | original | | place | ours | original |
+|---|---|---|---|---|---|---|
+| Riverwood 12 h, north / south | 100 / 91 | 93 / 78 | | Dragonsreach, to the door / to the throne | 73 / 68 | 64 / 72 |
+| Riverwood 23 h | 31 / 29 | 23 / 23 | | Bleak Falls Barrow, before / behind the puzzle door | 23 / 11 | 21 / 10 |
+| Riverwood 6 h | 41 / 41 | 43 / 36 | | Helgen Keep, the chain | 39 | 28 |
+
+Ours is nowhere darker beyond 6 %; its shade is lighter (the median up to 1.4 times at night), so the default stays as it is. With the CPU's estimate
+in place of the measured light the dark side of the Barrow's door came out at 4 instead of 11: dark places look too dark in Vita3K, not on the Vita.
