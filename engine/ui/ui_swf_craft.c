@@ -148,7 +148,7 @@ void craft_done(f32 xp, u32 form, s32 count) {
         ui_swf_sound(k == OSK_ITEM_WEAPON ? "UISmithingImproveWeapon" : k == OSK_ITEM_ARMOR ? "UISmithingImproveArmor" : "UISmithingCreateGeneric");
         return;
     }
-    ui_swf_sound(b == OSK_BENCH_ENCHANT || b == OSK_BENCH_ENCHANT2 ? "UIEnchantingItemCreate" : b == OSK_BENCH_ALCHEMY || b == OSK_BENCH_ALCHEMY2 ? "UIAlchemyCreatePotion"
+    ui_swf_sound(b == OSK_BENCH_ENCHANT || b == OSK_BENCH_ENCHANT2 ? "UIEnchantingItemCreate" : b == OSK_BENCH_ALCHEMY || b == OSK_BENCH_ALCHEMY2 ? osk_items_kind(form) == OSK_ITEM_POISON ? "UIAlchemyCreatePoison" : "UIAlchemyCreatePotion"
                  : b == OSK_BENCH_ARMOR ? "UISmithingImproveArmor" : b == OSK_BENCH_FORGE ? "UISmithingCreateGeneric" : "UISmithingImproveWeapon");
 }
 

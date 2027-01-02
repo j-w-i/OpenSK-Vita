@@ -8458,6 +8458,7 @@ static void bot_spell(OskInput *in, f32 dt) {
     }
     if (!s_bot_spell.staff) app_magic_equip_spell(1, 0);
 }
+#include "app/app_roll.inc.h"
 static const OskInput *combat_filter_input(const OskInput *in, OskInput *tmp) {
     if (!CB.ok) { /* A1: the player is frozen during dialogue even without the combat module */
         if (!osk_dialogue_active()) return in;
@@ -8507,6 +8508,7 @@ static const OskInput *combat_filter_input(const OskInput *in, OskInput *tmp) {
         if (!CB.pc.ranged) tmp->buttons &= ~A.settings.btn_attack; /* (held or not: there is one blow, no power attack) */
     }
     beast_input(tmp, A.frame.dt);
+    roll_input(tmp);
     osk_pcombat_filter_input(&CB.pc, &A.settings, tmp);
     CB.in = *tmp; /* combat_frame sees the same (autoplay / masked) input */
     CB.have_in = 1;
@@ -8623,6 +8625,7 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) { /* dt: th
     if (!frozen) ps_frame(pdt);
     if (!frozen) flash_frame(dt);
     osk_pcombat_sync_player(&CB.pc, &A.player);
+    if (!frozen && !free_cam) roll_frame(pdt);
     A.player.holds = CB.weapon_anim >= 1 && CB.weapon_anim <= 4 ? OSK_MOVE_1H : CB.weapon_anim == 8 || app_magic_held(1) ? OSK_MOVE_MAGIC : 0;
     A.player.move_mult = osk_combat_speed_mult(100.f + CB.speed_mod + app_magic_av_bonus(0, 30)); /* (what he drank; frost) */
     {   /* the bow's zoom is heard, and the stamina bar blinks when it has used it up */
@@ -8756,6 +8759,7 @@ static void combat_frame(OskAppFrame *F, const OskInput *in, f32 dt) { /* dt: th
     }
     bf.actor_fade_out = 1.0f - A.camera.actor_fade;
     sit_body(&bf);
+    roll_body(&bf);
     km_body(&bf);
     dc_body(&bf, frozen ? 0.f : dt);
     mount_body(&bf);
