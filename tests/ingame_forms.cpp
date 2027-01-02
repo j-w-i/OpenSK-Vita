@@ -161,8 +161,12 @@ void howls() {
     howl(SCENT, 0x000CE219);
     IG_CHECK(app_magic_actor_has_effect(foe, 0x000CF789) != 0, "the scent of blood");
     IG_CHECK(give(PREDATOR), "Totem of the Predator");
-    ig_idle(1900), howl(SCENT, 0x000CE219);
-    const int calm = app_magic_actor_has_effect(foe, 0x0200BA51), fights = app_magic_actor_has_effect(foe, 0x02018C53), seeks = app_magic_actor_has_effect(foe, 0x02018C56);
+    ig_idle(1900);
+    int calm = 0, fights = 0, seeks = 0;
+    for (int i = 0; i < 6 && !(calm + fights + seeks); i++) { // (by then it may stand behind him, and a heavy blow cuts the howl short)
+        face(foe, 200.f), howl(SCENT, 0x000CE219);
+        calm = app_magic_actor_has_effect(foe, 0x0200BA51), fights = app_magic_actor_has_effect(foe, 0x02018C53), seeks = app_magic_actor_has_effect(foe, 0x02018C56);
+    }
     IG_CHECK(!app_magic_actor_has_effect(foe, 0x000CF789) && calm + fights + seeks == 1, "with the Totem of the Predator it tells what he is at (calm %d, fights %d, searches %d)", calm, fights, seeks);
     ig_console("killall");
 
@@ -202,7 +206,10 @@ bool bite() { // a power attack at one who would die of it
     const u32 who = put(BANDIT, 200.f, false);
     char t[64];
     std::snprintf(t, sizeof t, "%08x.setav health 5", (unsigned)who), ig_console(t);
-    for (int i = 0; i < 6 && !osk_actors_is_dead(who); i++) level_with(who, 80.f), ig_hold(OSK_BTN_R, 25), ig_until(150, [&] { return osk_actors_is_dead(who) != 0; });
+    for (int i = 0; i < 6 && !osk_actors_is_dead(who); i++) { // (held still while he steps up to it: a mage backs away, and a blow from afar is no bite)
+        ig_console("tai"), level_with(who, 80.f), ig_console("tai");
+        ig_hold(OSK_BTN_R, 25), ig_until(150, [&] { return osk_actors_is_dead(who) != 0; });
+    }
     ig_idle(150);
     return osk_actors_is_dead(who) != 0;
 }
