@@ -19536,8 +19536,10 @@ static void cell_fog_apply(void) {
 /* The player's step, with what moves about them. A moving part (a blade, a ram, a gate) pushes whoever it is in, and in a
  * narrow passage the only way out of it can lead through the wall: then they stay where they were, between the two, and
  * the part goes past them. The middle of the capsule never goes through anything that stands still. */
+static int s_put_back; /* (his last step was undone so) */
 static void player_step(const OskInput *mv, f32 dt) {
     f32 from[3], d[3];
+    s_put_back = 0;
     memcpy(from, A.player.pos, sizeof from);
     osk_player_update(&A.player, mv, dt, A.col);
     if (!A.col) return;
@@ -19558,6 +19560,7 @@ static void player_step(const OskInput *mv, f32 dt) {
         if (!ref || !osk_world_prop_state(ref, &st) || !st.owns_collision) { /* it stands still */
             memcpy(A.player.pos, from, sizeof from);
             A.player.vel[0] = A.player.vel[1] = 0.f;
+            s_put_back = 1;
             return;
         }
         const f32 past = h.distance + 0.05f;
@@ -19600,7 +19603,7 @@ static void player_trapped(const OskInput *in, int busy, f32 dt) {
     const f32 *p = A.player.pos;
     const u32 w = DR.interior ? 0 : DR.cur_world, c = DR.interior ? DR.interior_cell : 0;
     static u32 in_world, in_cell;
-    static int hung; /* (a way there is, but he does not find it: hanging there a second time he is let out all the same) */
+    static int hung; /* (a way there is, but he does not find it: hanging there a second time, in the air or put back each step, he is let out all the same) */
     if (busy || !in || !A.col || w != in_world || c != in_cell || A.player.swimming || hypotf(p[0] - at[0], p[1] - at[1]) > TRAP_FAR * 0.6f || fabsf(p[2] - at[2]) > 250.f ||
         (A.player.grounded && osk_nav_locate(p, &z) && fabsf(z - p[2]) < 64.f)) {
         memcpy(at, p, sizeof at), t = 0.f, leaps = 0, out.way = out.step = 0, hung = 0, in_world = w, in_cell = c;
@@ -19612,7 +19615,7 @@ static void player_trapped(const OskInput *in, int busy, f32 dt) {
     if (t < TRAP_S || leaps < 3 || (!A.player.grounded && !hangs && !out.way && !out.step) || dt <= 0.f) return;
     const int is = osk_player_way_out(&out, &A.player, A.col, 3, TRAP_FAR);
     if (is < 0) return;
-    t = 0.f, leaps = 0, out.way = out.step = 0, hung = hangs && !A.player.grounded ? hung + 1 : 0;
+    t = 0.f, leaps = 0, out.way = out.step = 0, hung = hangs && (!A.player.grounded || s_put_back) ? hung + 1 : 0;
     if (is && hung < 2) return;
     hung = 0;
     if (w != s_trod.world || c != s_trod.cell) memcpy(s_trod.pos, p, sizeof s_trod.pos), s_trod.world = w, s_trod.cell = c; /* (a game loaded in there: he has trod nowhere yet) */
