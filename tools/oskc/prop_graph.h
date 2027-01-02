@@ -42,6 +42,12 @@ bool havok_graph(const BsaSet &bsa, const std::string &project, HavokGraph &out,
 
 // The clips a model stands in until something happens to it, the graph's own first; empty: no graph, or one of an effect (those are
 // drawn as they go, not as they wait).
+// What is left of somebody (effects/ashpile*.nif, the DLC's as well): it comes up, a third of its size and not seen at all at
+// first, and then stays as its "mLoop" has it. That is what its mesh is.
+inline bool is_ash_pile(const std::string &model) {
+    const size_t e = model.find("/effects/");
+    return e != std::string::npos && model.find("ashpile", e) != std::string::npos;
+}
 std::vector<std::string> placed_clips(const BsaSet &bsa, const std::string &model, const std::vector<u8> &nif);
 
 }  // namespace oska

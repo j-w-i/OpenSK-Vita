@@ -218,8 +218,8 @@ inline void soft_draw(std::vector<float> &fb, const OskFrameView &v, const OskDr
                     const float spec = nrm && (mt.flags & OSK_MAT_SPECULAR) ? std::pow(std::max(0.f, nh), std::max(1.f, mt.specular[3])) * nm[3] : 0;
                     if (!blend) z[at] = d, alpha = 1;
                     for (int k = 0; k < 3; k++) {
-                        const float light = effect ? vc[k] * mt.emissive[k] * mt.emissive[3] : amb[k] + vc[k] * v.sun_color[k] * std::max(0.f, nl);
-                        const float glow = !effect && (mt.flags & OSK_MAT_GLOW) && blend ? mt.emissive[k] * mt.emissive[3] : 0; /* (without its map) */
+                        const float light = effect ? vc[k] * mt.emissive[k] * mt.emissive[3] : vc[k] * (amb[k] + v.sun_color[k] * std::max(0.f, nl));
+                        const float glow = !effect && (mt.flags & OSK_MAT_GLOW) && blend ? vc[k] * mt.emissive[k] * mt.emissive[3] : 0; /* (without its map) */
                         const float s = std::max(0.f, tex[k] * (light + glow) + (effect ? 0 : v.sun_color[k] * mt.specular[k] * spec));
                         float &o = c[at * 3 + k];
                         o = std::min(1.f, s * (blend && mt.blend_src == 0 ? 1 : alpha) + (blend && mt.blend_dst == 0 ? o : o * (1 - alpha)));

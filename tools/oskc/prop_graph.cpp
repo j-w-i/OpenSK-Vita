@@ -296,6 +296,7 @@ int HavokGraph::settles(int s) const {
 
 std::vector<std::string> placed_clips(const BsaSet &bsa, const std::string &model, const std::vector<u8> &nif) {
     std::vector<std::string> r;
+    if (is_ash_pile(model)) return {"mLoop"};
     for (const char *x : {"/effects/", "/critters/", "/magic/", "/weapons/", "/actors/", "/sky/"}) if (model.find(x) != std::string::npos) return r;
     static const char word[] = "BSBehaviorGraphExtraData";
     if (std::search(nif.begin(), nif.begin() + (std::ptrdiff_t)std::min<size_t>(nif.size(), 4096), word, word + sizeof word - 1) == nif.begin() + (std::ptrdiff_t)std::min<size_t>(nif.size(), 4096)) return r;

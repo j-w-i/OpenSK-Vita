@@ -1,5 +1,6 @@
 #include "mesh.h"
 #include "nif_chain.h"
+#include "prop_graph.h"
 #include "subspec.h"
 #include "sun_bake.h"
 
@@ -515,6 +516,20 @@ bool convert_nif(const u8 *data, size_t size, const std::string &path, const Mes
         }
     }
     if (!shown.empty()) po.shown = &shown;
+    std::map<std::string, std::array<f32, 12>> settled;
+    if (NifFile plain; !opt.clips.empty() && is_ash_pile(path) && nif_parse(data, size, plain, err)) {
+        seq::Sequence q;
+        std::string why;
+        if ((seq::File{std::vector<u8>(data, data + size), plain}).sequence(opt.clips[0].c_str(), q, why))
+            for (const auto &n : q.nodes)
+                if (const auto it = plain.node_local.find(n.first); it != plain.node_local.end()) {
+                    seq::M l = seq::wide(it->second);
+                    n.second.at(q.start, l);
+                    const double own = std::sqrt(l[0] * l[0] + l[4] * l[4] + l[8] * l[8]), to = own > 1e-9 ? n.second.scale_at(q.start, own) / own : 1;
+                    for (int k = 0; k < 12; k++) settled[n.first][(size_t)k] = (f32)(l[(size_t)k] * (k % 4 == 3 ? 1 : to));
+                }
+        if (!settled.empty()) po.node_local = &settled;
+    }
     po.ref_root = path.rfind("meshes/sky/", 0) != 0; // T-ROOTXF: the sky is not placed by references
     if (!nif_parse(data, size, po, nif, err)) {
         if (!po.skinned) return false;
