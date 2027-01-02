@@ -1387,6 +1387,7 @@ static void hand_set(int hand, int idx) {
 /* A spell for both hands (ETYP BothHands: the master spells) fills them both; it goes from both as soon as one takes something else. */
 static void equip(int hand, int idx) {
     const int two = idx >= 0 && M.spells[idx].equip == OSK_EQUP_BOTH_HANDS, had = M.equipped[!hand];
+    const u32 back = idx >= 0 && !M.loading ? osk_inv_hands_take(two ? 3 : hand ? 2 : 1) : 0; /* (inventory/hands.c) */
     if (idx >= 0 && !osk_magic_equip(&M.m, hand, &M.spells[idx])) {
         OSK_LOGW("magic: %s cannot go in the %s hand", M.spells[idx].name, hand ? "right" : "left");
         return;
@@ -1400,6 +1401,21 @@ static void equip(int hand, int idx) {
     }
     body_hands();
     OSK_LOGI("magic: %s hand = %s", two ? "both" : hand ? "right" : "left", idx >= 0 ? M.spells[idx].name : (hand ? "sword" : "shield"));
+    osk_inv_hands_give(back, hand != 0);
+}
+static void put_away(int hand) { /* by himself or a script, not because something else took its place */
+    const int i = M.equipped[hand], two = i >= 0 && M.spells[i].equip == OSK_EQUP_BOTH_HANDS;
+    equip(hand, -1);
+    if (two) osk_inv_hands_back();
+}
+static u32 hands_held(int hand, int *both) {
+    const int i = M.ok ? M.equipped[hand] : -1;
+    *both = i >= 0 && M.spells[i].equip == OSK_EQUP_BOTH_HANDS;
+    return i >= 0 ? M.spells[i].form_id : 0u;
+}
+static int hands_hold(u32 spell, int left) { /* (one he still knows) */
+    for (u32 k = 0; M.ok && k < M.spell_n; k++) if (M.spells[k].form_id == spell) return app_magic_hold(spell, left ? OSK_APP_HAND_LEFT : OSK_APP_HAND_RIGHT, 1);
+    return 0;
 }
 
 f32 app_magic_charge_time(u32 spell) {
@@ -1546,6 +1562,7 @@ void app_magic_init(const AppMagicInit *in) {
     osk_magic_fx_init(in->gpu, &fc);
     automagic_load(in->data_root);
     M.ok = 1;
+    osk_inv_set_spell_hands(&(OskInvSpellHands){hands_held, hands_hold});
     loadout_default();
     for (u32 i = 0; i < M.spell_n; i++) {
         const OskMagicSpell *s = &M.spells[i];
@@ -1852,7 +1869,8 @@ static void spell_select(u32 form, int left) {
         }
     const int i = spell_index(form), e = i >= 0 ? (int)M.spells[i].equip : 0;
     const int hand = e == OSK_EQUP_LEFT_HAND ? 0 : e == OSK_EQUP_RIGHT_HAND ? 1 : left ? 0 : 1; /* (a vampire lord's go into one hand only) */
-    if (i >= 0) equip(hand, M.equipped[hand] == i ? -1 : i);
+    if (i >= 0 && M.equipped[hand] == i) put_away(hand);
+    else if (i >= 0) equip(hand, i);
 }
 
 static int spell_unlock_shout(u32 form) {
@@ -1898,7 +1916,7 @@ int app_magic_hold(u32 form, int slot, int on) {
     if (!on) {
         const int i = M.equipped[slot];
         const u32 lent = M.lent[slot];
-        if (i >= 0 && (!form || M.spells[i].form_id == form)) equip(slot, -1);
+        if (i >= 0 && (!form || M.spells[i].form_id == form)) put_away(slot);
         if (lent && (!form || form == lent)) M.lent[slot] = 0, app_magic_unlearn(lent);
         return 1;
     }

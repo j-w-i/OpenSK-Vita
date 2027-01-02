@@ -12953,9 +12953,11 @@ static void script_unequip(u32 slot_bits) { /* ~0: all there is, weapons too */
     }
     if (es.shield && (slot_bits & (1u << 9))) osk_inv_equip(es.shield, 0);
     if (slot_bits != ~0u) return;
+    osk_inv_hands_forget(), osk_inv_hands_hush(1); /* (nothing comes back into the hands) */
     const u32 rest[] = {es.weapon, es.offhand_weapon, es.ammo, es.torch, es.scroll, es.offhand_scroll};
     for (u32 i = 0; i < OSK_ARRAY_COUNT(rest); i++) if (rest[i]) osk_inv_equip(rest[i], 0);
     for (int h = OSK_APP_HAND_LEFT; h <= OSK_APP_HAND_VOICE; h++) app_magic_hold(0, h, 0);
+    osk_inv_hands_hush(0);
 }
 static u32 s_script_caster;
 static void script_spell_hit(u32 ref, u32 npc, const OskMagicHitEvent *e) {
@@ -14401,7 +14403,16 @@ static int items_q_equip(void *u, u32 actor, u32 item, int on) {
     (void)u;
     if (actor != OSK_FORM_PLAYER) { if (osk_items_kind(item) == OSK_ITEM_ARMOR) dress_later(actor); return 0; }
     if (item == 0x1F4u) { /* "Unarmed", what a brawl puts in his hands: both are empty then, spells too */
-        if (on) osk_inv_empty_hands(), app_magic_hold(0, OSK_APP_HAND_LEFT, 0), app_magic_hold(0, OSK_APP_HAND_RIGHT, 0);
+        OskInvEquipStats es;
+        osk_inv_equip_stats(&es);
+        const int bare = !es.weapon && !es.offhand_weapon && !es.shield && !es.torch && !es.scroll && !es.offhand_scroll && !app_magic_held(0) && !app_magic_held(1);
+        if (!on && bare) osk_inv_hands_back(); /* (it is a thing for both hands: the weapons from before come back) */
+        else if (on) {
+            osk_inv_hands_take(3);
+            osk_inv_hands_hush(1);
+            osk_inv_empty_hands(), app_magic_hold(0, OSK_APP_HAND_LEFT, 0), app_magic_hold(0, OSK_APP_HAND_RIGHT, 0);
+            osk_inv_hands_hush(0);
+        }
         OSK_LOGI("items: script %s bare hands -> player", on ? "EquipItem" : "UnequipItem");
         return 1;
     }

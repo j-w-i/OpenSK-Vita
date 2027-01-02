@@ -90,6 +90,9 @@ static void drop_stack(OskInventory *inv, u32 i) {
 /* The thing itself or what the player made of it. */
 static int is(const OskInvStack *s, u32 form) { return s->form == form || osk_item_base(s->form) == form; }
 
+static int from_both_hands(const OskInventory *inv, const OskInvStack *s) { /* (the player's only: nobody else keeps anything) */
+    return s->flags & OSK_INVF_EQUIPPED && s->count <= 0 && inv == osk_inv_player() && osk_inv_hands_of(s->form) == 3;
+}
 static int scroll_for_both(u32 form) { /* one of it fills both hands */
     OskItemInfo it;
     return osk_items_kind(form) == OSK_ITEM_SCROLL && osk_items_get(form, &it) && it.anim_type;
@@ -99,6 +102,7 @@ s32 osk_inv_remove_at(OskInventory *inv, u32 idx, s32 count) {
     OskInvStack *s = &inv->s[idx];
     s32 take = s->count < count ? s->count : count;
     s->count -= take;
+    const int both = from_both_hands(inv, s);
     if (s->count <= 0) {
         drop_stack(inv, idx);
     } else if (s->count == 1 && (s->flags & OSK_INVF_EQUIP_R) && (s->flags & OSK_INVF_EQUIP_L) && !scroll_for_both(s->form)) {
@@ -107,12 +111,14 @@ s32 osk_inv_remove_at(OskInventory *inv, u32 idx, s32 count) {
         inv_player_mark_dirty();
     }
     inv->revision++;
+    if (both) osk_inv_hands_back();
     return take;
 }
 
 s32 osk_inv_remove(OskInventory *inv, u32 form, s32 count) {
     if (!inv || count <= 0) return 0;
     s32 left = count;
+    int both = 0;
     /* plain stacks first, quest/stolen after (scripts remove what they gave), improved ones last; of each, those with
      * extra data last */
     for (int pass = 0, own = osk_inv_extra_used() ? 1 : 2; pass < 8 && left > 0; pass += own)
@@ -123,6 +129,7 @@ s32 osk_inv_remove(OskInventory *inv, u32 form, s32 count) {
             s32 take = s->count < left ? s->count : left;
             s->count -= take;
             left -= take;
+            both |= from_both_hands(inv, s);
             if (s->count <= 0) drop_stack(inv, i);
             else if (s->count == 1 && (s->flags & OSK_INVF_EQUIP_R) && (s->flags & OSK_INVF_EQUIP_L) && !scroll_for_both(s->form)) {
                 s->flags &= (u16)~OSK_INVF_EQUIP_L;
@@ -130,6 +137,7 @@ s32 osk_inv_remove(OskInventory *inv, u32 form, s32 count) {
             }
         }
     if (left != count) inv->revision++;
+    if (both) osk_inv_hands_back();
     return count - left;
 }
 
@@ -483,6 +491,7 @@ void osk_inv_player_reset(void) {
     P.cured_disease = P.cured_poison = 0;
     memset(P.loose, 0, sizeof P.loose);
     P.star_soul[0] = P.star_soul[1] = -1;
+    osk_inv_hands_forget();
     osk_inv_add(&P.inv, FORM_IRON_SWORD, 1, 0);
     for (u32 i = 0; i < sizeof kStartArmor / sizeof kStartArmor[0]; i++) osk_inv_add(&P.inv, kStartArmor[i], 1, 0);
     for (u32 i = 0; i < P.inv.n; i++) {
@@ -571,6 +580,14 @@ int osk_inv_two_handed(u32 form) {
     return it.kind == OSK_ITEM_WEAPON && is_two_handed(it.anim_type);
 }
 
+int osk_inv_hands_of(u32 form) {
+    OskItemInfo it;
+    if (!form) return 0;
+    info_of(form, &it);
+    return it.kind == OSK_ITEM_WEAPON ? (is_two_handed(it.anim_type) ? 3 : 2) : it.kind == OSK_ITEM_SCROLL ? (it.anim_type ? 3 : 2) :
+           it.kind == OSK_ITEM_LIGHT || (it.kind == OSK_ITEM_ARMOR && it.biped & (1u << 9)) ? 1 : 0;
+}
+
 OskResult osk_inv_equip_hand(u32 form, int hand, int on) {
     player_init_once();
     const u16 bit = hand ? OSK_INVF_EQUIP_L : OSK_INVF_EQUIP_R, other = hand ? OSK_INVF_EQUIP_R : OSK_INVF_EQUIP_L;
@@ -606,9 +623,12 @@ OskResult osk_inv_equip_stack(u32 at, int hand, int on) {
             }
             P.equip_rev++;
             P.inv.revision++;
+            if (osk_inv_hands_of(form) == 3) osk_inv_hands_back();
         }
         return OSK_OK;
     }
+    const int of = osk_inv_hands_of(form), hands = of == 2 && left ? 1 : of;
+    const u32 back = osk_inv_hands_take(hands);
     OskItemInfo it;
     info_of(form, &it);
     if (it.kind == OSK_ITEM_WEAPON) {
@@ -669,6 +689,7 @@ OskResult osk_inv_equip_stack(u32 at, int hand, int on) {
     }
     P.equip_rev++;
     P.inv.revision++;
+    osk_inv_hands_give(back, hands == 2);
     return OSK_OK;
 }
 
@@ -684,6 +705,7 @@ OskResult osk_inv_equip(u32 form, int on) {
             P.inv.s[idx].flags &= (u16)~(OSK_INVF_EQUIPPED | OSK_INVF_EQUIP_R | OSK_INVF_EQUIP_L);
             P.equip_rev++;
             P.inv.revision++;
+            if (osk_inv_hands_of(form) == 3) osk_inv_hands_back();
         }
         return OSK_OK;
     }
@@ -1627,6 +1649,7 @@ f32 osk_inv_weapon_soul_siphon(u32 weapon_form, int hand, u32 target_ref, u32 ta
 #define INVT_VER_V4 4u /* v3 with each item's extra data in place of the charges and poisons by form */
 
 #define INVT_WORN OSK_FOURCC('W', 'O', 'R', 'N') /* behind all the rest since 1.5: what the worn enchantments come to */
+#define INVT_HANDS OSK_FOURCC('H', 'A', 'N', 'D') /* and behind that since 1.6: what the hands get back (hands.c) */
 
 /* The levelled lists of a save made before issue #29 was fixed become what they give. */
 u32 inv_unlist(OskInventory *inv) {
@@ -1659,7 +1682,7 @@ u32 inv_drop_hidden(OskInventory *inv) {
 u32 osk_inv_save(void *dst, u32 cap) {
     player_init_once();
     const u32 n = P.inv.n, nfx = P.nfx, nx = inv_xd_save(P.inv.s, n, NULL);
-    const u32 need = 28u + n * (u32)sizeof(OskInvStack) + nfx * (EFFECT_SAVED + 4u) + nx * INV_XD_SAVED + 4u + (u32)sizeof P.worn;
+    const u32 need = 28u + n * (u32)sizeof(OskInvStack) + nfx * (EFFECT_SAVED + 4u) + nx * INV_XD_SAVED + 4u + (u32)sizeof P.worn + 12u;
     if (cap < need) return 0;
     const u32 star = ((u32)(u8)P.star_soul[0]) | (((u32)(u8)P.star_soul[1]) << 8);
     const u32 head[7] = {INVT_MAGIC, INVT_VER_V4, n, nfx, nx, nfx, star};
@@ -1674,6 +1697,9 @@ u32 osk_inv_save(void *dst, u32 cap) {
     const u32 worn = INVT_WORN;
     INV_PUT(p, worn);
     INV_PUT(p, P.worn);
+    u32 kept[3] = {INVT_HANDS, 0, 0};
+    osk_inv_hands_kept(kept + 1);
+    INV_PUT(p, kept);
     return need;
 }
 
@@ -1710,6 +1736,8 @@ OskResult osk_inv_load(const void *src, u32 size) {
     u32 worn = 0;
     if (size - body >= 4u) memcpy(&worn, p + body, 4);
     if (worn == INVT_WORN && size - body < 4u + (u32)sizeof P.worn) return OSK_ERR_FORMAT;
+    const u32 more = worn == INVT_WORN ? size - body - 4u - (u32)sizeof P.worn : 0u; /* (none in 1.5's) */
+    if (more && more < 12u) return OSK_ERR_FORMAT;
     p += hs;
     osk_inv_clear(&P.inv);
     memcpy(P.inv.s, p, n * sizeof(OskInvStack));
@@ -1773,5 +1801,9 @@ OskResult osk_inv_load(const void *src, u32 size) {
     if (worn == INVT_WORN) memcpy(P.worn, (const u8 *)src + body + 4, sizeof P.worn);
     for (u32 i = 0; i < MAX_WORN; i++)
         for (u32 k = 0; k < OSK_ITEM_EFFECTS; k++) if (!(P.worn[i].mag[k] >= 0.f && P.worn[i].mag[k] <= 1e6f)) P.worn[i].form = 0;
+    u32 kept[3] = {0, 0, 0};
+    if (more) memcpy(kept, (const u8 *)src + body + 4 + sizeof P.worn, 12);
+    if (kept[0] != INVT_HANDS) kept[1] = kept[2] = 0;
+    osk_inv_hands_keep(kept + 1);
     return OSK_OK;
 }

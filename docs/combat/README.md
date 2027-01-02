@@ -227,6 +227,10 @@ archers' arrows are real too: up to 4 degrees off (fBowNPCSpreadAngle), and hurt
 
 Test aid: `autocombat.txt` = `X Y heading view weapon`; view 2 stands and strikes (or shoots), weapon is a WEAP form.
 
+**What the hands get back** (`engine/inventory/hands.c`, TESV.exe 0x6efc20, 0x6efeb0): a bow, a two-handed weapon, a master spell or a
+brawl's bare fists remember what each hand had (weapon, shield, torch, spell). Something for one hand after that brings the other
+hand's thing back; putting the two-handed thing away, losing it or a bound one running out brings back both. It is in the save.
+
 **The other hand**: with a staff, spell or nothing in the right hand, a blade in the left one strikes with the left arm
 (DW1HM1HM_AttackRight, the left hand's swing). A blade (or fist) in the right hand swings left and right in turn whatever
 the left one holds: a spell, a staff, a shield, a torch. Only when the blow begins while the left hand is casting

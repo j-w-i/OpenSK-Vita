@@ -344,6 +344,20 @@ int osk_inv_two_handed(u32 form); /* 1: a weapon that takes both hands (greatswo
 OskResult osk_inv_equip_stack(u32 idx, int hand, int on);
 int osk_inv_is_equipped(u32 form);
 void osk_inv_equip_stats(OskInvEquipStats *out);
+/* What the hands held before something took both, and get back (hands.c). Hands: 1 left, 2 right, 3 both. */
+typedef struct OskInvSpellHands {
+    u32 (*held)(int hand, int *both); /* 0 left, 1 right: the spell there, 0 none; *both: it is one for both hands */
+    int (*hold)(u32 spell, int left);
+} OskInvSpellHands;
+void osk_inv_set_spell_hands(const OskInvSpellHands *f);
+int osk_inv_hands_of(u32 form);             /* which hands an item takes of itself: 3 both, 1 the left (shield, torch), 2 either, 0 none */
+u32 osk_inv_hands_take(int hands);          /* before something goes there; returns what the other hand gets back when it is done */
+void osk_inv_hands_give(u32 form, int left);
+void osk_inv_hands_back(void);              /* what took both hands was put away or is gone */
+void osk_inv_hands_hush(int on);            /* while hands are emptied for something else: nothing is kept or comes back */
+void osk_inv_hands_forget(void);
+void osk_inv_hands_kept(u32 kept[2]);       /* (left, right; for the save) */
+void osk_inv_hands_keep(const u32 kept[2]);
 u32 osk_inv_equip_revision(void); /* changes whenever the equipped set changes */
 
 /* Consumables: drinks/eats one (potion, food, ingredient) or applies a poison to the equipped weapon.

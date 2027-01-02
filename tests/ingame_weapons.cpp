@@ -4,6 +4,7 @@
 //   71  when the attack and block buttons count (AttackBlockHandler, 1HM_AttackBehavior): the press strikes, held on it is a power
 //       attack that cuts into the swing, and a block comes as the swing lets go
 //   72  what is worn on the arms is there in first person too: every glove, sleeve and robe, on every race and sex
+//   73  after a bow, a greatsword or a master spell the other hand gets back what it had (engine/inventory/hands.c)
 #include "ingame_harness.h"
 
 #include <algorithm>
@@ -11,6 +12,7 @@
 extern "C" {
 #include "anim/anim.h"
 #include "asset/pak.h"
+#include "game/favorites.h"
 #include "game/player_body.h"
 #include "game/rec_lookup.h"
 #include "osk/actors.h"
@@ -273,4 +275,110 @@ void ig_arms(const std::string &data) { // 72
         IG_CHECK(worn > 20 && !missed, "%u kinds of %s put on, %u of them not seen in first person", worn, part ? "armour and robes" : "gloves", missed);
     }
     osk_rec_lookup_close(&armo), osk_rec_lookup_close(&arma);
+}
+
+namespace {
+struct Hands { u32 left, right; };
+Hands hands_now() { // (items first: the magic gives a hand up a frame after an item has come into it)
+    OskInvEquipStats e;
+    osk_inv_equip_stats(&e);
+    const u32 l = e.offhand_weapon ? e.offhand_weapon : e.shield ? e.shield : e.torch, r = e.weapon;
+    return {l ? l : app_magic_held(OSK_APP_HAND_LEFT), r ? r : app_magic_held(OSK_APP_HAND_RIGHT)};
+}
+bool hands_are(u32 left, u32 right) {
+    const Hands h = hands_now();
+    if (h.left != left || h.right != right) ig_note("left %08x right %08x, not %08x and %08x", h.left, h.right, left, right);
+    return h.left == left && h.right == right;
+}
+void into(u32 form, bool left, bool on = true) { // as the menus do it
+    if (osk_items_kind(form)) osk_inv_equip_hand(form, left ? 1 : 0, on);
+    else app_magic_hold(form, left ? OSK_APP_HAND_LEFT : OSK_APP_HAND_RIGHT, on);
+    ig_idle(10);
+}
+} // namespace
+
+void ig_hands_back(const std::string &data) { // 73
+    if (!ig_boot(data, IG_TAMRIEL, AT, 0.f, 13.f)) { IG_CHECK(false, "the game starts in the hills"); return; }
+    ig_until(900, ig_arrived), ig_idle(60);
+    ig_console("tgm"), ig_console("killall"), ig_console("tai"), ig_read_boxes(true);
+    OskInventory *inv = osk_inv_player();
+    constexpr u32 SHIELD = 0x12EB6, GREATSWORD = 0x1359D, BOW = 0x13985, TORCH = 0x1D4EC, FLAMES = 0x12FCD, HEALING = 0x12FCC, STORM = 0x7A82B, BOUND_BOW = 0x211ED, ARROW = 0x1397D;
+    for (u32 f : {SWORD, AXE, DAGGER, SHIELD, GREATSWORD, BOW, TORCH}) if (!osk_inv_count(inv, f)) osk_inv_add(inv, f, 1, 0);
+    osk_inv_add(inv, ARROW, 50, 0);
+    for (u32 f : {FLAMES, HEALING, STORM, BOUND_BOW}) app_magic_learn(f);
+    const auto clear = [&] { osk_inv_hands_forget(), osk_inv_empty_hands(), app_magic_hold(0, OSK_APP_HAND_LEFT, 0), app_magic_hold(0, OSK_APP_HAND_RIGHT, 0), osk_inv_hands_forget(), ig_idle(10); };
+    // {left, right}, something for both hands, then one of the two again: the other one comes by itself
+    const struct { u32 left, right; const char *what; } had[] = {{SHIELD, SWORD, "sword and shield"}, {TORCH, SWORD, "sword and torch"}, {FLAMES, SWORD, "sword and Flames"}, {AXE, SWORD, "two weapons"},
+        {HEALING, FLAMES, "two spells"}, {SHIELD, FLAMES, "Flames and shield"}};
+    for (const auto &h : had) {
+        int ok = 0;
+        for (u32 both : {BOW, GREATSWORD, STORM}) {
+            for (int first = 0; first < 2; first++) {
+                clear(), into(h.right, false), into(h.left, true);
+                if (!hands_are(h.left, h.right)) break;
+                into(both, false);
+                into(first ? h.left : h.right, first != 0);
+                ok += hands_are(h.left, h.right);
+            }
+            // from one to another, then back; put away: both come back
+            into(both, false), into(both == BOW ? GREATSWORD : BOW, false), into(h.right, false), ok += hands_are(h.left, h.right);
+            into(both, false), into(both, false, false), ok += hands_are(h.left, h.right);
+        }
+        IG_CHECK(ok == 12, "%s, then a bow, a greatsword or a master spell: what the other hand had comes back (%d of 12)", h.what, ok);
+    }
+    // another weapon than before: the shield comes with it, once; a hand that was empty stays empty
+    clear(), into(SWORD, false), into(SHIELD, true), into(BOW, false), into(DAGGER, false);
+    IG_CHECK(hands_are(SHIELD, DAGGER), "a dagger after the bow: the shield comes back with it");
+    into(SHIELD, true, false), into(SWORD, false);
+    IG_CHECK(hands_are(0, SWORD), "the shield put off by himself stays off");
+    into(BOW, false), into(SWORD, false);
+    IG_CHECK(hands_are(0, SWORD), "sword alone, bow, sword: the left hand stays empty");
+    clear(), into(SWORD, false), into(SHIELD, true), into(BOW, false), osk_inv_remove(inv, SHIELD, osk_inv_count(inv, SHIELD)), into(SWORD, false);
+    IG_CHECK(hands_are(0, SWORD), "the shield was sold meanwhile: nothing comes");
+    osk_inv_add(inv, SHIELD, 1, 0);
+    // a dropped bow
+    clear(), into(SWORD, false), into(SHIELD, true), into(BOW, false), osk_inv_remove(inv, BOW, osk_inv_count(inv, BOW)), ig_idle(10);
+    IG_CHECK(hands_are(SHIELD, SWORD), "the bow is gone: sword and shield are back");
+    osk_inv_add(inv, BOW, 1, 0);
+    // out of the favorites menu
+    clear(), into(SWORD, false), into(SHIELD, true);
+    for (u32 f : {SWORD, BOW}) if (!osk_favorite(f)) osk_favorite_toggle(f);
+    for (const char *name : {"Hunting Bow", "Iron Sword"}) {
+        osk_ui_open(OSK_UI_FAVORITES);
+        const u32 want = !strcmp(name, "Hunting Bow") ? BOW : SWORD, *list, count = osk_favorites(&list);
+        int place = 0;
+        while (place < (int)count && list[place] != want) place++;
+        const auto at = [] { return (int)ig_movie("MenuHolder.Menu_mc.selectedIndex"); };
+        bool up = ig_menu_up(OSK_UI_FAVORITES);
+        for (int i = 0; up && i < 12 && at() != place; i++) ig_press(i < 6 ? OSK_BTN_DOWN : OSK_BTN_UP, 8);
+        up = up && at() == place;
+        IG_CHECK(up, "%s is among the favorites", name);
+        ig_press(OSK_BTN_CROSS, 20), ig_menus_close(), ig_idle(10);
+        if (!strcmp(name, "Hunting Bow")) IG_CHECK(hands_are(0, BOW), "the bow out of the favorites");
+    }
+    IG_CHECK(hands_are(SHIELD, SWORD), "the sword out of the favorites: the shield is back");
+    // a brawl: bare hands for it, and the weapons back after it (EquipItem, UnequipItem of "Unarmed")
+    ig_console("player.equipitem 1f4"), ig_idle(10);
+    const bool bare = hands_are(0, 0);
+    ig_console("player.unequipitem 1f4"), ig_idle(10);
+    IG_CHECK(bare && hands_are(SHIELD, SWORD), "bare hands for a brawl, sword and shield after it");
+    // Bound Bow with a shield in the other hand; put away it is over
+    clear(), into(SHIELD, true), into(BOUND_BOW, false);
+    for (int i = 0; i < 3 && !osk_app_combat_info()->weapon_drawn; i++) ig_press(OSK_BTN_SQUARE, 60);
+    ig_console("player.restoreav magicka 1000");
+    OskInput cast{};
+    cast.buttons = cast.pressed = OSK_BTN_R;
+    for (int i = 0; i < 90; i++) ig_step(cast), cast.pressed = 0;
+    const bool bow = ig_until(120, [] { const u32 w = hands_now().right; return osk_inv_two_handed(w) != 0; });
+    IG_CHECK(bow, "Bound Bow is in his hands (%08x)", hands_now().right);
+    ig_idle(60), ig_lower(), ig_idle(60);
+    IG_CHECK(hands_are(SHIELD, BOUND_BOW), "put away it is over: the spell and the shield are back");
+    // what comes back is in the save
+    clear(), into(FLAMES, true), into(SWORD, false), into(BOW, false);
+    std::vector<u8> was(1 << 17);
+    const u32 n = osk_inv_save(was.data(), (u32)was.size());
+    osk_inv_hands_forget();
+    IG_CHECK(n && osk_inv_load(was.data(), n) == OSK_OK, "the bag is saved and loaded");
+    into(SWORD, false);
+    IG_CHECK(hands_are(FLAMES, SWORD), "saved with the bow out: Flames come back after loading too");
 }
