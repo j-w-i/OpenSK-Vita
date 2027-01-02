@@ -652,6 +652,7 @@ typedef struct GfxState {
     u32 completed;       /* last frame the GPU finished */
     int in_scene;
     int frame_open;      /* osk_gfx_begin_frame .. osk_gfx_end_frame of g_gfx.frame (its pre-scenes included) */
+    int in_over;         /* osk_gfx_submit_over: in_localmap as well, and nothing of the world (decals, weather) is drawn a second time */
     int in_localmap;     /* gfx_localmap_render's osk_gfx_submit calls: no main-scene governor / decal / flip state */
     int shadow_wait;     /* this frame's shadow blur set a fragment dependency: the main scene's vertex work waits on it */
     /* frame ring */

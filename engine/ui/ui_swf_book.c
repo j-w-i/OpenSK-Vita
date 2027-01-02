@@ -29,13 +29,17 @@ static struct {
     OskRecUbok model;
     SwfSide s;
     f32 t, turned;   /* since it was opened; since a page was turned */
-    char *text;
+    char *text;      /* NULL: it is still to come from the card */
+    f32 wait;
+    u32 failed;
 } B;
+#define AGAIN 0.25f /* the card is away for a moment after a sleep, memory is short: what would not come in is asked for again */
 
 /* ---- the pictures in the text: "<img src='img://Textures/Interface/Books/DBHand.png' width='230' height='230'>" ----
  * Each stands in it as a letter of its own (osk_letters_pictures), its lower edge on the line. bookpics.osk has them; one is read when
  * a page with it is looked at, and goes again when it was not seen for a while. */
 #define PICS 64
+#define PIC_TRIES 12u
 #define PIC_IMAGE 0x4000 /* + its place in P.at: what the text calls its image */
 static struct {
     OskFile f;
@@ -44,7 +48,7 @@ static struct {
     u32 ndir;
     struct { u32 pic; f32 w, h; } at[PICS]; /* every one in the text */
     u32 n, lost; /* lost: in the text, but not to be had */
-    struct { u32 pic; int img; f32 seen; } up[8]; /* on the GPU; img 0 = free, -1 = no good */
+    struct { u32 pic; int img; f32 seen, wait; u32 failed; } up[8]; /* on the GPU; img 0 = free, -1 = no good */
 } P;
 static int pic_letter(u32 code, OskLetterPic *out) {
     const u32 i = code - OSK_LETTERS_PICTURES;
@@ -98,17 +102,22 @@ static int pic_image(u32 i) {
     if (P.up[slot].img && P.up[slot].seen >= B.t) return 0; /* (a spread has fewer) */
     if (P.up[slot].img > 0) ui_swf_image_free(P.up[slot].img);
     P.up[slot].pic = P.at[i].pic, P.up[slot].img = -2, P.up[slot].seen = B.t;
+    P.up[slot].wait = 0, P.up[slot].failed = 0;
     return 0;
 }
-static void pics_tick(void) {
+static void pics_tick(f32 dt) {
     for (u32 k = 0; k < OSK_ARRAY_COUNT(P.up); k++) {
-        if (P.up[k].img != -2) continue;
+        if (P.up[k].img != -2 || (P.up[k].wait -= dt) > 0) continue;
         const OskBookPic *e = &P.dir[P.up[k].pic];
         const u32 bytes = (u32)e->w * e->h;
         u8 *px = e->w <= OSK_BOOKPIC_SIDE && e->h <= OSK_BOOKPIC_SIDE ? malloc(bytes) : NULL;
         const SwfImage im = {e->w, e->h, 2, px};
         P.up[k].img = px && osk_file_read_at(&P.f, e->off, px, bytes) == (s64)bytes ? ui_swf_image(&im) : -1;
-        if (P.up[k].img <= 0) P.up[k].img = -1, OSK_LOGW("book: picture %u is no good", (unsigned)P.up[k].pic);
+        if (P.up[k].img <= 0) {
+            P.up[k].img = ++P.up[k].failed < PIC_TRIES ? -2 : -1, P.up[k].wait = AGAIN;
+            ui_swf_room();
+            OSK_LOGW("book: picture %u would not come in%s", (unsigned)P.up[k].pic, P.up[k].img == -1 ? "" : ", trying again");
+        }
         free(px);
     }
 }
@@ -158,17 +167,19 @@ static char *page_text(const char *in, u32 n) {
 }
 static char *(*s_fill)(u32 form, u32 ref, const char *text);
 void osk_ui_set_book_text(char *(*fn)(u32 form, u32 ref, const char *text)) { s_fill = fn; }
+/* NULL = it cannot be read just now; "" = it has none (a blank book, a map that is drawn on its sheet): it opens all the same */
 static char *text_of(u32 form, u32 ref) {
     OskRecBook r;
     const OskRecLookup *t = ui_tab("STRL");
-    char *raw = t && ui_row("BOOK", form, &r, sizeof r) && r.text ? malloc(TEXT_MAX) : NULL, *out = NULL;
-    if (raw && osk_rec_lookup_str(t, r.text, raw, TEXT_MAX) && raw[0]) {
+    if (!t || !ui_row("BOOK", form, &r, sizeof r)) return NULL;
+    if (!r.text) return calloc(1, 1);
+    char *raw = malloc(TEXT_MAX), *out = NULL;
+    if (raw && osk_rec_lookup_str(t, r.text, raw, TEXT_MAX)) {
         char *named = s_fill && strchr(raw, '<') ? s_fill(form, ref, raw) : NULL;
         out = page_text(named ? named : raw, (u32)strlen(named ? named : raw));
         free(named);
     }
     free(raw);
-    if (!out && t && ui_row("BOOK", form, &r, sizeof r)) out = calloc(1, 1); /* a blank book, a map that is drawn on its sheet: it opens all the same */
     return out;
 }
 
@@ -176,15 +187,28 @@ static SwfVal nothing(void *user, SwfPlayer *p, const char *name, int argc, cons
     (void)user, (void)p, (void)name, (void)argc, (void)argv;
     return swf_undef();
 }
+/* Its text onto its pages. Each of the two may fail for a moment, and is then asked for again for as long as the book is open. */
+static void pages_open(f32 dt) {
+    if (B.s.p || (B.wait -= dt) > 0) return;
+    if (!B.text) B.text = text_of(B.form, B.ref);
+    if (B.text && ui_swf_side_open(&B.s, "book", nothing)) {
+        SwfVal a[2] = {swf_string(B.s.p, B.text), swf_bool(B.model.note)};
+        swf_delegate(B.s.p, "SetBookText", 2, a);
+        if (B.failed) OSK_LOGI("book: %08x has its text after %u tries", (unsigned)B.form, (unsigned)B.failed + 1u);
+        return;
+    }
+    if (!B.failed++) OSK_LOGW("book: %08x: %s, trying again", (unsigned)B.form, B.text ? "no memory for its pages, or they cannot be read" : "its text cannot be read");
+    B.wait = B.failed < 20u ? AGAIN : 1.f;
+    ui_swf_room();
+}
 static void book_open(void) {
     SwfVal plat[2] = {swf_num(3), swf_bool(0)}, take[2] = {swf_bool(B.take), swf_bool(B.steal)};
     swfm_call("InitExtensions", 0, NULL);
     swfm_call("SetPlatform", 2, plat);
     swf_delegate(W.p, "ShowTakeButton", 2, take);
-    if (!ui_swf_side_open(&B.s, "book", nothing)) return;
-    SwfVal a[2] = {swf_string(B.s.p, B.text ? B.text : ""), swf_bool(B.model.note)};
-    swf_delegate(B.s.p, "SetBookText", 2, a);
     ui_swf_sound(B.model.note ? "ITMNoteOpen" : "ITMBookOpenSD");
+    B.wait = 0;
+    pages_open(0);
 }
 static void book_close(void) {
     ui_swf_side_close(&B.s);
@@ -207,8 +231,9 @@ static void turn_page(int by) {
 static void book_tick(f32 dt) {
     B.t += dt;
     B.turned += dt;
+    pages_open(dt);
     if (B.s.p) swf_advance(B.s.p, dt);
-    pics_tick();
+    pics_tick(dt);
 }
 static int book_buttons(u32 pressed) {
     if (pressed & (OSK_BTN_CIRCLE | OSK_BTN_START)) leave();
@@ -255,11 +280,12 @@ void osk_ui_book_pose(OskUiBookPose *p) {
     p->opened = B.t;
 }
 int osk_ui_open_book(u32 form, u32 ref, int take, int steal) {
+    OskRecBook r;
+    if (!ui_row("BOOK", form, &r, sizeof r)) return 0;
     pics_close();
-    char *text = text_of(form, ref);
-    if (!text) return 0;
     free(B.text);
-    B.text = text;
+    B.text = text_of(form, ref);
+    B.failed = 0;
     B.form = form;
     B.ref = ref;
     B.take = take;

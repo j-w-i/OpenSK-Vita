@@ -249,7 +249,10 @@ void osk_ui_init(void);
 void osk_ui_open(OskUiScreen s);
 OskUiScreen osk_ui_screen(void);
 int osk_ui_over_world(void);            /* a menu over the paused game (not the title screen or its sub-screens) */
-int osk_ui_active(void);                /* any menu open (the game should be paused) */
+int osk_ui_active(void);                /* any menu open */
+int osk_ui_live(void);                  /* the one that is up does not stop the game: of Skyrim's own the crafting menu is the only one without the
+                                         * pause in its flags (TESV.exe 0x84eaf0) */
+int osk_ui_pauses(void);                /* the game stands still meanwhile */
 OskUiEvent osk_ui_update(const OskInput *in, const OskUiContext *ctx, f32 dt);
 void osk_ui_draw(const OskUiDraw *d, const OskUiContext *ctx);
 OskUiSettings *osk_ui_settings(void);

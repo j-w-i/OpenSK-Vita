@@ -366,6 +366,7 @@ int osk_app_take_loot_request(OskAppLootRequest *out);
 int osk_app_take_actor_menu(u32 *ref, u32 *npc, char name[OSK_NAME_LEN]);
 /* A bed or a workbench used: 1 once, with its furniture form (records 'UFRN'). */
 int osk_app_take_use_request(u32 *base);
+u32 osk_app_player_works(f32 *into); /* the furniture he is at, and how far into the clip he works there by; 0 none */
 /* An hour goes by at once (the sleep / wait menu): the clock, the player's bars, effects. first / last: of the stay. */
 void osk_app_hour_passes(int sleeping, int first, int last);
 f32 osk_app_timescale(void); /* the world's seconds in one of the player's */

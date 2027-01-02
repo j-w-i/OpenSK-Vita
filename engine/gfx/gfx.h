@@ -87,6 +87,8 @@ const OskGpuApi *osk_gfx_gpu_api(void);
 
 void osk_gfx_begin_frame(void);
 void osk_gfx_submit(const OskFrameView *view, OskDrawList *list);
+/* A few things in front of the scene that was just submitted, under a view of their own: what a menu shows while the game goes on behind it. */
+void osk_gfx_submit_over(const OskFrameView *view, OskDrawList *list);
 void osk_gfx_debug_text(int x, int y, u32 rgba, const char *fmt, ...) __attribute__((format(printf, 4, 5)));
 void osk_gfx_end_frame(void);
 
@@ -98,6 +100,8 @@ int osk_gfx_rt_on(void);
 void osk_gfx_rt_sync(void);
 int osk_gfx_rt_record(void);
 void osk_gfx_rt_kick(const OskFrameView *view, const OskDrawList *list);
+void osk_gfx_rt_over(const OskFrameView *view, const OskDrawList *list); /* before the kick: osk_gfx_submit_over. The things listed stay as they are
+                                                                          * until the next osk_gfx_rt_sync */
 void osk_gfx_rt_times(u32 *busy_us, u32 *wait_us); /* last kicked frame: render thread busy, game thread waited for it */
 
 /* Stats of the last completed osk_gfx_end_frame(). */

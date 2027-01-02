@@ -45,7 +45,8 @@ enum { /* RefState.flags */
     RS_LOADED = 1u << 17 /* its scripts were told that it loaded, and not yet that it is gone (unload_step) */,
     RS_UNLOADED = 1u << 18 /* they were told that it is gone, or began while it was away: they hear it when it loads */,
     RS_LOADED_SAVE = 1u << 19 /* RS_LOADED comes from the saved game: they hear it once more here */,
-    RS_LOADED_OFF = 1u << 20 /* RS_LOADED, but it was disabled: OnLoad is still to come, when it is enabled */
+    RS_LOADED_OFF = 1u << 20 /* RS_LOADED, but it was disabled: OnLoad is still to come, when it is enabled */,
+    RS_AI_OFF = 1u << 21 /* EnableAI(false): RS_RESTRAINED, and not a hair of it stirs */
 };
 
 #define OSK_Q_NEAR_USE 384
@@ -621,6 +622,7 @@ struct OskQuestSys {
     u8 sleep_stop; /* updates until OnSleepStop is sent (osk_quest_sleep) */
     u8 player_plays; /* osk_quest_player_plays */
     struct { u32 ref; f32 t; } door_way[4]; /* load doors the player is on his way through (osk_q_door_way) */
+    u8 player_busy; /* osk_quest_player_busy */
     u32 player_seat; f32 player_seat_pos[3]; /* furniture the player uses, where they were then (T-QUEST8) */
     char anim_names[OSK_Q_ANIM_REGS][32];
     u32 player_controls;

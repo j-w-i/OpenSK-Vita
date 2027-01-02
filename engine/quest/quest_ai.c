@@ -2738,6 +2738,7 @@ static void leaf_step(OskQuestSys *qs, AiActor *a, f32 dt) {
             }
             if (a->kind == OSK_QAI_DIR_GOTO && !move_step(qs, a, dt, a->radius)) break;
             if (a->moving) { a->moving = 0; a->t = 0.f; }
+            if (!a->used && a->target == OSK_PLAYER_REF && qs->player_busy) { a->t = 0.f; break; }
             if (!a->used) {
                 a->used = 1;
                 if (a->target == OSK_PLAYER_REF && qs->cfg.hooks.force_greet)
@@ -2840,6 +2841,7 @@ static void leaf_step(OskQuestSys *qs, AiActor *a, f32 dt) {
             break;
         }
         if (a->moving) a->moving = 0;
+        if (!a->used && qs->player_busy) break;
         if (!a->used) {
             a->used = 1;
             if (qs->cfg.hooks.force_greet && !qs->cfg.hooks.force_greet(qs->cfg.hooks.user, a->ref, a->topic)) a->used = 0;
@@ -6876,6 +6878,10 @@ static int is_tethered_horse(const OskQuestSys *qs, u32 ref) {
         if (qs->tethers[i].horse == ref) return 1;
     return 0;
 }
+static int ai_off(const OskQuestSys *qs, u32 ref) {
+    const RefState *r = osk_q_ref((OskQuestSys *)qs, ref, 0);
+    return r && (r->flags & RS_AI_OFF) != 0;
+}
 int osk_quest_actor_restrained(const OskQuestSys *qs, u32 actor) {
     if (!qs || !actor) return 0;
     const RefState *r = osk_q_ref((OskQuestSys *)qs, actor, 0);
@@ -7022,6 +7028,7 @@ static void fill_dir(const OskQuestSys *qs, const AiActor *a, OskQuestAiDirectiv
         d->walking = 0;
         d->ignores = 1;
         d->fires_at = 0;
+        d->frozen = (u32)ai_off(qs, a->ref);
         d->radius = 16.f;
     }
 }
@@ -7036,6 +7043,7 @@ static int fill_restrained_dir(const OskQuestSys *qs, u32 ref, OskQuestAiDirecti
     d->kind = OSK_QAI_DIR_HOLD;
     d->proc = OSK_AIPROC_HOLD_POSITION;
     d->ignores = 1;
+    d->frozen = (u32)ai_off(qs, ref);
     memcpy(d->goal, cur.pos, 12);
     d->world = cur.world;
     d->cell = cur.cell;
@@ -8338,6 +8346,7 @@ static void wacti_step(OskQuestSys *qs) {
 }
 
 /* T-QUEST8: the player leaves the furniture: OnGetUp */
+void osk_quest_player_busy(OskQuestSys *qs, int on) { if (qs) qs->player_busy = on != 0; }
 u32 osk_quest_player_seat(const OskQuestSys *qs) { return qs ? qs->player_seat : 0; }
 static void player_get_up(OskQuestSys *qs) {
     const u32 seat = qs->player_seat;

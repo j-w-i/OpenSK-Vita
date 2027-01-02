@@ -7,6 +7,7 @@ extern "C" {
 #include "app/quality.h"
 #include "core/jobs.h"
 #include "hud/hud.h"
+#include "ui/ui_model.h"
 #include "ui/ui_swf_int.h"
 }
 
@@ -75,9 +76,16 @@ static OskGpuTexture gpu_tex(void *, void *c, u32) { return gpu_take(c); }
 static OskGpuMesh gpu_terrain(void *, void *c, const OskGpuTexture[4][5]) { return gpu_take(c); }
 static void gpu_mset(void *, OskGpuMesh, const OskMaterialTextures *) {}
 static void gpu_tset(void *, OskGpuMesh, const OskGpuTexture[4][5]) {}
-static int ui_image(const SwfImage *) { static int n; return ++n; }
+static int s_refuse, s_after; // pictures the GPU has no room for, and how many it takes before
+static int ui_image(const SwfImage *) {
+    static int n;
+    if (s_after) return s_after--, ++n;
+    return s_refuse ? s_refuse--, -1 : ++n;
+}
 static void ui_image_free(int) {}
-static void ui_poly(int, const SwfQuad *) {}
+static std::vector<SwfQuad> s_quads;
+static void ui_poly(int, const SwfQuad *q) { s_quads.push_back(*q); }
+void ig_ui_refuse(int pictures, int after) { s_refuse = pictures, s_after = after; }
 
 // ---------------------------------------------------------------- the game around osk_app_frame (as main_vita.c)
 static const OskAppFrame *F;
@@ -159,7 +167,7 @@ static void use_furniture(u32 base) {
     OskRecFurn f;
     if (!ui_row("UFRN", base, &f, sizeof f)) return;
     if (!f.sleep) {
-        if (!osk_app_combat_info()->in_combat && osk_ui_open_craft(base)) osk_app_pause(1);
+        if (!osk_app_combat_info()->in_combat) osk_ui_open_craft(base);
     } else open_rest(1);
 }
 // saving, as main_vita.c does it; off until a scenario asks for it (ig_saves)
@@ -245,7 +253,7 @@ const OskAppFrame *ig_step(OskInput in) {
     osk_app_lock_ui(1);
     osk_ui_box_enable(1);
     if (osk_ui_box_active() && !osk_app_is_paused()) osk_app_pause(1);
-    if (!osk_ui_active() && osk_app_is_paused()) osk_app_pause(0);
+    if (!osk_ui_pauses() && osk_app_is_paused()) osk_app_pause(0);
     if (F && !osk_ui_loading_tick((int)F->transition, &in, &s_ctx, IG_DT)) osk_ui_swf_overlay(OSK_UI_TALK, osk_dialogue_active(), &in, &s_ctx, IG_DT);
     if (!playing) in.buttons &= in.pressed;
     if (in.buttons & OSK_BTN_SELECT) in.buttons &= ~(u32)(OSK_BTN_L | OSK_BTN_SQUARE), in.pressed &= ~(u32)(OSK_BTN_L | OSK_BTN_SQUARE);
@@ -340,6 +348,12 @@ bool ig_boot(const std::string &data, u32 world, IgV3 at, f32 heading, f32 hour)
     osk_app_install_console_callbacks();
     std::memset(&s_menu_in, 0, sizeof s_menu_in);
     return true;
+}
+const std::vector<SwfQuad> &ig_ui_drawn() {
+    osk_ui_model_tick(nullptr, &F->view, IG_DT);
+    s_quads.clear();
+    osk_ui_swf_draw();
+    return s_quads;
 }
 void ig_shutdown() {
     if (!s_up) return;
