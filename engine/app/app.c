@@ -6848,6 +6848,8 @@ static u32 cb_weapon_of(u32 actor) {
     OskActorHeard o;
     return osk_actors_heard(actor, &o) && o.armed ? o.weapon : 0;
 }
+/* What it strikes with now: a Dwarven sphere close by has put its crossbow away. */
+static u32 cb_strikes_with(const OskCombatant *c) { return c->close && !CB.by_arrow ? 0u : cb_weapon_of(c->ref_id); }
 static f32 cb_mass(u32 actor) { /* RACE base mass: what a blow has to move */
     OskActorHeard o;
     OskRecRace r;
@@ -6867,6 +6869,7 @@ static OskHit cb_npc_blow(const OskCombatant *c, f32 mass, int at_player) {
     OskHit h = c->attack;
     OskRecWeap w;
     h.stagger = 0.f, h.power = 0;
+    if (c->close && !CB.by_arrow) h.unarmed = 1;
     const f32 scale = osk_actors_ref_scale(c->ref_id);
     h.weapon_damage *= scale;
     s_blow = NULL;
@@ -6885,7 +6888,7 @@ static OskHit cb_npc_blow(const OskCombatant *c, f32 mass, int at_player) {
         h.stagger = osk_combat_bash_stagger(&b, &CB.gmst);
         return h;
     }
-    const u32 form = cb_weapon_of(c->ref_id);
+    const u32 form = cb_strikes_with(c);
     const f32 ws = form && osk_rec_lookup_row(&CB.weap, form, &w, sizeof w) ? w.stagger : 1.f; /* (FUN_00599fd0: 1 without a weapon) */
     h.stagger = osk_combat_stagger(ws, a->stagger, mass, at_player, 0.f, &CB.gmst);
     h.weapon_damage *= a->damage; /* (the attack's own multiplier is in it: power_mult 1) */
@@ -6907,7 +6910,7 @@ static f32 cb_reflects(u32 actor) {
 /* What the perks of the two make of an NPC's blow; the keyword of a power attack is the one they close in with. */
 static OskBlow cb_npc_perks(const OskCombatant *c, u32 target, const OskHit *h) {
     s_blow_kind = !h->power || h->kind == OSK_HIT_ARROW ? 0u : h->kind == OSK_HIT_BASH ? KW_BASH_POWER : KW_ATTACK_FORWARD;
-    return app_blow(c->ref_id, target, h->unarmed ? 0u : osk_item_base(cb_weapon_of(c->ref_id)));
+    return app_blow(c->ref_id, target, h->unarmed ? 0u : osk_item_base(cb_strikes_with(c)));
 }
 /* The spell its perks put on whom it struck (an NPC's Bullseye, Paralyzing Strike...). */
 static void cb_npc_perk_spell(const OskBlow *b, const OskHit *h, const OskHitResult *r) {
@@ -6951,7 +6954,7 @@ static int app_catches(u32 spell, u32 from) {
 static int cb_npc_edge(const OskCombatant *c, u32 target, OskHitResult *r) {
     OskItemInfo it = {0};
     if (r->dodged || r->reflected || !(r->damage > 0.f || r->raw > 0.f)) return 0;
-    const u32 weapon = s_blow && s_blow->kind == OSK_ATTACK_BASH ? 0u : cb_weapon_of(c->ref_id);
+    const u32 weapon = s_blow && s_blow->kind == OSK_ATTACK_BASH ? 0u : cb_strikes_with(c);
     const u32 spell = s_blow ? s_blow->spell : 0u;
     memset(&s_edge, 0, sizeof s_edge);
     if (weapon && osk_items_get(weapon, &it) && it.kind == OSK_ITEM_WEAPON && it.enchantment && it.anim_type != 8) /* (a staff's is its spell) */
@@ -15020,7 +15023,7 @@ static void items_apply_equipment(void) {
         pc->weapon_reach = es.weapon_reach;
     } else { /* unarmed: race unarmed damage / reach */
         pc->weapon.weapon_damage = IT.unarmed_damage;
-        pc->weapon_weight = 0.f;
+        pc->weapon_weight = 1.f; /* (of WEAP 0x1F4 Unarmed: a power attack with bare hands costs 42) */
         pc->weapon_reach = IT.unarmed_reach;
     }
     CB.weapon_anim = es.weapon ? es.weapon_anim : 0;
@@ -15059,7 +15062,7 @@ static void items_apply_equipment(void) {
         pc->offhand_speed = es.offhand_speed > 0.f ? es.offhand_speed : 1.f;
     } else {
         memset(&pc->offhand_weapon, 0, sizeof pc->offhand_weapon);
-        pc->offhand_weight = 0.f;
+        pc->offhand_weight = 1.f; /* (a fist's) */
         pc->offhand_reach = 0.f;
         pc->offhand_speed = 1.f;
     }
@@ -20790,6 +20793,8 @@ static f32 live_av_extra(u32 actor, int av, int base) {
     if (!pc && av >= OSK_AV_POISON_RESIST && av <= OSK_AV_DISEASE_RESIST) return app_magic_npc_resists(actor, av) + app_magic_av_bonus(actor, av);
     switch (av) { /* (on top of osk_quest_av_born) */
     case OSK_AV_DAMAGE_RESIST: return def->armor_rating;
+    case OSK_AV_COMBAT_HEALTH_REGEN_MULT: return pc ? app_player_av_bonus(av) : a->combat_health_regen_mult;
+    case OSK_AV_UNARMED_DAMAGE: return pc ? app_player_av_bonus(av) : (c->attack.unarmed || c->close ? c->attack.weapon_damage : c->other_damage) - 4.f; /* (4: osk_quest_av_born's) */
     case OSK_AV_FIRE_RESIST: return def->fire_resist;
     case OSK_AV_ELECTRIC_RESIST: return def->shock_resist;
     case OSK_AV_FROST_RESIST: return def->frost_resist;

@@ -125,8 +125,9 @@ static void buttons(void) {
     CHECK(pc.action == OSK_BODY_ACT_ATTACK_R);
     for (int i = 0; i < 3; i++) step(&pc, &pl, S.btn_attack, 0);
     CHECK(pc.action == OSK_BODY_ACT_POWER && pc.attacks == 2);
+    CHECK(pc.hit_t - pc.action_t < 0.27f && pc.hit_t - pc.action_t > 0.2f); /* (it takes over with the arm up: an iron sword's lands 0.27 s later) */
     /* nothing follows a power attack but what is pressed once it is over; held on, the next one two seconds after the first */
-    for (f32 t = 0.f; t < 1.2f; t += DT) step(&pc, &pl, S.btn_attack, 0);
+    for (f32 t = 0.f; t < 0.86f; t += DT) step(&pc, &pl, S.btn_attack, 0);
     hold(&pc, &pl, S.btn_attack, 0.1f);
     CHECK(pc.action == OSK_BODY_ACT_POWER && pc.attacks == 2);
     idle(&pc, &pl, 1.f);

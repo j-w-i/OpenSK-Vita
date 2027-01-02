@@ -7,9 +7,11 @@
 #include <map>
 #include <sstream>
 #include <string>
+#include <vector>
 extern "C" {
 #include "actor/actor.h"
 #include "combat/combat.h"
+#include "inventory/inventory.h"
 }
 
 static const IgV3 AT = {4000.f, -20000.f, -5215.f};
@@ -28,16 +30,63 @@ static f32 av(u32 ref, int id) {
     osk_quest_actor_value(ig_qs(), ref, id, 0, &v);
     return v;
 }
+static f32 s_clock, s_had = -1.f;
+static int s_down, s_up; /* the attack button: that many frames down, that many up, on and on */
+static std::map<u32, f32> s_health;
+struct Watched { std::string name; std::vector<int> ids; std::string last; };
+static std::vector<Watched> s_watch;
+/* Time passes; what the player and the others lose meanwhile is told of. */
+static void pass(int frames) {
+    static int n;
+    for (int i = 0; i < frames; i++) {
+        OskInput in{};
+        if (s_down) {
+            const int k = n++ % (s_down + s_up);
+            if (k < s_down) in.buttons = OSK_BTN_R, in.pressed = k ? 0u : (u32)OSK_BTN_R;
+        }
+        ig_step(in), s_clock += IG_DT;
+        const f32 h = av(IG_PLAYER, 0x18);
+        if (s_had - h > 0.3f) std::printf("TAKES %.2f %.3f\n", (double)s_clock, (double)(s_had - h));
+        s_had = h;
+        for (const auto &w : s_who) {
+            const f32 now = ig_health(w.second);
+            const auto had = s_health.find(w.second);
+            if (had != s_health.end() && had->second - now > 0.3f) std::printf("LOSES %.2f %s %.3f\n", (double)s_clock, w.first.c_str(), (double)(had->second - now));
+            s_health[w.second] = now;
+        }
+        for (Watched &w : s_watch) {
+            std::string now;
+            char t[40];
+            for (const int id : w.ids) std::snprintf(t, sizeof t, " %x=%.4f", (unsigned)id, (double)av(who(w.name), id)), now += t;
+            if (now != w.last) std::printf("WATCH %.3f %s%s\n", (double)s_clock, w.name.c_str(), now.c_str());
+            w.last = now;
+        }
+    }
+}
 static void play(const char *path) {
     std::ifstream f(path);
     std::string l, w, a, b, c;
     int spawned = 0;
+    u32 placed = 0;
     while (std::getline(f, l)) {
         std::istringstream s(l);
         w = a = b = c = "";
         s >> w;
         if (w == "quit") break;
         if (w == "con" && l.find("equipitem") != std::string::npos && l.find(" left") != std::string::npos) s >> a >> b, osk_inv_equip_hand((u32)std::stoul(b, nullptr, 16), 1, 1), ig_step(OskInput{});
+        else if (w == "con" && l.find("player.unequipall") != std::string::npos) {
+            OskInventory *bag = osk_inv_player();
+            for (int again = 0; again < 3; again++) /* (what a two-handed one had put away comes back) */
+            for (u32 i = 0; i < bag->n; i++)
+                if (osk_inv_is_equipped(bag->s[i].form)) osk_inv_equip(bag->s[i].form, 0);
+            ig_step(OskInput{});
+        } else if (w == "con" && l.find("placeatme") != std::string::npos) {
+            s >> a >> b >> c >> c;
+            const IgV3 me = ig_player();
+            const f32 p[3] = {me.x, me.y + std::stof(c), me.z + 20.f}; /* (he looks north) */
+            placed = osk_quest_spawn(ig_qs(), (u32)std::stoul(b, nullptr, 16), p, 3.14f, 0), ig_idle(2);
+        } else if (w == "find") s >> a, s_who[a] = placed;
+        else if (w == "press") s >> s_down >> s_up;
         else if (w == "con") std::getline(s >> std::ws, a), ig_console(a.c_str(), &b), ig_step(OskInput{});
         else if (w == "ref") {
             s >> a, std::getline(s >> std::ws, b);
@@ -45,14 +94,20 @@ static void play(const char *path) {
             std::snprintf(pre, sizeof pre, "%08x.", (unsigned)who(a));
             ig_console((pre + b).c_str()), ig_step(OskInput{});
         } else if (w == "spawn") s >> a >> b, s_who[a] = spawn((u32)std::stoul(b, nullptr, 16), spawned++), ig_idle(2);
-        else if (w == "wait") s >> a, ig_idle((int)(std::stof(a) * 30.f) + 1);
-        else if (w == "log") std::printf("%s\n", l.c_str());
+        else if (w == "wait") s >> a, pass((int)(std::stof(a) * 30.f) + 1);
+        else if (w == "log") std::printf("== %.2f %s\n", (double)s_clock, l.c_str());
         else if (w == "av") {
             s >> a;
             std::printf("AV %s", a.c_str());
             while (s >> b) std::printf(" %s=%.4f", b.c_str(), (double)av(who(a), (int)std::stoul(b, nullptr, 16)));
             std::printf("\n");
-        } else if (w == "lev") {
+        } else if (w == "watch") {
+            Watched x;
+            s >> x.name;
+            while (s >> b) x.ids.push_back((int)std::stoul(b, nullptr, 16));
+            s_watch.push_back(x);
+        } else if (w == "unwatch") s_watch.clear();
+        else if (w == "lev") {
             s >> a;
             OskQuestActorStats st{};
             const u32 r = who(a);
@@ -81,7 +136,7 @@ static void play(const char *path) {
 void ig_numbers(const std::string &data) { // 86
     if (!ig_boot(data, IG_TAMRIEL, AT, 0.f, 13.f)) { IG_CHECK(false, "the game starts in the hills"); return; }
     ig_until(900, ig_arrived), ig_idle(60);
-    ig_console("killall"), ig_console("tai"), ig_read_boxes(true);
+    ig_console("killall"), ig_read_boxes(true);
     if (const char *list = std::getenv("OSK_NUMBERS")) { play(list), IG_CHECK(true, "played"); return; }
     IG_CHECK(false, "nothing measured yet");
 }

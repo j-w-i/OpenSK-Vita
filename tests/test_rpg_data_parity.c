@@ -1038,6 +1038,7 @@ static void test_perk_consumers(void) {
     CHECK_F(osk_cperk_crit_chance(&b, 0.f), .2f);
     WITH(foe, OSK_EP_MODIFY_ENEMY_CRITICAL_HIT_CHANCE);
     CHECK_F(osk_cperk_crit_chance(&b, 0.f), .1f);
+    b.crit_chance_mult = 1.f;
     CHECK_F(osk_cperk_crit_chance(&b, 500.f), 1.f);
     WITH(me, OSK_EP_CALCULATE_MY_CRITICAL_HIT_DAMAGE);
     CHECK_F(osk_cperk_crit_damage(&b, 4.f), 6.f);

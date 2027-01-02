@@ -1046,7 +1046,7 @@ static int clip_try(AnimSet *S, int k, const char *const *names, int n, ClipSour
         if (osk_anim_clip_bind(&S->clip[k], p, size) == OSK_OK && clip_prepare(S, &S->clip[k], &S->clip[k], cache)) {
             S->mem[k] = p;
             S->clip_key[k] = S->clip[k].key = key;
-            osk_fix_swing_times(&S->clip[k], key, 1);
+            osk_fix_swing_times(&S->clip[k], key);
             S->bytes += size + clip_remap_cost(&S->clip[k]);
             return 1;
         }
@@ -2405,7 +2405,7 @@ static void set_bind_loaded(AnimSet *S) {
         }
         if (osk_anim_clip_bind(&S->clip[k], p, S->pend_size[k]) == OSK_OK && clip_prepare(S, &S->clip[k], &S->clip[k], &cache)) {
             S->mem[k] = p, S->clip_key[k] = S->clip[k].key = key, S->have[k] = 1;
-            osk_fix_swing_times(&S->clip[k], key, 1);
+            osk_fix_swing_times(&S->clip[k], key);
             S->bytes += S->pend_size[k] + clip_remap_cost(&S->clip[k]);
         } else {
             memset(&S->clip[k], 0, sizeof S->clip[k]);
