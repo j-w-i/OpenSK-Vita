@@ -1,0 +1,79 @@
+# Suomi
+set   PlayStation-version trophyt PS Vitan OpenSK:lle.
+quest Suorita ”{}”
+00 Platinum | Ansaitse pääpelin muut 50 trophya
+01 Unbound
+02 Bleak Falls Barrow
+03 The Way of the Voice
+04 Diplomatic Immunity
+05 Alduin's Wall
+06 Elder Knowledge
+07 The Fallen
+08 Dragonslayer
+09 Take Up Arms | Liity Companions-ryhmään
+10 Blood Oath | Pääse Circlen jäseneksi
+11 Glory of the Dead
+12 Gatekeeper | Liity College of Winterholdiin
+13 Revealing the Unseen
+14 The Eye of Magnus
+15 Taking Care of Business | Liity Thieves Guildiin
+16 Darkness Returns
+17 One with the Shadows | Palauta Thieves Guildin entinen loisto
+18 With Friends Like These... | Liity Dark Brotherhoodiin
+19 Bound Until Death
+20 Hail Sithis!
+21 Taking Sides | Liity Stormcloakeihin tai Imperial Legioniin
+22 War Hero | Valtaa Fort Sungard tai Fort Greenwall
+23 Hero of Skyrim | Valtaa Solitude tai Windhelm
+24 Sideways | Suorita 10 sivutehtävää
+25 Hero of the People | Suorita 50 sekalaista tavoitetta
+26 Hard Worker | Hakkaa puita, louhi malmia ja laita ruokaa
+27 Thief | Tiirikoi 50 lukkoa ja tyhjennä 50 taskua
+28 Snake Tongue | Suostuttele, lahjo ja uhkaile jotakuta
+29 Blessed | Valitse Standing Stonen siunaus
+30 Standing Stones | Löydä 13 Standing Stonea
+31 Citizen | Osta talo
+32 Wanted | Pakene vankilasta
+33 Married | Mene naimisiin
+34 Artificer | Tao esine, lumoa esine ja valmista taikajuoma
+35 Master Criminal | Hanki 1 000 kullan palkkio päästäsi kaikilla yhdeksällä alueella
+36 Golden Touch | Omista 100 000 kultaa
+37 Delver | Puhdista 50 luolastoa
+38 Skill Master | Nosta jokin taito arvoon 100
+39 Explorer | Löydä 100 paikkaa
+40 Reader | Lue 50 taitokirjaa
+41 Daedric Influence | Hanki daedrinen esine
+42 Oblivion Walker | Kerää 15 daedrista esinettä
+43 Dragon Soul | Ime itseesi lohikäärmeen sielu
+44 Dragon Hunter | Ime itseesi 20 lohikäärmeen sielua
+45 Words of Power | Opi jonkin huudon kaikki kolme sanaa
+46 Thu'um Master | Opi 20 huutoa
+47 Apprentice | Saavuta taso 5
+48 Adept | Saavuta taso 10
+49 Expert | Saavuta taso 25
+50 Master | Saavuta taso 50
+51 Awakening
+52 Beyond Death
+53 Kindred Judgment
+54 Lost to the Ages
+55 Soul Tear | Opi kaikki kolme sanaa: ”Soul Tear”
+56 Auriel's Bow | Käytä Auriel's Bow'n erikoisvoimaa
+57 Werewolf Mastered | Hanki 11 ihmissuden kykyä
+58 Vampire Mastered | Hanki 11 vampyyrin kykyä
+59 A New You | Muuta kasvosi
+60 Legend | Kukista legendaarinen lohikäärme
+61 Proud Parent | Adoptoi lapsi
+62 Landowner | Osta tontti
+63 Architect | Rakenna taloon kolme siipeä
+64 Land Baron | Osta kolme tonttia
+65 Master Architect | Rakenna kolme taloa
+66 Outlander | Saavu Solstheimiin
+67 The Temple of Miraak
+68 The Path of Knowledge
+69 At the Summit of Apocrypha
+70 Dragon Aspect | Opi kaikki kolme sanaa: ”Dragon Aspect”
+71 Hidden Knowledge | Opi viiden Black Bookin salaisuudet
+72 Stalhrim Crafter | Valmista esine Stalhrimista
+73 Dragonrider | Kesytä viisi lohikäärmettä ja ratsasta niillä
+74 Raven Rock Owner | Omista talo Raven Rockissa
+75 Solstheim Explorer | Löydä 30 paikkaa Solstheimista

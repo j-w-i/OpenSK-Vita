@@ -49,6 +49,7 @@
 #include "app/quality_gfx.h"
 #include "app/vita/boot_film.h"
 #include "app/vita/gpu_matrix.h"
+#include "app/vita/trophies.h"
 #include "app/vita/usblink.h"
 #include "audio/audio.h"
 #include "osk_build_id.h"
@@ -1254,15 +1255,19 @@ static int file_present(const char *path) {
     return 1;
 }
 
-/* The film before the title (boot_film.h): not where the title is skipped or a file drives the game. */
+/* The title is skipped or a file drives the game. */
+static int nobody_plays(void) {
+    static const char *const files[] = {"ux0:data/opensk/menus_demo.txt", "ux0:data/opensk/script.txt", "ux0:data/opensk/autoexit.txt"};
+    for (u32 i = 0; i < OSK_ARRAY_COUNT(files); i++)
+        if (file_present(files[i])) return 1;
+    return boot_skip_title();
+}
+
+/* The film before the title (boot_film.h): only for somebody who plays. */
 static u32 boot_film(void) {
-    static const char *const no[] = {"ux0:data/opensk/menus_demo.txt", "ux0:data/opensk/script.txt", "ux0:data/opensk/autoexit.txt"};
     char path[256];
     snprintf(path, sizeof path, "%sintro.mp4", osk_data_root());
-    if (!file_present(path)) return 0;
-    for (u32 i = 0; i < OSK_ARRAY_COUNT(no); i++)
-        if (file_present(no[i])) return 0;
-    return boot_skip_title() ? 0 : osk_boot_film_start(path);
+    return file_present(path) && !nobody_plays() ? osk_boot_film_start(path) : 0;
 }
 
 /* env.txt: one NAME=VALUE per line, the switches the host tests set as environment variables (OSK_FIGHT_TRACE=1 ...) */
@@ -2029,6 +2034,7 @@ int main(void) {
         osk_gfx_boot_over(osk_boot_film_free);
         osk_input_poll(&held); /* the button that ended it is none for the menu */
     }
+    if (!nobody_plays()) osk_app_on_trophy(osk_trophies_unlock), osk_trophies_start();
     int free_cam = 0;
     u64 last = osk_time_us();
     const u64 menu_tour_start = last;

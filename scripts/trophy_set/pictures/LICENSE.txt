@@ -1,0 +1,24 @@
+The pictures in this folder are from https://game-icons.net, under the Creative Commons Attribution 3.0 license
+(CC BY 3.0, https://creativecommons.org/licenses/by/3.0/). make_set.py colours them and puts them into a frame.
+
+Icons made by Lorc, https://lorcblog.blogspot.com:
+  anvil-impact, battle-axe, bird-claw, black-hand-shield, cloak-dagger, crossed-swords, crystal-ball, crystal-cluster,
+  domino-mask, double-dragon, dragon-head, dragon-spiral, duality-mask, field, fire-breath, gears, ghost, horned-helm,
+  icebergs, imprisoned, lightning-bow, lightning-shout, linked-rings, magic-gate, magic-portal, open-book, pouring-
+  chalice, raven, scroll-unfurled, shouting, skeleton-key, sonic-shout, star-swirl, stone-tablet, tentacle-strike,
+  treasure-map, werewolf, wooden-sign, wyvern
+
+Icons made by Delapouite, https://delapouite.com:
+  ages, axe-in-log, castle, cave-entrance, coins-pile, dagger-rose, devil-mask, dragon-orb, drakkar, family-house,
+  house-keys, knight-banner, laurels-trophy, light-helm, lockpicks, menhir, overlord-helm, resting-vampire, robber-
+  mask, secret-book, shaking-hands, skeletal-hand, snake-tongue, soul, spiked-dragon-head, stake-hammer, star-altar,
+  stone-path, temple-gate, tower-flag, vampire-dracula, viking-helmet, viking-longhouse, warlock-eye
+
+Icons made by Skoll:
+  breaking-chain
+
+Icons made by DarkZaitzev, http://darkzaitzev.deviantart.com:
+  robber-hand
+
+Icons made by Willdabeast, http://wjbstories.blogspot.com:
+  black-book

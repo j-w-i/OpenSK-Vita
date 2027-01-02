@@ -75,6 +75,10 @@ void osk_stat_lower(const char *name, s32 v) {
     int i = find(name);
     if (i >= 0 && v < g_v[i]) g_v[i] = v;
 }
+void osk_stat_set(const char *name, s32 v) {
+    int i = find(name);
+    if (i >= 0) g_v[i] = v;
+}
 s32 osk_stat_get(const char *name) {
     int i = find(name);
     return i >= 0 ? g_v[i] : 0;
@@ -84,6 +88,12 @@ int osk_stat_at(u32 i, const char **name, s32 *value) {
     *name = k_stats[i].name;
     *value = g_v[i];
     return k_stats[i].cat;
+}
+int osk_stat_line(u32 i, const char **name, s32 *value) {
+    if (i >= N) return 0;
+    *name = k_stats[i].name;
+    *value = g_v[i];
+    return 1;
 }
 void osk_stats_reset(void) { memset(&g_s, 0, sizeof g_s); }
 const s32 *osk_stats_data(u32 *bytes) {

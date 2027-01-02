@@ -1,0 +1,79 @@
+# Português do Brasil
+set   Os troféus da versão de PlayStation, para o OpenSK no PS Vita.
+quest Conclua “{}”
+00 Platinum | Conquiste os outros 50 troféus do jogo principal
+01 Unbound
+02 Bleak Falls Barrow
+03 The Way of the Voice
+04 Diplomatic Immunity
+05 Alduin's Wall
+06 Elder Knowledge
+07 The Fallen
+08 Dragonslayer
+09 Take Up Arms | Junte-se aos Companions
+10 Blood Oath | Torne-se membro do Circle
+11 Glory of the Dead
+12 Gatekeeper | Entre para o College of Winterhold
+13 Revealing the Unseen
+14 The Eye of Magnus
+15 Taking Care of Business | Entre para a Thieves Guild
+16 Darkness Returns
+17 One with the Shadows | Devolva à Thieves Guild sua antiga glória
+18 With Friends Like These... | Entre para a Dark Brotherhood
+19 Bound Until Death
+20 Hail Sithis!
+21 Taking Sides | Junte-se aos Stormcloaks ou à Imperial Legion
+22 War Hero | Conquiste Fort Sungard ou Fort Greenwall
+23 Hero of Skyrim | Conquiste Solitude ou Windhelm
+24 Sideways | Conclua 10 missões secundárias
+25 Hero of the People | Conclua 50 objetivos diversos
+26 Hard Worker | Corte lenha, extraia minério e cozinhe
+27 Thief | Arrombe 50 fechaduras e esvazie 50 bolsos
+28 Snake Tongue | Persuada, suborne e intimide alguém
+29 Blessed | Escolha a bênção de uma Standing Stone
+30 Standing Stones | Encontre 13 Standing Stones
+31 Citizen | Compre uma casa
+32 Wanted | Fuja da prisão
+33 Married | Case-se
+34 Artificer | Forje um item, encante outro e prepare uma poção
+35 Master Criminal | Tenha uma recompensa de 1.000 de ouro por sua cabeça nos nove domínios
+36 Golden Touch | Possua 100.000 de ouro
+37 Delver | Limpe 50 masmorras
+38 Skill Master | Aumente uma habilidade até 100
+39 Explorer | Descubra 100 locais
+40 Reader | Leia 50 livros de habilidades
+41 Daedric Influence | Obtenha um artefato daédrico
+42 Oblivion Walker | Reúna 15 artefatos daédricos
+43 Dragon Soul | Absorva uma alma de dragão
+44 Dragon Hunter | Absorva 20 almas de dragão
+45 Words of Power | Aprenda as três palavras de um grito
+46 Thu'um Master | Aprenda 20 gritos
+47 Apprentice | Alcance o nível 5
+48 Adept | Alcance o nível 10
+49 Expert | Alcance o nível 25
+50 Master | Alcance o nível 50
+51 Awakening
+52 Beyond Death
+53 Kindred Judgment
+54 Lost to the Ages
+55 Soul Tear | Aprenda as três palavras de “Soul Tear”
+56 Auriel's Bow | Use o poder especial do Auriel's Bow
+57 Werewolf Mastered | Obtenha 11 vantagens de lobisomem
+58 Vampire Mastered | Obtenha 11 vantagens de vampiro
+59 A New You | Mude seu rosto
+60 Legend | Derrote um dragão lendário
+61 Proud Parent | Adote uma criança
+62 Landowner | Compre um terreno
+63 Architect | Construa três alas em uma casa
+64 Land Baron | Compre três terrenos
+65 Master Architect | Construa três casas
+66 Outlander | Chegue a Solstheim
+67 The Temple of Miraak
+68 The Path of Knowledge
+69 At the Summit of Apocrypha
+70 Dragon Aspect | Aprenda as três palavras de “Dragon Aspect”
+71 Hidden Knowledge | Aprenda os segredos de cinco Black Books
+72 Stalhrim Crafter | Crie um item de Stalhrim
+73 Dragonrider | Dome e monte cinco dragões
+74 Raven Rock Owner | Possua uma casa em Raven Rock
+75 Solstheim Explorer | Descubra 30 locais em Solstheim

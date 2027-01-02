@@ -1017,6 +1017,9 @@ void gfx_viewport_far(void) { /* every fragment at depth 0.99999: behind all geo
     viewport_z(0.99999f, 0.0f);
 }
 
+static void (*_Atomic s_over_picture)(const OskGfxPicture *p);
+void osk_gfx_over_picture(void (*fn)(const OskGfxPicture *p)) { atomic_store(&s_over_picture, fn); }
+
 void osk_gfx_end_frame(void) {
     if (!g_gfx.in_scene) return;
     gfx_glow_mix();
@@ -1047,6 +1050,12 @@ void osk_gfx_end_frame(void) {
     g_gfx.end_scene_us = gfx_time_us();
     g_gfx.in_scene = 0;
     gfx_light_pass();
+    void (*over)(const OskGfxPicture *p) = atomic_load_explicit(&s_over_picture, memory_order_relaxed);
+    if (over) {
+        const u32 b = g_gfx.back;
+        const OskGfxPicture p = {g_gfx.disp_mem[b].ptr, g_gfx.disp_w[b], g_gfx.disp_h[b], g_gfx.disp_stride[b], g_gfx.disp_sync[b]};
+        over(&p);
+    }
     sceGxmPadHeartbeat(&g_gfx.disp_surf[g_gfx.back], g_gfx.disp_sync[g_gfx.back]);
     gfx_seq_grab();
 

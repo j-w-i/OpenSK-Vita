@@ -111,6 +111,10 @@ both). To keep them somewhere else, put that path in `ux0:data/opensk/data_root.
 **The logo film before the title** is `intro.mp4` in the same folder, made by the converter from `Data/Video/BGS_Logo.bik` (`convert_all.py --only film`
 makes it alone: H.264 Baseline, at most 960x544). The game loads while it plays; any button ends it. Without the file the game starts without it.
 
+**Trophies** are the 76 of the PlayStation version, as the Vita's own. A homebrew's trophies need the plugin
+[NoTrpDrm](https://github.com/Rinnegatamante/NoTrpDrm); without it the game runs the same and there are none. A save from before counts for what it still
+shows to be earned. Their texts are there in every language the Vita can be set to (`scripts/trophy_set/`).
+
 - **In the emulator:** `scripts/vita3k_run.sh --vpk build/vita/engine/app/OpenSKVita.vpk`
 - **On a real Vita:** unattended speed tests over Wi-Fi are in [docs/VITA_AUTOMATION.md](docs/VITA_AUTOMATION.md)
 
@@ -162,7 +166,8 @@ OpenSK-Vita is free. If you'd like to help me spend more time on it, you can
 ## Third-party code
 
 [meshoptimizer](https://github.com/zeux/meshoptimizer) (MIT) and [stb_truetype](https://github.com/nothings/stb) (MIT) are in
-`third_party/`.
+`third_party/`. The pictures of the trophies are from [game-icons.net](https://game-icons.net), made by Lorc, Delapouite, Skoll, DarkZaitzev and Willdabeast
+([CC BY 3.0](https://creativecommons.org/licenses/by/3.0/), [which is whose](scripts/trophy_set/pictures/LICENSE.txt)).
 
 Two projects taught us a lot, though none of their code is used here: [vitaGL](https://github.com/Rinnegatamante/vitaGL)
 (how the Vita's graphics chip lays out textures) and
@@ -170,6 +175,6 @@ Two projects taught us a lot, though none of their code is used here: [vitaGL](h
 
 ## License
 
-OpenSK-Vita's own code is under the [MIT license](LICENSE). Code in `third_party/` keeps its own license. The license
+OpenSK-Vita's own code is under the [MIT license](LICENSE). Code in `third_party/` and the trophies' pictures keep their own. The license
 doesn't cover Skyrim: its files, and everything the converters make from them, belong to Bethesda. Use your own copy and
 please don't share converted files.

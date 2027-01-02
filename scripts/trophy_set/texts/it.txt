@@ -1,0 +1,79 @@
+# Italiano
+set   I trofei della versione PlayStation, per OpenSK su PS Vita.
+quest Completa “{}”
+00 Trofeo di platino | Ottieni gli altri 50 trofei del gioco principale
+01 Senza catene
+02 Tumulo delle Cascate Tristi
+03 La Via della Voce
+04 Immunità diplomatica
+05 Muro di Alduin
+06 Antica conoscenza
+07 Il caduto
+08 Ammazzadraghi
+09 Chiamata alle armi | Unisciti ai Compagni
+10 Patto di sangue | Diventa un membro del Circolo
+11 Gloria ai morti
+12 Custode | Entra nell'Accademia di Winterhold
+13 Rivelare l'invisibile
+14 L'Occhio di Magnus
+15 Occuparsi degli affari | Unisciti alla Gilda dei Ladri
+16 Il ritorno dell'oscurità
+17 Unirsi alle ombre | Riporta la Gilda dei Ladri all'antica gloria
+18 Con amici come questi... | Unisciti alla Confraternita Oscura
+19 Finché morte non vi separi
+20 Ave Sithis!
+21 Scegliere | Unisciti ai Manto della Tempesta o alla Legione Imperiale
+22 Eroe di guerra | Conquista Forte Sungard o Forte Greenwall
+23 Eroe di Skyrim | Conquista Solitude o Windhelm
+24 Strade secondarie | Completa 10 missioni secondarie
+25 Eroe del popolo | Completa 50 obiettivi vari
+26 Gran lavoratore | Taglia la legna, estrai minerali e cucina
+27 Furfante | Scassina 50 serrature e svuota 50 tasche
+28 Oratore | Persuadi, corrompi e intimidisci qualcuno
+29 Benedetto | Scegli la benedizione di un menhir
+30 Menhir | Trova 13 menhir
+31 Cittadino | Compra una casa
+32 Ricercato | Evadi di prigione
+33 Sposato | Sposati
+34 Creatore | Forgia un oggetto, incantane uno e prepara una pozione
+35 Criminale supremo | Abbi una taglia di 1.000 monete d'oro in tutti i nove feudi
+36 Tocco aureo | Possiedi 100.000 monete d'oro
+37 Spazzino | Ripulisci 50 sotterranei
+38 Maestro di abilità | Porta un'abilità a 100
+39 Esploratore | Scopri 100 luoghi
+40 Lettore | Leggi 50 libri di abilità
+41 Influsso daedrico | Ottieni un manufatto daedrico
+42 Camminatore dell'Oblivion | Raccogli 15 manufatti daedrici
+43 Anima di drago | Assorbi un'anima di drago
+44 Cacciatore di draghi | Assorbi 20 anime di drago
+45 Parole del Potere | Impara le tre parole di un urlo
+46 Maestro del Thu'um | Impara 20 urli
+47 Apprendista | Raggiungi il livello 5
+48 Specialista | Raggiungi il livello 10
+49 Esperto | Raggiungi il livello 25
+50 Maestro | Raggiungi il livello 50
+51 Risveglio
+52 Oltre la morte
+53 Sentenza di sangue
+54 Nel vortice del tempo
+55 Anima Lacerata | Impara le tre parole di “Anima Lacerata”
+56 Arco di Auriel | Usa il potere speciale dell'Arco di Auriel
+57 Maestro di licantropia | Ottieni 11 talenti da lupo mannaro
+58 Maestro di vampirismo | Ottieni 11 talenti da vampiro
+59 Viso nuovo, vita nuova | Fatti cambiare il volto
+60 Leggenda | Sconfiggi un drago leggendario
+61 Orgoglio di genitore | Adotta un bambino
+62 Proprietario terriero | Compra un terreno
+63 Architetto | Costruisci tre ali di una casa
+64 Latifondista | Compra tre terreni
+65 Maestro di architettura | Costruisci tre case
+66 Straniero | Arriva a Solstheim
+67 Il Tempio di Miraak
+68 La via della conoscenza
+69 Sulla cima di Apocrypha
+70 Aspetto del Drago | Impara le tre parole di “Aspetto del Drago”
+71 Conoscenza nascosta | Impara i segreti di cinque Libri Neri
+72 Forgiatore di stalhrim | Crea un oggetto di stalhrim
+73 Cavalcatore di draghi | Doma e cavalca cinque draghi
+74 Casa a Roccia del Corvo | Possiedi una casa a Roccia del Corvo
+75 Esploratore di Solstheim | Scopri 30 luoghi a Solstheim

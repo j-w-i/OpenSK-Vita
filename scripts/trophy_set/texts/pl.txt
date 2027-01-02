@@ -1,0 +1,79 @@
+# Polski
+set   Trofea z wersji na PlayStation, dla OpenSK na PS Vita.
+quest Ukończ zadanie „{}”
+00 Platynowe trofeum | Zdobądź pozostałe 50 trofeów podstawowej wersji gry
+01 Zerwane kajdany
+02 Czarnygłaz
+03 Droga Głosu
+04 List żelazny
+05 Ściana Alduina
+06 Pradawna wiedza
+07 Upadły
+08 Zabójca smoków
+09 Chwyć za broń! | Dołącz do Towarzyszy
+10 Przysięga krwi | Zostań członkiem Kręgu
+11 Chwała poległym
+12 Próba magii | Wstąp do Akademii w Zimowej Twierdzy
+13 Ujawnianie niewidocznego
+14 Oko Magnusa
+15 Biznesowe podejście | Dołącz do Gildii Złodziei
+16 Powrót ciemności
+17 Jedność z cieniem | Przywróć Gildii Złodziei dawną chwałę
+18 Z takimi przyjaciółmi… | Dołącz do Mrocznego Bractwa
+19 Póki śmierć nas nie rozłączy
+20 Chwała Sithisowi!
+21 Stronniczość | Dołącz do Gromowładnych albo do Legionu Cesarskiego
+22 Bohater wojenny | Zdobądź fort Sungard albo fort Zielony Mur
+23 Bohater Skyrim | Zdobądź Samotnię albo Wichrowy Tron
+24 Naokoło | Ukończ 10 zadań pobocznych
+25 Bohater ludu | Wykonaj 50 różnych zadań
+26 Ciężka praca | Narąb drewna, wydobądź rudę i ugotuj jedzenie
+27 Złodziej | Otwórz wytrychem 50 zamków i opróżnij 50 kieszeni
+28 Złote usta | Przekonaj, przekup i zastrasz kogoś
+29 Błogosławieństwo | Wybierz błogosławieństwo Kamienia Przeznaczenia
+30 Kamienie | Znajdź 13 Kamieni Przeznaczenia
+31 Obywatel | Kup dom
+32 Poszukiwany, poszukiwana | Ucieknij z więzienia
+33 Małżeńskie więzy | Weź ślub
+34 Fachowiec | Wykuj przedmiot, zaklnij przedmiot i uwarz miksturę
+35 Mistrz przestępców | Miej nagrodę 1000 sztuk złota za swoją głowę we wszystkich dziewięciu włościach
+36 Złoty dotyk | Miej 100 000 sztuk złota
+37 Poszukiwacz skarbów | Oczyść 50 podziemi
+38 Profesjonalista | Rozwiń umiejętność do 100
+39 Odkrywca | Odkryj 100 miejsc
+40 Czytelnik | Przeczytaj 50 ksiąg umiejętności
+41 Daedryczny wpływ | Zdobądź daedryczny artefakt
+42 Pan Otchłani | Zbierz 15 daedrycznych artefaktów
+43 Smocza dusza | Wchłoń smoczą duszę
+44 Łowca smoków | Wchłoń 20 smoczych dusz
+45 Słowa Mocy | Poznaj wszystkie trzy słowa dowolnego krzyku
+46 Mistrz Thu'um | Poznaj 20 krzyków
+47 Uczeń | Osiągnij poziom 5
+48 Czeladnik | Osiągnij poziom 10
+49 Ekspert | Osiągnij poziom 25
+50 Mistrz | Osiągnij poziom 50
+51 Przebudzenie
+52 Śmierć to nie koniec
+53 Sąd krwi
+54 Relikty przeszłości
+55 Wydarcie Duszy | Poznaj wszystkie trzy słowa krzyku „Wydarcie Duszy”
+56 Łuk Auriela | Użyj specjalnej mocy Łuku Auriela
+57 Wilkołak opanowany | Zdobądź 11 atutów wilkołaka
+58 Wampir opanowany | Zdobądź 11 atutów wampira
+59 Nowa twarz | Daj sobie zmienić twarz
+60 Legenda | Pokonaj legendarnego smoka
+61 Dumny rodzic | Adoptuj dziecko
+62 Właściciel ziemski | Kup działkę
+63 Architekt | Zbuduj trzy skrzydła domu
+64 Pan na włościach | Kup trzy działki
+65 Mistrz architektury | Zbuduj trzy domy
+66 Cudzoziemiec | Przybądź na Solstheim
+67 Świątynia Miraaka
+68 Ścieżka wiedzy
+69 Na szczycie Apokryfu
+70 Aspekt Smoka | Poznaj wszystkie trzy słowa krzyku „Aspekt Smoka”
+71 Ukryta wiedza | Poznaj tajemnice pięciu Czarnych Ksiąg
+72 Kowal stalhrimu | Wytwórz przedmiot ze stalhrimu
+73 Jeździec smoków | Oswój i dosiądź pięciu smoków
+74 Właściciel w Kruczej Skale | Miej dom w Kruczej Skale
+75 Odkrywca Solstheim | Odkryj 30 miejsc na Solstheim

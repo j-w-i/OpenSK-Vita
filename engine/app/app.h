@@ -342,6 +342,8 @@ void osk_app_message(const char *text); /* a line at the HUD's top left */
 /* Why the player cannot fast travel, or wait (sleep: go to bed), now: Skyrim's words, NULL = they can. */
 const char *osk_app_no_travel(void);
 const char *osk_app_no_rest(int sleep);
+/* fn is told the number of every trophy the player has earned (1.., the PlayStation version's list), some more than once. */
+void osk_app_on_trophy(void (*fn)(u32 id));
 /* Called with OSK_AUTOSAVE_TRAVEL before a fast travel leaves: 1 = saved (or not wanted), 0 = save on arrival instead. */
 void osk_app_set_save_now(int (*fn)(int reason));
 /* M1 magic menu: opened from the tween or SELECT+SQUARE (main_vita); while open it owns the pad. */

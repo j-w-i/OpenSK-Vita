@@ -7993,13 +7993,14 @@ void osk_quest_tracked_stat(OskQuestSys *qs, const char *stat, s32 value) {
         osk_script_send_event(qs->vm, osk_script_obj(qs->kv[i].a, (u16)(qs->kv[i].val - 1u)), name, a, 2);
     }
 }
-/* Whoever counted it (the game, a script's Game.IncrementStat): the registered scripts hear of every line that changed. */
+/* Whoever counted it (the game, a script's Game.IncrementStat): the registered scripts hear of every line that changed, of
+ * those the journal does not list as well (a hold's bounty, what was made of stalhrim). Of a skill they hear how high it is
+ * now, not how many increases there were (AchievementsScript waits for a 100): the game tells it, with the character's level. */
 void osk_q_stats_step(OskQuestSys *qs) {
-    for (u32 i = 0; i < OSK_Q_STATS; i++) {
-        const char *name = NULL;
-        s32 v = 0;
-        if (osk_stat_at(i, &name, &v) < 0) continue;
-        if (qs->stats_seen && v != qs->stat_was[i]) osk_quest_tracked_stat(qs, name, v);
+    const char *name = NULL;
+    s32 v = 0;
+    for (u32 i = 0; i < OSK_Q_STATS && osk_stat_line(i, &name, &v); i++) {
+        if (qs->stats_seen && v != qs->stat_was[i] && strcmp(name, "Skill Increases")) osk_quest_tracked_stat(qs, name, v);
         qs->stat_was[i] = v;
     }
     qs->stats_seen = 1;

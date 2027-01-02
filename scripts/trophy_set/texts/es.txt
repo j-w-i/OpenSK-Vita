@@ -1,0 +1,79 @@
+# Español
+set   Los trofeos de la versión de PlayStation, para OpenSK en PS Vita.
+quest Completa «{}»
+00 Trofeo de platino | Consigue los otros 50 trofeos del juego principal
+01 Liberación
+02 Túmulo de las Cataratas Lúgubres
+03 El camino de la Voz
+04 Inmunidad diplomática
+05 El Muro de Alduin
+06 Conocimiento antiguo
+07 El caído
+08 Matadragones
+09 A las armas | Únete a los Compañeros
+10 Juramento de sangre | Conviértete en miembro del Círculo
+11 La gloria de los muertos
+12 Guardián de la puerta | Ingresa en el Colegio de Hibernalia
+13 Revelando lo inadvertido
+14 El Ojo de Magnus
+15 A cargo del negocio | Únete al gremio de ladrones
+16 El regreso de las tinieblas
+17 Uno con las sombras | Devuelve al gremio de ladrones su antigua gloria
+18 Con amigos así... | Únete a la Hermandad Oscura
+19 Hasta que la muerte los separe
+20 ¡Salve, Sithis!
+21 Tomando partido | Únete a los Capas de la Tormenta o a la Legión Imperial
+22 Héroe de guerra | Toma el fuerte Sungard o el fuerte Muro Verde
+23 Héroe de Skyrim | Toma Soledad o Ventalia
+24 De soslayo | Completa 10 misiones secundarias
+25 Héroe del pueblo | Completa 50 objetivos varios
+26 Trabajador duro | Corta leña, extrae mineral y cocina
+27 Ladrón | Fuerza 50 cerraduras y vacía 50 bolsillos
+28 Lengua de serpiente | Persuade, soborna e intimida a alguien
+29 Bendición | Elige la bendición de un menhir
+30 Menhires | Encuentra 13 menhires
+31 Ciudadano | Compra una casa
+32 Buscado | Escapa de la cárcel
+33 Casado | Cásate
+34 Artífice | Forja un objeto, encanta otro y prepara una poción
+35 Criminal maestro | Ten una recompensa de 1000 de oro en las nueve comarcas
+36 Toque dorado | Ten 100 000 de oro
+37 Profundo | Despeja 50 mazmorras
+38 Maestro de habilidad | Sube una habilidad a 100
+39 Explorador | Descubre 100 lugares
+40 Lector | Lee 50 libros de habilidades
+41 Influencia daédrica | Consigue un artefacto daédrico
+42 Caminante de Oblivion | Reúne 15 artefactos daédricos
+43 Alma de dragón | Absorbe un alma de dragón
+44 Cazador de dragones | Absorbe 20 almas de dragón
+45 Palabras de poder | Aprende las tres palabras de un grito
+46 Maestro del Thu'um | Aprende 20 gritos
+47 Aprendiz | Alcanza el nivel 5
+48 Hábil | Alcanza el nivel 10
+49 Experto | Alcanza el nivel 25
+50 Maestro | Alcanza el nivel 50
+51 Despertar
+52 Más allá de la muerte
+53 Juicio fraternal
+54 Perdido en los eones
+55 Desgarro del alma | Aprende las tres palabras de «Desgarro del alma»
+56 Arco de Auriel | Usa el poder especial del Arco de Auriel
+57 Dominio de la licantropía | Obtén 11 ventajas de hombre lobo
+58 Dominio del vampirismo | Obtén 11 ventajas de vampiro
+59 El nuevo tú | Haz que te cambien la cara
+60 Leyenda | Derrota a un dragón legendario
+61 Orgullo de progenitor | Adopta a un niño
+62 Hacendado | Compra una parcela
+63 Arquitecto | Construye tres alas en una casa
+64 Terrateniente | Compra tres parcelas
+65 Maestro arquitecto | Construye tres casas
+66 Forastero | Llega a Solstheim
+67 El templo de Miraak
+68 La senda del conocimiento
+69 En la cima de Apocrypha
+70 Aspecto de dragón | Aprende las tres palabras de «Aspecto de dragón»
+71 Conocimientos ocultos | Aprende los secretos de cinco Libros negros
+72 Artesano de stalhrim | Fabrica un objeto de stalhrim
+73 Jinete del dragón | Doma y monta cinco dragones
+74 Propietario en Roca del Cuervo | Ten una casa en Roca del Cuervo
+75 Explorador de Solstheim | Descubre 30 lugares en Solstheim

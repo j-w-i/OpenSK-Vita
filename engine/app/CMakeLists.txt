@@ -6,7 +6,7 @@ if(VITA)
   if(app_vita AND EXISTS ${OSK_ROOT}/engine/gfx/gfx.h)
     add_executable(osk ${app_common} ${app_vita})
     add_dependencies(osk osk_build_id)
-    target_link_libraries(osk PRIVATE osk_ui osk_swf osk_chargen osk_inventory osk_save osk_actor osk_anim osk_dialogue osk_quest osk_script osk_magic osk_game osk_combat osk_hud osk_env osk_audio osk_grass osk_fx osk_world osk_asset osk_gfx osk_platform osk_core m SceAvPlayer_stub SceAudio_stub SceAppMgr_stub)
+    target_link_libraries(osk PRIVATE osk_ui osk_swf osk_chargen osk_inventory osk_save osk_actor osk_anim osk_dialogue osk_quest osk_script osk_magic osk_game osk_combat osk_hud osk_env osk_audio osk_grass osk_fx osk_world osk_asset osk_gfx osk_platform osk_core m SceAvPlayer_stub SceAudio_stub SceAppMgr_stub SceNpTrophy_stub SceCommonDialog_stub)
     if(TARGET osk_shaders)
       target_link_libraries(osk PRIVATE osk_shaders)
     endif()
@@ -31,7 +31,8 @@ if(VITA)
       FILE ${SCE_SYS}/icon0.png sce_sys/icon0.png
            ${SCE_SYS}/livearea/contents/bg0.png sce_sys/livearea/contents/bg0.png
            ${SCE_SYS}/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
-           ${SCE_SYS}/livearea/contents/template.xml sce_sys/livearea/contents/template.xml)
+           ${SCE_SYS}/livearea/contents/template.xml sce_sys/livearea/contents/template.xml
+           ${SCE_SYS}/trophy/OSKV00001_00/TROPHY.TRP sce_sys/trophy/OSKV00001_00/TROPHY.TRP) # scripts/trophy_set
   endif()
 else()
   # T-E6: host/vcache_stats.cpp (OSK_VCACHE_STATS=out.json) simulates post-transform caches with meshoptimizer.
