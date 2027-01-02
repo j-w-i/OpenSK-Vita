@@ -418,7 +418,7 @@ static void fights() {
     IG_CHECK(w.n >= 8 && w.farthest_blow > 130.f && w.farthest > 400.f && w.farthest < 800.f, "%s", say);
 }
 
-void ig_numbers(const std::string &data) { // 86
+void ig_numbers(const std::string &data) { // 87
     if (!ig_boot(data, IG_TAMRIEL, AT, 0.f, 13.f)) { IG_CHECK(false, "the game starts in the hills"); return; }
     ig_until(900, ig_arrived), ig_idle(60);
     ig_console("killall"), ig_read_boxes(true);
